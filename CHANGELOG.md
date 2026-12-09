@@ -5,7 +5,7 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
-## 🔧 Ready, comes in the next version
+## ✅ 0.10.0-alpha: Aurelia 0.5.7, more of the Steam client, Ukrainian
 
 **Aurelia 0.5.7 and Steam changes**
 - Aurelia updated from 0.3.1 to 0.5.7: QR login fixed (Steam began changing the code's id during the login, and
