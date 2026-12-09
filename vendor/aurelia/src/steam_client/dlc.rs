@@ -68,6 +68,29 @@ pub(super) fn apply_dlc_disabled(content: &str, dlc_appid: u32, disabled: bool) 
     content.to_string()
 }
 
+/// Disable `skipped`, enable `kept` DLCs.
+pub(super) fn record_dlc_choice(
+    content: &str,
+    skipped: &std::collections::BTreeSet<u32>,
+    kept: &std::collections::BTreeSet<u32>,
+) -> String {
+    let mut out = content.to_string();
+    // DisabledDLC needs a UserConfig block.
+    if !skipped.is_empty()
+        && !out.contains("\"UserConfig\"")
+        && let Some(end) = out.rfind('}')
+    {
+        out.insert_str(end, "\t\"UserConfig\"\n\t{\n\t}\n");
+    }
+    for &dlc in kept {
+        out = apply_dlc_disabled(&out, dlc, false);
+    }
+    for &dlc in skipped {
+        out = apply_dlc_disabled(&out, dlc, true);
+    }
+    out
+}
+
 /// DLC app ids declared by an app's PICS section, read from the canonical
 /// `extended/listofdlc` field (a comma-separated string of app ids). Order is
 /// preserved and duplicates dropped.
@@ -81,4 +104,19 @@ pub(crate) fn dlc_ids_from_section(section: &steam_vdf_parser::Value) -> Vec<u32
         }
     }
     dlcs
+}
+
+/// Base game a DLC's appinfo section names, if any.
+pub(crate) fn dlc_parent_from_section(
+    section: &steam_vdf_parser::Value,
+    appid: u32,
+) -> Option<u32> {
+    let id = |path: &[&str]| {
+        section
+            .get_str(path)
+            .and_then(|s| s.trim().parse::<u32>().ok())
+    };
+    id(&["extended", "dependantonapp"])
+        .or_else(|| id(&["common", "parent"]))
+        .filter(|&base| base != 0 && base != appid)
 }

@@ -114,7 +114,7 @@ impl LauncherApp {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let ok = !d.name.trim().is_empty();
-                    if ui.add_enabled(ok, egui::Button::new(egui::RichText::new(tr!("Создать", "Create")).color(egui::Color32::WHITE)).fill(theme::ACCENT)).clicked() {
+                    if ui.add_enabled(ok, egui::Button::new(egui::RichText::new(tr!("Создать", "Create")).color(egui::Color32::WHITE)).fill(theme::ACCENT())).clicked() {
                         create = true;
                     }
                     if ui.button(tr!("Отмена", "Cancel")).clicked() {

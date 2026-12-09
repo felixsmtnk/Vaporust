@@ -1,6 +1,7 @@
 //! `SteamClient` methods: play/launch, update/verify, download driver.
 //!
 //! Shares the parent's imports via `use super::*`.
+use super::stage::Stage;
 use super::*;
 use crate::core::acf;
 
@@ -13,11 +14,15 @@ pub struct LaunchFlags {
     pub force_windows: bool,
     pub force_native_engine: bool,
     pub force_umu: bool,
+    /// External umu and its variables.
+    pub umu: crate::compat::umu::UmuRequest,
     pub launch_script_override: Option<PathBuf>,
     pub disable_launch_script: bool,
     pub steam_enabled: bool,
     pub prefer_native_target: bool,
     pub shaders: crate::launch::shaders::ShaderLaunch,
+    /// Runtime install and use.
+    pub on_runtime: Option<crate::launch::linux_runtime::RuntimeEventFn>,
 }
 
 /// Pick the launch entry to run.
@@ -28,7 +33,8 @@ pub struct LaunchFlags {
 /// installed. After a platform switch, files from the previous platform may also
 /// still be on disk, so "executable exists" alone is not enough either — prefer
 /// the entry matching the *installed* platform, then any entry whose executable
-/// exists, then the declared order.
+/// exists, then the declared order. `installed` is the platform of the installed
+/// depots, when known.
 ///
 /// With `prefer_windows_target` (a native Windows launch or an explicit/configured
 /// Proton runner), the Windows entry wins whenever its executable is installed —
@@ -37,13 +43,14 @@ pub struct LaunchFlags {
 pub fn select_launch_entry(
     launch_options: &[LaunchInfo],
     app: &LibraryGame,
+    installed: Option<DepotPlatform>,
     prefer_windows_target: bool,
     prefer_native_target: bool,
 ) -> Option<LaunchInfo> {
     let on_disk = |rel: &str| on_disk_path(app, rel);
     pick_launch_entry(
         launch_options,
-        app,
+        installed,
         prefer_windows_target,
         prefer_native_target,
         &on_disk,
@@ -69,7 +76,7 @@ pub fn find_launch_option<'a>(options: &'a [LaunchInfo], id: &str) -> Result<&'a
     options.iter().find(|o| o.id == id).ok_or_else(|| {
         let known: Vec<&str> = options.iter().map(|o| o.id.as_str()).collect();
         anyhow!(
-            "launch option {id} can't be started: it doesn't exist or is macOS-only (available: {})",
+            "launch option {id} can't be started: it doesn't exist or doesn't run on this OS (available: {})",
             known.join(", ")
         )
     })
@@ -86,13 +93,16 @@ pub fn check_launch_option_target(
         return Ok(());
     };
     if entry.target != target {
-        let (build, needed) = match entry.target {
-            LaunchTarget::NativeLinux => ("native Linux", "Windows"),
-            LaunchTarget::WindowsProton => ("Windows", "native Linux"),
+        let build = |t: LaunchTarget| match t {
+            LaunchTarget::NativeLinux => "native Linux",
+            LaunchTarget::WindowsProton => "Windows",
+            LaunchTarget::NativeMacos => "native macOS",
         };
         bail!(
-            "launch option {} starts the {build} build, but {source} requires the {needed} build",
-            entry.id
+            "launch option {} starts the {} build, but {source} requires the {} build",
+            entry.id,
+            build(entry.target),
+            build(target)
         );
     }
     Ok(())
@@ -123,11 +133,76 @@ pub(super) fn require_launch_option_installed(entry: &LaunchInfo, app: &LibraryG
     Ok(())
 }
 
+/// Fail unless a Windows build exists.
+pub fn require_windows_build(options: &[LaunchInfo], app: &LibraryGame) -> Result<()> {
+    let found = options.iter().any(|o| {
+        o.target == LaunchTarget::WindowsProton && launch_executable_installed(app, &o.executable)
+    });
+    if found {
+        return Ok(());
+    }
+    Err(build_not_installed(app.app_id, DepotPlatform::Windows))
+}
+
+/// Typed error for a missing build.
+pub fn build_not_installed(app_id: u32, platform: DepotPlatform) -> anyhow::Error {
+    let name = match platform {
+        DepotPlatform::Windows => "Windows",
+        DepotPlatform::Linux => "Linux",
+        DepotPlatform::Macos => "macOS",
+    };
+    anyhow!(crate::core::error::TypedError::new(
+        crate::core::error::ErrorKind::BuildNotInstalled,
+        format!(
+            "{name} build not installed; run aurelia install {app_id} --platform {}",
+            platform.as_str()
+        ),
+    ))
+}
+
+/// State of a game's pinned build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinnedBuild {
+    /// Installed and launchable.
+    Ready,
+    /// Another platform's depots are installed.
+    Swapped,
+    /// Not on disk.
+    Missing,
+}
+
+/// Check the build `config game --platform` pins.
+///
+/// The manifest's depots outrank leftover executables.
+pub fn pinned_build_state(
+    options: &[LaunchInfo],
+    app: &LibraryGame,
+    installed: Option<DepotPlatform>,
+    wanted: DepotPlatform,
+) -> PinnedBuild {
+    if installed.is_some_and(|platform| platform != wanted) {
+        return PinnedBuild::Swapped;
+    }
+    let target = LaunchTarget::from(wanted);
+    let on_disk = options
+        .iter()
+        .any(|o| o.target == target && launch_executable_installed(app, &o.executable));
+    if on_disk {
+        PinnedBuild::Ready
+    } else {
+        PinnedBuild::Missing
+    }
+}
+
 /// On-disk spelling of `rel`, ignoring case.
 ///
 /// Windows manifests ignore path case.
 fn on_disk_path(app: &LibraryGame, rel: &str) -> Option<String> {
     let dir = std::path::Path::new(app.install_path.as_deref()?);
+    // URLs have no file to find.
+    if super::types::is_launch_url(rel) {
+        return dir.is_dir().then(|| rel.to_string());
+    }
     let found = crate::core::paths::resolve_path_ignore_case(dir, rel)?;
     let found = found
         .strip_prefix(dir)
@@ -152,15 +227,15 @@ fn target_installed(
 pub struct LaunchTargetChoice {
     /// Stable id, e.g. `windows-host`.
     pub id: &'static str,
-    /// `linux` or `windows`.
+    /// `linux`, `macos` or `windows`.
     pub platform: &'static str,
-    /// `runtime`, `host` or `none`.
+    /// `wine`, `host` or `none`.
     pub steam_mode: Option<&'static str>,
     /// `aurelia play` flags selecting it.
     pub flags: Vec<String>,
     /// Launchable right now.
     pub available: bool,
-    /// `build`, `steam-runtime` or `host-steam`.
+    /// `build`, `steam-wine` or `host-steam`.
     pub missing: Option<&'static str>,
     /// What plain `play` picks.
     pub default: bool,
@@ -183,21 +258,29 @@ pub fn launch_targets(
     let offers = |target: LaunchTarget| launch_options.iter().any(|o| o.target == target);
     let mut targets = Vec::new();
 
-    if offers(LaunchTarget::NativeLinux) {
-        let installed = target_installed(launch_options, app, LaunchTarget::NativeLinux);
-        let mut f = flags(&["--platform", "linux"]);
+    let native = |target: LaunchTarget, platform_flags: &[&str]| {
+        let installed = target_installed(launch_options, app, target);
+        let mut f = flags(platform_flags);
         if steam_flag {
             f.push("--steam".to_string());
         }
-        targets.push(LaunchTargetChoice {
-            id: "linux",
-            platform: "linux",
+        let platform = target.platform().as_str();
+        LaunchTargetChoice {
+            id: platform,
+            platform,
             steam_mode: None,
             flags: f,
             available: installed,
             missing: (!installed).then_some("build"),
-            default: installed && default_entry == Some(LaunchTarget::NativeLinux),
-        });
+            default: installed && default_entry == Some(target),
+        }
+    };
+    if offers(LaunchTarget::NativeLinux) {
+        targets.push(native(LaunchTarget::NativeLinux, &["--platform", "linux"]));
+    }
+    // There is no `--platform macos`, so plain `play` selects the Mac build.
+    if offers(LaunchTarget::NativeMacos) {
+        targets.push(native(LaunchTarget::NativeMacos, &[]));
     }
 
     if offers(LaunchTarget::WindowsProton) {
@@ -205,10 +288,10 @@ pub fn launch_targets(
         let default_windows = installed && default_entry == Some(LaunchTarget::WindowsProton);
         let modes = [
             (
-                "windows-runtime",
-                "runtime",
-                SteamMode::InWineRuntime,
-                (!runtime_installed).then_some("steam-runtime"),
+                "windows-wine",
+                "wine",
+                SteamMode::InWineSteam,
+                (!runtime_installed).then_some("steam-wine"),
             ),
             (
                 "windows-host",
@@ -248,18 +331,14 @@ pub fn launch_targets(
 
 fn pick_launch_entry(
     launch_options: &[LaunchInfo],
-    app: &LibraryGame,
+    installed: Option<DepotPlatform>,
     prefer_windows_target: bool,
     prefer_native_target: bool,
     on_disk: &dyn Fn(&str) -> Option<String>,
 ) -> Option<LaunchInfo> {
     let exe_exists =
         |o: &LaunchInfo| -> bool { !o.executable.is_empty() && on_disk(&o.executable).is_some() };
-    let installed_target = app.platform.as_deref().and_then(|p| match p {
-        "linux" => Some(LaunchTarget::NativeLinux),
-        "windows" => Some(LaunchTarget::WindowsProton),
-        _ => None,
-    });
+    let installed_target = installed.map(LaunchTarget::from);
 
     // Explicit per-game preference beats the manifest.
     if prefer_native_target
@@ -324,16 +403,18 @@ impl SteamClient {
             force_windows,
             force_native_engine,
             force_umu,
+            umu,
             launch_script_override,
             disable_launch_script,
             steam_enabled,
             prefer_native_target,
             shaders,
+            on_runtime,
         } = flags;
         let steam_enabled = steam_enabled || forced_steam_reason(app).is_some();
 
         // Reject bad entries before starting Steam.
-        let launch_options = self.get_product_info(app.app_id).await?;
+        let (launch_options, installed) = self.get_product_info(app).await?;
         let launch_options = match launch_option {
             Some(id) => {
                 let entry = find_launch_option(&launch_options, id)?;
@@ -343,16 +424,18 @@ impl SteamClient {
             None => launch_options,
         };
 
-        // With Steam integration the game talks to the host Steam client; make sure
-        // one is running (start it silently if not) so Steamworks/Family-Sharing can
+        // With Steam integration the game talks to the host Steam client; start it
+        // silently and wait for it to sign in so Steamworks/Family-Sharing can
         // initialise. Best-effort.
-        #[cfg(target_os = "windows")]
+        if steam_enabled {
+            tokio::task::spawn_blocking(super::steam_files::start_steam_for_play).await??;
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         if steam_enabled {
             SteamClient::ensure_host_steam_ready(std::time::Duration::from_secs(30)).await;
         }
         #[cfg(target_os = "linux")]
         if steam_enabled {
-            crate::core::steam_host::ensure_steam_running();
             // Avoid racing a cold client.
             let timeout = std::time::Duration::from_secs(30);
             if crate::core::steam_host::wait_for_steam_logged_on(timeout).await {
@@ -369,6 +452,7 @@ impl SteamClient {
         let launch_info = select_launch_entry(
             &launch_options,
             app,
+            installed,
             prefer_windows_target,
             prefer_native_target,
         )
@@ -394,6 +478,12 @@ impl SteamClient {
                     "resolved launch platform: native Linux"
                 );
             }
+            LaunchTarget::NativeMacos => {
+                tracing::info!(
+                    app_id = app.app_id,
+                    "resolved launch platform: native macOS"
+                );
+            }
             LaunchTarget::WindowsProton => {
                 tracing::info!(
                     app_id = app.app_id,
@@ -403,7 +493,7 @@ impl SteamClient {
             }
         }
 
-        // None = native (Linux, or Windows without Proton); Some = the Proton runner.
+        // None = native (Linux, macOS, or Windows without Proton); Some = the Proton runner.
         if let Some(cb) = on_target_resolved {
             cb(match launch_info.target {
                 LaunchTarget::WindowsProton if !native_windows => {
@@ -417,7 +507,7 @@ impl SteamClient {
             None
         } else {
             match launch_info.target {
-                LaunchTarget::NativeLinux => None,
+                LaunchTarget::NativeLinux | LaunchTarget::NativeMacos => None,
                 LaunchTarget::WindowsProton => {
                     proton_path.or(Some(launcher_config.proton_version.as_str()))
                 }
@@ -426,6 +516,32 @@ impl SteamClient {
 
         if chosen_proton_path.is_some() && launcher_config.anticheat_auto_install {
             self.ensure_anticheat_runtimes(app).await;
+        }
+
+        if launcher_config.linux_runtime_auto_install && !native_windows {
+            let game_runner = launcher_config
+                .game_configs
+                .get(&app.app_id)
+                .map(|g| g.runner)
+                .unwrap_or_default();
+            let need = super::linux_runtime::RuntimeNeed {
+                app,
+                target: launch_info.target,
+                proton: chosen_proton_path,
+                config: &launcher_config,
+                user_config,
+                steam_enabled,
+                own_container: force_umu
+                    || umu.is_set()
+                    || game_runner == crate::core::config::GameRunner::Umu,
+                luxtorpeda: force_native_engine
+                    || (launcher_config.luxtorpeda_enabled
+                        && game_runner == crate::core::config::GameRunner::Luxtorpeda),
+            };
+            if let Some(runtime) = super::linux_runtime::needed_runtime(&need).await {
+                self.ensure_linux_runtime(runtime, on_runtime.as_ref())
+                    .await;
+            }
         }
 
         let cloud_enabled = launcher_config.cloud_sync_enabled(app.app_id) && !self.is_offline();
@@ -441,9 +557,12 @@ impl SteamClient {
             let cloud_user_configs = crate::core::config::load_user_configs().await?;
             // UFS rules and overrides; best-effort.
             let ufs = self.fetch_ufs_config(app.app_id).await.unwrap_or_default();
-            let runs_windows = native_windows || chosen_proton_path.is_some();
-            let target_os = if runs_windows { "windows" } else { "linux" };
-            // Native Linux builds have no prefix.
+            let target_os = if native_windows {
+                "windows"
+            } else {
+                launch_info.target.platform().as_str()
+            };
+            // Native builds have no prefix.
             let wine_prefix = chosen_proton_path.is_some().then(|| {
                 crate::core::paths::game_save_prefix(
                     &launcher_config,
@@ -509,6 +628,7 @@ impl SteamClient {
             cloud_specs = ufs.savefiles;
         }
 
+        let steam_exit_sync = crate::core::steam_host::SteamExitSync::before_launch(app.app_id);
         let mut child = if native_windows {
             self.spawn_windows_native(app, &launch_info, user_config)
                 .await?
@@ -523,11 +643,13 @@ impl SteamClient {
                     force_windows,
                     force_native_engine,
                     force_umu,
+                    umu,
                     launch_script_override,
                     disable_launch_script,
                     steam_enabled,
                     prefer_native_target,
                     shaders,
+                    on_runtime,
                 },
             )
             .await?
@@ -585,6 +707,7 @@ impl SteamClient {
         if cloud_enabled
             && let (Some(client), Some(resolver)) = (cloud_client.as_ref(), cloud_resolver.as_ref())
         {
+            steam_exit_sync.wait().await;
             // The game has already run and exited, so a cloud-upload failure must not
             // be surfaced as a launch failure. Log it and continue (this mirrors the
             // best-effort sync_down before launch).
@@ -631,10 +754,19 @@ impl SteamClient {
         verify_mode: bool,
         shared_state: Arc<std::sync::RwLock<crate::core::models::DownloadState>>,
     ) -> Result<Receiver<DownloadProgress>> {
-        let connection = self.require_connection_owned()?;
-
-        let install_root = self.install_root_for_app(appid).await?;
         let manifest_path = self.appmanifest_path(appid).await?;
+        // Only `install` creates a game; this changes one that exists.
+        if !manifest_path.exists() {
+            return Err(anyhow!(crate::core::error::TypedError::new(
+                crate::core::error::ErrorKind::NotFound,
+                format!(
+                    "app {appid} is not installed — install it with `aurelia install {appid}`, \
+                     or `aurelia import {appid} <library>` if its files are already on disk"
+                ),
+            )));
+        }
+        let connection = self.require_connection_owned()?;
+        let install_root = self.install_root_for_app(appid).await?;
         let (tx, rx) = tokio::sync::mpsc::channel(128);
 
         let (local_manifests, active_branch) = self
@@ -659,7 +791,7 @@ impl SteamClient {
             .ok()
             .and_then(|raw| acf::parse_app_manifest(&raw).display_name())
             .filter(|n| !n.starts_with("App "));
-        let game_name = match recorded_name.clone() {
+        let game_name = match recorded_name {
             Some(name) => name,
             None => self.resolve_install_game_name(appid).await,
         };
@@ -684,11 +816,11 @@ impl SteamClient {
             )
             .await;
 
-            let selections = if verify_mode && local_manifests.is_empty() {
-                Vec::new()
+            let (mut selections, resolved) = if verify_mode && local_manifests.is_empty() {
+                (Vec::new(), None)
             } else {
                 let selected = (!local_manifests.is_empty()).then_some(&local_manifests);
-                let resolved = match depots::fetch(&connection, appid, selected).await {
+                let mut resolved = match depots::fetch(&connection, appid, selected).await {
                     Ok(resolved) => resolved,
                     Err(error) => {
                         emit_failed_err(&tx, "depot metadata", &error).await;
@@ -698,10 +830,22 @@ impl SteamClient {
                         return;
                     }
                 };
+                // A DLC's own depots are only in its own appinfo.
+                let own: HashSet<u32> = dlc_depots
+                    .iter()
+                    .filter(|(depot, _)| !resolved.rows.contains_key(&depot.to_string()))
+                    .map(|(_, &dlc)| dlc)
+                    .collect();
+                for dlc in own {
+                    match depots::fetch(&connection, dlc, selected).await {
+                        Ok(dlc_resolved) => resolved.extend(dlc_resolved),
+                        Err(error) => tracing::warn!("Skipping DLC {dlc} depots: {error:#}"),
+                    }
+                }
                 let mut selections =
                     resolved.download_selections(&local_manifests, &active_branch, verify_mode);
                 depots::mark_dlc_optional(&mut selections, &dlc_depots);
-                selections
+                (selections, Some(resolved))
             };
 
             if selections.is_empty() {
@@ -746,6 +890,32 @@ impl SteamClient {
                 return;
             }
 
+            // An update stages while Steam runs. Verify repairs in place against
+            // the recorded manifests and leaves the record alone.
+            let stage = match &resolved {
+                Some(resolved) if !verify_mode => match Stage::prepare(
+                    &client_clone,
+                    &manifest_path,
+                    appid,
+                    &install_root,
+                    &[],
+                    &mut selections,
+                    resolved,
+                )
+                .await
+                {
+                    Ok(stage) => Some(stage),
+                    Err(err) => {
+                        emit_failed_err(&tx, "staging the update", &err).await;
+                        if let Ok(mut state) = shared_state_clone.write() {
+                            state.finish("Operation failed or paused");
+                        }
+                        return;
+                    }
+                },
+                _ => None,
+            };
+
             // Hosts first: fail before reporter spawns.
             let Some(hosts) = fetch_content_hosts(&client_clone, &connection, &tx, appid).await
             else {
@@ -776,12 +946,14 @@ impl SteamClient {
                 },
                 appid,
                 selections,
-                &install_root,
+                stage.as_ref().map_or(&install_root, |stage| &stage.dir),
                 &hosts,
                 &DepotLoopOpts {
                     verify_mode,
                     grand_total_bytes: 0,
-                    manifest_overrides: None,
+                    depot_sizes: HashMap::new(),
+                    trusted_files: Arc::default(),
+                    only_files: stage.as_ref().map(|stage| Arc::clone(&stage.changed)),
                 },
             )
             .await
@@ -797,10 +969,9 @@ impl SteamClient {
                 state.status_text = "Operation complete".to_string();
             }
 
-            // The content was written into `install_root`
-            let game_name = match recorded_name {
-                Some(name) => name,
-                None => client_clone.resolve_install_game_name(appid).await,
+            let Some(stage) = stage else {
+                emit_completed(&tx, "verify completed").await;
+                return;
             };
             let installdir = install_root
                 .file_name()
@@ -811,30 +982,39 @@ impl SteamClient {
             let build_id =
                 SteamClient::remote_buildid_static(&connection, appid, &active_branch).await;
 
-            if let Err(err) = SteamClient::write_appmanifest(
-                &manifest_path,
-                AppManifestSpec {
-                    appid,
-                    game_name: &game_name,
-                    installdir: &installdir,
-                    installed_depots: successful_depots,
-                    buildid: build_id.as_deref(),
-                    fully_installed: true,
-                    pin_updates: false,
-                    language: None,
-                },
-            ) {
-                tracing::warn!("failed writing appmanifest for {}: {}", appid, err);
+            if stage.current(build_id.as_deref()) {
+                let _ = tokio::task::spawn_blocking(move || stage.discard()).await;
+                emit_completed(&tx, "update completed").await;
+                return;
             }
-            emit_completed(
-                &tx,
-                if verify_mode {
-                    "verify completed"
-                } else {
-                    "update completed"
-                },
-            )
-            .await;
+            // Steam closes only now, to apply the update.
+            let what = format!("The update of {game_name}");
+            let lease = match stage.apply(&client_clone, &what, &successful_depots).await {
+                Ok(lease) => lease,
+                Err(err) => {
+                    emit_failed_err(&tx, "update", &err).await;
+                    return;
+                }
+            };
+            let spec = AppManifestSpec {
+                appid,
+                game_name: &game_name,
+                installdir: &installdir,
+                installed_depots: successful_depots,
+                buildid: build_id.as_deref(),
+                fully_installed: true,
+                pin_updates: false,
+                language: None,
+                platform_override: crate::steam_client::PlatformOverride::Keep,
+                owner: client_clone.steam_id(),
+            };
+            if let Err(err) = lease.rewrite(&manifest_path, |old| {
+                Ok(super::manifests::render_appmanifest(old, spec))
+            }) {
+                tracing::warn!("failed writing appmanifest for {appid}: {err:#}");
+            }
+            stage.finish(lease).await;
+            emit_completed(&tx, "update completed").await;
         });
 
         Ok(rx)

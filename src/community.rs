@@ -286,10 +286,11 @@ impl LauncherApp {
         let want = (appid, st.tab, st.page);
         if st.asked != Some(want) && net.account.is_some() {
             st.asked = Some(want);
-            let _ = self.tx.send(if st.tab == 0 {
-                Cmd::CommTopics { appid, page: st.page }
-            } else {
-                Cmd::CommGuides { appid, search: st.search.clone() }
+            let _ = self.tx.send(match st.tab {
+                0 => Cmd::CommTopics { appid, page: st.page },
+                1 => Cmd::CommGuides { appid, search: st.search.clone() },
+                // Screenshots (Steam's file type 4) and artwork (2), trending this week.
+                t => Cmd::CommExplore { appid, kind: if t == 2 { 4 } else { 2 } },
             });
         }
         let mut open_url: Option<String> = None;
@@ -307,6 +308,12 @@ impl LauncherApp {
             if crate::theme::tab(ui, st.tab == 1, tr!("Руководства", "Guides")).clicked() {
                 st.tab = 1;
             }
+            if crate::theme::tab(ui, st.tab == 2, tr!("Скриншоты", "Screenshots")).clicked() {
+                st.tab = 2;
+            }
+            if crate::theme::tab(ui, st.tab == 3, tr!("Иллюстрации", "Artwork")).clicked() {
+                st.tab = 3;
+            }
             if crate::exp::button(ui, tr!("Новая тема...", "New topic...")).on_hover_text(tr!("Создать тему в «Общем обсуждении» игры", "Create a topic in the game's \"General Discussions\"")).clicked() {
                 new_topic = true;
             }
@@ -315,6 +322,46 @@ impl LauncherApp {
             ui.weak(m);
         }
         ui.separator();
+        // Screenshots and artwork of the game's community (as the Steam hub), popular this week.
+        if st.tab >= 2 {
+            let kind = if st.tab == 2 { 4 } else { 2 };
+            match &net.comm_explore {
+                Some(Ok((a, k, list))) if *a == appid && *k == kind => {
+                    if list.is_empty() {
+                        ui.weak(tr!("За неделю ничего не опубликовали.", "Nothing was published this week."));
+                    }
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                            for g in list {
+                                ui.vertical(|ui| {
+                                    ui.set_width(240.0);
+                                    let r = ui
+                                        .add(egui::Image::new(crate::richtext::ugc_small(&g.preview, 480)).fit_to_exact_size(egui::vec2(240.0, 135.0)).rounding(3.0).sense(egui::Sense::click()))
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if r.clicked() {
+                                        open_url = Some(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", g.id));
+                                    }
+                                    let cap = if g.title.is_empty() { g.desc.clone() } else { g.title.clone() };
+                                    ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &cap)).size(12.0)).truncate());
+                                    ui.label(egui::RichText::new(trf!("Нравится: {}", "Likes: {}", g.votes_up)).size(11.0).color(theme::WEAK));
+                                });
+                            }
+                        });
+                    });
+                }
+                Some(Err(e)) => {
+                    ui.label(e);
+                }
+                _ => {
+                    crate::spin::spinner(ui);
+                }
+            }
+            if let Some(u) = open_url {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+            }
+            return;
+        }
         // Open topic.
         if st.tab == 0 {
             if let Some(t) = &net.comm_topic {
@@ -340,7 +387,7 @@ impl LauncherApp {
                             });
                             ui.add_space(6.0);
                             // The first post in a card, replies as cards under it, as on the Steam forum.
-                            egui::Frame::none().fill(theme::CARD).rounding(2.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
+                            egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 crate::richtext::show(ui, &t.items);
                             });
@@ -416,7 +463,7 @@ impl LauncherApp {
                         for t in list {
                             // A topic row as on the Steam forum: title (pinned ones with a mark), author, replies
                             // and the last post on the right; the whole row is clickable.
-                            let row = egui::Frame::none().fill(if t.sticky { egui::Color32::from_rgb(39, 50, 64) } else { theme::CARD }).rounding(2.0).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
+                            let row = egui::Frame::none().fill(if t.sticky { egui::Color32::from_rgb(39, 50, 64) } else { theme::CARD() }).rounding(2.0).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     ui.vertical(|ui| {
@@ -442,7 +489,7 @@ impl LauncherApp {
                             });
                             let r = ui.interact(row.response.rect, ui.id().with(("topic", &t.url)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                             if r.hovered() {
-                                ui.painter().rect_stroke(row.response.rect, 2.0, egui::Stroke::new(1.0_f32, theme::BUTTON_HOVER));
+                                ui.painter().rect_stroke(row.response.rect, 2.0, egui::Stroke::new(1.0_f32, theme::BUTTON_HOVER()));
                             }
                             if r.clicked() {
                                 open_topic = Some(t.url.clone());
@@ -494,7 +541,7 @@ impl LauncherApp {
                         // Sections as cards, as the guide sections on the Steam community.
                         for (name, items) in &g.sections {
                             ui.add_space(10.0);
-                            egui::Frame::none().fill(theme::CARD).rounding(2.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
+                            egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(egui::RichText::new(crate::richtext::fix(ui, name)).font(crate::theme::semibold(17.0)).color(egui::Color32::WHITE));
                                 ui.add_space(4.0);
@@ -612,6 +659,58 @@ mod guide_live {
             let imgs: usize = v.sections.iter().map(|s| s.1.iter().filter(|i| matches!(i, crate::richtext::Item::Image(_))).count()).sum();
             println!("guide \"{}\": sections {}, images {}", v.title, v.sections.len(), imgs);
             assert!(!v.sections.is_empty());
+        });
+    }
+}
+
+/// Popular community screenshots or artwork of a game (Community -> Explore).
+/// kind: 4 screenshots, 2 artwork (Steam's matching file types); trend over the last week.
+pub async fn explore(client: &SteamClient, appid: u32, kind: u32) -> Result<Vec<Guide>, String> {
+    let p = vec![
+        ("appid", appid.to_string()),
+        ("filetype", kind.to_string()),
+        ("numperpage", "30".to_string()),
+        ("query_type", "3".to_string()),
+        ("days", "7".to_string()),
+        ("return_short_description", "true".to_string()),
+        ("return_vote_data", "true".to_string()),
+        ("return_previews", "true".to_string()),
+    ];
+    let v = webapi::get(client, "IPublishedFileService/QueryFiles/v1", &p).await?;
+    let num = |x: &serde_json::Value| x.as_u64().or_else(|| x.as_str()?.parse().ok()).unwrap_or(0);
+    Ok(v["publishedfiledetails"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| Guide {
+            id: num(&d["publishedfileid"]),
+            title: d["title"].as_str().unwrap_or("").to_string(),
+            desc: text(d["short_description"].as_str().unwrap_or(d["file_description"].as_str().unwrap_or(""))),
+            preview: d["preview_url"].as_str().unwrap_or("").to_string(),
+            votes_up: num(&d["vote_data"]["votes_up"]) as u32,
+            views: num(&d["views"]),
+        })
+        .filter(|g| !g.preview.is_empty())
+        .collect())
+}
+
+#[cfg(test)]
+mod explore_live {
+    /// Live (read only): trending screenshots and artwork of a game.
+    #[test]
+    #[ignore]
+    fn explore_live() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            for kind in [4, 2] {
+                let r = super::explore(&c, 550, kind).await;
+                match r {
+                    Ok(v) => println!("kind {kind}: {} items, first {:?}", v.len(), v.first().map(|g| (&g.title, &g.preview))),
+                    Err(e) => println!("kind {kind}: error {e}"),
+                }
+            }
         });
     }
 }

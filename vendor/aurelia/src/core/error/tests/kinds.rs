@@ -70,7 +70,10 @@ fn ordinal(kind: ErrorKind) -> usize {
         ErrorKind::DiskFull => 13,
         ErrorKind::Offline => 14,
         ErrorKind::SteamConfigMismatch => 15,
-        ErrorKind::Unknown => 16,
+        ErrorKind::BuildNotInstalled => 16,
+        ErrorKind::SteamRunning => 17,
+        ErrorKind::AlreadyInstalled => 18,
+        ErrorKind::Unknown => 19,
     }
 }
 
@@ -78,7 +81,7 @@ fn ordinal(kind: ErrorKind) -> usize {
 fn all_lists_every_kind_once() {
     let mut seen: Vec<usize> = ErrorKind::ALL.iter().map(|k| ordinal(*k)).collect();
     seen.sort_unstable();
-    assert_eq!(seen, (0..=16).collect::<Vec<_>>());
+    assert_eq!(seen, (0..=19).collect::<Vec<_>>());
 }
 
 #[test]
@@ -92,7 +95,7 @@ fn storage_full_is_disk_full() {
 #[cfg(unix)]
 #[test]
 fn enospc_and_edquot_are_disk_full() {
-    for code in [28, 122] {
+    for code in [libc::ENOSPC, libc::EDQUOT] {
         let err = anyhow::Error::new(std::io::Error::from_raw_os_error(code));
         assert_eq!(classify(&err).kind, ErrorKind::DiskFull, "errno {code}");
     }

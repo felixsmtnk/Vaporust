@@ -43,8 +43,8 @@
 > talks to the Steam network without the official client; it is provided "as is", without any
 > warranty. Use it at your own risk. Details - in the [Disclaimer](#disclaimer).
 
-The interface is available in **English and Russian** (Settings -> Window -> Interface language;
-by default it follows the Windows language).
+The interface is available in **English, Russian and Ukrainian** (Settings -> Window -> Interface language;
+by default it follows the Windows language). Your own translation: a file like [`lang/template.tsv`](lang/template.tsv).
 
 ---
 
@@ -245,10 +245,11 @@ the interface and everything else are its own.
 ## How it works
 
 - **Steam network** (login, downloads, friends, chat) - the [Aurelia](https://github.com/Drackrath/Aurelia)
-  library; its modified copy is in `vendor/aurelia` (version 0.3.1), the changes are listed in
+  library; its modified copy is in `vendor/aurelia` (version 0.5.7), the changes are listed in
   [`VAPORUST_CHANGES.md`](vendor/aurelia/VAPORUST_CHANGES.md).
-- **Interface** - [egui](https://github.com/emilk/egui), no browser. Both languages sit side by
-  side in the code (`tr!("Готово.", "Done.")`), see `src/lang.rs`.
+- **Interface** - [egui](https://github.com/emilk/egui), no browser. Russian and English sit side by
+  side in the code (`tr!("Готово.", "Done.")`), other languages are `lang/<code>.tsv` files (Ukrainian
+  is bundled), see `src/lang.rs`.
 - **Launching** - the real Steam, hidden (`-silent`). Modern Steam ignores the `-no-browser`
   flag, so it is not what saves memory: 20 seconds after a game starts Vaporust suspends the
   steamwebhelper processes and moves them out of RAM, and unfreezes them before closing Steam.
@@ -294,6 +295,14 @@ Aurelia grew out of **[SteamFlow](https://github.com/weter11/SteamFlow)** and st
 **[steam-vent](https://codeberg.org/steam-vent/steam-vent)**, which did a huge amount of work
 analysing the Steam protocol. Thanks also to **[OpenSteamClient](https://github.com/OpenSteamClient/OpenSteamClient)**
 (Rosentti and contributors) - it showed that an open Steam client is a real task.
+
+Many features follow **[SteamInRust](https://github.com/madonchik123/SteamInRust)** (madonchik123 and
+contributors, MIT license): store search suggestions, gifts with the region check, IsThereAnyDeal price
+history, bundle and curator pages, custom artwork, Quick Invite links, people search, join game and
+server info, dynamic collections, the Friends & Chat window, themes, Big Picture, the installer, market buying, gems and booster packs, new trade offers, Steam Support
+requests and more. The trailer player, the Rhai plugins and the experimental steamclient DLL for games
+without Steam are taken from SteamInRust as a whole (`vendor/video`, `vendor/plugins`,
+`vendor/steamclient`). Their MIT notice is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 <details>
 <summary>All projects used</summary>

@@ -83,6 +83,7 @@ pub fn chat_window_open() -> bool {
 #[cfg(windows)]
 pub fn new_message(friend: u64, name: Option<String>, text: String, accent: Option<eframe::egui::Color32>) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FlashWindowEx, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY};
+    crate::pluginhost::emit(plugins::HostEvent::Message { steam_id: friend, name: name.clone().unwrap_or_default(), text: crate::chatfmt::preview(&text).0 });
     if !MESSAGES.load(Ordering::Relaxed) {
         return;
     }

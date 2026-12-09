@@ -192,23 +192,27 @@ impl LauncherApp {
                                 ui.weak(tr!("как решит Steam", "as Steam picks"));
                             }
                             Some(Ok((langs, default))) => {
-                                let chosen = self.settings.install_lang.get(&appid).cloned().or_else(|| default.clone()).unwrap_or_else(|| "english".into());
-                                let mut pick = chosen.clone();
+                                // The choice lives in the window until "Install": Cancel and Esc forget it.
+                                let mut pick = self
+                                    .lang_pick
+                                    .clone()
+                                    .filter(|(a, _)| *a == appid)
+                                    .map(|(_, l)| l)
+                                    .or_else(|| default.clone())
+                                    .unwrap_or_else(|| "english".into());
                                 egui::ComboBox::from_id_salt(("install_lang", appid)).selected_text(steam_language_name(&pick)).height(300.0).show_ui(ui, |ui| {
                                     for l in langs {
                                         ui.selectable_value(&mut pick, l.clone(), steam_language_name(l));
                                     }
                                 });
-                                if pick != chosen || !self.settings.install_lang.contains_key(&appid) {
-                                    self.settings.install_lang.insert(appid, pick);
-                                }
+                                self.lang_pick = Some((appid, pick));
                             }
                         }
                     });
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new(tr!("Установить", "Install")).color(egui::Color32::WHITE)).fill(crate::theme::ACCENT)).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new(tr!("Установить", "Install")).color(egui::Color32::WHITE)).fill(crate::theme::ACCENT())).clicked() {
                         go = true;
                     }
                     if ui.button(tr!("Отмена", "Cancel")).clicked() {
@@ -218,9 +222,13 @@ impl LauncherApp {
             });
         if go {
             self.install_ask = None;
+            if let Some((_, lang)) = self.lang_pick.take().filter(|(a, _)| *a == appid) {
+                self.settings.install_lang.insert(appid, lang);
+            }
             self.enqueue(appid, name, net);
         } else if close {
             self.install_ask = None;
+            self.lang_pick = None;
         }
     }
 }

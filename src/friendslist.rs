@@ -185,7 +185,7 @@ impl LauncherApp {
                             egui::Image::new(u.as_str()).rounding(2.0).paint_at(ui, ar);
                         }
                         None => {
-                            ui.painter().rect_filled(ar, 2.0, theme::CARD);
+                            ui.painter().rect_filled(ar, 2.0, theme::CARD());
                         }
                     }
                     ui.painter().rect_stroke(ar.expand(1.0), 2.0, egui::Stroke::new(1.5_f32, if *state == 0 { egui::Color32::from_gray(90) } else { color }));
@@ -222,7 +222,7 @@ impl LauncherApp {
                                     egui::Image::new(u.replace(".jpg", "_medium.jpg")).rounding(3.0).paint_at(ui, ar);
                                 }
                                 None => {
-                                    ui.painter().rect_filled(ar, 3.0, theme::CARD);
+                                    ui.painter().rect_filled(ar, 3.0, theme::CARD());
                                 }
                             }
                             ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(2.0_f32, if *state == 0 { egui::Color32::from_gray(90) } else { color }));
@@ -247,7 +247,8 @@ impl LauncherApp {
                     open = Some((*id, name.clone()));
                 }
                 // Right click: profile, message, remove from friends.
-                socialwin::friend_menu(&resp, *id, name, favs.contains(id), &mut friend_act);
+                let join = net.roster.read().unwrap().get(id).and_then(|f| Some((f.game_app_id?, f.join.clone()?)));
+                socialwin::friend_menu(&resp, *id, name, favs.contains(id), join, &mut friend_act);
                 ui.add_space(4.0);
             }
             ui.add_space(4.0);
@@ -290,21 +291,50 @@ impl LauncherApp {
         if !self.settings.friends_window || !self.show_friends || net.account.is_none() || self.settings.games_only {
             return;
         }
+        // "Friends & Chat" in one window (as Steam): the open chat on the left, the list on the right.
+        let docked = self.settings.chat_docked && self.chat.lock().unwrap().is_some();
         let builder = egui::ViewportBuilder::default()
-            .with_title(tr!("Друзья - Vaporust", "Friends - Vaporust"))
+            .with_title(if self.settings.chat_docked { tr!("Друзья и чат - Vaporust", "Friends & Chat - Vaporust") } else { tr!("Друзья - Vaporust", "Friends - Vaporust") })
             .with_inner_size([300.0, 620.0])
             .with_min_inner_size([240.0, 360.0])
             .with_icon(crate::icons::icon(crate::icons::Kind::Chat))
             .with_decorations(crate::winframe::system());
         let mut close = false;
-        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("vaporust_friends"), builder, |ctx, _| {
+        let mut close_chat = false;
+        let id = egui::ViewportId::from_hash_of("vaporust_friends");
+        // The window widens when a chat opens in it, and narrows back when it closes.
+        let key = egui::Id::new("friends_docked_was");
+        let was: bool = ctx.data(|d| d.get_temp(key)).unwrap_or(false);
+        if was != docked {
+            ctx.data_mut(|d| d.insert_temp(key, docked));
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::InnerSize(if docked { egui::vec2(860.0, 620.0) } else { egui::vec2(300.0, 620.0) }));
+        }
+        ctx.show_viewport_immediate(id, builder, |ctx, _| {
             crate::winframe::title_bar_auto(ctx);
-            let frame = egui::Frame::none().fill(theme::SIDEBAR).inner_margin(egui::Margin::same(6.0));
-            egui::CentralPanel::default().frame(frame).show(ctx, |ui| self.friends_panel(ui, net));
+            let frame = egui::Frame::none().fill(theme::SIDEBAR()).inner_margin(egui::Margin::same(6.0));
+            if docked {
+                egui::SidePanel::right("docked_friends").resizable(false).exact_width(280.0).frame(frame).show(ctx, |ui| self.friends_panel(ui, net));
+                let (chat, shared, tx) = (self.chat.clone(), self.net.clone(), self.tx.clone());
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                    let mut g = chat.lock().unwrap();
+                    if let Some(win) = g.as_mut() {
+                        win.frame(ui, net, &shared, &tx);
+                        if win.tabs.is_empty() {
+                            close_chat = true;
+                        }
+                    }
+                });
+            } else {
+                egui::CentralPanel::default().frame(frame).show(ctx, |ui| self.friends_panel(ui, net));
+            }
             if ctx.input(|i| i.viewport().close_requested()) {
                 close = true;
             }
         });
+        if close_chat {
+            *self.chat.lock().unwrap() = None;
+            crate::notify::set_open_chat(0);
+        }
         if close {
             self.show_friends = false;
         }

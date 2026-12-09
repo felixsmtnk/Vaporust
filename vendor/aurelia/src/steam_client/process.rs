@@ -2,6 +2,8 @@
 //!
 //! Shares the parent's imports via `use super::*`.
 use super::*;
+#[cfg(target_os = "macos")]
+use crate::compat::proc_admin::{MacProcess, macos_process_list};
 
 impl SteamClient {
     /// Whether the desktop Steam client appears to be running.
@@ -45,21 +47,15 @@ impl SteamClient {
             .is_some_and(|user| user != 0)
     }
 
-    /// Make sure the desktop Steam client is up for a `--steam` launch: start it
-    /// silently if it isn't running, then wait (up to `timeout`) for it to sign in
-    /// so Steamworks/DRM can initialise. Best-effort, like the Linux path: on
-    /// failure or timeout the game launches anyway and the reason is logged.
-    #[cfg(target_os = "windows")]
+    #[cfg(target_os = "macos")]
+    pub fn steam_is_logged_on() -> bool {
+        crate::core::steam_host::steam_is_logged_on()
+    }
+
+    /// Wait up to `timeout` for the Steam a `--steam` launch started to sign in.
+    /// Best-effort: on timeout the game launches anyway.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     pub async fn ensure_host_steam_ready(timeout: std::time::Duration) {
-        if SteamClient::steam_is_running() {
-            tracing::info!("Steam client already running; not starting it");
-        } else {
-            tracing::info!("Steam client not running; starting `steam.exe -silent` (tray)");
-            if let Err(e) = SteamClient::start_steam() {
-                tracing::warn!("could not start Steam client: {e:#}");
-                return;
-            }
-        }
         let start = std::time::Instant::now();
         while !(SteamClient::steam_is_running() && SteamClient::steam_is_logged_on()) {
             if start.elapsed() >= timeout {
@@ -74,21 +70,16 @@ impl SteamClient {
         tracing::info!("host Steam logged on; proceeding with launch");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn steam_is_running() -> bool {
         crate::core::steam_host::is_steam_running()
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    pub fn steam_is_running() -> bool {
-        false
     }
 
     /// Ask the desktop Steam client to shut down, and wait for it to fully exit.
     /// Windows only. Editing appmanifests is only reliable while Steam is stopped,
     /// because Steam flushes its in-memory app state to disk on exit.
     #[cfg(target_os = "windows")]
-    pub fn shutdown_steam() -> Result<()> {
+    pub(crate) fn shutdown_steam() -> Result<()> {
         if !SteamClient::steam_is_running() {
             return Ok(());
         }
@@ -112,7 +103,7 @@ impl SteamClient {
     /// than popping its window to the foreground — Aurelia only restarts Steam to
     /// have it re-read state (e.g. after a DLC/move change), not to bring it up.
     #[cfg(target_os = "windows")]
-    pub fn start_steam() -> Result<()> {
+    pub(crate) fn start_steam() -> Result<()> {
         let exe = steam_exe_path().context("could not locate steam.exe to start Steam")?;
         Command::new(&exe)
             .arg("-silent")
@@ -121,14 +112,18 @@ impl SteamClient {
         Ok(())
     }
 
-    /// Stop host Steam and wait (Linux).
-    #[cfg(target_os = "linux")]
-    pub fn shutdown_steam() -> Result<()> {
-        // `-shutdown` would start a stopped Steam.
+    /// Stop host Steam and wait (Linux, macOS).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn shutdown_steam() -> Result<()> {
+        // Either request would start a stopped Steam.
         if !SteamClient::steam_is_running() {
             return Ok(());
         }
+        #[cfg(target_os = "linux")]
         crate::core::steam_host::start_steam_detached(&["-shutdown"])
+            .context("failed to signal Steam shutdown")?;
+        #[cfg(target_os = "macos")]
+        SteamClient::open_in_background(&["steam://exit"])
             .context("failed to signal Steam shutdown")?;
         let stopped = crate::core::time::wait_until(
             || !SteamClient::steam_is_running(),
@@ -143,18 +138,34 @@ impl SteamClient {
 
     /// Start host Steam silently (Linux).
     #[cfg(target_os = "linux")]
-    pub fn start_steam() -> Result<()> {
+    pub(crate) fn start_steam() -> Result<()> {
         crate::core::steam_host::start_steam_detached(&["-silent"]).context("failed to start Steam")
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    pub fn shutdown_steam() -> Result<()> {
-        bail!("automatic Steam control is only supported on Windows and Linux")
+    /// Start host Steam silently (macOS).
+    #[cfg(target_os = "macos")]
+    pub(crate) fn start_steam() -> Result<()> {
+        SteamClient::open_in_background(&["-b", "com.valvesoftware.steam", "--args", "-silent"])
+            .context("failed to start Steam (is Steam.app installed?)")
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    pub fn start_steam() -> Result<()> {
-        bail!("automatic Steam control is only supported on Windows and Linux")
+    /// `open -g` runs Steam under launchd, as the Dock does, so there is no child to reap.
+    #[cfg(target_os = "macos")]
+    fn open_in_background(args: &[&str]) -> Result<()> {
+        let output = Command::new("/usr/bin/open")
+            .arg("-g")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .context("failed to run open")?;
+        if !output.status.success() {
+            bail!(
+                "`open -g {}` failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(())
     }
 
     /// Stop a game previously launched by `aurelia play`. Looks up the launch
@@ -215,6 +226,18 @@ impl SteamClient {
         let needle = format!("STEAM_COMPAT_APP_ID={app_id}");
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
 
+        #[cfg(target_os = "macos")]
+        {
+            for MacProcess { pid, env, .. } in macos_process_list() {
+                if env.split(' ').any(|entry| entry == needle) {
+                    unsafe {
+                        libc::kill(pid, signal);
+                    }
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "macos"))]
         // Match a NUL-separated environ entry exactly.
         Self::sweep_proc_pids(signal, |pid_path| {
             std::fs::read(pid_path.join("environ")).is_ok_and(|environ| {
@@ -230,7 +253,7 @@ impl SteamClient {
     /// it yields `Some`; returns `None` if `/proc` is unreadable or no entry
     /// matched. Centralizes the directory scan + numeric-pid filter shared by the
     /// prefix-scanning helpers so each caller only expresses its own match logic.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn scan_proc_pids<T>(mut f: impl FnMut(&Path, &str) -> Option<T>) -> Option<T> {
         let proc_dir = std::fs::read_dir("/proc").ok()?;
         for entry in proc_dir.flatten() {
@@ -249,21 +272,21 @@ impl SteamClient {
     }
 
     /// Lossily-decoded environ, if readable.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn proc_environ(pid_path: &Path) -> Option<String> {
         let bytes = std::fs::read(pid_path.join("environ")).ok()?;
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// Cmdline with NULs as spaces.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn proc_cmdline(pid_path: &Path) -> Option<String> {
         let bytes = std::fs::read(pid_path.join("cmdline")).ok()?;
         Some(String::from_utf8_lossy(&bytes).replace('\0', " "))
     }
 
     /// Signal every process matching `pred`.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn sweep_proc_pids(signal: i32, mut pred: impl FnMut(&Path) -> bool) {
         Self::scan_proc_pids(|pid_path, pid_str| {
             if pred(pid_path)
@@ -287,6 +310,22 @@ impl SteamClient {
         let prefix_str = wineprefix.to_string_lossy().to_string();
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
 
+        #[cfg(target_os = "macos")]
+        {
+            for MacProcess { pid, env, cwd, .. } in macos_process_list() {
+                if env.contains(&prefix_str)
+                    || cwd
+                        .as_deref()
+                        .is_some_and(|dir| dir.starts_with(&prefix_str))
+                {
+                    unsafe {
+                        libc::kill(pid, signal);
+                    }
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "macos"))]
         Self::sweep_proc_pids(signal, |pid_path| {
             Self::proc_environ(pid_path).is_some_and(|env| env.contains(&prefix_str))
         });
@@ -297,6 +336,29 @@ impl SteamClient {
         {
             let prefix_str = wineprefix.to_string_lossy().to_string();
 
+            #[cfg(target_os = "macos")]
+            {
+                for MacProcess {
+                    pid, cmd, env, cwd, ..
+                } in macos_process_list()
+                {
+                    let cmd = cmd.to_lowercase();
+                    let in_prefix = env.contains(&prefix_str)
+                        || cwd
+                            .as_deref()
+                            .is_some_and(|dir| dir.starts_with(&prefix_str))
+                        || env.is_empty();
+                    if (cmd.contains("steam.exe") || cmd.contains("steamwebhelper.exe"))
+                        && in_prefix
+                    {
+                        unsafe {
+                            libc::kill(pid, libc::SIGTERM);
+                        }
+                    }
+                }
+            }
+
+            #[cfg(not(target_os = "macos"))]
             // Kill Steam processes in this prefix.
             Self::sweep_proc_pids(libc::SIGTERM, |pid_path| {
                 let Some(cmdline) = Self::proc_cmdline(pid_path) else {
@@ -318,6 +380,24 @@ impl SteamClient {
         #[cfg(unix)]
         {
             let prefix_str = wineprefix.to_string_lossy().to_string();
+
+            #[cfg(target_os = "macos")]
+            {
+                macos_process_list()
+                    .into_iter()
+                    .any(|MacProcess { cmd, env, cwd, .. }| {
+                        let cmd = cmd.to_lowercase();
+                        let in_prefix = env.contains(&prefix_str)
+                            || cwd
+                                .as_deref()
+                                .is_some_and(|dir| dir.starts_with(&prefix_str))
+                            || env.is_empty();
+                        (cmd.contains("fossilize-replay") || cmd.contains("fossilize_replay"))
+                            && in_prefix
+                    })
+            }
+
+            #[cfg(not(target_os = "macos"))]
             Self::scan_proc_pids(|pid_path, _pid_str| {
                 // `bin\fossilize-replay64.exe` in Windows Steam.
                 let cmdline = Self::proc_cmdline(pid_path)?.to_lowercase();
@@ -343,6 +423,21 @@ impl SteamClient {
         {
             let prefix_str = wineprefix.to_string_lossy().to_string();
 
+            #[cfg(target_os = "macos")]
+            {
+                macos_process_list()
+                    .into_iter()
+                    .any(|MacProcess { cmd, env, cwd, .. }| {
+                        let in_prefix = env.contains(&prefix_str)
+                            || cwd
+                                .as_deref()
+                                .is_some_and(|dir| dir.starts_with(&prefix_str))
+                            || env.is_empty();
+                        cmd.to_lowercase().contains("steam.exe") && in_prefix
+                    })
+            }
+
+            #[cfg(not(target_os = "macos"))]
             Self::scan_proc_pids(|pid_path, _pid_str| {
                 // Must have steam.exe in cmdline
                 if !Self::proc_cmdline(pid_path)?
@@ -382,6 +477,27 @@ impl SteamClient {
             if needle.is_empty() {
                 return false;
             }
+
+            #[cfg(target_os = "macos")]
+            {
+                macos_process_list()
+                    .into_iter()
+                    .any(|MacProcess { cmd, env, cwd, .. }| {
+                        let cmd = cmd.to_lowercase();
+                        let in_prefix = env.contains(&prefix_str)
+                            || cwd
+                                .as_deref()
+                                .is_some_and(|dir| dir.starts_with(&prefix_str))
+                            || env.is_empty();
+                        cmd.contains(&needle)
+                            && cmd.contains(".exe")
+                            && !cmd.contains("steam.exe")
+                            && !cmd.contains("steamwebhelper")
+                            && in_prefix
+                    })
+            }
+
+            #[cfg(not(target_os = "macos"))]
             Self::scan_proc_pids(|pid_path, _pid_str| {
                 let cmdline_str = Self::proc_cmdline(pid_path)?.to_lowercase();
                 if !(cmdline_str.contains(&needle) && cmdline_str.contains(".exe")) {
@@ -420,22 +536,18 @@ NoSavePersonalInfo=1
     }
 
     /// Launch a Windows game's executable directly, with no Proton/Wine layer.
-    /// Resolve install dir, executable, args, workingdir.
+    /// The entry's command, plus the user's launch-option arguments.
     async fn resolve_exec_plan(
         &self,
         app: &LibraryGame,
         launch_info: &LaunchInfo,
         user_config: Option<&crate::core::models::UserAppConfig>,
-    ) -> Result<(PathBuf, PathBuf, Vec<String>, PathBuf)> {
+    ) -> Result<GameCommand> {
         let install_dir = match app.install_path.as_ref().map(PathBuf::from) {
             Some(p) if p.exists() => p,
             _ => self.install_root_for_app(app.app_id).await?,
         };
-
-        // Normalize VDF backslash paths.
-        let exe_relative = launch_info.executable.replace('\\', "/");
-        let executable = install_dir.join(&exe_relative);
-        let mut args = split_args(&launch_info.arguments);
+        let mut game = launch_info.command(&install_dir);
 
         if let Some(config) = user_config.filter(|c| !c.launch_options.trim().is_empty()) {
             use crate::launch::stages::user_launch_options::parse_launch_options;
@@ -447,19 +559,10 @@ NoSavePersonalInfo=1
                     "launch option environment and wrappers are ignored for direct Windows launches"
                 );
             }
-            args.extend(options.args);
+            game.args.extend(options.args);
         }
 
-        // Workingdir, exe parent, install dir.
-        let game_working_dir: PathBuf = launch_info
-            .workingdir
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|wd| install_dir.join(wd.replace('\\', "/")))
-            .or_else(|| executable.parent().map(|p| p.to_path_buf()))
-            .unwrap_or_else(|| install_dir.clone());
-
-        Ok((install_dir, executable, args, game_working_dir))
+        Ok(game)
     }
 
     /// Used on Windows hosts (and when `--windows` is forced), where the game's
@@ -470,10 +573,16 @@ NoSavePersonalInfo=1
         launch_info: &LaunchInfo,
         user_config: Option<&crate::core::models::UserAppConfig>,
     ) -> Result<crate::launch::game_process::GameProcess> {
-        let (_install_dir, executable, args, game_working_dir) = self
+        let GameCommand {
+            program: executable,
+            args,
+            cwd: game_working_dir,
+        } = self
             .resolve_exec_plan(app, launch_info, user_config)
             .await?;
 
+        // Steam creates a missing workingdir.
+        tokio::fs::create_dir_all(&game_working_dir).await?;
         // Standard Steam identity fallback so the game can resolve its app id.
         crate::core::fsutil::ensure_steam_appid_logged(&game_working_dir, app.app_id);
 
@@ -555,10 +664,12 @@ NoSavePersonalInfo=1
         let super::LaunchFlags {
             force_native_engine,
             force_umu,
+            umu,
             launch_script_override,
             disable_launch_script,
             steam_enabled,
             shaders,
+            on_runtime,
             ..
         } = flags;
         use crate::launch::{context::PipelineContext, pipeline::LaunchPipeline};
@@ -572,11 +683,13 @@ NoSavePersonalInfo=1
         ctx.proton_path = proton_path.map(|s| s.to_string());
         ctx.force_native_engine = force_native_engine;
         ctx.force_umu = force_umu;
+        ctx.umu_request = umu;
         ctx.launch_script_override = launch_script_override;
         ctx.disable_launch_script = disable_launch_script;
         ctx.steam_enabled = steam_enabled;
         ctx.skip_shaders = shaders.skip;
         ctx.on_shader_event = shaders.on_event;
+        ctx.on_runtime_event = on_runtime;
 
         if let Ok(config_dir) = crate::core::config::config_dir() {
             let session = LaunchSession::new(&config_dir.join("logs"));
@@ -603,7 +716,11 @@ NoSavePersonalInfo=1
         _launcher_config: &crate::core::config::LauncherConfig,
         user_config: Option<&crate::core::models::UserAppConfig>,
     ) -> Result<std::process::Child> {
-        let (install_dir, executable, args, game_working_dir) = self
+        let GameCommand {
+            program: executable,
+            args,
+            cwd: game_working_dir,
+        } = self
             .resolve_exec_plan(app, launch_info, user_config)
             .await?;
 
@@ -623,7 +740,7 @@ NoSavePersonalInfo=1
 
                 let mut cmd = Command::new(&executable);
                 cmd.args(&args);
-                cmd.current_dir(&install_dir);
+                cmd.current_dir(&game_working_dir);
 
                 let bin_dir = executable.parent().unwrap_or_else(|| Path::new("."));
                 let existing_ld = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
@@ -654,9 +771,9 @@ NoSavePersonalInfo=1
                     .map(crate::logging::relay::attach)
                     .context("failed to spawn native linux game")
             }
-            LaunchTarget::WindowsProton => {
+            target @ (LaunchTarget::WindowsProton | LaunchTarget::NativeMacos) => {
                 bail!(
-                    "WindowsProton targets must be launched via the Pipeline and Runner abstraction. Ad-hoc bypass is prohibited."
+                    "{target:?} targets must be launched via the Pipeline and Runner abstraction. Ad-hoc bypass is prohibited."
                 );
             }
         }

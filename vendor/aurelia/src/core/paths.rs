@@ -66,15 +66,14 @@ pub fn wineprefix_for_game(
     if let Some(dir) = config.prefix_dir(app_id) {
         return dir.join("pfx");
     }
-    let use_steam_runtime = matches!(
-        user_config.map(|c| &c.steam_runtime_policy),
-        Some(crate::core::models::SteamRuntimePolicy::Enabled)
+    let use_steam_wine = matches!(
+        user_config.map(|c| &c.steam_wine_policy),
+        Some(crate::core::models::SteamWinePolicy::Enabled)
     );
 
     let use_per_game_compat_data = user_config
         .map(|c| {
-            use_steam_runtime
-                && c.steam_prefix_mode == crate::core::models::SteamPrefixMode::PerGame
+            use_steam_wine && c.steam_prefix_mode == crate::core::models::SteamPrefixMode::PerGame
         })
         .unwrap_or(config.use_shared_compat_data);
 
@@ -95,7 +94,7 @@ pub fn proton_compat_prefix(
     game_compat_data_dir(config, app_id, install_path).join("pfx")
 }
 
-/// Compatdata dir in the game's library.
+/// Compatdata dir the game's prefix uses.
 pub fn game_compat_data_dir(
     config: &crate::core::config::LauncherConfig,
     app_id: u32,
@@ -105,9 +104,10 @@ pub fn game_compat_data_dir(
         return dir.to_path_buf();
     }
     let configured = Path::new(&config.steam_library_path);
-    let root = game_library_root(config, app_id, install_path);
+    let game_root = game_library_root(config, app_id, install_path);
+    let root = game_prefix_library(config, app_id, install_path);
     let dir = compat_data_dir(&root, app_id);
-    if root != configured {
+    if root == game_root && root != configured {
         let old = compat_data_dir(configured, app_id);
         if old.is_dir() && !dir.exists() {
             tracing::warn!(
@@ -119,6 +119,50 @@ pub fn game_compat_data_dir(
         }
     }
     dir
+}
+
+/// Whether a library root holds symlinks.
+pub fn library_supports_symlinks(library_root: &Path) -> bool {
+    crate::core::fsutil::supports_symlinks(&library_root.join("steamapps"))
+}
+
+/// Library whose compatdata holds the prefix.
+pub fn prefix_library_root(
+    game_root: &Path,
+    configured: &Path,
+    supports_symlinks: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if game_root != configured && !supports_symlinks(game_root) && supports_symlinks(configured) {
+        configured.to_path_buf()
+    } else {
+        game_root.to_path_buf()
+    }
+}
+
+/// [`prefix_library_root`] for an installed game.
+pub fn game_prefix_library(
+    config: &crate::core::config::LauncherConfig,
+    app_id: u32,
+    install_path: Option<&Path>,
+) -> PathBuf {
+    let configured = Path::new(&config.steam_library_path);
+    let game_root = game_library_root(config, app_id, install_path);
+    let root = prefix_library_root(&game_root, configured, library_supports_symlinks);
+    if root != game_root {
+        static WARNED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+        if let Ok(mut warned) = WARNED.lock()
+            && !warned.contains(&app_id)
+        {
+            warned.push(app_id);
+            tracing::warn!(
+                "app {app_id}: {} cannot hold symlinks; its Proton prefix lives in the \
+                 main library ({})",
+                game_root.display(),
+                compat_data_dir(&root, app_id).display()
+            );
+        }
+    }
+    root
 }
 
 /// Library holding the game's appmanifest.
@@ -197,7 +241,7 @@ pub fn compat_data_dir(library_root: &Path, app_id: u32) -> PathBuf {
 /// the launcher sets, but a Proton launch ignores it: `proton run` derives its prefix
 /// from `STEAM_COMPAT_DATA_PATH`, which is always `<library>/steamapps/compatdata/
 /// <appid>` regardless of prefix mode (the same asymmetry documented on
-/// [`resolve_steam_runtime_wine`](crate::core::runner::resolve_steam_runtime_wine)). In the default `Shared` mode the two therefore
+/// [`resolve_steam_wine_wine`](crate::core::runner::resolve_steam_wine_wine)). In the default `Shared` mode the two therefore
 /// disagree: the launcher points `WINEPREFIX` at the master prefix while the game
 /// runs — and writes its saves — in compatdata.
 ///
@@ -228,11 +272,7 @@ pub fn game_save_prefix(
 /// listing, not `exists()`: on a case-insensitive filesystem (NTFS, exFAT) any
 /// spelling "exists", which would hand back the caller's spelling instead.
 pub fn resolve_path_ignore_case(base: &Path, rel: &str) -> Option<PathBuf> {
-    let mut current = if rel.starts_with('/') {
-        PathBuf::from("/")
-    } else {
-        base.to_path_buf()
-    };
+    let mut current = base.to_path_buf();
     for part in rel
         .split(['/', '\\'])
         .filter(|p| !p.is_empty() && *p != ".")

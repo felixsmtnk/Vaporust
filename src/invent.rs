@@ -128,14 +128,11 @@ pub fn handle(client: &SteamClient, cmd: InvCmd, st: &SharedInv, ctx: &egui::Con
                 st.lock().unwrap().prices.insert((appid, name), res);
             }
             InvCmd::Search { query, start } => {
-                // With our web session Steam returns Russian names and prices in the wallet currency.
-                let url = format!(
-                    "https://steamcommunity.com/market/search/render/?norender=1&l={lang}&start={start}&count=10&query={}",
-                    url_encode(&query),
-                    lang = crate::lang::steam()
-                );
-                let res = match web.get_text(&url).await {
-                    Ok(body) => parse_search(&body),
+                // Steam's new market page (December 2026): the old /market/search/render/ answers 404.
+                let url = search_url(&query, start, currency(&st));
+                let res = match web.get_raw(&url, &[("x-valve-request-type", "queryAction")]).await {
+                    Ok((429, _)) => Err(tr!("Steam просит подождать (частые запросы)", "Steam asks to wait (too many requests)").to_string()),
+                    Ok((_, body)) => parse_search(&body),
                     Err(e) => Err(err(e)),
                 };
                 let mut s = st.lock().unwrap();
@@ -308,33 +305,50 @@ pub fn parse_my_market(body: &str) -> Result<MyMarket, String> {
     })
 }
 
-/// Response of /market/search/render/?norender=1: (total found, page of results).
+/// The market search request of Steam's new market page: `/market/actions?q=Search&qp=[{...}]`
+/// with the `x-valve-request-type: queryAction` header (as the page's own script asks). 30 results a page.
+pub fn search_url(query: &str, start: u32, currency: u32) -> String {
+    let qp = serde_json::json!([{
+        "strQuery": query,
+        "filters": {},
+        "price": { "eCurrency": currency },
+        "accessoryFilters": {},
+        "start": start,
+    }]);
+    format!("https://steamcommunity.com/market/actions?q=Search&qp={}", url_encode(&qp.to_string()))
+}
+
+/// Answer of the market search: `{"data":{"eResult":1,"total_count":N,"results":[...]}}` -
+/// (total found, page of results). The price is `strMinSellSubtotal`: the cheapest listing as the
+/// buyer pays it, in the requested currency.
 pub fn parse_search(body: &str) -> Result<(u32, Vec<MarketHit>), String> {
     let v: Value = serde_json::from_str(body).map_err(|_| tr!("Steam прислал непонятный ответ", "Steam sent an unclear answer").to_string())?;
-    if v.get("success").and_then(Value::as_bool) == Some(false) {
+    let d = v.get("data").unwrap_or(&v);
+    if d.get("eResult").and_then(Value::as_i64).is_some_and(|r| r != 1) || d.get("results").is_none() {
         return Err(tr!("Steam отклонил запрос (попробуйте позже)", "Steam rejected the request (try later)").into());
     }
-    let hits = v
+    let hits = d
         .get("results")
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
                 .map(|r| {
-                    let d = r.get("asset_description");
+                    let ad = r.get("asset_description");
+                    let name = s(ad.and_then(|x| x.get("name")));
                     MarketHit {
-                        appid: num(d.and_then(|d| d.get("appid"))) as u32,
-                        name: s(r.get("name")),
-                        hash_name: s(r.get("hash_name")),
-                        app_name: s(r.get("app_name")),
-                        icon: econ_icon(d.and_then(|d| d.get("icon_url"))),
-                        price_text: s(r.get("sell_price_text")),
-                        listings: num(r.get("sell_listings")) as u64,
+                        appid: num(ad.and_then(|x| x.get("appid"))) as u32,
+                        name: if name.is_empty() { s(r.get("strHash")) } else { name },
+                        hash_name: s(r.get("strHash")),
+                        app_name: s(r.get("app").and_then(|a| a.get("strName"))),
+                        icon: econ_icon(ad.and_then(|x| x.get("icon_url"))),
+                        price_text: s(r.get("strMinSellSubtotal")),
+                        listings: num(r.get("cSellOrders")) as u64,
                     }
                 })
                 .collect()
         })
         .unwrap_or_default();
-    Ok((num(v.get("total_count")) as u32, hits))
+    Ok((num(d.get("total_count")) as u32, hits))
 }
 
 /// List of games with an inventory from the profile page: `g_rgAppContextData = {...};`.
@@ -415,7 +429,6 @@ mod tests {
                 ("inv_page.html", format!("https://steamcommunity.com/profiles/{id}/inventory/?l=russian")),
                 ("market.html", "https://steamcommunity.com/market/".to_string()),
                 ("mylistings.json", "https://steamcommunity.com/market/mylistings/?norender=1&count=100".to_string()),
-                ("search.json", "https://steamcommunity.com/market/search/render/?norender=1&query=Mann%20Co&start=0&count=50&l=russian".to_string()),
             ] {
                 match web.get_text(&url).await {
                     Ok(t) => std::fs::write(dir.join(name), t).unwrap(),
@@ -438,23 +451,12 @@ mod tests {
             let mut c = aurelia::steam_client::SteamClient::new().unwrap();
             c.restore_session().await.unwrap();
             let web = c.web_session().await.unwrap();
-            for q in [
-                "query=Dragon%20Lore",
-                "query=Dragon%20Lore&appid=730",
-                "query=AWP%20Dragon%20Lore",
-                "query=AWP%20%7C%20Dragon%20Lore",
-                "query=Dragon%20Lore&search_descriptions=0&sort_column=popular&sort_dir=desc",
-                "query=AWP&appid=730",
-            ] {
-                for lang in ["russian", "english"] {
-                    let url = format!("https://steamcommunity.com/market/search/render/?norender=1&l={lang}&start=0&count=10&{q}");
-                    match web.get_text(&url).await.map(|b| parse_search(&b)) {
-                        Ok(Ok((t, hits))) => {
-                            println!("{q} [{lang}] total {t}: {:?}", hits.iter().map(|h| h.name.clone()).collect::<Vec<_>>())
-                        }
-                        Ok(Err(e)) => println!("{q} [{lang}] parse: {e}"),
-                        Err(e) => println!("{q} [{lang}] err: {e:#}"),
-                    }
+            for q in ["Dragon Lore", "AWP | Dragon Lore", "Mann Co"] {
+                let url = search_url(q, 0, 18);
+                match web.get_raw(&url, &[("x-valve-request-type", "queryAction")]).await.map(|(_, b)| parse_search(&b)) {
+                    Ok(Ok((t, hits))) => println!("{q}: total {t}: {:?}", hits.iter().map(|h| (h.name.clone(), h.price_text.clone())).take(5).collect::<Vec<_>>()),
+                    Ok(Err(e)) => println!("{q}: parse: {e}"),
+                    Err(e) => println!("{q}: err: {e:#}"),
                 }
             }
         });

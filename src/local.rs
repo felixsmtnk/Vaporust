@@ -50,6 +50,8 @@ pub struct LaunchOptions {
     pub freeze_soft: bool,
     /// Launch flags of the hidden Steam; empty - DEFAULT_STEAM_ARGS.
     pub steam_args: String,
+    /// Instead of "launch the game": this Steam command (joining a friend's lobby or server).
+    pub url: Option<String>,
 }
 
 // ---------- Registry ----------
@@ -1227,7 +1229,7 @@ pub fn run_chain(
 
     set(tr!("Запускаю игру...", "Starting the game..."));
     Command::new(&steam.exe)
-        .arg(format!("steam://rungameid/{}", game.appid))
+        .arg(opts.url.clone().unwrap_or_else(|| format!("steam://rungameid/{}", game.appid)))
         .spawn()
         .map_err(|e| trf!("Не удалось отправить команду запуска: {e}", "Could not send the launch command: {e}"))?;
 
@@ -2404,6 +2406,11 @@ pub fn staging_dir(library: &Path) -> PathBuf {
 pub fn unstage(library: &Path, appid: u32) -> Result<(), String> {
     let staging = staging_dir(library);
     let acf = staging.join("steamapps").join(format!("appmanifest_{appid}.acf"));
+    // Vaporust 0.9.2 could hide the appmanifest inside the temporary folder too: put it back first.
+    let hidden = staging.join("steamapps").join(format!("appmanifest_{appid}{STASH_EXT}"));
+    if !acf.exists() && hidden.exists() {
+        fs::rename(&hidden, &acf).map_err(|e| trf!("возврат appmanifest: {e}", "restoring appmanifest: {e}"))?;
+    }
     let installdir = acf_top(&acf, "installdir").ok_or(tr!("во временной папке нет appmanifest", "the temporary folder has no appmanifest"))?;
     if installdir.is_empty() || installdir.contains("..") || installdir.contains(['\\', '/']) {
         return Err(tr!("странное имя папки игры", "strange game folder name").into());
@@ -2511,7 +2518,7 @@ mod to_staging_tests {
 
 /// A path in its full form even when it does not exist yet: the nearest existing parent is expanded
 /// (short 8.3 names, letter case) and the rest is appended.
-fn full_form(p: &Path) -> PathBuf {
+pub(crate) fn full_form(p: &Path) -> PathBuf {
     let mut base = p.to_path_buf();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     while !base.exists() {

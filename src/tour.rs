@@ -81,6 +81,10 @@ const STEPS: &[(&str, f64)] = &[
     ("settings_6", 2.0),
     ("settings_7", 2.0),
     ("settings_8", 2.0),
+    ("settings_9", 2.0),
+    ("theme_oled", 3.0),
+    ("theme_classic", 3.0),
+    ("bigpicture", 4.0),
 ];
 
 impl LauncherApp {
@@ -319,6 +323,17 @@ impl LauncherApp {
                 self.close_extras(View::Settings);
                 self.view = View::Settings;
                 self.settings_section = s[9..].parse().unwrap_or(0);
+            }
+            "theme_oled" | "theme_classic" => {
+                self.view = View::Library;
+                self.lib_page = None;
+                crate::theme::set_palette(&name[6..], "");
+                crate::theme::apply(ctx);
+            }
+            "bigpicture" => {
+                crate::theme::set_palette("steam", "");
+                crate::theme::apply(ctx);
+                self.bp.on = true;
             }
             _ => {}
         }

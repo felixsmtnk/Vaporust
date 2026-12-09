@@ -87,6 +87,62 @@ fn discovers_local_saves_from_ufs_specs() {
     );
 }
 
+#[test]
+fn discovery_matches_steam_on_root_case_and_marker() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("userdata")).unwrap();
+    std::fs::write(tmp.path().join("userdata/powder.pref"), b"x").unwrap();
+    std::fs::write(tmp.path().join("userdata/steam_autocloud.vdf"), b"x").unwrap();
+
+    let resolver = CloudPathResolver::new(PathBuf::from("/unused"), Some(tmp.path().to_path_buf()));
+    let specs = [UfsSaveSpec {
+        root: "gameinstall".into(),
+        path: "userdata".into(),
+        pattern: "*".into(),
+        recursive: true,
+    }];
+
+    let names: Vec<_> = discover_local_saves(&specs, &resolver)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(names, vec!["%GameInstall%userdata/powder.pref".to_string()]);
+}
+
+// Adding a variant breaks this match.
+fn ordinal(token: RootToken) -> usize {
+    match token {
+        RootToken::GameInstall => 0,
+        RootToken::WinMyDocuments => 1,
+        RootToken::WinAppDataLocal => 2,
+        RootToken::WinAppDataRoaming => 3,
+        RootToken::SteamUserBaseStorage => 4,
+        RootToken::MacHome => 5,
+        RootToken::MacAppSupport => 6,
+        RootToken::MacDocuments => 7,
+        RootToken::WinSavedGames => 8,
+        RootToken::WinProgramData => 9,
+        RootToken::SteamCloudDocuments => 10,
+        RootToken::WinAppDataLocalLow => 11,
+        RootToken::MacCaches => 12,
+        RootToken::LinuxHome => 13,
+        RootToken::LinuxXdgDataHome => 14,
+        RootToken::LinuxXdgConfigHome => 15,
+        RootToken::AndroidSteamPackageRoot => 16,
+        RootToken::WindowsHome => 17,
+        RootToken::AndroidExternalData => 18,
+        RootToken::AndroidInternalData => 19,
+        RootToken::WinDocuments => 20,
+    }
+}
+
+#[test]
+fn all_lists_every_root_token_once() {
+    let mut seen: Vec<usize> = RootToken::ALL.iter().map(|t| ordinal(*t)).collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (0..=20).collect::<Vec<_>>());
+}
+
 fn linux_override() -> UfsRootOverride {
     UfsRootOverride {
         root: "WinAppDataRoaming".into(),
@@ -230,10 +286,14 @@ fn win_token_maps_into_wine_prefix() {
         resolver.resolve("%WinSavedGames%b.sav").unwrap(),
         steamuser.join("Saved Games").join("b.sav"),
     );
-    // Linux-native roots keep working and ignore the prefix entirely.
+    let home_token = if cfg!(target_os = "macos") {
+        "%MacHome%"
+    } else {
+        "%LinuxHome%"
+    };
     assert!(
         resolver
-            .resolve("%LinuxHome%.local/share/x.sav")
+            .resolve(&format!("{home_token}.local/share/x.sav"))
             .unwrap()
             .starts_with(std::env::var("HOME").unwrap())
     );
@@ -246,4 +306,32 @@ fn win_token_without_prefix_is_still_an_error() {
     // rather than resolve to some plausible-looking path in the Linux home.
     let resolver = CloudPathResolver::new(PathBuf::from("/r/remote"), None);
     assert!(resolver.resolve("%WinAppDataLocal%a/b.sav").is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_override_maps_windows_save_into_app_support() {
+    let hades = UfsRootOverride {
+        root: "WinMyDocuments".into(),
+        os: "MacOS".into(),
+        use_instead: "MacAppSupport".into(),
+        path_transforms: vec![("Saved Games/Hades".into(), "Supergiant Games/Hades".into())],
+        ..Default::default()
+    };
+    let resolver = CloudPathResolver::new(PathBuf::from("/r/remote"), None)
+        .with_root_overrides(&[hades], "macos");
+    assert_eq!(
+        resolver
+            .resolve("%WinMyDocuments%Saved Games/Hades/Profile1.sav")
+            .unwrap(),
+        Path::new(&std::env::var("HOME").unwrap())
+            .join("Library/Application Support/Supergiant Games/Hades/Profile1.sav"),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn default_cloud_root_is_mac_steam_userdata() {
+    let root = default_cloud_root(76561197960287930, 1145360).unwrap();
+    assert!(root.ends_with("Library/Application Support/Steam/userdata/22202/1145360"));
 }

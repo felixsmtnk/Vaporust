@@ -1,5 +1,6 @@
 //! `launch` command handlers.
 
+use crate::app::output::table::Table;
 use aurelia::compat::proc_admin;
 
 use crate::app::commands::common::*;
@@ -8,7 +9,8 @@ use crate::app::cli::{PlatformArg, SteamModeArg};
 use anyhow::{Context, Result, bail};
 use aurelia::core::config::load_launcher_config;
 use aurelia::core::config::load_user_configs;
-use aurelia::core::models::DownloadState;
+use aurelia::core::error::{ErrorKind, TypedError, classify};
+use aurelia::core::models::{DepotPlatform, DownloadState, LibraryGame};
 use aurelia::steam_client::SteamClient;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -29,7 +31,92 @@ pub(crate) struct PlayWait {
 /// Default in-Wine Steam launch wait.
 const DEFAULT_LAUNCH_TIMEOUT_SECS: u64 = 300;
 
+/// macOS runs Windows builds only through the Steam-Wine client.
+#[cfg(target_os = "macos")]
+fn mac_steam_mode(mode: Option<SteamModeArg>) -> Result<SteamModeArg> {
+    match mode {
+        None | Some(SteamModeArg::Wine) => Ok(SteamModeArg::Wine),
+        Some(SteamModeArg::Host) | Some(SteamModeArg::None) => bail!(
+            "Windows builds on macOS only run through the Steam-Wine client; \
+             use `--steam-mode wine`"
+        ),
+    }
+}
+
+/// Fail before a launch when the Steam-Wine client is not ready.
+#[cfg(target_os = "macos")]
+async fn ensure_master_steam_wine() -> Result<()> {
+    let config = load_launcher_config().await?;
+    if config.steam_wine_runner.as_os_str().is_empty() {
+        bail!(
+            "{}",
+            aurelia::core::runner::steam_wine_runner_unset_msg("launching")
+        );
+    }
+    if aurelia::core::steam_host::get_master_steam_config()
+        .steam_exe
+        .is_none()
+    {
+        bail!("the Steam-Wine client is not installed; run `aurelia steam-wine install` first");
+    }
+    Ok(())
+}
+
 /// Prints shader replay progress.
+/// Report Steam Linux Runtime events.
+fn runtime_reporter(json: bool) -> aurelia::launch::linux_runtime::RuntimeEventFn {
+    use aurelia::launch::linux_runtime::RuntimeEvent;
+    // Four updates a second at most.
+    let last = std::sync::Mutex::new(None::<std::time::Instant>);
+    Arc::new(move |event: RuntimeEvent| {
+        if let RuntimeEvent::Progress { .. } = event {
+            let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
+            let now = std::time::Instant::now();
+            if last.is_some_and(|t| now.duration_since(t).as_millis() < 250) {
+                return;
+            }
+            *last = Some(now);
+        }
+        let (state, runtime) = match &event {
+            RuntimeEvent::Installing(r) => ("installing", *r),
+            RuntimeEvent::Progress { runtime, .. } => ("progress", *runtime),
+            RuntimeEvent::Installed(r) => ("installed", *r),
+            RuntimeEvent::InstallFailed { runtime, .. } => ("install_failed", *runtime),
+            RuntimeEvent::Applied(r) => ("applied", *r),
+        };
+        if json {
+            let mut value = serde_json::json!({
+                "event": "linux_runtime",
+                "state": state,
+                "runtime": runtime.name(),
+                "name": runtime.display_name(),
+                "runtime_app_id": runtime.app_id(),
+            });
+            match &event {
+                RuntimeEvent::Progress { done, total, .. } => {
+                    value["bytes_downloaded"] = (*done).into();
+                    value["total_bytes"] = (*total).into();
+                    value["percent"] = percent_of(*done, *total).into();
+                }
+                RuntimeEvent::InstallFailed { error, .. } => value["error"] = error.clone().into(),
+                _ => {}
+            }
+            eprint_json_line(&value);
+            return;
+        }
+        let name = runtime.display_name();
+        match event {
+            RuntimeEvent::Installing(_) => cli_eprintln!("Installing {name} ..."),
+            RuntimeEvent::Progress { .. } => {}
+            RuntimeEvent::Installed(_) => cli_eprintln!("Installed {name}"),
+            RuntimeEvent::InstallFailed { error, .. } => {
+                cli_eprintln!("Could not install {name}: {error}")
+            }
+            RuntimeEvent::Applied(_) => cli_eprintln!("Running in {name}"),
+        }
+    })
+}
+
 fn shader_reporter(json: bool, in_play: bool) -> aurelia::launch::shaders::ShaderProgressFn {
     use aurelia::launch::shaders::ShaderEvent;
     // Four updates a second at most.
@@ -131,10 +218,10 @@ pub(crate) async fn cmd_shaders(app_id: u32, force: bool, json: bool) -> Result<
 
 /// Force a Steam mode via policy.
 fn apply_steam_mode(cfg: &mut aurelia::core::models::UserAppConfig, mode: SteamModeArg) {
-    use aurelia::core::models::SteamRuntimePolicy;
-    cfg.steam_runtime_policy = match mode {
-        SteamModeArg::Runtime => SteamRuntimePolicy::Enabled,
-        SteamModeArg::Host | SteamModeArg::None => SteamRuntimePolicy::Disabled,
+    use aurelia::core::models::SteamWinePolicy;
+    cfg.steam_wine_policy = match mode {
+        SteamModeArg::Wine => SteamWinePolicy::Enabled,
+        SteamModeArg::Host | SteamModeArg::None => SteamWinePolicy::Disabled,
     };
 }
 
@@ -166,8 +253,8 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
     if !game.is_installed {
         bail!("{} is not installed", game.name);
     }
-    let options = client
-        .get_product_info(app_id)
+    let (options, installed) = client
+        .get_product_info(&game)
         .await
         .with_context(|| format!("failed to load launch options for app {app_id}"))?;
 
@@ -179,9 +266,14 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
         || platform_preference == Some("windows")
         || game_cfg.is_some_and(|c| c.forced_proton_version.is_some());
     let prefer_native = platform_preference == Some("linux") && !cfg!(target_os = "windows");
-    let default_entry =
-        aurelia::steam_client::select_launch_entry(&options, &game, prefer_windows, prefer_native)
-            .map(|e| e.target);
+    let default_entry = aurelia::steam_client::select_launch_entry(
+        &options,
+        &game,
+        installed,
+        prefer_windows,
+        prefer_native,
+    )
+    .map(|e| e.target);
 
     let user_configs = load_user_configs().await?;
     let steam = steam || aurelia::steam_client::forced_steam_reason(&game).is_some();
@@ -201,14 +293,20 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
         default_entry,
         default_mode,
     );
-    // Off Linux neither the native Linux build nor the in-Wine runtime can run.
     if !aurelia::core::runner::PROTON_SUPPORTED {
-        targets.retain(|t| t.id != "linux" && t.id != "windows-runtime");
-        if !targets.iter().any(|t| t.default)
-            && let Some(first) = targets.iter_mut().find(|t| t.available)
-        {
-            first.default = true;
-        }
+        targets.retain(|t| t.id != "linux");
+    }
+    if !aurelia::core::runner::STEAM_WINE_SUPPORTED {
+        targets.retain(|t| t.id != "windows-wine");
+    }
+    // macOS runs Windows builds only through the Steam-Wine client.
+    if cfg!(target_os = "macos") {
+        targets.retain(|t| t.id != "windows-host" && t.id != "windows-standalone");
+    }
+    if !targets.iter().any(|t| t.default)
+        && let Some(first) = targets.iter_mut().find(|t| t.available)
+    {
+        first.default = true;
     }
 
     if json {
@@ -217,13 +315,16 @@ pub(crate) async fn cmd_launch_targets(app_id: u32, steam: bool, json: bool) -> 
     }
 
     if targets.is_empty() {
-        cli_println!("{} has no Linux or Windows launch entries.", game.name);
+        cli_println!("{} has no launch entries this OS can run.", game.name);
         return Ok(());
     }
     cli_println!("Launch targets for {} (* = default):", game.name);
     for t in &targets {
         let mark = if t.default { "*" } else { " " };
         match t.missing {
+            None if t.flags.is_empty() => {
+                cli_println!(" {mark} {:<20} aurelia play {app_id}", t.id)
+            }
             None => cli_println!(
                 " {mark} {:<20} aurelia play {app_id} {}",
                 t.id,
@@ -241,9 +342,141 @@ pub(crate) struct PlayRun {
     pub windows: bool,
     pub native_engine: bool,
     pub umu: bool,
+    pub umu_request: aurelia::compat::umu::UmuRequest,
     pub script: Option<PathBuf>,
     pub no_script: bool,
     pub steam: bool,
+}
+
+/// Platform pinned by `config game --platform`.
+async fn pinned_platform(app_id: u32) -> Result<Option<DepotPlatform>> {
+    // Steam only swaps builds on Linux.
+    if DepotPlatform::host() != DepotPlatform::Linux {
+        return Ok(None);
+    }
+    let config = load_launcher_config().await?;
+    let preference = config
+        .game_configs
+        .get(&app_id)
+        .and_then(|c| c.platform_preference.as_deref());
+    Ok(match preference {
+        Some("linux") => Some(DepotPlatform::Linux),
+        Some("windows") => Some(DepotPlatform::Windows),
+        _ => None,
+    })
+}
+
+/// Install a just-pinned build if Steam swapped it.
+///
+/// Returns whether anything was installed.
+pub(crate) async fn install_pinned_now(app_id: u32, json: bool) -> Result<bool> {
+    let Some(wanted) = pinned_platform(app_id).await? else {
+        return Ok(false);
+    };
+    let mut client = authed_client().await?;
+    let mut game = find_game(&mut client, app_id).await?;
+    if !game.is_installed || game.from_windows_steam {
+        return Ok(false);
+    }
+    if pinned_state(&mut client, &game, wanted).await?
+        != aurelia::steam_client::PinnedBuild::Swapped
+    {
+        return Ok(false);
+    }
+    ensure_pinned_build(&mut client, &mut game, wanted, false, json).await?;
+    Ok(true)
+}
+
+/// Pinned build state from Steam's metadata.
+async fn pinned_state(
+    client: &mut SteamClient,
+    game: &LibraryGame,
+    wanted: DepotPlatform,
+) -> Result<aurelia::steam_client::PinnedBuild> {
+    let (options, installed) = client
+        .get_product_info(game)
+        .await
+        .with_context(|| format!("failed to load launch options for app {}", game.app_id))?;
+    Ok(aurelia::steam_client::pinned_build_state(
+        &options, game, installed, wanted,
+    ))
+}
+
+/// Make the pinned build launchable, or fail.
+///
+/// A build Steam swapped away is installed again.
+async fn ensure_pinned_build(
+    client: &mut SteamClient,
+    game: &mut LibraryGame,
+    wanted: DepotPlatform,
+    no_update: bool,
+    json: bool,
+) -> Result<()> {
+    use aurelia::steam_client::{PinnedBuild, build_not_installed};
+    let app_id = game.app_id;
+    match pinned_state(client, game, wanted).await? {
+        PinnedBuild::Ready => return Ok(()),
+        PinnedBuild::Swapped if !no_update => {}
+        _ => return Err(build_not_installed(app_id, wanted)),
+    }
+
+    let message = format!(
+        "{} is pinned to its {} build, but another build is installed; installing it ...",
+        game.name,
+        wanted.as_str()
+    );
+    // Drivers list it as a download.
+    let announce = |state: &str| {
+        if json {
+            eprint_json_line(&serde_json::json!({
+                "event": "platform_install",
+                "state": state,
+                "app_id": app_id,
+                "platform": wanted.as_str(),
+            }));
+        }
+    };
+    if json {
+        eprint_json_line(&serde_json::json!({ "event": "message", "message": message }));
+    } else {
+        cli_println!("{message}");
+    }
+    announce("started");
+    // Same library as the current install.
+    let library = game
+        .install_path
+        .as_deref()
+        .and_then(|path| {
+            aurelia::core::paths::library_from_install_path(std::path::Path::new(path), app_id)
+        })
+        .map(|root| root.to_string_lossy().into_owned());
+    let request = crate::app::commands::install::InstallRequest {
+        app_id,
+        platform: Some(wanted),
+        // Steam would undo the swap otherwise.
+        restart_steam: true,
+        library,
+        on_disk: 0,
+        auto_attempts: 0,
+        language: None,
+        steam_deck: false,
+        dlcs: aurelia::steam_client::DlcSelection::All,
+    };
+    let mut installer = client.clone().with_steam_restart(true);
+    let installed =
+        crate::app::commands::install::install_with(&mut installer, request, json).await;
+    announce(if installed.is_ok() {
+        "finished"
+    } else {
+        "failed"
+    });
+    installed.with_context(|| format!("failed to install the {} build", wanted.as_str()))?;
+
+    *game = find_game(client, app_id).await?;
+    match pinned_state(client, game, wanted).await? {
+        PinnedBuild::Ready => Ok(()),
+        _ => Err(build_not_installed(app_id, wanted)),
+    }
 }
 
 pub(crate) async fn cmd_play(
@@ -254,18 +487,28 @@ pub(crate) async fn cmd_play(
     no_update: bool,
     json: bool,
 ) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut target = target;
     let PlayRun {
         proton,
         windows,
         native_engine,
         umu,
+        umu_request,
         script,
         no_script,
         steam,
     } = run;
+    let umu = umu || umu_request.is_set();
     let linux_target = matches!(target.platform, Some(PlatformArg::Linux));
     if linux_target && proton.is_some() {
         bail!("--platform linux runs the native build; it can't be combined with --proton");
+    }
+    // macOS runs Windows builds only through the Steam-Wine client.
+    #[cfg(target_os = "macos")]
+    if matches!(target.platform, Some(PlatformArg::Windows)) {
+        target.steam_mode = Some(mac_steam_mode(target.steam_mode)?);
+        ensure_master_steam_wine().await?;
     }
     // Steam mode decides --steam.
     let steam = match target.steam_mode {
@@ -285,12 +528,12 @@ pub(crate) async fn cmd_play(
     if linux_target && !cfg!(target_os = "linux") {
         bail!("--platform linux runs the native Linux build, which only runs on Linux");
     }
-    if matches!(target.steam_mode, Some(SteamModeArg::Runtime))
-        && !aurelia::core::runner::STEAM_RUNTIME_SUPPORTED
+    if matches!(target.steam_mode, Some(SteamModeArg::Wine))
+        && !aurelia::core::runner::STEAM_WINE_SUPPORTED
     {
         bail!(
-            "--steam-mode runtime: {}",
-            aurelia::core::runner::steam_runtime_unsupported_msg()
+            "--steam-mode wine: {}",
+            aurelia::core::runner::steam_wine_unsupported_msg()
         );
     }
     // `--windows` runs the executable directly with no Proton/Wine layer, which
@@ -306,7 +549,7 @@ pub(crate) async fn cmd_play(
     let mut client = authed_client().await?;
     let mut game = find_game(&mut client, app_id).await?;
 
-    // A game whose only local copy lives in the in-Wine Steam runtime's own library
+    // A game whose only local copy lives in the Steam-Wine client's own library
     // (installed through the in-Wine Steam itself — the only route for Family-Shared
     // titles Aurelia can't download) can't be run through the Proton pipeline: its
     // Steamworks handshake needs the full context only the running Steam client sets
@@ -323,7 +566,7 @@ pub(crate) async fn cmd_play(
         let install_path = game.install_path.clone().unwrap_or_default();
         if !json {
             cli_println!(
-                "⚠ {} lives in the in-Wine Steam runtime's own library — launching it \
+                "⚠ {} lives in the Steam-Wine client's own library — launching it \
                  through the in-Wine Steam (Wine). Aurelia's Proton/DXVK settings and \
                  session tracking don't apply to this launch.",
                 game.name
@@ -371,6 +614,71 @@ pub(crate) async fn cmd_play(
         );
     }
 
+    // Plain `play` on macOS: the installed Windows build has only one launch
+    // path, so do not fall through to the Proton pipeline.
+    #[cfg(target_os = "macos")]
+    if target.platform.is_none() {
+        let install_path = game.install_path.as_deref().unwrap_or_default();
+        if crate::app::commands::library::detect_installed_platform(install_path).as_deref()
+            == Some(DepotPlatform::Windows.as_str())
+        {
+            target.steam_mode = Some(mac_steam_mode(target.steam_mode)?);
+            ensure_master_steam_wine().await?;
+            target.platform = Some(PlatformArg::Windows);
+        }
+    }
+
+    // macOS: a host-installed Windows build can be handed to the in-Wine Steam
+    // client, which provides the Steamworks/DRM context Steam games expect.
+    #[cfg(target_os = "macos")]
+    if matches!(target.platform, Some(PlatformArg::Windows))
+        && matches!(target.steam_mode, Some(SteamModeArg::Wine))
+    {
+        if target.launch_option.is_some() {
+            tracing::warn!(
+                "in-Wine Steam picks the launch option itself; ignoring --launch-option"
+            );
+        }
+        let (options, _) = client
+            .get_product_info(&game)
+            .await
+            .with_context(|| format!("failed to load launch options for app {app_id}"))?;
+        aurelia::steam_client::require_windows_build(&options, &game)?;
+        let install_path = game.install_path.clone().unwrap_or_default();
+        let launcher_config = load_launcher_config().await?;
+        if !json {
+            cli_println!("Launching {} via the in-Wine Steam ...", game.name);
+        }
+        let status = |message: &str| {
+            if json {
+                eprint_json_line(&serde_json::json!({ "event": "message", "message": message }));
+            } else {
+                cli_println!("{message}");
+            }
+        };
+        let timeout = wait.launch_timeout.unwrap_or(DEFAULT_LAUNCH_TIMEOUT_SECS);
+        aurelia::launch::launch_game_via_master_steam(
+            &launcher_config,
+            app_id,
+            std::path::Path::new(&install_path),
+            std::time::Duration::from_secs(timeout),
+            Some(&status),
+        )
+        .await
+        .with_context(|| format!("failed to launch {} via the in-Wine Steam", game.name))?;
+        if json {
+            print_json(&serde_json::json!({
+                "app_id": app_id,
+                "name": game.name,
+                "status": "finished",
+                "runtime": "in-wine-steam",
+            }));
+        } else {
+            cli_println!("Finished playing {}.", game.name);
+        }
+        return Ok(());
+    }
+
     // Reject bad entries before any update.
     if let Some(id) = target.launch_option.as_deref() {
         use aurelia::steam_client::LaunchTarget;
@@ -383,12 +691,29 @@ pub(crate) async fn cmd_play(
             }
             None => None,
         };
-        let options = client
-            .get_product_info(app_id)
+        let (options, _) = client
+            .get_product_info(&game)
             .await
             .with_context(|| format!("failed to load launch options for app {app_id}"))?;
         let entry = aurelia::steam_client::find_launch_option(&options, id)?;
         aurelia::steam_client::check_launch_option_target(entry, required)?;
+    }
+    // No silent fallback to Linux.
+    if matches!(target.platform, Some(PlatformArg::Windows)) && game.is_installed {
+        let (options, _) = client
+            .get_product_info(&game)
+            .await
+            .with_context(|| format!("failed to load launch options for app {app_id}"))?;
+        aurelia::steam_client::require_windows_build(&options, &game)?;
+    }
+
+    // `config game --platform`: that build only.
+    let pinned = match target.platform {
+        Some(_) => None,
+        None => pinned_platform(app_id).await?,
+    };
+    if let Some(wanted) = pinned {
+        ensure_pinned_build(&mut client, &mut game, wanted, no_update, json).await?;
     }
 
     // Family-Shared games are pinned to the owner's current build — a stale
@@ -415,32 +740,40 @@ pub(crate) async fn cmd_play(
             tracing::warn!("pre-launch update check failed ({e:#}); launching current version");
         }
         if game.update_available {
-            if !json {
-                let kind = if update_required {
-                    "Required update"
-                } else {
-                    "Update available"
-                };
-                cli_println!("{kind} for {} — installing ...", game.name);
-            }
-            let state = Arc::new(RwLock::new(DownloadState::default()));
-            // Registered like `aurelia update`: stoppable via `install stop`
-            let update_result = match InstallGuard::register(app_id, Arc::clone(&state)) {
-                Ok(_guard) => match client.update_game(app_id, state).await {
-                    Ok(rx) => drive_progress(rx, json).await,
-                    Err(e) => Err(e),
-                },
-                Err(e) => Err(e),
-            };
-            if let Err(e) = update_result {
-                if update_required {
-                    bail!(
-                        "required update for Family-Shared game {} failed ({e:#}); \
-                         it can't launch until updated",
+            match update_before_launch(&client, &game, update_required, json).await {
+                PreLaunch::Updated => {}
+                PreLaunch::SteamOpen if update_required => {
+                    return Err(TypedError::new(
+                        ErrorKind::SteamRunning,
+                        format!(
+                            "required update for Family-Shared game {} can't install while \
+                             Steam is running; close Steam or run `aurelia update {app_id} -r` \
+                             first",
+                            game.name
+                        ),
+                    )
+                    .into());
+                }
+                PreLaunch::SteamOpen => {
+                    let warning = format!(
+                        "Skipping the update for {} because Steam is running. Close Steam or \
+                         run `aurelia update {app_id} -r` to install it.",
                         game.name
                     );
+                    if json {
+                        tracing::warn!(appid = app_id, "{warning}");
+                    } else {
+                        cli_println!("⚠ {warning}");
+                    }
                 }
-                tracing::warn!("pre-launch update failed ({e:#}); launching current version");
+                PreLaunch::Failed(e) if update_required => bail!(
+                    "required update for Family-Shared game {} failed ({e:#}); it can't \
+                     launch until updated",
+                    game.name
+                ),
+                PreLaunch::Failed(e) => {
+                    tracing::warn!("pre-launch update failed ({e:#}); launching current version")
+                }
             }
         }
     }
@@ -524,6 +857,7 @@ pub(crate) async fn cmd_play(
         &|proton: Option<&str>| match proton {
             Some(p) => cli_println!("Platform: Windows via Proton ({p})"),
             None if cfg!(target_os = "windows") => cli_println!("Platform: Windows (native)"),
+            None if cfg!(target_os = "macos") => cli_println!("Platform: native macOS"),
             None => cli_println!("Platform: native Linux"),
         };
     client
@@ -537,6 +871,7 @@ pub(crate) async fn cmd_play(
                 force_windows,
                 force_native_engine: native_engine,
                 force_umu: umu,
+                umu: umu_request,
                 launch_script_override: script,
                 disable_launch_script: no_script,
                 steam_enabled: steam,
@@ -545,6 +880,7 @@ pub(crate) async fn cmd_play(
                     skip: wait.skip_shaders,
                     on_event: Some(shader_reporter(json, true)),
                 },
+                on_runtime: Some(runtime_reporter(json)),
             },
         )
         .await
@@ -565,6 +901,47 @@ pub(crate) async fn cmd_play(
     Ok(())
 }
 
+/// How `play`'s update went.
+enum PreLaunch {
+    Updated,
+    /// Skipped or refused, as Steam is running.
+    SteamOpen,
+    Failed(anyhow::Error),
+}
+
+/// Install the update `play` found, announcing it only once it has started.
+async fn update_before_launch(
+    client: &SteamClient,
+    game: &LibraryGame,
+    required: bool,
+    json: bool,
+) -> PreLaunch {
+    // The update would apply only once Steam closes, after the whole download.
+    if SteamClient::steam_is_running() {
+        return PreLaunch::SteamOpen;
+    }
+    let updated = async {
+        let state = Arc::new(RwLock::new(DownloadState::default()));
+        // Registered like `aurelia update`: stoppable via `install stop`
+        let _guard = InstallGuard::register(game.app_id, Arc::clone(&state))?;
+        let rx = client.update_game(game.app_id, state).await?;
+        if !json {
+            let kind = if required {
+                "Required update"
+            } else {
+                "Update available"
+            };
+            cli_println!("{kind} for {} — installing ...", game.name);
+        }
+        drive_progress(rx, json).await
+    };
+    match updated.await {
+        Ok(()) => PreLaunch::Updated,
+        Err(e) if classify(&e).kind == ErrorKind::SteamRunning => PreLaunch::SteamOpen,
+        Err(e) => PreLaunch::Failed(e),
+    }
+}
+
 /// `aurelia running`: list the games Aurelia currently has running (stale records
 /// whose process has exited are pruned).
 pub(crate) fn cmd_running(json: bool) -> Result<()> {
@@ -580,10 +957,11 @@ pub(crate) fn cmd_running(json: bool) -> Result<()> {
     if running.is_empty() {
         cli_println!("No games are running (none launched via `aurelia play`).");
     } else {
-        cli_println!("{:>9}  {:>8}  NAME", "APPID", "PID");
+        let mut table = Table::new().right("AppId").right("Pid").left("Name");
         for g in &running {
-            cli_println!("{:>9}  {:>8}  {}", g.app_id, g.pid, g.name);
+            table.row([g.app_id.to_string(), g.pid.to_string(), g.name.clone()]);
         }
+        table.print();
     }
     Ok(())
 }
@@ -632,29 +1010,90 @@ pub(crate) fn cmd_kill(json: bool) -> Result<()> {
 
 /// `aurelia daemon stop [PID]`: terminate the session daemon(s). With a PID, stop
 /// only that daemon (erroring if it isn't a running aurelia daemon).
-pub(crate) fn cmd_daemon_stop(pid: Option<u32>, json: bool) -> Result<()> {
-    let daemons: Vec<_> = proc_admin::find_aurelia_processes(crate::app::daemon::is_daemon_argv)
-        .into_iter()
-        .filter(|p| p.is_daemon)
-        .collect();
+pub(crate) async fn cmd_daemon_stop(
+    pid: Option<u32>,
+    force: bool,
+    wait: u64,
+    json: bool,
+) -> Result<()> {
+    let running = || -> Vec<u32> {
+        proc_admin::find_aurelia_processes(crate::app::daemon::is_daemon_argv)
+            .into_iter()
+            .filter(|p| p.is_daemon)
+            .map(|p| p.pid)
+            .collect()
+    };
+    let daemons = running();
 
     let targets: Vec<u32> = match pid {
         Some(pid) => {
-            if !daemons.iter().any(|d| d.pid == pid) {
+            if !daemons.contains(&pid) {
                 bail!("PID {pid} is not a running aurelia daemon (see `aurelia daemon list`)");
             }
             vec![pid]
         }
-        None => daemons.iter().map(|d| d.pid).collect(),
+        None => daemons,
     };
-    let killed = proc_admin::kill_pids(&targets);
+
+    // Our own daemon drains; others die.
+    let drained = if force || targets.is_empty() {
+        None
+    } else {
+        crate::app::daemon::client::request_drain()
+            .await
+            .filter(|own| targets.contains(own))
+    };
+    let to_kill: Vec<u32> = targets
+        .iter()
+        .copied()
+        .filter(|&p| Some(p) != drained)
+        .collect();
+    let killed = proc_admin::kill_pids(&to_kill);
+
+    let mut draining = Vec::new();
+    if let Some(own) = drained {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+        while running().contains(&own) {
+            if std::time::Instant::now() >= deadline {
+                draining.push(own);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    }
+    let stopped = killed + usize::from(drained.is_some() && draining.is_empty());
 
     if json {
-        print_json(&serde_json::json!({ "killed": killed, "pids": targets }));
+        print_json(&serde_json::json!({
+            "killed": stopped,
+            "pids": targets,
+            "draining": draining,
+        }));
     } else if targets.is_empty() {
         cli_println!("No aurelia daemon is running.");
     } else {
-        cli_println!("Stopped {killed} aurelia daemon(s).");
+        cli_println!("Stopped {stopped} aurelia daemon(s).");
+        for pid in &draining {
+            cli_println!("Daemon {pid} exits once its downloads pause and moves finish.");
+        }
+    }
+    Ok(())
+}
+
+/// `aurelia daemon drain`: daemon-side safe shutdown.
+pub(crate) fn cmd_daemon_drain(json: bool) -> Result<()> {
+    if !crate::app::daemon::in_daemon() {
+        bail!("no aurelia daemon is running for this config dir");
+    }
+    let status = crate::app::daemon::begin_drain();
+    if json {
+        print_json(&serde_json::json!({ "draining": status }));
+    } else {
+        cli_println!(
+            "Daemon stopping after {} install(s) and {} move(s).",
+            status.installs,
+            status.critical
+        );
     }
     Ok(())
 }
@@ -679,9 +1118,10 @@ pub(crate) fn cmd_daemon_list(json: bool) -> Result<()> {
         cli_println!("No aurelia daemon is running.");
         return Ok(());
     }
-    cli_println!("{:>8}  COMMAND", "PID");
+    let mut table = Table::new().right("Pid").left("Command");
     for d in &daemons {
-        cli_println!("{:>8}  {}", d.pid, d.command);
+        table.row([d.pid.to_string(), d.command.clone()]);
     }
+    table.print();
     Ok(())
 }

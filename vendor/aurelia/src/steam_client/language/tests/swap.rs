@@ -112,6 +112,83 @@ fn pure_language_depot_goes_without_english_depot() {
     assert_eq!(plan.keep, vec![(1, 1), (8, 8)]);
 }
 
+const MAC_ROWS: &str = r#""depots"
+{
+	"11" { "config" { "oslist" "macos" } }
+	"12" { "config" { "oslist" "macos" "language" "english" } }
+	"13" { "config" { "oslist" "macos" "language" "german" } }
+	"21" { "config" { "oslist" "windows" } }
+	"22" { "config" { "oslist" "windows" "language" "english" } }
+	"23" { "config" { "oslist" "windows" "language" "german" } }
+	"30" { "config" { "oslist" "windows,macos" } }
+	"31" { "config" { "oslist" "linux,macos" } }
+	"42" { "config" { "oslist" "linux" "language" "english" } }
+	"43" { "config" { "oslist" "linux" "language" "german" } }
+}
+"#;
+
+fn mac_rows() -> steam_vdf_parser::Vdf<'static> {
+    steam_vdf_parser::parse_text(MAC_ROWS).unwrap().into_owned()
+}
+
+fn mac_remote() -> HashMap<u64, u64> {
+    map(&[
+        (11, 11),
+        (12, 12),
+        (13, 13),
+        (21, 21),
+        (22, 22),
+        (23, 23),
+        (30, 30),
+        (31, 31),
+        (42, 42),
+        (43, 43),
+    ])
+}
+
+#[test]
+fn mac_install_swaps_mac_language_depots() {
+    let vdf = mac_rows();
+    let rows = vdf.as_obj().unwrap();
+    let installed = map(&[(11, 11), (12, 12), (30, 30)]);
+    let plan = plan_language_switch(rows, 10, &installed, &mac_remote(), "german").unwrap();
+    assert_eq!(plan.remove, vec![(12, 12)]);
+    assert_eq!(plan.add, vec![(13, 13)]);
+    assert_eq!(plan.keep, vec![(11, 11), (30, 30)]);
+}
+
+#[test]
+fn windows_install_with_shared_mac_depot_stays_windows() {
+    let vdf = mac_rows();
+    let rows = vdf.as_obj().unwrap();
+    let installed = map(&[(21, 21), (22, 22), (30, 30)]);
+    let plan = plan_language_switch(rows, 10, &installed, &mac_remote(), "german").unwrap();
+    assert_eq!(plan.remove, vec![(22, 22)]);
+    assert_eq!(plan.add, vec![(23, 23)]);
+    assert_eq!(plan.keep, vec![(21, 21), (30, 30)]);
+}
+
+#[test]
+fn install_of_only_shared_mac_depots_stays_windows() {
+    let vdf = mac_rows();
+    let rows = vdf.as_obj().unwrap();
+    let installed = map(&[(30, 30)]);
+    let plan = plan_language_switch(rows, 10, &installed, &mac_remote(), "german").unwrap();
+    assert_eq!(plan.add, vec![(23, 23)]);
+    assert_eq!(plan.keep, vec![(30, 30)]);
+}
+
+#[test]
+fn mac_install_with_shared_linux_depot_stays_mac() {
+    let vdf = mac_rows();
+    let rows = vdf.as_obj().unwrap();
+    let installed = map(&[(11, 11), (12, 12), (31, 31)]);
+    let plan = plan_language_switch(rows, 10, &installed, &mac_remote(), "german").unwrap();
+    assert_eq!(plan.remove, vec![(12, 12)]);
+    assert_eq!(plan.add, vec![(13, 13)]);
+    assert_eq!(plan.keep, vec![(11, 11), (31, 31)]);
+}
+
 #[test]
 fn unknown_language_lists_available_ones() {
     let vdf = rows();
@@ -148,6 +225,21 @@ fn delete_refuses_paths_outside_the_install() {
     assert!(!root.join("Data").exists());
     assert!(root.exists());
     assert!(dir.path().join("outside").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn delete_removes_links_dangling_or_to_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("lib64")).unwrap();
+    std::os::unix::fs::symlink("lib64", root.join("lib")).unwrap();
+    std::os::unix::fs::symlink("gone.so", root.join("game.so")).unwrap();
+    let files = vec!["lib".to_string(), "game.so".to_string()];
+    assert_eq!(delete_files(root, &files), 2);
+    assert!(std::fs::symlink_metadata(root.join("lib")).is_err());
+    assert!(std::fs::symlink_metadata(root.join("game.so")).is_err());
+    assert!(root.join("lib64").is_dir());
 }
 
 #[test]

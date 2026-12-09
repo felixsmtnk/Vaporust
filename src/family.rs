@@ -209,7 +209,7 @@ impl LauncherApp {
                             match &avatar {
                                 Some(u) => egui::Image::new(u.as_str()).paint_at(ui, ar),
                                 None => {
-                                    ui.painter().rect_filled(ar, 0.0, crate::theme::SIDEBAR);
+                                    ui.painter().rect_filled(ar, 0.0, crate::theme::SIDEBAR());
                                 }
                             }
                             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Профиль", "Profile")).clicked() {

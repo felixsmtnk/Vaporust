@@ -158,7 +158,7 @@ impl LauncherApp {
                     ui.add_space(2.0);
                 }
                 // Each event is a card, as on the Steam community activity page.
-                egui::Frame::none().fill(crate::theme::CARD).rounding(2.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                egui::Frame::none().fill(crate::theme::CARD()).rounding(2.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_top(|ui| {
                     if !e.avatar.is_empty() {

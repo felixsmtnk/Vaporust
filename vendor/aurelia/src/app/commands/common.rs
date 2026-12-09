@@ -475,13 +475,7 @@ impl Drop for InstallGuard {
 /// Free bytes on the filesystem/drive that `path` lives on, or `None` if it
 /// can't be determined (no mounted disk contains the path).
 pub(crate) fn available_space_for(path: &std::path::Path) -> Option<u64> {
-    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
-    disks
-        .iter()
-        .filter(|disk| path.starts_with(disk.mount_point()))
-        // Longest matching mount point wins (a nested mount over its parent).
-        .max_by_key(|disk| disk.mount_point().as_os_str().len())
-        .map(|disk| disk.available_space())
+    aurelia::core::fsutil::available_space(path)
 }
 
 /// Format a byte count as a human-readable size (binary units).
@@ -520,77 +514,6 @@ pub(crate) fn human_bytes(bytes: u64) -> String {
     } else {
         format!("{value:.2} {}", UNITS[unit])
     }
-}
-
-/// Steam edits to appmanifests / `libraryfolders.vdf` are clobbered if Steam is
-/// running (it rewrites them on exit). If Steam is up, either stop it (when
-/// `restart_steam`) — returning `true` so the caller restarts it afterward — or
-/// refuse. Returns whether Steam was stopped.
-pub(crate) fn steam_guard_stop(restart_steam: bool, json: bool) -> Result<bool> {
-    let running = SteamClient::steam_is_running();
-    if running && !restart_steam {
-        bail!(
-            "Steam is running. Close it first, or re-run with --restart-steam to have \
-             Aurelia stop and restart it around the change."
-        );
-    }
-    if running {
-        if !json {
-            cli_println!("Stopping Steam ...");
-        }
-        SteamClient::shutdown_steam()?;
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-/// Stop Steam if wanted and running.
-pub(crate) fn steam_guard_stop_optional(want: bool, json: bool) -> Result<bool> {
-    if !(want && SteamClient::steam_is_running()) {
-        return Ok(false);
-    }
-    if !json {
-        cli_println!("Stopping Steam ...");
-    }
-    SteamClient::shutdown_steam()?;
-    Ok(true)
-}
-
-/// Restart Steam if [`steam_guard_stop`] stopped it.
-pub(crate) fn steam_guard_restart(managed: bool, json: bool) -> Result<()> {
-    if managed {
-        if !json {
-            cli_println!("Starting Steam ...");
-        }
-        SteamClient::start_steam()?;
-    }
-    Ok(())
-}
-
-/// Always restart; op error wins.
-pub(crate) fn settle_with_restart<T>(
-    op: Result<T>,
-    restart: impl FnOnce() -> Result<()>,
-) -> Result<T> {
-    match (op, restart()) {
-        (Ok(value), Ok(())) => Ok(value),
-        (Ok(_), Err(restart_err)) => Err(restart_err),
-        (Err(op_err), Ok(())) => Err(op_err),
-        (Err(op_err), Err(restart_err)) => {
-            tracing::error!("failed restarting Steam after an error: {restart_err:#}");
-            Err(op_err)
-        }
-    }
-}
-
-/// Runs `op`, then restarts Steam.
-pub(crate) async fn with_steam_stopped<T>(
-    managed: bool,
-    json: bool,
-    op: impl Future<Output = Result<T>>,
-) -> Result<T> {
-    let result = op.await;
-    settle_with_restart(result, || steam_guard_restart(managed, json))
 }
 
 /// Non-default branch suffix, else empty.
@@ -781,6 +704,8 @@ pub(crate) fn emit_progress_json(
         "bytes_downloaded": p.bytes_downloaded,
         // Part of it verified from disk.
         "reused_bytes": p.reused_bytes,
+        // Network bytes still expected, when known up front.
+        "fetch_bytes": p.fetch_bytes,
         "total_bytes": p.total_bytes,
         "percent": percent_of(p.bytes_downloaded, p.total_bytes),
         // Current depot progress.

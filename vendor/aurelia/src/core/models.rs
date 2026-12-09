@@ -12,7 +12,7 @@ pub enum SteamPrefixMode {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-pub enum SteamRuntimePolicy {
+pub enum SteamWinePolicy {
     #[default]
     Auto,
     Enabled,
@@ -125,7 +125,7 @@ pub struct UserAppConfig {
     pub launch_options: String,                 // e.g. "-novid -console"
     pub env_variables: HashMap<String, String>, // e.g. {"MANGOHUD": "1"}
     #[serde(default)]
-    pub steam_runtime_policy: SteamRuntimePolicy,
+    pub steam_wine_policy: SteamWinePolicy,
     #[serde(default)]
     pub steam_prefix_mode: SteamPrefixMode,
     #[serde(default)]
@@ -215,7 +215,7 @@ pub struct LibraryGame {
     /// through Proton) without re-deriving it.
     #[serde(default)]
     pub platform: Option<String>,
-    /// Whether the only local copy lives in the **in-Wine Steam runtime's** own
+    /// Whether the only local copy lives in the **Steam-Wine client's** own
     /// library (inside the master prefix) rather than Aurelia's library — i.e. it was
     /// installed through the in-Wine Steam client itself (the only route for
     /// Family-Shared titles Aurelia can't download). Such games are launched by
@@ -259,6 +259,41 @@ pub enum ExecutableArchitecture {
 pub enum DepotPlatform {
     Linux,
     Windows,
+    Macos,
+}
+
+impl DepotPlatform {
+    /// Every platform, in detection order.
+    pub const ALL: [Self; 3] = [Self::Windows, Self::Linux, Self::Macos];
+
+    /// The platform's name in a depot `oslist`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Windows => "windows",
+            Self::Macos => "macos",
+        }
+    }
+
+    /// The platform [`as_str`](Self::as_str) names.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str() == name)
+    }
+
+    pub(crate) fn in_oslist(self, oslist: &str) -> bool {
+        oslist.to_lowercase().contains(self.as_str())
+    }
+
+    /// The platform Aurelia runs on.
+    pub const fn host() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Macos
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
 }
 
 pub struct ManifestSelection {
@@ -268,6 +303,8 @@ pub struct ManifestSelection {
     pub appinfo_vdf: String,
     /// Required game content must fail installation if its depot key is unavailable.
     pub required: bool,
+    /// Pinned by the user to this manifest, as a downgrade does: never skipped.
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,6 +353,8 @@ pub struct DownloadProgress {
     pub depot_total_bytes: u64,
     /// Bytes reused from disk (resume).
     pub reused_bytes: u64,
+    /// Bytes left to fetch from the network, when known up front.
+    pub fetch_bytes: Option<u64>,
     /// `Failed` only: why, when known.
     pub error_kind: Option<crate::core::error::ErrorKind>,
 }
@@ -376,6 +415,8 @@ pub struct DownloadState {
     pub downloaded_bytes: u64,
     /// Part of that reused from disk.
     pub reused_bytes: u64,
+    /// Bytes left to fetch from the network, when known up front.
+    pub fetch_bytes: Option<u64>,
     pub status_text: String,
     /// Depot currently being downloaded.
     pub depot_id: u32,
@@ -396,6 +437,7 @@ impl DownloadState {
         self.app_name = app_name;
         self.downloaded_bytes = 0;
         self.reused_bytes = 0;
+        self.fetch_bytes = None;
         self.total_bytes = total_bytes;
         self.depot_id = 0;
         self.depot_downloaded_bytes = 0;
@@ -438,15 +480,34 @@ pub struct WorkshopItem {
     /// Legacy UGC download URL; empty when the item is SteamPipe-backed.
     pub file_url: String,
     pub file_size: u64,
+    pub time_created: i64,
     pub time_updated: i64,
     pub kind: WorkshopItemKind,
     /// Collection members or required items.
     pub children: Vec<u64>,
-    /// vaporust: preview image, subscriber count and votes (for the mod grid).
+    /// Main preview image URL; empty if none.
     pub preview_url: String,
-    pub subscriptions: u64,
+    /// Additional preview image URLs (videos excluded).
+    pub previews: Vec<String>,
+    /// Plain-text summary (BBCode stripped).
+    pub short_description: String,
+    pub tags: Vec<String>,
+    /// `creator` as a string (JS-safe).
+    pub creator_id: String,
+    /// Creator's persona name; empty if unresolved.
+    pub creator_name: String,
+    /// Current subscriber count.
+    pub subscriptions: u32,
+    /// Every subscription ever: the download count.
+    pub lifetime_subscriptions: u32,
+    pub favorited: u32,
+    pub views: u32,
     pub votes_up: u32,
     pub votes_down: u32,
+    /// Steam's vote score, `0.0..=1.0`.
+    pub vote_score: f32,
+    /// Flagged as possibly sexual or violent.
+    pub mature: bool,
 }
 
 /// A Workshop item recorded as installed in `appworkshop_<appid>.acf` (local
@@ -468,9 +529,70 @@ pub struct WorkshopComment {
     pub id: u64,
     /// The author's SteamID64.
     pub author: u64,
+    /// `author` as a string (JS-safe).
+    pub author_id: String,
+    /// Persona name; empty if unresolved.
+    pub author_name: String,
+    pub author_avatar: String,
     pub timestamp: i64,
+    /// Raw BBCode.
     pub text: String,
     pub upvotes: i32,
+}
+
+/// One page of a Workshop item's comment thread.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkshopCommentPage {
+    pub comments: Vec<WorkshopComment>,
+    pub total: i32,
+    pub can_post: bool,
+}
+
+/// A preview image or video of a Workshop item.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+pub struct WorkshopMedia {
+    /// `image` or `video`.
+    pub kind: String,
+    /// Image URL; empty for videos.
+    pub url: String,
+    /// YouTube id; empty for images.
+    pub youtube_id: String,
+}
+
+/// One change-notes entry.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkshopChange {
+    pub timestamp: i64,
+    /// Raw BBCode.
+    pub description: String,
+}
+
+/// An app/DLC the item relates to.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkshopAppRelation {
+    pub app_id: u32,
+    /// Steam's relationship code, passed through.
+    pub relationship: u32,
+}
+
+/// Everything an item detail page shows.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkshopItemPage {
+    pub item: WorkshopItem,
+    /// Full description, raw BBCode.
+    pub description: String,
+    pub media: Vec<WorkshopMedia>,
+    /// Items this one depends on.
+    pub required_items: Vec<WorkshopItem>,
+    /// Members, when this is a collection.
+    pub collection_items: Vec<WorkshopItem>,
+    pub app_relationships: Vec<WorkshopAppRelation>,
+    /// `up`, `down`, or `None` if not voted.
+    pub user_vote: Option<String>,
+    pub favorited: bool,
+    pub changes: Vec<WorkshopChange>,
+    pub changes_total: u32,
+    pub comments_total: i32,
 }
 
 /// One page of `PublishedFile.QueryFiles` results (browse/search). `next_cursor`
@@ -483,3 +605,6 @@ pub struct WorkshopQueryPage {
     pub total: u32,
     pub next_cursor: String,
 }
+
+#[cfg(test)]
+mod tests;

@@ -219,6 +219,8 @@ pub fn http_get_with(url: &str, headers: &[(&str, &str)], max: usize, keep_going
     use std::io::Read;
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
+        // The proxy from the settings (HTTP_PROXY etc., set at start by install_proxy_env).
+        .try_proxy_from_env(true)
         .timeout_connect(std::time::Duration::from_secs(10))
         .timeout_read(std::time::Duration::from_secs(20))
         .user_agent(concat!("Vaporust/", env!("CARGO_PKG_VERSION")))

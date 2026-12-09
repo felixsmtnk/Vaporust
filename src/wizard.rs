@@ -35,8 +35,8 @@ fn pic_table(p: &egui::Painter, r: egui::Rect, c: egui::Color32) {
 /// A selectable card: an optional picture, a title and a short description; the chosen one has
 /// a blue frame.
 fn choice(ui: &mut egui::Ui, selected: bool, title: &str, desc: &str, w: f32, pic: Option<Pic>) -> egui::Response {
-    let fill = if selected { egui::Color32::from_rgb(28, 50, 74) } else { theme::CARD };
-    let stroke = if selected { egui::Stroke::new(1.5_f32, theme::ACCENT) } else { egui::Stroke::new(1.5_f32, fill) };
+    let fill = if selected { egui::Color32::from_rgb(28, 50, 74) } else { theme::CARD() };
+    let stroke = if selected { egui::Stroke::new(1.5_f32, theme::ACCENT()) } else { egui::Stroke::new(1.5_f32, fill) };
     let r = egui::Frame::none().fill(fill).stroke(stroke).rounding(6.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
         ui.set_width(w - 24.0);
         ui.vertical(|ui| {
@@ -56,7 +56,7 @@ fn choice(ui: &mut egui::Ui, selected: bool, title: &str, desc: &str, w: f32, pi
 /// A row "title + description" with an on/off switch on the right. Returns true if changed.
 fn switch_row(ui: &mut egui::Ui, on: &mut bool, enabled: bool, title: &str, desc: &str) -> bool {
     let mut changed = false;
-    egui::Frame::none().fill(theme::CARD).rounding(6.0).inner_margin(egui::Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
+    egui::Frame::none().fill(theme::CARD()).rounding(6.0).inner_margin(egui::Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             let text_w = ui.available_width() - 56.0;
@@ -76,9 +76,9 @@ fn switch_row(ui: &mut egui::Ui, on: &mut bool, enabled: bool, title: &str, desc
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(38.0, 20.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
                 let t = ui.ctx().animate_bool(resp.id, *on);
                 let bg = if !enabled {
-                    theme::SIDEBAR
+                    theme::SIDEBAR()
                 } else if *on {
-                    theme::ACCENT
+                    theme::ACCENT()
                 } else {
                     egui::Color32::from_rgb(70, 78, 90)
                 };
@@ -98,7 +98,7 @@ fn switch_row(ui: &mut egui::Ui, on: &mut bool, enabled: bool, title: &str, desc
 
 /// One segment of a segmented control ("90%", "100%"...).
 fn segment(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
-    let fill = if selected { theme::ACCENT } else { theme::CARD };
+    let fill = if selected { theme::ACCENT() } else { theme::CARD() };
     let color = if selected { egui::Color32::WHITE } else { theme::TEXT };
     ui.add(egui::Button::new(egui::RichText::new(text).color(color)).fill(fill).rounding(4.0).min_size(egui::vec2(64.0, 30.0)))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -113,7 +113,7 @@ fn title(ui: &mut egui::Ui, text: &str, sub: &str) {
 }
 
 fn caption(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(11.5).strong().color(theme::ACCENT));
+    ui.label(egui::RichText::new(text).size(11.5).strong().color(theme::ACCENT()));
     ui.add_space(2.0);
 }
 
@@ -141,7 +141,7 @@ impl LauncherApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(((avail.y - 470.0) / 2.0).max(16.0));
             theme::centered(ui, card_w, |ui| {
-                egui::Frame::none().fill(theme::SIDEBAR).rounding(8.0).inner_margin(egui::Margin::same(28.0)).show(ui, |ui| {
+                egui::Frame::none().fill(theme::SIDEBAR()).rounding(8.0).inner_margin(egui::Margin::same(28.0)).show(ui, |ui| {
                     let inner = card_w - 56.0;
                     ui.set_width(inner);
                     // Progress: four segments, the passed ones blue.
@@ -150,7 +150,7 @@ impl LauncherApp {
                         let seg_w = ((inner - 6.0 * (STEPS as f32 - 1.0) - 90.0) / STEPS as f32).max(20.0);
                         for i in 0..STEPS {
                             let (r, _) = ui.allocate_exact_size(egui::vec2(seg_w, 4.0), egui::Sense::hover());
-                            ui.painter().rect_filled(r, 2.0, if i <= step { theme::ACCENT } else { theme::CARD });
+                            ui.painter().rect_filled(r, 2.0, if i <= step { theme::ACCENT() } else { theme::CARD() });
                         }
                         ui.label(egui::RichText::new(trf!("Шаг {} из {STEPS}", "Step {} of {STEPS}", step + 1)).size(12.0).color(theme::WEAK));
                     });
@@ -177,7 +177,7 @@ impl LauncherApp {
                             let last = step + 1 >= STEPS;
                             let text = if last { tr!("Готово", "Done") } else { tr!("Далее", "Next") };
                             let b = egui::Button::new(egui::RichText::new(text).size(15.0).strong().color(egui::Color32::WHITE))
-                                .fill(theme::ACCENT)
+                                .fill(theme::ACCENT())
                                 .rounding(4.0)
                                 .min_size(egui::vec2(140.0, 36.0));
                             if ui.add(b).clicked() {
@@ -206,7 +206,7 @@ impl LauncherApp {
         );
         ui.add_space(14.0);
         // The warning as a plate with an amber edge.
-        let r = egui::Frame::none().fill(theme::CARD).rounding(6.0).inner_margin(egui::Margin { left: 16.0, right: 12.0, top: 10.0, bottom: 10.0 }).show(ui, |ui| {
+        let r = egui::Frame::none().fill(theme::CARD()).rounding(6.0).inner_margin(egui::Margin { left: 16.0, right: 12.0, top: 10.0, bottom: 10.0 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
                 egui::RichText::new(tr!(

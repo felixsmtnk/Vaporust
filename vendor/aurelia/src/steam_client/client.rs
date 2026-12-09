@@ -6,6 +6,28 @@ use crate::core::error::{ErrorKind, TypedError};
 use steam_vent_proto::steammessages_clientserver_friends::CMsgClientPersonaState;
 use tokio_stream::StreamExt;
 
+/// Receives the confirmation methods Steam allows for a password login.
+pub type ConfirmationHook = Arc<dyn Fn(&[ConfirmationPrompt]) + Send + Sync>;
+
+/// Reports Steam's allowed confirmation methods, then defers to `inner`.
+struct ReportingHandler<H> {
+    inner: H,
+    hook: Option<ConfirmationHook>,
+}
+
+impl<H: AuthConfirmationHandler + Send> AuthConfirmationHandler for ReportingHandler<H> {
+    fn handle_confirmation<'this>(
+        &'this mut self,
+        allowed_confirmations: &[ConfirmationMethod],
+    ) -> Box<dyn std::future::Future<Output = Option<ConfirmationAction>> + Send + 'this> {
+        if let Some(hook) = &self.hook {
+            let prompts: Vec<_> = allowed_confirmations.iter().map(map_confirmation).collect();
+            hook(&prompts);
+        }
+        self.inner.handle_confirmation(allowed_confirmations)
+    }
+}
+
 /// One input line; `None` at EOF.
 pub type CodeReader =
     std::pin::Pin<Box<dyn std::future::Future<Output = std::io::Result<Option<String>>> + Send>>;
@@ -41,7 +63,9 @@ impl SteamClient {
             active_cm: None,
             server_list: None,
             pending_confirmations: Vec::new(),
+            confirmation_hook: None,
             restore_error: None,
+            steam_files: Default::default(),
         })
     }
 
@@ -58,8 +82,15 @@ impl SteamClient {
             active_cm: None,
             server_list: None,
             pending_confirmations: Vec::new(),
+            confirmation_hook: None,
             restore_error: None,
+            steam_files: Default::default(),
         }
+    }
+
+    /// Report the confirmation methods Steam allows during later password logins.
+    pub fn set_confirmation_hook(&mut self, hook: ConfirmationHook) {
+        self.confirmation_hook = Some(hook);
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -152,22 +183,7 @@ impl SteamClient {
     }
 
     pub async fn get_app_ticket(&self, appid: u32) -> Result<Vec<u8>> {
-        let connection = self.require_connection()?;
-
-        let mut request = CMsgClientGetAppOwnershipTicket::new();
-        request.set_app_id(appid);
-
-        let response: steam_vent_proto::steammessages_clientserver::CMsgClientGetAppOwnershipTicketResponse =
-            connection
-                .job(request)
-                .await
-                .context("failed requesting app ownership ticket")?;
-
-        let ticket = response.ticket().to_vec();
-        if ticket.is_empty() {
-            bail!("Steam returned an empty app ownership ticket for app {appid}");
-        }
-        Ok(ticket)
+        app_ticket(self.require_connection()?, appid).await
     }
 
     /// Request an encrypted app ticket.
@@ -408,6 +424,7 @@ impl SteamClient {
         self.state = LoginState::AwaitingAccessTokenLogon;
 
         let guard_path = crate::core::config::guard_data_path()?;
+        let hook = self.confirmation_hook.clone();
         // One login, three guard handlers.
         async fn login_with<H: AuthConfirmationHandler + Send>(
             guard_path: &std::path::Path,
@@ -415,13 +432,17 @@ impl SteamClient {
             account_name: &str,
             password: &str,
             handler: H,
+            hook: Option<ConfirmationHook>,
         ) -> std::result::Result<Connection, ConnectionError> {
             Connection::login_with_logon_id(
                 server_list,
                 account_name,
                 password,
                 FileGuardDataStore::new(guard_path.to_path_buf()),
-                handler,
+                ReportingHandler {
+                    inner: handler,
+                    hook,
+                },
                 &ClientInfo::default(),
                 super::logon_id(),
             )
@@ -447,6 +468,7 @@ impl SteamClient {
                 &account_name,
                 password.expose(),
                 handler,
+                hook,
             )
             .await
         } else if let Some(read_code) = interactive_pin {
@@ -464,6 +486,7 @@ impl SteamClient {
                 &account_name,
                 password.expose(),
                 handler,
+                hook,
             );
             feed_code_while(login, read_code, writer).await
         } else {
@@ -473,6 +496,7 @@ impl SteamClient {
                 &account_name,
                 password.expose(),
                 DeviceConfirmationHandler,
+                hook,
             )
             .await
         };
@@ -563,7 +587,7 @@ impl SteamClient {
                 .map_err(|e| anyhow!(e))
                 .context("Authentication.BeginAuthSessionViaQR failed")?;
 
-            let client_id = begin_resp.client_id();
+            let mut client_id = begin_resp.client_id();
             let request_id = begin_resp.request_id().to_vec();
             // Steam suggests a poll interval; clamp to a sane floor.
             let poll_interval = Duration::from_secs_f32(begin_resp.interval().max(2.0));
@@ -627,6 +651,11 @@ impl SteamClient {
                     scanned = true;
                     tracing::info!("QR code scanned; awaiting approval in the Steam Mobile app");
                     on_event(QrEvent::Scanned);
+                }
+
+                // Rotation also moves the poll target.
+                if resp.has_new_client_id() && resp.new_client_id() != 0 {
+                    client_id = resp.new_client_id();
                 }
 
                 // Steam periodically rotates the QR; re-render only on an actual change.
@@ -733,4 +762,33 @@ pub(crate) fn extract_encrypted_ticket(
         .write_to_bytes()
         .context("failed serializing encrypted app ticket")?;
     Ok(EncryptedTicketOutcome::Issued(bytes))
+}
+
+/// App ownership ticket over `connection`.
+pub(crate) async fn app_ticket(connection: &Connection, appid: u32) -> Result<Vec<u8>> {
+    let mut request = CMsgClientGetAppOwnershipTicket::new();
+    request.set_app_id(appid);
+
+    let response: steam_vent_proto::steammessages_clientserver::CMsgClientGetAppOwnershipTicketResponse =
+        connection
+            .job(request)
+            .await
+            .context("failed requesting app ownership ticket")?;
+
+    // Keep Steam's code for error classification.
+    let code = response.eresult();
+    if code != 1 {
+        let result =
+            steam_vent::EResult::try_from(code as i32).unwrap_or(steam_vent::EResult::Fail);
+        return Err(
+            anyhow::Error::new(steam_vent::NetworkError::ApiError(result)).context(format!(
+                "Steam refused the app ownership ticket for app {appid} ({result:?})"
+            )),
+        );
+    }
+    let ticket = response.ticket().to_vec();
+    if ticket.is_empty() {
+        bail!("Steam returned an empty app ownership ticket for app {appid}");
+    }
+    Ok(ticket)
 }

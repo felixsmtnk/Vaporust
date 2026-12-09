@@ -265,7 +265,7 @@ impl LauncherApp {
         };
         let totals: Vec<(u32, u32)> = net.owned.iter().map(|g| (g.app_id, g.playtime_forever_minutes)).collect();
         let likely = adopt_legacy(&old, &totals);
-        egui::Frame::none().fill(crate::theme::CARD).rounding(4.0).inner_margin(10.0).show(ui, |ui| {
+        egui::Frame::none().fill(crate::theme::CARD()).rounding(4.0).inner_margin(10.0).show(ui, |ui| {
             ui.label(egui::RichText::new(tr!("Найдена история времени из прошлых версий Vaporust", "Playtime history from earlier Vaporust versions found")).strong());
             ui.label(trf!(
                 "Ведется с {}, дней с записями: {}. Раньше она была общей для всех аккаунтов на этом ПК, поэтому Vaporust не знает, чья она.", "Kept since {}, days with records: {}. It used to be shared by all accounts on this PC, so Vaporust does not know whose it is.",

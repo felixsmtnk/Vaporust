@@ -89,6 +89,12 @@ pub enum SocialCmd {
     WorkshopDetail(u64),
     /// Short details of many mods (names in a collection) - in batches of 100.
     WorkshopBrief(Vec<u64>),
+    /// Your Quick Invite link (`new` - make a fresh one).
+    InviteLink { new: bool },
+    /// Use someone's Quick Invite link.
+    Redeem { steamid: u64, token: String },
+    /// Find profiles by name (page from 1).
+    SearchUsers { text: String, page: u32 },
 }
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -115,6 +121,27 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                 let res = c.user_profile(id).await.map_err(err);
                 let Some(mut cur) = crate::net::lock_current(&st) else { return }; // a response of the previous login - not written
                 cur.profiles.insert(id, res);
+            }
+            SocialCmd::InviteLink { new } => {
+                let me = st.lock().unwrap().my_id.unwrap_or(0);
+                let res = crate::friendinvite::invite_link(&c, me, new).await;
+                let Some(mut cur) = crate::net::lock_current(&st) else { return };
+                cur.invite_link = Some(res);
+            }
+            SocialCmd::Redeem { steamid, token } => {
+                let res = crate::friendinvite::redeem(&c, steamid, &token).await;
+                let Some(mut cur) = crate::net::lock_current(&st) else { return };
+                cur.friend_msg = Some(match res {
+                    Ok(()) => tr!("Готово: вы теперь друзья.", "Done: you are friends now.").to_string(),
+                    Err(e) => trf!("Ссылка не сработала: {e}", "The link did not work: {e}"),
+                });
+            }
+            SocialCmd::SearchUsers { text, page } => {
+                let res = crate::friendinvite::search(&c, &text, page).await;
+                let Some(mut cur) = crate::net::lock_current(&st) else { return };
+                if cur.user_search.as_ref().is_some_and(|s| s.0 == text) || page == 1 {
+                    cur.user_search = Some((text, page, res));
+                }
             }
             SocialCmd::AddFriend(id) => {
                 let res = c.add_friend(id).await;

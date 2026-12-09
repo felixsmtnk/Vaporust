@@ -20,7 +20,7 @@ pub(crate) async fn run_install(
     crate::local::unstash_manifest(&library, appid);
     set_install(st, ctx, |i| i.stage = tr!("Узнаю размер игры...", "Checking the game size...").into());
     let est = client
-        .estimate_install_size(appid, DepotPlatform::Windows)
+        .estimate_install_size(appid, DepotPlatform::Windows, &aurelia::steam_client::DlcSelection::All)
         .await
         .map_err(|e| trf!("Не удалось узнать размер игры: {e:#}", "Could not get the game size: {e:#}"))?;
     // What is already downloaded (resuming an install) needs no space.
@@ -145,10 +145,12 @@ where
         });
     });
     let (st, ctx) = (st.clone(), ctx.clone());
+    let mine = abort.clone();
     tokio::spawn(async move {
         let res = f(abort).await;
         upd(&st, &ctx, |s| {
-            if let Some(i) = s.install.as_mut() {
+            // Only into its own operation: after a logout another one may have started meanwhile.
+            if let Some(i) = s.install.as_mut().filter(|i| Arc::ptr_eq(&i.abort, &mine)) {
                 i.result = Some(res);
                 i.speed = 0.0;
             }
@@ -581,4 +583,12 @@ mod path_tests {
             assert!(super::safe_rel(bad).is_none(), "{bad}");
         }
     }
+}
+
+/// Turn a DLC on or off in its base game's appmanifest (Aurelia 0.5: under a lease on Steam's files,
+/// so a starting Steam cannot write its own copy in between; refused while Steam is open).
+pub(crate) async fn set_dlc(c: &SteamClient, dlc: u32, enabled: bool) -> Result<(), String> {
+    let (_, manifest) = c.dlc_base_manifest(dlc).await.map_err(|e| format!("{e:#}"))?;
+    let lease = c.lease_steam_files(&[manifest.as_path()]).await.map_err(|e| format!("{e:#}"))?;
+    SteamClient::set_dlc_enabled(&lease, &manifest, dlc, enabled).map_err(|e| format!("{e:#}"))
 }

@@ -12,6 +12,8 @@ impl LauncherApp {
             .iter()
             .find(|g| g.appid == appid && !g.ready)
             .and_then(|g| g.dir.parent()?.parent()?.parent().map(|p| p.to_path_buf()))
+            // Already in VaporustStaging: nothing to move (it would become VaporustStagingVaporustStaging).
+            .filter(|lib| !is_staging(lib))
     }
 
     pub(crate) fn install(&mut self, appid: u32, name: String) {
@@ -117,7 +119,9 @@ impl LauncherApp {
                 .games
                 .iter()
                 .find(|g| g.appid == appid && !g.ready && !g.stashed)
-                .and_then(|g| g.dir.parent()?.parent()?.parent().map(|p| p.to_path_buf()));
+                .and_then(|g| g.dir.parent()?.parent()?.parent().map(|p| p.to_path_buf()))
+                // Steam does not read VaporustStaging: a game there is not hidden (unstage expects a plain .acf).
+                .filter(|lib| !is_staging(lib));
             if let Some(lib) = lib {
                 changed |= local::stash_manifest(&lib, appid);
             }
@@ -274,4 +278,9 @@ impl LauncherApp {
             }
         }
     }
+}
+
+/// A library path that is a VaporustStaging folder (a download made while Steam was open).
+pub(crate) fn is_staging(lib: &std::path::Path) -> bool {
+    lib.file_name().is_some_and(|n| n.eq_ignore_ascii_case("VaporustStaging"))
 }

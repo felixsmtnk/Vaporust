@@ -2,7 +2,7 @@ use crate::core::config::LauncherConfig;
 use crate::core::models::{LibraryGame, UserAppConfig};
 use crate::steam_client::LaunchInfo;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct LaunchContext {
@@ -20,6 +20,10 @@ pub struct LaunchContext {
     /// Absolute path to the plugin-resolved `umu-run` executable, populated when
     /// `use_umu` is set.
     pub umu_run: Option<std::path::PathBuf>,
+    /// User umu variables; override defaults.
+    pub umu_env: Vec<(String, String)>,
+    /// Native game's runtime container.
+    pub linux_runtime: Option<crate::launch::linux_runtime::Located>,
     pub target_architecture: crate::core::models::ExecutableArchitecture,
     pub dll_resolutions: Vec<crate::launch::dll_provider_resolver::DllResolution>,
     /// Auto-resolved per-game fixups (env + DLL overrides) merged into the launch
@@ -40,34 +44,19 @@ impl LaunchContext {
         unsafe { f(&mut *self.verification_ptr) }
     }
 
-    /// Resolve install dir, executable, workingdir.
-    pub fn game_paths(
-        &self,
-    ) -> std::result::Result<(PathBuf, PathBuf, PathBuf), crate::launch::error::LaunchError> {
+    /// The install dir this launch's entry resolves under (`LaunchInfo::command`).
+    pub fn install_dir(&self) -> std::result::Result<&Path, crate::launch::error::LaunchError> {
         use crate::launch::error::{LaunchError, LaunchErrorKind};
-        let install_dir = PathBuf::from(self.app.install_path.clone().ok_or_else(|| {
-            LaunchError::new(
-                LaunchErrorKind::GameData,
-                format!("game {} is not installed", self.app.app_id),
-            )
-        })?);
-
-        let exe_rel = self.launch_info.executable.replace('\\', "/");
-        let executable = if std::path::Path::new(&exe_rel).is_absolute() {
-            PathBuf::from(&exe_rel)
-        } else {
-            install_dir.join(&exe_rel)
-        };
-        let working_dir = self
-            .launch_info
-            .workingdir
+        self.app
+            .install_path
             .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|wd| install_dir.join(wd.replace('\\', "/")))
-            .or_else(|| executable.parent().map(|p| p.to_path_buf()))
-            .unwrap_or_else(|| install_dir.clone());
-
-        Ok((install_dir, executable, working_dir))
+            .map(Path::new)
+            .ok_or_else(|| {
+                LaunchError::new(
+                    LaunchErrorKind::GameData,
+                    format!("game {} is not installed", self.app.app_id),
+                )
+            })
     }
 }
 

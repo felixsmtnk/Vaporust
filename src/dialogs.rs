@@ -279,6 +279,13 @@ impl LauncherApp {
                     self.net.lock().unwrap().action_msg = None;
                     let _ = self.tx.send(Cmd::AppPackages(appid));
                     self.cart_ui.pick = Some(appid);
+                    self.cart_ui.gift = None;
+                }
+                UiReq::CartGift(appid, friend, name) => {
+                    self.net.lock().unwrap().action_msg = None;
+                    let _ = self.tx.send(Cmd::AppPackages(appid));
+                    self.cart_ui.pick = Some(appid);
+                    self.cart_ui.gift = Some((friend, name));
                 }
             }
         }

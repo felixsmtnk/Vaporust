@@ -175,11 +175,14 @@ impl WebSession {
             if loc.contains("/login") || loc.contains("eligibilitycheck") {
                 break;
             }
-            let next = if loc.starts_with('/') { format!("https://steamcommunity.com{loc}") } else { loc };
-            if !next.starts_with("https://steamcommunity.com/") {
+            // A relative address is resolved against the page it came from (a store page stays on the
+            // store), and only the same https site is followed.
+            let base = resp.url().clone();
+            let Ok(next) = base.join(&loc) else { break };
+            if next.scheme() != "https" || next.host_str() != base.host_str() || !matches!(next.host_str(), Some("steamcommunity.com" | "store.steampowered.com")) {
                 break;
             }
-            resp = self.send_get(&next).await?;
+            resp = self.send_get(next.as_str()).await?;
         }
         read_checked(resp).await
     }

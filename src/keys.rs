@@ -143,7 +143,7 @@ impl LauncherApp {
             |ctx, _| {
                 crate::winframe::title_bar_auto(ctx);
                 // The same look as the sign-in page: a title, blue captions, a dark field and a big blue button.
-                let frame = egui::Frame::none().fill(crate::theme::SIDEBAR).inner_margin(egui::Margin::symmetric(24.0, 18.0));
+                let frame = egui::Frame::none().fill(crate::theme::SIDEBAR()).inner_margin(egui::Margin::symmetric(24.0, 18.0));
                 egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
                     ui.label(egui::RichText::new(tr!("Активировать продукт", "Activate a product")).font(crate::theme::semibold(22.0)).color(egui::Color32::WHITE).color(egui::Color32::WHITE));
                     ui.label(
@@ -171,7 +171,7 @@ impl LauncherApp {
                     let ok = !net.key_busy && valid && net.account.is_some();
                     let w = ui.available_width();
                     let b = egui::Button::new(egui::RichText::new(tr!("Активировать", "Activate")).size(15.0).strong().color(egui::Color32::WHITE))
-                        .fill(crate::theme::ACCENT)
+                        .fill(crate::theme::ACCENT())
                         .rounding(4.0)
                         .min_size(egui::vec2(w, 36.0));
                     if ui.add_enabled(ok, b).clicked() || (enter && ok) {

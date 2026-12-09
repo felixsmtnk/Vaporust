@@ -15,8 +15,9 @@ pub(crate) struct InstallArgs {
     /// Depot platform to install. Auto-detected if omitted.
     #[arg(short, long)]
     pub(crate) platform: Option<PlatformArg>,
-    /// When installing a DLC, restart the Steam client afterward so the running
-    /// client picks up the change (Windows and Linux). Without this it only warns.
+    /// Stop Steam where the install needs it closed, then restart it. A DLC, a
+    /// reinstall or an interrupted install downloads with Steam open and closes it
+    /// only to apply.
     #[arg(short = 'r', long)]
     pub(crate) restart_steam: bool,
     /// Don't install — just report the estimated download and on-disk size
@@ -35,6 +36,20 @@ pub(crate) struct InstallArgs {
     /// language, falling back to English.
     #[arg(long, value_name = "LANGUAGE")]
     pub(crate) language: Option<String>,
+    /// Also install the depots Steam installs only on a Steam Deck.
+    #[arg(long)]
+    pub(crate) steam_deck: bool,
+    /// Only these DLCs (comma-separated app ids).
+    #[arg(
+        long,
+        value_delimiter = ',',
+        value_name = "APP_ID",
+        conflicts_with = "skip_dlcs"
+    )]
+    pub(crate) dlcs: Option<Vec<u32>>,
+    /// Install the base game without DLCs.
+    #[arg(long)]
+    pub(crate) skip_dlcs: bool,
 }
 
 #[derive(clap::Subcommand)]
@@ -55,6 +70,9 @@ pub(crate) enum InstallAction {
         /// Resume every backlog entry, one after another.
         #[arg(short, long)]
         all: bool,
+        /// Stop Steam where a resumed install needs it closed, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
     },
     /// Remove an install from the backlog.
     Forget {
@@ -94,4 +112,7 @@ pub(crate) struct DowngradeArgs {
     /// Don't pin after downgrading (Aurelia's update commands may re-upgrade it).
     #[arg(short = 'N', long)]
     pub(crate) no_pin: bool,
+    /// Stop Steam only to apply the downloaded build, then restart it.
+    #[arg(short = 'r', long)]
+    pub(crate) restart_steam: bool,
 }

@@ -59,6 +59,10 @@ pub struct TradeState {
     pub msg_at: Option<std::time::Instant>,
     pub busy: bool,
     pub offers: Option<Result<Vec<Offer>, String>>,
+    /// Own market history: rows loaded so far and the total.
+    pub my_history: Option<Result<(Vec<HistoryRow>, u32), String>>,
+    /// Buying, gems, boosters, gifts, new trade offers (economy.rs).
+    pub econ: crate::economy::EconState,
 }
 
 pub enum MarketCmd {
@@ -69,8 +73,12 @@ pub enum MarketCmd {
     RemoveListing { id: String, name: String },
     CancelOrder { id: String, name: String },
     Offers,
+    /// Own market history (sold, bought, listed, removed) from `start`, 50 at a time.
+    MyHistory { start: u32 },
     /// 0 - accept, 1 - decline, 2 - cancel own.
     Offer { id: String, partner: u64, act: u8 },
+    /// Buying, gems, boosters, gifts, new trade offers.
+    Econ(crate::economy::EconCmd),
 }
 
 // ---------- Prices and fees, as on the Steam site (economy_common.js) ----------
@@ -346,9 +354,47 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                     st.lock().unwrap().listings = Some(crate::invent::parse_my_market(&body));
                 }
             }
+            MarketCmd::Econ(e) => {
+                let reload_inv = matches!(e, crate::economy::EconCmd::Grind { .. } | crate::economy::EconCmd::OpenBooster { .. } | crate::economy::EconCmd::BuyListing { .. });
+                let reload_listings = matches!(e, crate::economy::EconCmd::BuyOrder { .. });
+                if let Some(m) = crate::economy::run(&web, e, &st).await {
+                    set_msg(m);
+                }
+                if reload_inv {
+                    // Steam items (gems, cards) changed: read the Steam inventory again.
+                    if let Ok(items) = aurelia::steam_client::inventory_via_lang(&web, 753, 6, crate::lang::steam()).await {
+                        st.lock().unwrap().items.insert((753, 6), Ok(items));
+                    }
+                    if let Ok(w) = aurelia::steam_client::wallet_via(&web).await {
+                        st.lock().unwrap().wallet = Some(Ok(w));
+                    }
+                }
+                if reload_listings {
+                    if let Ok(body) = web.get_text(&format!("https://steamcommunity.com/market/mylistings/?norender=1&count=100&l={}", crate::lang::steam())).await {
+                        st.lock().unwrap().listings = Some(crate::invent::parse_my_market(&body));
+                    }
+                }
+            }
             MarketCmd::Offers => {
                 let r = load_offers(&c).await;
                 st.lock().unwrap().trade.offers = Some(r);
+            }
+            MarketCmd::MyHistory { start } => {
+                let url = format!("https://steamcommunity.com/market/myhistory/render/?query=&start={start}&count=50&l={}", crate::lang::steam());
+                let r = web
+                    .get_text(&url)
+                    .await
+                    .map_err(|e| format!("{e:#}"))
+                    .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).map_err(|e| e.to_string()))
+                    .map(|v| (parse_history_rows(v["results_html"].as_str().unwrap_or("")), v["total_count"].as_u64().unwrap_or(0) as u32));
+                let mut s = st.lock().unwrap();
+                s.trade.my_history = Some(match (r, s.trade.my_history.take()) {
+                    (Ok((more, total)), Some(Ok((mut old, _)))) if start > 0 => {
+                        old.extend(more);
+                        Ok((old, total))
+                    }
+                    (r, _) => r,
+                });
             }
             MarketCmd::Offer { id, partner, act } => {
                 let r = match act {
@@ -632,5 +678,87 @@ mod zero_fee_tests {
         for b in 100..3000 {
             assert_eq!(super::receive_for(super::pay_for(b, &r), &r), b, "base {b}");
         }
+    }
+}
+
+/// A row of own market history (as Steam's "My market history").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HistoryRow {
+    /// "+" bought, "-" sold, "" listed / removed.
+    pub sign: String,
+    pub name: String,
+    pub game: String,
+    pub price: String,
+    /// When it happened and when it was listed (Steam's short dates).
+    pub acted: String,
+    pub listed: String,
+    /// "Listing created", "Listing canceled", the buyer or seller...
+    pub who: String,
+    pub icon: String,
+}
+
+pub fn parse_history_rows(html: &str) -> Vec<HistoryRow> {
+    let between = crate::util::between;
+    let text = |s: &str| crate::store::plain_text(s).split_whitespace().collect::<Vec<_>>().join(" ");
+    html.split("class=\"market_listing_row")
+        .skip(1)
+        .map(|row| {
+            let dates: Vec<String> = row.split("market_listing_listed_date").skip(1).filter_map(|d| between(d, ">", "</div>")).map(text).collect();
+            HistoryRow {
+                sign: between(row, "market_listing_gainorloss\">", "</div>").map(text).unwrap_or_default(),
+                name: between(row, "market_listing_item_name\"", "</span>").and_then(|s| s.split_once('>')).map(|(_, n)| text(n)).unwrap_or_default(),
+                game: between(row, "market_listing_game_name\">", "</span>").map(text).unwrap_or_default(),
+                price: between(row, "market_listing_price\">", "</span>").map(text).unwrap_or_default(),
+                acted: dates.first().cloned().unwrap_or_default(),
+                listed: dates.get(1).cloned().unwrap_or_default(),
+                who: between(row, "market_listing_whoactedwith", "</div>").and_then(|s| s.split_once('>')).map(|(_, n)| text(n)).unwrap_or_default(),
+                icon: between(row, "<img ", ">").and_then(|i| between(i, "src=\"", "\"")).unwrap_or_default().to_string(),
+            }
+        })
+        .filter(|r| !r.name.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod history_rows_tests {
+    #[test]
+    fn rows() {
+        let html = r#"<div class="market_listing_row market_recent_listing_row" id="history_row_1">
+            <div class="market_listing_left_cell market_listing_gainorloss">
+                -
+            </div><img id="history_row_1_image" src="https://x/icon/62fx62f" class="market_listing_item_img">
+            <div class="market_listing_right_cell market_listing_their_price"><span class="market_table_value"><span class="market_listing_price">12,00₴</span></span></div>
+            <div class="market_listing_right_cell market_listing_whoactedwith"><div class="market_listing_whoactedwith_name_block">Buyer:<br/>Someone</div></div>
+            <div class="market_listing_right_cell market_listing_listed_date can_combine">20 Nov</div>
+            <div class="market_listing_right_cell market_listing_listed_date can_combine">18 Nov</div>
+            <span id="history_row_1_name" class="market_listing_item_name" style="color: #D2D2D2;">Mann Co. Supply Crate Key</span>
+            <span class="market_listing_game_name">Team Fortress 2</span></div>"#;
+        let r = super::parse_history_rows(html);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].sign.as_str(), r[0].name.as_str(), r[0].game.as_str()), ("-", "Mann Co. Supply Crate Key", "Team Fortress 2"));
+        assert_eq!((r[0].price.as_str(), r[0].acted.as_str(), r[0].listed.as_str()), ("12,00₴", "20 Nov", "18 Nov"));
+        assert!(r[0].who.contains("Someone"));
+    }
+}
+
+#[cfg(test)]
+mod history_live {
+    /// Live (read only): own market history - how many rows parse.
+    #[test]
+    #[ignore]
+    fn my_history_live() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            let web = crate::webapi::web_session(&c).await.unwrap();
+            let b = web.get_text("https://steamcommunity.com/market/myhistory/render/?query=&start=0&count=10&l=english").await.unwrap();
+            let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+            let rows = super::parse_history_rows(v["results_html"].as_str().unwrap_or(""));
+            println!("total {} parsed {}", v["total_count"], rows.len());
+            for r in rows.iter().take(3) {
+                println!("{:?} | {} | {} | {} / {}", r.sign, r.name, r.price, r.acted, r.listed);
+            }
+        });
     }
 }

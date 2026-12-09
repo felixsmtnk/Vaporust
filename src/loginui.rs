@@ -21,14 +21,14 @@ fn sz(normal: f32, compact: f32) -> f32 {
 
 /// A small blue caption above a field ("LOGIN"), like in the Steam login window.
 pub(crate) fn caption(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(11.5).strong().color(theme::ACCENT));
+    ui.label(egui::RichText::new(text).size(11.5).strong().color(theme::ACCENT()));
 }
 
 /// A text field in the program's style: a dark plate without a frame, full width.
 pub(crate) fn field(ui: &mut egui::Ui, text: &mut String, password: bool, hint: &str) -> egui::Response {
     let w = ui.available_width();
     let mut out = None;
-    egui::Frame::none().fill(theme::CARD).rounding(4.0).inner_margin(egui::Margin::symmetric(10.0, 0.0)).show(ui, |ui| {
+    egui::Frame::none().fill(theme::CARD()).rounding(4.0).inner_margin(egui::Margin::symmetric(10.0, 0.0)).show(ui, |ui| {
         ui.set_width(w - 20.0);
         ui.set_height(sz(34.0, 28.0));
         ui.horizontal_centered(|ui| {
@@ -55,7 +55,7 @@ impl LauncherApp {
             let card_h = if wide { sz(470.0, 380.0) } else { sz(760.0, 640.0) };
             ui.add_space(((avail.y - card_h) / 2.0).max(sz(16.0, 6.0)));
             theme::centered(ui, card_w, |ui| {
-                egui::Frame::none().fill(theme::SIDEBAR).rounding(8.0).inner_margin(egui::Margin::same(sz(28.0, 16.0))).show(ui, |ui| {
+                egui::Frame::none().fill(theme::SIDEBAR()).rounding(8.0).inner_margin(egui::Margin::same(sz(28.0, 16.0))).show(ui, |ui| {
                     ui.set_width(card_w - 2.0 * sz(28.0, 16.0));
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(tr!("Вход в Steam", "Sign in to Steam")).size(sz(24.0, 20.0)).strong().color(egui::Color32::WHITE));
@@ -64,7 +64,7 @@ impl LauncherApp {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             let en = crate::lang::en();
                             for (code, label, on) in [("en", "English", en), ("ru", "Русский", !en)] {
-                                let fill = if on { theme::CARD } else { egui::Color32::TRANSPARENT };
+                                let fill = if on { theme::CARD() } else { egui::Color32::TRANSPARENT };
                                 let color = if on { egui::Color32::WHITE } else { theme::WEAK };
                                 let b = egui::Button::new(egui::RichText::new(label).size(12.0).color(color)).fill(fill).rounding(3.0);
                                 if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
@@ -91,7 +91,7 @@ impl LauncherApp {
                             });
                             ui.add_space(24.0);
                             let (sep, _) = ui.allocate_exact_size(egui::vec2(1.0, sz(300.0, 230.0)), egui::Sense::hover());
-                            ui.painter().rect_filled(sep, 0.0, theme::CARD);
+                            ui.painter().rect_filled(sep, 0.0, theme::CARD());
                             ui.add_space(14.0);
                             ui.vertical(|ui| {
                                 ui.set_width(qr);
@@ -139,7 +139,7 @@ impl LauncherApp {
         let enter = (pass.lost_focus() || code.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let w = ui.available_width();
         let b = egui::Button::new(egui::RichText::new(tr!("Войти", "Sign in")).size(15.0).strong().color(egui::Color32::WHITE))
-            .fill(theme::ACCENT)
+            .fill(theme::ACCENT())
             .rounding(4.0)
             .min_size(egui::vec2(w, sz(38.0, 32.0)));
         let clicked = ui.add_enabled(can, b).clicked();
@@ -161,7 +161,7 @@ impl LauncherApp {
         }
         ui.add_space(sz(14.0, 6.0));
         let r = ui
-            .add(egui::Label::new(egui::RichText::new(tr!("Продолжить без входа", "Continue without login")).color(theme::ACCENT)).sense(egui::Sense::click()))
+            .add(egui::Label::new(egui::RichText::new(tr!("Продолжить без входа", "Continue without login")).color(theme::ACCENT())).sense(egui::Sense::click()))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tr!(
                 "Только установленные игры и запуск через Steam: пароль Steam вводить не нужно. Войти можно позже.",
@@ -200,7 +200,7 @@ impl LauncherApp {
             }
             None => {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(sz(196.0, 150.0), sz(196.0, 150.0)), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 6.0, theme::CARD);
+                ui.painter().rect_filled(rect, 6.0, theme::CARD());
                 // The button is drawn by hand inside the square (a widget placed with `put` would move
                 // the layout and pull the caption below into the square).
                 let br = egui::Rect::from_center_size(rect.center(), egui::vec2(sz(196.0, 150.0) - 30.0, 34.0));
@@ -208,7 +208,7 @@ impl LauncherApp {
                     .interact(br, ui.id().with("show_qr"), egui::Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(tr!("Войти без пароля: через мобильное приложение Steam", "Sign in without a password: with the Steam mobile app"));
-                let fill = if resp.hovered() { egui::Color32::from_rgb(70, 180, 255) } else { theme::ACCENT };
+                let fill = if resp.hovered() { egui::Color32::from_rgb(70, 180, 255) } else { theme::ACCENT() };
                 ui.painter().rect_filled(br, 4.0, fill);
                 ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, tr!("Показать QR-код", "Show QR code"), egui::FontId::proportional(14.0), egui::Color32::WHITE);
                 if resp.clicked() && !net.busy {

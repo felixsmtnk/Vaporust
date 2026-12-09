@@ -38,7 +38,7 @@ impl LauncherApp {
                     ui.painter().rect_filled(bar, 3.0, egui::Color32::from_rgb(14, 20, 27));
                     let mut fill = bar;
                     fill.set_width(bar.width() * pct);
-                    ui.painter().rect_filled(fill, 3.0, theme::ACCENT);
+                    ui.painter().rect_filled(fill, 3.0, theme::ACCENT());
                     ui.add_space(4.0);
                     // Order, filter, comparison with a friend.
                     ui.horizontal_wrapped(|ui| {
@@ -130,7 +130,7 @@ impl LauncherApp {
                         for a in rows {
                             // A row as on the Steam achievements page: icon, name and description, on the
                             // right the unlock date and how many players have it (with a small bar).
-                            egui::Frame::none().fill(if a.unlocked { theme::CARD } else { egui::Color32::from_rgb(33, 38, 46) }).rounding(2.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                            egui::Frame::none().fill(if a.unlocked { theme::CARD() } else { egui::Color32::from_rgb(33, 38, 46) }).rounding(2.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     let icon = if a.unlocked { &a.icon_unlocked } else { &a.icon_locked };
@@ -175,7 +175,7 @@ impl LauncherApp {
                                         ui.painter().rect_filled(bar, 2.0, egui::Color32::from_rgb(14, 20, 27));
                                         let mut f = bar;
                                         f.set_width(bar.width() * (a.global_percent / 100.0).clamp(0.0, 1.0));
-                                        ui.painter().rect_filled(f, 2.0, theme::BUTTON_HOVER);
+                                        ui.painter().rect_filled(f, 2.0, theme::BUTTON_HOVER());
                                     });
                                 });
                             });

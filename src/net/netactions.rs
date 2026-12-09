@@ -119,8 +119,8 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             let r = a::cart_get(client, &country).await;
             upd(st, ctx, |s| s.cart = Some(r));
         }
-        Cmd::CartAdd(packageid) => {
-            let r = a::cart_add(client, packageid, &country).await;
+        Cmd::CartAdd { pkg: packageid, gift_to, bundle } => {
+            let r = a::cart_add(client, packageid, &country, gift_to, bundle).await;
             let cart = a::cart_get(client, &country).await;
             upd(st, ctx, |s| {
                 s.action_msg = Some(msg(r, tr!("Добавлено в корзину.", "Added to the cart.")));

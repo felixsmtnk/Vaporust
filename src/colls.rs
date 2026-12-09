@@ -17,6 +17,11 @@ pub struct Coll {
     pub name: String,
     pub apps: Vec<u32>,
     pub dynamic: bool,
+    /// A dynamic collection's filters (its games are worked out in the library), games added and
+    /// removed by hand.
+    pub filter: Option<crate::dynfilter::DynamicFilter>,
+    pub added: Vec<u32>,
+    pub removed: Vec<u32>,
 }
 
 pub enum CollCmd {
@@ -45,6 +50,9 @@ fn visible(store: &CollectionsStore) -> Vec<Coll> {
             },
             apps: c.added.iter().copied().filter(|a| c.contains(*a)).collect(),
             dynamic: c.is_dynamic(),
+            filter: c.filter_spec.as_ref().and_then(crate::dynfilter::DynamicFilter::parse),
+            added: c.added.clone(),
+            removed: c.removed.clone(),
         })
         .collect();
     // Favorites first, Hidden last, custom ones alphabetically in between.
@@ -85,10 +93,21 @@ async fn run(client: &SteamClient, cmd: CollCmd) -> Result<Vec<Coll>, String> {
     Ok(visible(&store))
 }
 
+/// One collection change at a time: each one is pull -> edit -> push of the same stored file, so two
+/// quick clicks run one after another instead of the second overwriting the first.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub fn handle(client: &SteamClient, cmd: CollCmd, st: &crate::net::Shared, ctx: &egui::Context) {
     let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-    tokio::spawn(async move {
-        let res = run(&c, cmd).await;
+    // Bound to the login: the answer of a previous account is not written.
+    crate::net::spawn_session(async move {
+        let res = {
+            let _turn = ONE_AT_A_TIME.lock().await;
+            run(&c, cmd).await
+        };
+        if crate::net::stale_task() {
+            return;
+        }
         let mut s = st.lock().unwrap();
         match res {
             Ok(list) => {

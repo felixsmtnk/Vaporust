@@ -178,7 +178,7 @@ impl LauncherApp {
                                                     egui::Image::new(u.as_str()).paint_at(ui, ar);
                                                 }
                                                 None => {
-                                                    ui.painter().rect_filled(ar, 0.0, theme::SIDEBAR);
+                                                    ui.painter().rect_filled(ar, 0.0, theme::SIDEBAR());
                                                 }
                                             }
                                             if tab == 0 {

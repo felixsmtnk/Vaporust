@@ -5,6 +5,80 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## 🔧 Ready, comes in the next version
+
+**Aurelia 0.5.7 and Steam changes**
+- Aurelia updated from 0.3.1 to 0.5.7: QR login fixed (Steam began changing the code's id during the login, and
+  the login never finished), more reliable DLC installs and game moves, Steam Deck only files are not
+  downloaded, cloud saves find folders written in another letter case.
+- Market search works again: Steam removed the old search address (404), Vaporust now uses the new market
+  page's request (30 results at a time).
+- The weekly Steam pages check no longer fails on a mod link followed by text.
+
+**More of Steam, after [SteamInRust](https://github.com/madonchik123/SteamInRust) (MIT)**
+- Store: search suggestions while typing (picture, name, price); an adult content warning with "View
+  page" and "Don't ask again"; price history from IsThereAnyDeal with your own free key (Settings ->
+  Store); "Gift to a friend" with a check whether Steam will deliver to the friend's region, and gift
+  lines in the cart; editions and bundles on game pages and a bundle page (what's inside, what you
+  own); curators: a "Curators" tab (followed and top), curator pages with their reviews, and
+  "Recommended by curators you follow".
+- Library: custom artwork for any game (cover, background, logo, icon; also the pictures set in Steam
+  itself); Steam's dynamic collections show their games (worked out from their filters).
+- Downloads: progress on the taskbar button; quitting during a download asks first.
+- Text fields: a right-click menu (Cut, Copy, Paste, Select all).
+- Friends: "Join game" and "View server info" in a friend's menu; Quick Invite links and searching
+  people by name in "Add friend"; someone's games list with the ones you share; a "Friends & Chat"
+  window (the chat beside the list, Settings -> Window).
+- Chat: /random and /flip results, /pre, /store <game> sends the store link, store links show a game
+  card, the latest screenshot is sent with a right click on the picture button.
+- Community: popular screenshots and artwork of a game; group chats: invite links, leaving a group
+  (experimental).
+- Account: Steam Guard, authenticator, phone and password / email change dates (Settings -> Account).
+- Screenshots: delete to the Recycle Bin; delete an uploaded one from Steam (experimental).
+- Market: your market history (sold, bought, listed, removed).
+- Themes: Steam, Black (OLED), Dark blue, and the accent color (Settings -> Window).
+- Big Picture: full screen with large covers for a TV and a controller (Xbox-style pads or the keyboard;
+  View -> Big Picture or `--bigpicture`).
+- Install as a Windows program: Settings -> About -> Install (Start menu, removal in Windows "Apps").
+- Demo mode for screenshots (`--demo`): made-up friend names, no avatars, no wallet.
+- Trailers inside the program: a separate player window (Windows itself decodes the video; sound, seeking,
+  volume, 360p-1080p quality). Can be turned off in "Settings -> Performance". The player comes from
+  SteamInRust.
+- Market (experimental): "Buy one more" and "Buy" in the market search (the cheapest listing, the price with
+  fees, approval in the mobile app), buy orders, "Turn into gems", "Open booster pack", a "Gems and gifts"
+  tab (pending gifts, booster pack creator), a new trade offer by trade URL or to a friend.
+- "Help -> Steam Support": your support requests and their messages, buttons for common topics.
+- Plugins (experimental): Rhai scripts in the SteamInRust format - pages, items in the game and friend
+  menus, events (friend online, message, game started, download finished), only with the permissions
+  their plugin.toml lists. "Settings -> Plugins", three examples.
+- More languages: translations are `lang/<code>.tsv` files; Ukrainian added (the whole interface). Your own
+  translation: a file in the `<data>\lang` folder (sample: `lang/template.tsv`).
+- Own steamclient (experimental, "Settings -> Launching games"): games started without Steam get your
+  account, owned DLC, achievements and stats (saved to Steam), friends see you playing, playtime is
+  counted. Only 64-bit games without anti-cheat, while Steam is closed. The DLL comes from SteamInRust,
+  Vaporust answers it.
+- The caption of an uploaded screenshot can be edited (experimental); a choice of the program icon
+  ("Settings -> Window").
+
+**Fixes from a code review (Gemini, 0.9.3)**
+- The proxy from the settings now works for everything: Vaporust's own requests (pictures, covers,
+  updates) used to go around it.
+- The language picked in the "Install game" window is kept only when you press "Install"; closing the
+  window or switching accounts forgets it. The language list is asked once per game.
+- Saving the profile no longer resets "Hide profile awards".
+- Downloads that wait in the temporary folder (while Steam is open) are no longer moved back and forth
+  by the paused-download guard; a paused download there is resumed correctly.
+- Two quick changes to collections no longer overwrite each other, and a change from the previous
+  account is dropped after switching accounts.
+- The result of a cancelled install or file operation no longer replaces the result of a new one.
+- Steam pages that redirect are followed only within steamcommunity.com and store.steampowered.com
+  over https.
+- The memory meter works for Steam processes started with more rights.
+- Table view: a late double click no longer opens the game page; long names in the left list show the
+  full name on hover only when they are really cut.
+- The music player no longer redraws the window while paused.
+- New social preview picture (current design, no personal data).
+
 ## ✅ 0.9.3-alpha: Aurelia 0.3.1 and the game language at install
 
 *Released 2026-11-23.*

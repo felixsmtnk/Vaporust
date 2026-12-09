@@ -5,6 +5,9 @@ use super::*;
 use crate::core::acf;
 
 /// Owned games, free licences included.
+/// Apps per artwork request.
+const STORE_ART_BATCH: usize = 250;
+
 pub(crate) fn owned_games_request(steamid: u64) -> CPlayer_GetOwnedGames_Request {
     CPlayer_GetOwnedGames_Request {
         steamid: Some(steamid),
@@ -297,6 +300,49 @@ impl SteamClient {
         Ok(category_online_required(&categories))
     }
 
+    /// Store artwork and type, batched.
+    ///
+    /// Unknown ids are absent.
+    pub async fn fetch_store_art(
+        &self,
+        app_ids: &[u32],
+        country: &str,
+    ) -> Result<HashMap<u32, StoreArt>> {
+        let connection = self.require_connection()?;
+        let mut art = HashMap::new();
+        for chunk in app_ids.chunks(STORE_ART_BATCH) {
+            let mut data = StoreBrowseItemDataRequest::new();
+            data.set_include_assets(true);
+            let mut context = StoreBrowseContext::new();
+            context.set_language("english".to_string());
+            context.set_country_code(country.to_string());
+            let mut request = CStoreBrowse_GetItems_Request::new();
+            request.context = MessageField::some(context);
+            request.data_request = MessageField::some(data);
+            for &id in chunk {
+                let mut item_id = StoreItemID::new();
+                item_id.set_appid(id);
+                request.ids.push(item_id);
+            }
+            let response: CStoreBrowse_GetItems_Response = connection
+                .service_method(request)
+                .await
+                .context("failed calling StoreBrowse.GetItems for artwork")?;
+            // Removed apps echo only `id`.
+            for item in &response.store_items {
+                let id = if item.appid() != 0 {
+                    item.appid()
+                } else {
+                    item.id()
+                };
+                if id != 0 {
+                    art.insert(id, store_art(item));
+                }
+            }
+        }
+        Ok(art)
+    }
+
     /// Fetch human-facing store metadata for one or more apps via the
     /// `StoreBrowse.GetItems` service method (over the CM connection — no HTTPS
     /// storefront API). Returns one [`StoreAppInfo`] per app the store knows
@@ -369,7 +415,12 @@ impl SteamClient {
         Ok(apps)
     }
 
-    pub async fn get_product_info(&mut self, appid: u32) -> Result<Vec<LaunchInfo>> {
+    /// Launch entries for `app`, and the platform its installed depots pin down.
+    pub async fn get_product_info(
+        &mut self,
+        app: &LibraryGame,
+    ) -> Result<(Vec<LaunchInfo>, Option<DepotPlatform>)> {
+        let appid = app.app_id;
         let buffer = match self
             .pics_buffer(
                 appid,
@@ -399,14 +450,31 @@ impl SteamClient {
             }
             Err(err) => return Err(err),
         };
+        self.product_info_from_buffer(app, &buffer, DepotPlatform::host())
+    }
 
-        let raw_vdf = String::from_utf8_lossy(&buffer);
+    pub(super) fn product_info_from_buffer(
+        &self,
+        app: &LibraryGame,
+        buffer: &[u8],
+        host: DepotPlatform,
+    ) -> Result<(Vec<LaunchInfo>, Option<DepotPlatform>)> {
+        let appid = app.app_id;
+        let raw_vdf = String::from_utf8_lossy(buffer);
         if raw_vdf.trim().is_empty() {
             bail!("empty appinfo payload returned for app {appid}")
         }
 
-        parse_launch_info_from_vdf(appid, &raw_vdf)
-            .context("failed to parse launch metadata from PICS appinfo")
+        let options = parse_launch_info_from_vdf(appid, &raw_vdf, host)
+            .context("failed to parse launch metadata from PICS appinfo")?;
+        Ok((options, self.installed_depot_platform(app, buffer)))
+    }
+
+    fn installed_depot_platform(&self, app: &LibraryGame, buffer: &[u8]) -> Option<DepotPlatform> {
+        let (installed, ..) = self.local_manifest_info(app).ok()?;
+        let vdf = find_vdf_in_pics(buffer).ok()?;
+        let rows = pics_depots_value(&vdf)?.as_obj()?;
+        pics::installed_depot_platform(rows, app.app_id, &installed)
     }
 }
 

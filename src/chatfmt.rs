@@ -211,12 +211,32 @@ fn parse_at(msg: &str, depth: u32) -> Vec<Seg> {
 
         if !closing {
             match name.as_str() {
-                "spoiler" | "code" | "quote" => {
+                "random" | "flip" => {
+                    // Steam turns /random and /flip into these itself (it picks the result).
+                    let (b, tail) = inner(&name).unwrap_or(("", body));
+                    flush(&mut text, &mut segs);
+                    let result = attr(tag, "result").unwrap_or_else(|| b.trim().to_string());
+                    segs.push(Seg::Text(if name == "random" {
+                        let min = attr(tag, "min").unwrap_or_else(|| "1".into());
+                        let max = attr(tag, "max").unwrap_or_else(|| "100".into());
+                        trf!("[случайное число от {min} до {max}: {result}]", "[random number from {min} to {max}: {result}]")
+                    } else {
+                        let side = match result.to_ascii_lowercase().as_str() {
+                            "heads" | "1" | "true" => tr!("орел", "heads"),
+                            "tails" | "0" | "false" => tr!("решка", "tails"),
+                            _ => "?",
+                        };
+                        trf!("[подбросил монетку: {side}]", "[flipped a coin: {side}]")
+                    }));
+                    rest = tail;
+                    continue;
+                }
+                "spoiler" | "code" | "quote" | "pre" => {
                     if let Some((b, tail)) = inner(&name) {
                         flush(&mut text, &mut segs);
                         segs.push(match name.as_str() {
                             "spoiler" => Seg::Spoiler(plain_at(b, depth + 1)),
-                            "code" => Seg::Code(b.trim_matches(['\n', '\r']).to_string()),
+                            "code" | "pre" => Seg::Code(b.trim_matches(['\n', '\r']).to_string()),
                             _ => Seg::Quote { author: attr(tag, "author").filter(|a| !a.is_empty()), text: plain_at(b, depth + 1) },
                         });
                         rest = tail;
@@ -552,7 +572,7 @@ mod safety_tests {
         let me = "/me ".repeat(5000) + "x";
         let _ = parse(&me);
         let _ = preview(&me);
-        let sp = "[spoiler]".repeat(3000) + "x" + &"[/spoiler]".repeat(3000);
+        let sp = "[spoiler]".repeat(3000) + "x" + "[/spoiler]".repeat(3000).as_str();
         let _ = parse(&sp);
         let q = "[quote]".repeat(3000);
         let _ = copy_text(&q);
@@ -573,5 +593,26 @@ mod safety_tests {
     fn copy_keeps_hidden_parts() {
         let t = copy_text("a [spoiler]тайна[/spoiler] [url=https://x.example/]сайт[/url] [img src=https://images.steamusercontent.com/ugc/1/][/img]");
         assert!(t.contains("тайна") && t.contains("сайт (https://x.example/)") && t.contains("https://images.steamusercontent.com/ugc/1/"), "{t}");
+    }
+}
+
+/// The game of a Steam Store link (store.steampowered.com/app/<id>/...), for a card in the chat.
+pub fn store_app_id(url: &str) -> Option<u32> {
+    if host_of(url) != "store.steampowered.com" {
+        return None;
+    }
+    let rest = &url[url.find("/app/")? + 5..];
+    rest.split(['/', '?', '#']).next()?.parse().ok().filter(|id| *id > 0)
+}
+
+#[cfg(test)]
+mod store_link_tests {
+    #[test]
+    fn store_links() {
+        assert_eq!(super::store_app_id("https://store.steampowered.com/app/70/HalfLife/"), Some(70));
+        assert_eq!(super::store_app_id("https://evil.example/store.steampowered.com/app/70/"), None);
+        assert_eq!(super::store_app_id("https://store.steampowered.com/about/"), None);
+        let s = super::parse(r#"[random min="1" max="6" result="4"][/random] [flip result="heads"][/flip]"#);
+        assert!(matches!(&s[0], super::Seg::Text(t) if t.contains('4')));
     }
 }

@@ -100,6 +100,10 @@ pub struct Settings {
     pub queue_paused: bool,
     /// Store price region (country code); None - by the IP of the Steam connection.
     pub store_country: Option<String>,
+    /// IsThereAnyDeal API key for price history (the user's own, free); empty - not set.
+    pub itad_key: String,
+    /// Store pages with adult content open without asking ("Do not ask again").
+    pub mature_ok: bool,
     /// List or grid.
     pub view: View,
     /// Games Vaporust started downloading and has not finished: while the download is not running, their
@@ -112,6 +116,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Games launched without Steam (checkbox in "Properties").
     pub no_steam: std::collections::BTreeSet<u32>,
+    /// Experimental: games started without Steam get Vaporust's own steamclient (steamdll.rs).
+    pub own_steamclient: bool,
     /// Show family library games in "All games".
     pub show_family: bool,
     /// Download schedule: window hours [sched_from, sched_to).
@@ -159,10 +165,22 @@ pub struct Settings {
     pub games_only: bool,
     /// The friends list as a separate window (as in Steam) instead of the right side of the main window.
     pub friends_window: bool,
+    /// In the separate friends window: the open chat beside the list, in one "Friends & Chat" window (as Steam).
+    pub chat_docked: bool,
+    /// Theme (theme::THEMES ids: steam, oled, classic) and accent color (theme::ACCENTS ids).
+    pub theme: String,
+    pub accent: String,
+    /// Look of the window and taskbar icon (icons::set_style ids).
+    pub app_icon: u8,
     /// Smart collections (rules, picked every time), like Steam dynamic collections.
     pub smart: Vec<crate::smartcoll::Smart>,
     pub window: Option<crate::winpos::WinPos>,
     /// Performance: animations (stickers, GIFs, chat effects, loading icons).
+    /// Trailers play in the program (trailer.rs), otherwise in the browser; and their volume.
+    pub trailer_in_app: bool,
+    /// Turned-on plugins: id -> the permission keys approved when turning it on.
+    pub plugins_on: std::collections::HashMap<String, Vec<String>>,
+    pub trailer_volume: f32,
     pub animations: bool,
     /// Game covers and backgrounds in the library.
     pub covers: bool,
@@ -174,6 +192,8 @@ pub struct Settings {
     pub friend_notes: std::collections::BTreeMap<u64, String>,
     /// Own notes on games (appid -> text).
     pub game_notes: std::collections::BTreeMap<u32, String>,
+    /// Own artwork for games: appid -> [cover, background, logo, icon] files (None - Steam's own).
+    pub custom_art: std::collections::BTreeMap<u32, [Option<String>; 4]>,
     /// Startup section: 0 - Library, 1 - Store.
     pub start_view: u8,
     /// Collapsed friend groups: 0 in game, 1 online, 2 offline.
@@ -257,11 +277,14 @@ impl Default for Settings {
             current_download: None,
             resume_downloads: true,
             store_country: None,
+            itad_key: String::new(),
+            mature_ok: false,
             view: View::Grid,
             holding: Vec::new(),
             pinned: Default::default(),
             check_updates: true,
             no_steam: Default::default(),
+            own_steamclient: false,
             show_family: true,
             sched_from: 1,
             sched_to: 7,
@@ -284,9 +307,16 @@ impl Default for Settings {
             light_mode: false,
             games_only: false,
             friends_window: false,
+            chat_docked: false,
+            theme: String::new(),
+            accent: String::new(),
+            app_icon: 0,
             smart: Vec::new(),
             language: String::new(),
             window: None,
+            trailer_in_app: true,
+            plugins_on: Default::default(),
+            trailer_volume: 0.7,
             animations: true,
             covers: true,
             economy: false,
@@ -294,6 +324,7 @@ impl Default for Settings {
             fav_friends: Default::default(),
             friend_notes: Default::default(),
             game_notes: Default::default(),
+            custom_art: Default::default(),
             start_view: 0,
             friend_groups_closed: Default::default(),
             wish_upcoming: Default::default(),

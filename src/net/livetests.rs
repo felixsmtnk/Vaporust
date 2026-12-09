@@ -426,7 +426,7 @@ mod small_games_live {
             ids.extend(c.fetch_family_shared_apps().await.unwrap_or_default().into_iter().map(|a| (a.app_id, a.name)));
             let mut out = Vec::new();
             for (id, name) in ids.into_iter().filter(|(id, _)| !installed.contains(id)).take(120) {
-                if let Ok(e) = c.estimate_install_size(id, aurelia::core::models::DepotPlatform::Windows).await {
+                if let Ok(e) = c.estimate_install_size(id, aurelia::core::models::DepotPlatform::Windows, &aurelia::steam_client::DlcSelection::All).await {
                     if e.download_size > 0 && e.download_size < 60_000_000 {
                         out.push((e.download_size, id, name));
                     }

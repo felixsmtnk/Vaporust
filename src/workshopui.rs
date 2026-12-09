@@ -171,13 +171,13 @@ fn tile(ui: &mut egui::Ui, it: &aurelia::core::models::WorkshopItem, w: f32, sub
         ui.put(img_rect, img);
     }
     if hovered {
-        p.rect_stroke(img_rect, 3.0, egui::Stroke::new(2.0_f32, crate::theme::ACCENT));
+        p.rect_stroke(img_rect, 3.0, egui::Stroke::new(2.0_f32, crate::theme::ACCENT()));
     }
     // Subscription: a green check mark if subscribed; "+" on hover.
     if subscribed || hovered {
         let b = egui::Rect::from_min_size(egui::pos2(img_rect.right() - 34.0, img_rect.top() + 6.0), egui::vec2(28.0, 28.0));
         let br = ui.interact(b, ui.id().with(("ws_sub", it.id)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let fill = if subscribed { crate::theme::PLAY } else if br.hovered() { crate::theme::ACCENT } else { egui::Color32::from_rgba_unmultiplied(20, 26, 34, 220) };
+        let fill = if subscribed { crate::theme::PLAY } else if br.hovered() { crate::theme::ACCENT() } else { egui::Color32::from_rgba_unmultiplied(20, 26, 34, 220) };
         p.rect_filled(b, 4.0, fill);
         let c = b.center();
         let s = egui::Stroke::new(2.2_f32, egui::Color32::WHITE);
@@ -212,7 +212,7 @@ fn tile(ui: &mut egui::Ui, it: &aurelia::core::models::WorkshopItem, w: f32, sub
         p.text(
             egui::pos2(rect.right(), sy),
             egui::Align2::RIGHT_CENTER,
-            crate::store::group_digits(it.subscriptions),
+            crate::store::group_digits(it.subscriptions as u64),
             egui::FontId::proportional(11.5),
             crate::theme::WEAK,
         );
@@ -569,7 +569,7 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
                                 .sense(egui::Sense::click()),
                         );
                         if i == cur {
-                            ui.painter().rect_stroke(r.rect, 3.0, egui::Stroke::new(2.0_f32, crate::theme::ACCENT));
+                            ui.painter().rect_stroke(r.rect, 3.0, egui::Stroke::new(2.0_f32, crate::theme::ACCENT()));
                         }
                         if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             w.preview = i;
@@ -655,7 +655,7 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     for t in &d.tags {
-                        egui::Frame::none().fill(crate::theme::CARD).rounding(3.0).inner_margin(egui::Margin::symmetric(6.0, 2.0)).show(ui, |ui| {
+                        egui::Frame::none().fill(crate::theme::CARD()).rounding(3.0).inner_margin(egui::Margin::symmetric(6.0, 2.0)).show(ui, |ui| {
                             ui.label(egui::RichText::new(t).size(12.0));
                         });
                     }
@@ -669,7 +669,7 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
     });
     ui.add_space(12.0);
     // Description - in a card, in normal text size.
-    egui::Frame::none().fill(crate::theme::CARD).rounding(4.0).inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
+    egui::Frame::none().fill(crate::theme::CARD()).rounding(4.0).inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(egui::RichText::new(tr!("Описание", "Description")).size(15.0).strong());
         ui.add_space(6.0);
@@ -845,7 +845,7 @@ fn collections_view(ui: &mut egui::Ui, w: &mut WsUi, net: &net::NetState, ws: &W
         }
         Some(Ok(list)) => {
             for c in list {
-                let r = egui::Frame::none().fill(crate::theme::CARD).rounding(3.0).inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
+                let r = egui::Frame::none().fill(crate::theme::CARD()).rounding(3.0).inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width().min(900.0));
                     ui.horizontal(|ui| {
                         if !c.preview.is_empty() {

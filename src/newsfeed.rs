@@ -351,7 +351,7 @@ impl LauncherApp {
             ui.spacing_mut().item_spacing.x = gap;
             for it in items {
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 64.0), egui::Sense::click());
-                let bg = if resp.hovered() { egui::Color32::from_rgb(52, 66, 86) } else { crate::theme::CARD };
+                let bg = if resp.hovered() { egui::Color32::from_rgb(52, 66, 86) } else { crate::theme::CARD() };
                 ui.painter().rect_filled(rect, 3.0, bg);
                 let img = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 12.5), egui::vec2(104.0, 39.0));
                 egui::Image::new(format!(

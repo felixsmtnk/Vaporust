@@ -44,6 +44,9 @@ pub fn guarded(cmd: &Cmd) -> bool {
     use crate::social::SocialCmd;
     use crate::store::StoreCmd;
     use crate::trade::MarketCmd;
+    if let Cmd::Market(MarketCmd::Econ(e)) = cmd {
+        return e.spends();
+    }
     matches!(
         cmd,
         Cmd::GroupMembership { .. }
@@ -65,6 +68,9 @@ pub fn guarded(cmd: &Cmd) -> bool {
             | Cmd::PrivacySave(_)
             | Cmd::AvatarUpload(_)
             | Cmd::CraftBadge { .. }
+            | Cmd::DeleteShot { .. }
+            | Cmd::ShotCaption { .. }
+            | Cmd::GroupLeave(_)
             | Cmd::Social(SocialCmd::Block(..))
             | Cmd::Store(StoreCmd::ReviewVote { .. })
             | Cmd::Store(StoreCmd::FollowCurator(..))

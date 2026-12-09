@@ -58,6 +58,7 @@ pub fn set_download(d: Option<(String, f32)>) {
         }
         *last = key;
     }
+    crate::taskbar::set(d.as_ref().map(|x| x.1));
     send(TrayCmd::Download(d));
 }
 

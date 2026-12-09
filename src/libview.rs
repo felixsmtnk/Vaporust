@@ -33,6 +33,8 @@ pub enum Action {
     Folder(u32),
     /// Own note for the game (edit window).
     Note(u32, String),
+    /// Own artwork for the game (cover, background, logo, icon).
+    Art(u32, String),
     /// Desktop shortcut for the game.
     Shortcut(u32, String),
     /// Close the running game (like the window's close button).
@@ -102,7 +104,7 @@ pub fn list(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, sort: &mu
         let r = egui::Rect::from_min_max(egui::pos2(x0, head.top()), egui::pos2(head.left() + xs.get(i + 1).copied().unwrap_or(w), head.bottom()));
         let resp = ui.interact(r, ui.id().with(("table_head", i)), if s.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
         let on = s.is_some_and(|s| s == *sort);
-        let color = if on { theme::ACCENT } else if resp.hovered() && s.is_some() { egui::Color32::WHITE } else { theme::WEAK };
+        let color = if on { theme::ACCENT() } else if resp.hovered() && s.is_some() { egui::Color32::WHITE } else { theme::WEAK };
         // Text does not spill into the next column: draw only inside its own cell (with an 8 gap).
         let cell = egui::Rect::from_min_max(r.min, egui::pos2((r.right() - 8.0).max(r.left()), r.bottom()));
         ui.painter_at(cell).text(r.left_center(), egui::Align2::LEFT_CENTER, *label, egui::FontId::proportional(11.0), color);
@@ -157,9 +159,9 @@ pub fn list(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, sort: &mu
             let (state, color) = if c.running == Some(r.appid) {
                 (tr!("в игре", "playing"), theme::PLAY_TEXT)
             } else if c.installing_now(r.appid) {
-                (tr!("загружается", "downloading"), theme::ACCENT)
+                (tr!("загружается", "downloading"), theme::ACCENT())
             } else if c.queued.contains(&r.appid) {
-                (tr!("в очереди", "queued"), theme::ACCENT)
+                (tr!("в очереди", "queued"), theme::ACCENT())
             } else if r.ready && c.needs_update(r) {
                 (tr!("есть обновление", "update available"), egui::Color32::from_rgb(230, 170, 60))
             } else if r.ready {
@@ -197,9 +199,11 @@ pub fn list(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, sort: &mu
     });
     let pending: Option<(u32, f64)> = ui.ctx().data(|d| d.get_temp(egui::Id::new("table_pending_page")));
     if let Some((appid, at)) = pending {
-        if ui.input(|i| i.time) - at >= 0.3 {
+        let dt = ui.input(|i| i.time) - at;
+        if dt >= 0.3 {
             ui.ctx().data_mut(|d| d.remove::<(u32, f64)>(egui::Id::new("table_pending_page")));
-            if out.is_none() {
+            // A click left behind when the table was closed in those 0.3 s is dropped, not acted on later.
+            if out.is_none() && dt < 1.5 {
                 out = Some(Action::Page(appid));
             }
         } else {
@@ -350,7 +354,7 @@ fn tile_ui(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, tile: egui::Vec
             }
         } else {
             // Blue button with a down arrow (download), like "Install" in Steam.
-            painter.rect_filled(b, 4.0, if over { egui::Color32::from_rgb(71, 160, 240) } else { theme::ACCENT });
+            painter.rect_filled(b, 4.0, if over { egui::Color32::from_rgb(71, 160, 240) } else { theme::ACCENT() });
             let st = egui::Stroke::new(2.5_f32, egui::Color32::WHITE);
             painter.line_segment([egui::pos2(cx, cy - 9.0), egui::pos2(cx, cy + 5.0)], st);
             painter.line_segment([egui::pos2(cx - 6.0, cy - 1.0), egui::pos2(cx, cy + 5.0)], st);
@@ -474,7 +478,7 @@ pub fn sidebar(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, select
             let sel = selected == Some(r.appid);
             let p = ui.painter_at(rect);
             if sel {
-                p.rect_filled(rect, 0.0, theme::SELECTED);
+                p.rect_filled(rect, 0.0, theme::SELECTED());
             } else if resp.hovered() {
                 p.rect_filled(rect, 0.0, egui::Color32::from_rgb(52, 58, 69));
             }
@@ -495,7 +499,7 @@ pub fn sidebar(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, select
             let (suffix, color) = if c.running == Some(r.appid) {
                 (tr!(" - в игре", " - playing"), theme::PLAY_TEXT)
             } else if c.installing_now(r.appid) {
-                (tr!(" - загрузка", " - downloading"), theme::ACCENT)
+                (tr!(" - загрузка", " - downloading"), theme::ACCENT())
             } else if r.ready && c.needs_update(r) {
                 (tr!(" - обновление", " - Update"), theme::LIGHT_BLUE)
             } else if r.installed && !r.ready {
@@ -514,7 +518,7 @@ pub fn sidebar(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, select
                 f.layout_job(job)
             });
             // A cut-off name (narrow column, large scale): the full name on hover.
-            let cut = galley.rows.iter().any(|row| row.ends_with_newline) || galley.rows.first().is_some_and(|row| row.glyphs.len() < r.name.chars().count());
+            let cut = galley.rows.first().is_some_and(|row| row.glyphs.len() < r.name.chars().count() || (row.glyphs.last().is_some_and(|g| g.chr == '…') && !r.name.ends_with('…')));
             p.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
             collections_menu(&resp, r, c, &mut out);
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -603,7 +607,7 @@ fn stat(ui: &mut egui::Ui, icon: Option<theme::Icon>, label: &str, value: String
                     ui.painter().rect_filled(rr, 2.0, egui::Color32::from_rgb(14, 20, 27));
                     let mut done = rr;
                     done.set_width(rr.width() * f.clamp(0.0, 1.0));
-                    ui.painter().rect_filled(done, 2.0, theme::ACCENT);
+                    ui.painter().rect_filled(done, 2.0, theme::ACCENT());
                 }
             });
         });
@@ -614,7 +618,7 @@ fn stat(ui: &mut egui::Ui, icon: Option<theme::Icon>, label: &str, value: String
 fn side_box(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     theme::caps_title(ui, title, None);
     ui.add_space(4.0);
-    egui::Frame::none().fill(theme::CARD).rounding(2.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+    egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         add(ui);
     });
@@ -670,7 +674,7 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                 let uv = egui::Rect::from_min_max(egui::pos2(0.0, (1.0 - vis) / 2.0), egui::pos2(1.0, (1.0 + vis) / 2.0));
                 painter.image(tex.id(), rect, uv, egui::Color32::WHITE);
             }
-            _ => theme::vgradient_rect(&painter, rect, egui::Color32::from_rgb(42, 52, 66), theme::BG),
+            _ => theme::vgradient_rect(&painter, rect, egui::Color32::from_rgb(42, 52, 66), theme::BG()),
         }
         // The logo in the lower left, as in Steam; without it - the name.
         let logo = if covers_on { covers.logo(r.appid) } else { Cover::Missing };
@@ -804,6 +808,7 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                             item(ui, tr!("Ярлык на рабочем столе", "Desktop shortcut"), tr!("Ярлык на рабочем столе: запуск игры через Vaporust", "Desktop shortcut: launch the game through Vaporust"), Action::Shortcut(r.appid, r.name.clone()));
                         }
                         item(ui, tr!("Заметка", "Notes"), tr!("Своя заметка к игре (видна только вам)", "Your own note for the game (only you see it)"), Action::Note(r.appid, r.name.clone()));
+                        item(ui, tr!("Свои картинки...", "Custom artwork..."), tr!("Своя обложка, фон, логотип и значок игры", "Your own cover, background, logo and icon for the game"), Action::Art(r.appid, r.name.clone()));
                         if steam_game {
                             let support = d.support.map(str::to_string).unwrap_or_else(|| format!("https://help.steampowered.com/wizard/HelpWithGame/?appid={}", r.appid));
                             if ui.button(tr!("Поддержка", "Support")).on_hover_text(tr!("Поддержка игры: сайт разработчика или помощь Steam", "Game support: the developer's website or Steam Support")).clicked() {
@@ -811,8 +816,8 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                                 ui.close_menu();
                             }
                             if let Some(t) = d.trailer {
-                                if ui.button(tr!("Трейлер", "Trailer")).on_hover_text(tr!("Открыть трейлер игры в браузере", "Open the game trailer in the browser")).clicked() {
-                                    ui.ctx().open_url(egui::OpenUrl::new_tab(t));
+                                if ui.button(tr!("Трейлер", "Trailer")).clicked() {
+                                    crate::trailer::open(ui.ctx(), t, &r.name);
                                     ui.close_menu();
                                 }
                             }
@@ -824,6 +829,9 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                                 tr!("Указать папку с уже скачанными файлами игры (например, скопированной с другого ПК)", "Point to a folder with already downloaded game files (for example copied from another PC)"),
                                 Action::Import(r.appid, r.name.clone()),
                             );
+                        }
+                        if steam_game {
+                            crate::pluginhost::game_menu(ui, r.appid);
                         }
                     });
                     more.response.on_hover_text(tr!("Папка, ярлык, заметка, поддержка, трейлер", "Folder, shortcut, notes, support, trailer"));
@@ -885,7 +893,7 @@ fn left_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opti
             let mut sorted: Vec<_> = dlc.iter().filter_map(|d| c.net.app_names.get(&d.app_id).map(|n| (d, n.clone()))).collect();
             let unnamed = dlc.len() - sorted.len();
             sorted.sort_by_key(|(d, _)| !d.owned);
-            egui::Frame::none().fill(theme::CARD).rounding(2.0).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
+            egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 for (d, name) in sorted.iter().take(8) {
                     ui.horizontal(|ui| {
@@ -928,7 +936,7 @@ fn left_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opti
         Some(Ok(items)) => {
             for n in items {
                 ui.add(egui::Label::new(theme::spaced(&fmt_day(n.date).to_uppercase(), egui::FontId::proportional(11.0), theme::DIM, 0.6)).selectable(false));
-                let card = egui::Frame::none().fill(theme::CARD).rounding(2.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                let card = egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add(egui::Label::new(egui::RichText::new(&n.title).font(theme::semibold(14.0)).color(theme::TEXT)).wrap());
                     let text = crate::store::unglue(&crate::store::plain_text(&n.contents));
@@ -939,7 +947,7 @@ fn left_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opti
                 });
                 let resp = ui.interact(card.response.rect, ui.id().with(("news", &n.gid)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if resp.hovered() {
-                    ui.painter().rect_stroke(card.response.rect, 2.0, egui::Stroke::new(1.0_f32, theme::BUTTON_HOVER));
+                    ui.painter().rect_stroke(card.response.rect, 2.0, egui::Stroke::new(1.0_f32, theme::BUTTON_HOVER()));
                 }
                 if resp.clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(&n.url));
@@ -1025,7 +1033,7 @@ fn right_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opt
             ui.painter().rect_filled(bar, 3.0, egui::Color32::from_rgb(14, 20, 27));
             let mut f = bar;
             f.set_width(bar.width() * pct);
-            ui.painter().rect_filled(f, 3.0, theme::ACCENT);
+            ui.painter().rect_filled(f, 3.0, theme::ACCENT());
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);

@@ -133,7 +133,7 @@ fn thin_bar(ui: &mut egui::Ui, frac: f32, width: f32) {
     ui.painter().rect_filled(r, 3.0, egui::Color32::from_rgb(45, 52, 64));
     let mut d = r;
     d.set_width((r.width() * frac.clamp(0.0, 1.0)).max(if frac > 0.0 { 6.0 } else { 0.0 }));
-    ui.painter().rect_filled(d, 3.0, theme::ACCENT);
+    ui.painter().rect_filled(d, 3.0, theme::ACCENT());
 }
 
 /// Stat column to the right of the graph.
@@ -181,7 +181,7 @@ fn graph(ui: &mut egui::Ui, height: f32) {
         mesh.add_triangle(base, base + 2, base + 3);
     }
     p.add(egui::Shape::mesh(mesh));
-    p.add(egui::Shape::line(pts, egui::Stroke::new(1.5_f32, theme::ACCENT)));
+    p.add(egui::Shape::line(pts, egui::Stroke::new(1.5_f32, theme::ACCENT())));
 }
 
 impl LauncherApp {
@@ -214,7 +214,7 @@ impl LauncherApp {
             ui.painter().rect_filled(bar, 0.0, egui::Color32::from_rgb(45, 52, 64));
             let mut done = bar;
             done.set_width(bar.width() * frac);
-            ui.painter().rect_filled(done, 0.0, theme::ACCENT);
+            ui.painter().rect_filled(done, 0.0, theme::ACCENT());
         }
         if resp.on_hover_text(tr!("Текущая загрузка и очередь", "Current download and queue")).clicked() {
             self.close_extras(View::Downloads);
@@ -259,7 +259,7 @@ impl LauncherApp {
             // on top of it stay clickable.
             let card_id = ui.id().with("dl_card");
             let bg = active.and_then(|_| menu_area(ui, card_id));
-            let card = egui::Frame::none().fill(theme::CARD).inner_margin(egui::Margin::same(14.0)).rounding(4.0).show(ui, |ui| {
+            let card = egui::Frame::none().fill(theme::CARD()).inner_margin(egui::Margin::same(14.0)).rounding(4.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let Some(inst) = active else {
                     // Idle, as in Steam: the empty graph with the network, peak and disk numbers.
@@ -292,7 +292,7 @@ impl LauncherApp {
                         ui.label(egui::RichText::new(&inst.name).font(crate::theme::semibold(19.0)).color(egui::Color32::WHITE));
                         let what = if is_install { tr!("ЗАГРУЗКА", "DOWNLOADING") } else { tr!("РАБОТА С ФАЙЛАМИ", "WORKING WITH FILES") };
                         let head = if inst.total > 0 { format!("{what} - {:.0}%", frac * 100.0) } else { what.to_string() };
-                        ui.label(egui::RichText::new(head).size(12.0).strong().color(theme::ACCENT));
+                        ui.label(egui::RichText::new(head).size(12.0).strong().color(theme::ACCENT()));
                         ui.label(egui::RichText::new(&inst.stage).size(12.0).color(theme::WEAK));
                         ui.add_space(4.0);
                         thin_bar(ui, frac, (ui.available_width() - 190.0).max(160.0));
@@ -681,7 +681,7 @@ fn row(
 ) {
     let id = ui.id().with(("dl_row", key));
     let bg = menu_area(ui, id);
-    let frame = egui::Frame::none().fill(theme::SIDEBAR).inner_margin(egui::Margin::symmetric(10.0, 6.0)).rounding(3.0).show(ui, |ui| {
+    let frame = egui::Frame::none().fill(theme::SIDEBAR()).inner_margin(egui::Margin::symmetric(10.0, 6.0)).rounding(3.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             if !crate::custom::is_custom(appid) {

@@ -9,6 +9,15 @@ use eframe::egui;
 /// State of the community windows.
 #[derive(Default)]
 pub struct SocialUi {
+    /// Someone's games window: (SteamID, name), its search and "shared only".
+    pub user_games: Option<(u64, String)>,
+    pub user_games_q: String,
+    pub user_games_shared: bool,
+    /// "Add friend": a Quick Invite link being accepted (whose, token) and the name searched for.
+    pub add_invite: Option<(u64, String)>,
+    pub add_search: Option<String>,
+    /// "View server info": (address, answer; None - still asking).
+    pub server_info: std::sync::Arc<std::sync::Mutex<Option<(String, Option<Result<crate::joingame::ServerInfo, String>>)>>>,
     /// Open profile (SteamID64).
     pub profile: Option<u64>,
     /// The "Add friend" window is open.
@@ -57,13 +66,37 @@ pub enum FriendAction {
     Note(u64, String),
     /// Own nickname for a friend.
     Nick(u64, String),
+    /// Join the friend's game: (appid, Steam command).
+    Join(u32, String),
+    /// Ask the friend's game server about itself (address for the query).
+    ServerInfo(String),
 }
 
 /// Right-click menu on a friend.
-pub fn friend_menu(resp: &egui::Response, id: u64, name: &str, fav: bool, out: &mut Option<FriendAction>) {
+pub fn friend_menu(resp: &egui::Response, id: u64, name: &str, fav: bool, join: Option<(u32, aurelia::steam_client::JoinInfo)>, out: &mut Option<FriendAction>) {
     resp.context_menu(|ui| {
         ui.label(egui::RichText::new(name).strong());
         ui.separator();
+        // Where the friend plays: join through Steam, the server info (as Steam's friend menu).
+        if let Some((appid, j)) = &join {
+            if let Some(url) = crate::joingame::join_url(*appid, id, j) {
+                if ui
+                    .button(tr!("Присоединиться к игре", "Join game"))
+                    .on_hover_text(tr!("Запустить игру через Steam и войти туда же, где друг", "Start the game through Steam and join where the friend is"))
+                    .clicked()
+                {
+                    *out = Some(FriendAction::Join(*appid, url));
+                    ui.close_menu();
+                }
+            }
+            if let Some(addr) = crate::joingame::query_addr(j) {
+                if ui.button(tr!("Сведения о сервере", "View server info")).clicked() {
+                    *out = Some(FriendAction::ServerInfo(addr));
+                    ui.close_menu();
+                }
+            }
+            ui.separator();
+        }
         if ui.button(if fav { tr!("Убрать из избранных", "Remove from favorites") } else { tr!("В избранные", "Add to favorites") }).clicked() {
             *out = Some(FriendAction::Favorite(id));
             ui.close_menu();
@@ -101,6 +134,7 @@ pub fn friend_menu(resp: &egui::Response, id: u64, name: &str, fav: bool, out: &
             *out = Some(FriendAction::Block(id));
             ui.close_menu();
         }
+        crate::pluginhost::friend_menu(ui, id);
     });
 }
 
@@ -179,7 +213,7 @@ impl LauncherApp {
                     egui::Image::new(u).rounding(3.0).paint_at(ui, ar);
                 }
                 None => {
-                    ui.painter().rect_filled(ar, 3.0, crate::theme::CARD);
+                    ui.painter().rect_filled(ar, 3.0, crate::theme::CARD());
                 }
             }
             ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(2.0_f32, color));
@@ -320,6 +354,26 @@ impl LauncherApp {
                 let text = self.settings.friend_notes.get(&id).cloned().unwrap_or_default();
                 self.social_ui.note_edit = Some((id, name, text));
             }
+            FriendAction::Join(appid, url) => {
+                if self.games.iter().any(|g| g.appid == appid && g.ready) {
+                    self.join_url = Some(url);
+                    self.start(appid, ctx);
+                } else {
+                    crate::popup::push(crate::popup::Kind::Info, tr!("Присоединиться к игре", "Join game"), tr!("Сначала установите эту игру.", "Install this game first."));
+                }
+            }
+            FriendAction::ServerInfo(addr) => {
+                let slot = self.social_ui.server_info.clone();
+                *slot.lock().unwrap() = Some((addr.clone(), None));
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let r = crate::joingame::query(&addr);
+                    if let Some(s) = slot.lock().unwrap().as_mut().filter(|s| s.0 == addr) {
+                        s.1 = Some(r);
+                    }
+                    ctx.request_repaint();
+                });
+            }
         }
     }
 
@@ -363,7 +417,7 @@ impl LauncherApp {
                 egui::Image::new(bg).tint(egui::Color32::from_gray(175)).paint_at(ui, r);
                 let fade = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - h * 0.45), r.max);
                 let mut mesh = egui::Mesh::default();
-                let (a, b) = (crate::theme::BG.gamma_multiply(0.0), crate::theme::BG);
+                let (a, b) = (crate::theme::BG().gamma_multiply(0.0), crate::theme::BG());
                 mesh.colored_vertex(fade.left_top(), a);
                 mesh.colored_vertex(fade.right_top(), a);
                 mesh.colored_vertex(fade.right_bottom(), b);
@@ -542,6 +596,12 @@ impl LauncherApp {
                     self.close_extras(crate::View::Library);
                     self.view = crate::View::Library;
                     self.lib_page = None;
+                } else if l.starts_with("игры") || l.starts_with("games") {
+                    // Someone's games inside the program (as SteamInRust's profile pages): with hours and the ones you share.
+                    if !net.user_games.contains_key(&id) {
+                        let _ = self.tx.send(Cmd::UserGames(id));
+                    }
+                    self.social_ui.user_games = Some((id, name.clone()));
                 } else if l.starts_with("скриншоты") || l.starts_with("screenshots") {
                     if is_me {
                         self.open_shots(None);
@@ -558,6 +618,111 @@ impl LauncherApp {
 
     pub(crate) fn social_windows(&mut self, ctx: &egui::Context, net: &NetState) {
         self.second_plan_dialogs(ctx, net);
+
+        // Someone's games: name, hours, the ones you have too.
+        if let Some((uid, uname)) = self.social_ui.user_games.clone() {
+            let mut keep = !crate::theme::esc(ctx);
+            let mine: std::collections::HashSet<u32> = net.owned.iter().map(|g| g.app_id).collect();
+            egui::Window::new(trf!("Игры: {uname}", "Games: {uname}"))
+                .collapsible(false)
+                .default_size([520.0, 520.0])
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    match net.user_games.get(&uid) {
+                        None => {
+                            crate::spin::spinner(ui);
+                        }
+                        Some(Err(e)) => {
+                            ui.label(e);
+                        }
+                        Some(Ok(list)) => {
+                            let shared = list.iter().filter(|g| mine.contains(&g.0)).count();
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut self.social_ui.user_games_q).hint_text(tr!("Поиск", "Search")).desired_width(200.0));
+                                ui.checkbox(&mut self.social_ui.user_games_shared, trf!("Только общие ({shared})", "Shared only ({shared})"));
+                            });
+                            ui.weak(trf!("Игр: {} · общих с вами: {shared}", "Games: {} · shared with you: {shared}", list.len()));
+                            let q = self.social_ui.user_games_q.to_lowercase();
+                            let rows: Vec<&(u32, String, u32)> = list
+                                .iter()
+                                .filter(|g| q.is_empty() || g.1.to_lowercase().contains(&q))
+                                .filter(|g| !self.social_ui.user_games_shared || mine.contains(&g.0))
+                                .collect();
+                            let mut open = None;
+                            egui::ScrollArea::vertical().max_height(420.0).auto_shrink([false, false]).show_rows(ui, 40.0, rows.len(), |ui, range| {
+                                for g in &rows[range] {
+                                    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::click());
+                                    if resp.hovered() {
+                                        ui.painter().rect_filled(r, 2.0, crate::theme::SELECTED());
+                                    }
+                                    let img = format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/capsule_sm_120.jpg", g.0);
+                                    egui::Image::new(img).paint_at(ui, egui::Rect::from_min_size(r.min + egui::vec2(2.0, 2.0), egui::vec2(80.0, 36.0)));
+                                    let col = if mine.contains(&g.0) { crate::theme::PLAY_TEXT } else { egui::Color32::WHITE };
+                                    ui.painter().text(egui::pos2(r.left() + 92.0, r.center().y), egui::Align2::LEFT_CENTER, crate::richtext::fix(ui, &g.1), egui::FontId::proportional(13.5), col);
+                                    let hours = trf!("{:.1} ч", "{:.1} h", g.2 as f32 / 60.0);
+                                    ui.painter().text(egui::pos2(r.right() - 6.0, r.center().y), egui::Align2::RIGHT_CENTER, hours, egui::FontId::proportional(12.5), crate::theme::TEXT2);
+                                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        open = Some(g.0);
+                                    }
+                                }
+                            });
+                            if let Some(a) = open {
+                                self.open_store(Some(a), false);
+                                keep = false;
+                            }
+                        }
+                    }
+                    if ui.button(tr!("Закрыть", "Close")).clicked() {
+                        keep = false;
+                    }
+                });
+            if !keep {
+                self.social_ui.user_games = None;
+            }
+        }
+
+        // "View server info": what the friend's game server answered.
+        let info = self.social_ui.server_info.lock().unwrap().clone();
+        if let Some((addr, answer)) = info {
+            let mut keep = !crate::theme::esc(ctx);
+            egui::Window::new(tr!("Сведения о сервере", "Server info"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.weak(&addr);
+                    match &answer {
+                        None => {
+                            crate::spin::spinner(ui);
+                        }
+                        Some(Err(e)) => {
+                            ui.label(e);
+                        }
+                        Some(Ok(s)) => {
+                            egui::Grid::new("server_info").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                                let mut row = |k: &str, v: String| {
+                                    ui.weak(k);
+                                    ui.label(crate::richtext::fix(ui, &v));
+                                    ui.end_row();
+                                };
+                                row(tr!("Название", "Name"), s.name.clone());
+                                row(tr!("Игра", "Game"), s.game.clone());
+                                row(tr!("Карта", "Map"), s.map.clone());
+                                row(tr!("Игроки", "Players"), trf!("{} из {} (ботов: {})", "{} of {} (bots: {})", s.players, s.max_players, s.bots));
+                                row(tr!("Пинг", "Ping"), format!("{} ms", s.ping_ms));
+                                row("VAC", if s.vac { tr!("включен", "secured") } else { tr!("нет", "no") }.to_string());
+                                row(tr!("Пароль", "Password"), if s.password { tr!("нужен", "required") } else { tr!("нет", "no") }.to_string());
+                            });
+                        }
+                    }
+                    if ui.button(tr!("Закрыть", "Close")).clicked() {
+                        keep = false;
+                    }
+                });
+            if !keep {
+                *self.social_ui.server_info.lock().unwrap() = None;
+            }
+        }
 
         // Own note about a friend (visible only to you, kept in Vaporust settings).
         if let Some((id, name, mut text)) = self.social_ui.note_edit.take() {
@@ -597,7 +762,7 @@ impl LauncherApp {
         if self.social_ui.add_open {
             let closed = ctx.show_viewport_immediate(
                 egui::ViewportId::from_hash_of("vaporust_add_friend"),
-                viewport(tr!("Добавить друга - Vaporust", "Add friend - Vaporust"), [460.0, 300.0], [400.0, 240.0]),
+                viewport(tr!("Добавить друга - Vaporust", "Add friend - Vaporust"), [540.0, 560.0], [420.0, 300.0]),
                 |ctx, _| {
                     crate::winframe::title_bar_auto(ctx);
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -619,8 +784,20 @@ impl LauncherApp {
                                     self.social_ui.add_vanity = Some(name);
                                 }
                             }
+                        } else if let Some((id, token)) = crate::friendinvite::parse_invite_link(&self.social_ui.add_input).filter(|_| find) {
+                            // A Quick Invite link: whose it is, then "Accept invite".
+                            self.social_ui.add_vanity = None;
+                            self.social_ui.add_error = None;
+                            self.social_ui.add_search = None;
+                            self.social_ui.add_found = Some(id);
+                            self.social_ui.add_invite = Some((id, token));
+                            if !net.profiles.contains_key(&id) {
+                                let _ = self.tx.send(Cmd::Social(SocialCmd::Profile(id)));
+                            }
                         } else if find {
                             self.social_ui.add_vanity = None;
+                            self.social_ui.add_invite = None;
+                            self.social_ui.add_search = None;
                             match social::parse_friend_input(&self.social_ui.add_input) {
                                 Ok(id) => {
                                     self.social_ui.add_error = None;
@@ -630,8 +807,16 @@ impl LauncherApp {
                                     }
                                 }
                                 Err(e) => {
-                                    self.social_ui.add_error = Some(e);
                                     self.social_ui.add_found = None;
+                                    // Not a code or a link: search profiles by this name (as Steam's "Add a friend").
+                                    let text = self.social_ui.add_input.trim().to_string();
+                                    if text.chars().count() >= 2 && !text.contains('/') {
+                                        self.social_ui.add_error = None;
+                                        let _ = self.tx.send(Cmd::Social(SocialCmd::SearchUsers { text: text.clone(), page: 1 }));
+                                        self.social_ui.add_search = Some(text);
+                                    } else {
+                                        self.social_ui.add_error = Some(e);
+                                    }
                                 }
                             }
                         }
@@ -683,6 +868,14 @@ impl LauncherApp {
                                         ui.weak(tr!("заявка уже отправлена", "request already sent"));
                                     } else if rel == Some(2) {
                                         ui.weak(tr!("ждет вашего ответа (заявки - в панели друзей)", "waits for your answer (requests are in the friends panel)"));
+                                    } else if let Some((_, token)) = self.social_ui.add_invite.clone().filter(|i| i.0 == id) {
+                                        if ui
+                                            .button(tr!("Принять приглашение", "Accept invite"))
+                                            .on_hover_text(tr!("Вы сразу станете друзьями", "You become friends right away"))
+                                            .clicked()
+                                        {
+                                            let _ = self.tx.send(Cmd::Social(SocialCmd::Redeem { steamid: id, token }));
+                                        }
                                     } else if ui.button(tr!("Отправить заявку", "Send request")).clicked() {
                                         let _ = self.tx.send(Cmd::Social(SocialCmd::AddFriend(id)));
                                     }
@@ -693,6 +886,8 @@ impl LauncherApp {
                     if let Some(m) = &net.friend_msg {
                         ui.weak(m);
                     }
+                    self.user_search_results(ui, net);
+                    self.invite_link_block(ui, net);
                 });
                 ctx.input(|i| i.viewport().close_requested())
                 },
@@ -955,7 +1150,7 @@ fn profile_left(
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (ir, _) = ui.allocate_exact_size(egui::vec2(184.0, 69.0), egui::Sense::hover());
-                    ui.painter().rect_filled(ir, 2.0, crate::theme::CARD);
+                    ui.painter().rect_filled(ir, 2.0, crate::theme::CARD());
                     if !g.capsule.is_empty() {
                         egui::Image::new(g.capsule.as_str()).paint_at(ui, ir);
                     }
@@ -976,7 +1171,7 @@ fn profile_left(
             });
             let resp = ui.interact(row.response.rect, ui.id().with(("recent", g.appid)), egui::Sense::click());
             if resp.hovered() {
-                ui.painter().rect_stroke(row.response.rect, 2.0, egui::Stroke::new(1.0_f32, crate::theme::ACCENT));
+                ui.painter().rect_stroke(row.response.rect, 2.0, egui::Stroke::new(1.0_f32, crate::theme::ACCENT()));
             }
             if g.appid != 0 && resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Страница в магазине", "Store page")).clicked() {
                 *act = Some(ProfileAct::Store(g.appid));
@@ -1019,7 +1214,7 @@ fn profile_left(
                     egui::Image::new(a).rounding(2.0).paint_at(ui, ar);
                 }
                 None => {
-                    ui.painter().rect_filled(ar, 2.0, crate::theme::CARD);
+                    ui.painter().rect_filled(ar, 2.0, crate::theme::CARD());
                 }
             }
             ui.add(egui::TextEdit::singleline(&mut sui.comment_draft).hint_text(tr!("Оставить комментарий", "Leave a comment")).desired_width(ui.available_width() - 100.0));
@@ -1048,7 +1243,7 @@ fn profile_left(
             if !c.avatar.is_empty() {
                 egui::Image::new(c.avatar.as_str()).rounding(2.0).paint_at(ui, ar);
             } else {
-                ui.painter().rect_filled(ar, 2.0, crate::theme::CARD);
+                ui.painter().rect_filled(ar, 2.0, crate::theme::CARD());
             }
             if !c.frame.is_empty() {
                 egui::Image::new(c.frame.as_str()).paint_at(ui, ar.expand(ar.width() * 0.11));
@@ -1224,4 +1419,89 @@ fn trash_button(ui: &mut egui::Ui) -> egui::Response {
     p.line_segment([m + egui::vec2(-1.3, -1.0), m + egui::vec2(-1.1, 4.5)], s);
     p.line_segment([m + egui::vec2(1.3, -1.0), m + egui::vec2(1.1, 4.5)], s);
     resp
+}
+
+impl LauncherApp {
+    /// "Add friend": profiles found by name, with "Add" (and "Show more").
+    fn user_search_results(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        let Some(text) = self.social_ui.add_search.clone() else { return };
+        ui.separator();
+        let Some((t, page, res)) = net.user_search.as_ref().filter(|s| s.0 == text) else {
+            crate::spin::spinner(ui);
+            return;
+        };
+        let (list, total) = match res {
+            Ok(r) => r,
+            Err(e) => {
+                ui.label(e);
+                return;
+            }
+        };
+        ui.weak(trf!("Найдено профилей: {total}", "Profiles found: {total}"));
+        egui::ScrollArea::vertical().max_height(220.0).id_salt("user_search").show(ui, |ui| {
+            for u in list {
+                ui.horizontal(|ui| {
+                    if !u.avatar.is_empty() {
+                        ui.add(egui::Image::new(u.avatar.as_str()).fit_to_exact_size(egui::vec2(32.0, 32.0)));
+                    }
+                    ui.vertical(|ui| {
+                        ui.strong(crate::richtext::fix(ui, &u.name));
+                        if !u.details.is_empty() {
+                            ui.weak(crate::richtext::fix(ui, &u.details.replace('\n', " · ")));
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let rel = net.roster.read().unwrap().get(&u.steamid).map(|f| f.relationship);
+                        if Some(u.steamid) == net.my_id {
+                            ui.weak(tr!("это вы", "that is you"));
+                        } else if rel == Some(3) {
+                            ui.weak(tr!("уже в друзьях", "already a friend"));
+                        } else if rel == Some(4) {
+                            ui.weak(tr!("заявка отправлена", "request sent"));
+                        } else if ui.button(tr!("Добавить", "Add")).clicked() {
+                            let _ = self.tx.send(Cmd::Social(SocialCmd::AddFriend(u.steamid)));
+                        }
+                        if ui.small_button(tr!("Профиль", "Profile")).clicked() {
+                            self.open_profile(u.steamid, net);
+                        }
+                    });
+                });
+            }
+        });
+        let _ = (t, page);
+    }
+
+    /// "Your Quick Invite link": a link that adds you as a friend once, valid 30 days (as Steam's).
+    fn invite_link_block(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        ui.separator();
+        ui.strong(tr!("Ваша ссылка-приглашение", "Your Quick Invite link"));
+        ui.weak(tr!(
+            "Отправьте ссылку человеку: открыв ее, он сразу станет вашим другом. Работает один раз и 30 дней.",
+            "Send the link to someone: opening it makes them your friend right away. Works once, for 30 days."
+        ));
+        match &net.invite_link {
+            None => {
+                if ui.button(tr!("Получить ссылку", "Get the link")).clicked() {
+                    let _ = self.tx.send(Cmd::Social(SocialCmd::InviteLink { new: false }));
+                }
+            }
+            Some(Err(e)) => {
+                ui.label(e);
+                if ui.button(tr!("Еще раз", "Try again")).clicked() {
+                    let _ = self.tx.send(Cmd::Social(SocialCmd::InviteLink { new: false }));
+                }
+            }
+            Some(Ok((link, _expires))) => {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(link).monospace()).truncate());
+                    if ui.button(tr!("Копировать", "Copy")).clicked() {
+                        ui.ctx().copy_text(link.clone());
+                    }
+                    if ui.small_button(tr!("Новая", "New")).on_hover_text(tr!("Сделать новую ссылку", "Make a new link")).clicked() {
+                        let _ = self.tx.send(Cmd::Social(SocialCmd::InviteLink { new: true }));
+                    }
+                });
+            }
+        }
+    }
 }

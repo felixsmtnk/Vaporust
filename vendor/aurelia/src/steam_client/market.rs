@@ -42,6 +42,13 @@ pub struct InventoryItem {
     pub name_color: Option<String>,
     /// vaporust: the item description lines (HTML tags removed), as on the inventory page.
     pub description: Vec<String>,
+    /// vaporust: the game a Steam item (card, background, booster) belongs to (`market_fee_app`), 0 if none.
+    pub market_fee_app: u32,
+    /// vaporust: the item has "Turn into Gems" / "Open booster" among its owner actions.
+    pub can_grind: bool,
+    pub is_booster: bool,
+    /// vaporust: the context the asset came from (filled by inventory_of).
+    pub context_id: u32,
 }
 
 /// Market price summary for an item (`priceoverview`). Prices are Steam-formatted
@@ -183,6 +190,24 @@ pub async fn inventory_via_lang(
         "https://steamcommunity.com/inventory/{steam_id}/{app_id}/{context_id}?l={lang}&count=2000"
     );
     parse_inventory(&web.get_text(&url).await?)
+}
+
+/// vaporust: anyone's public inventory (for a trade offer); `context_id` is written into each item.
+pub async fn inventory_of(
+    web: &WebSession,
+    steam_id: u64,
+    app_id: u32,
+    context_id: u32,
+    lang: &str,
+) -> Result<Vec<InventoryItem>> {
+    let url = format!(
+        "https://steamcommunity.com/inventory/{steam_id}/{app_id}/{context_id}?l={lang}&count=2000"
+    );
+    let mut items = parse_inventory(&web.get_text(&url).await?)?;
+    for i in &mut items {
+        i.context_id = context_id;
+    }
+    Ok(items)
 }
 
 /// Fetch the account's active market listings and open buy orders over an
@@ -421,9 +446,20 @@ fn parse_inventory(body: &str) -> Result<Vec<InventoryItem>> {
                         .collect()
                 })
                 .unwrap_or_default(),
+            market_fee_app: desc.and_then(|d| d.get("market_fee_app")).and_then(as_u64_loose).unwrap_or(0) as u32,
+            can_grind: vaporust_has_action(desc, "GetGooValue"),
+            is_booster: vaporust_has_action(desc, "UnpackBooster"),
+            context_id: 0,
         });
     }
     Ok(items)
+}
+
+/// vaporust: whether an item description lists an owner action whose link calls `js_name`.
+fn vaporust_has_action(desc: Option<&&Value>, js_name: &str) -> bool {
+    desc.and_then(|d| d.get("owner_actions")).and_then(Value::as_array).is_some_and(|a| {
+        a.iter().any(|x| x.get("link").and_then(Value::as_str).is_some_and(|l| l.contains(js_name)))
+    })
 }
 
 /// vaporust: removes HTML tags and decodes the common entities of item descriptions.

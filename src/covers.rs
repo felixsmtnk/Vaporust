@@ -158,6 +158,12 @@ fn local_icon(steam_dir: &Path, appid: u32) -> Option<Vec<u8>> {
 }
 
 fn load(ctx: &egui::Context, steam_dir: Option<&Path>, kind: Kind, appid: u32) -> Cover {
+    // Own pictures first (chosen in Vaporust), then Steam's custom artwork (userdata\<acc>\config\grid).
+    if let Some(bytes) = custom_bytes(kind, appid) {
+        if let Some(c) = decode(ctx, kind, appid, &bytes) {
+            return c;
+        }
+    }
     // Non-Steam game: Steam has no images, the icon comes from its exe.
     if crate::custom::is_custom(appid) {
         if kind != Kind::Icon {
@@ -185,7 +191,17 @@ fn load(ctx: &egui::Context, steam_dir: Option<&Path>, kind: Kind, appid: u32) -
     };
     let bytes = steam_dir.and_then(|d| local_file(d, appid, file)).or_else(|| cdn_file(appid, file));
     let Some(bytes) = bytes else { return Cover::Missing };
-    let Ok(img) = image::load_from_memory(&bytes) else { return Cover::Missing };
+    decode(ctx, kind, appid, &bytes).unwrap_or(Cover::Missing)
+}
+
+/// Decode and scale a picture for its place (cover, background, logo, icon).
+fn decode(ctx: &egui::Context, kind: Kind, appid: u32, bytes: &[u8]) -> Option<Cover> {
+    let img = image::load_from_memory(bytes).ok()?;
+    if kind == Kind::Icon {
+        let small = image::imageops::resize(&img.to_rgba8(), 32, 32, image::imageops::FilterType::Triangle);
+        let color = egui::ColorImage::from_rgba_unmultiplied([32, 32], small.as_raw());
+        return Some(Cover::Ready(ctx.load_texture(format!("icon{appid}"), color, egui::TextureOptions::LINEAR)));
+    }
     let rgba = img.to_rgba8();
     let (w, h) = match kind {
         Kind::Logo => {
@@ -205,5 +221,75 @@ fn load(ctx: &egui::Context, steam_dir: Option<&Path>, kind: Kind, appid: u32) -
     let small = image::imageops::resize(&rgba, w, h.max(1), image::imageops::FilterType::Triangle);
     let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h.max(1) as usize], small.as_raw());
     let name = format!("{}{appid}", match kind { Kind::Cover => "cover", Kind::Logo => "logo", _ => "hero" });
-    Cover::Ready(ctx.load_texture(name, color, egui::TextureOptions::LINEAR))
+    Some(Cover::Ready(ctx.load_texture(name, color, egui::TextureOptions::LINEAR)))
+}
+
+/// Own artwork chosen in Vaporust: (kind, appid) -> file. Kinds: 0 cover, 1 background, 2 logo, 3 icon.
+pub static CUSTOM: Mutex<Option<HashMap<(u8, u32), PathBuf>>> = Mutex::new(None);
+/// Steam's custom artwork folder of the signed-in account (userdata\<acc>\config\grid).
+pub static GRID: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn kind_no(kind: Kind) -> u8 {
+    match kind {
+        Kind::Cover => 0,
+        Kind::Hero => 1,
+        Kind::Logo => 2,
+        Kind::Icon => 3,
+    }
+}
+
+/// The file names Steam uses in its grid folder (as the "Set custom artwork" menu writes them).
+pub fn grid_names(kind: u8, appid: u32) -> Vec<String> {
+    let base = match kind {
+        0 => format!("{appid}p"),
+        1 => format!("{appid}_hero"),
+        2 => format!("{appid}_logo"),
+        _ => format!("{appid}_icon"),
+    };
+    ["png", "jpg", "jpeg", "webp"].iter().map(|e| format!("{base}.{e}")).collect()
+}
+
+fn custom_bytes(kind: Kind, appid: u32) -> Option<Vec<u8>> {
+    let k = kind_no(kind);
+    let own = CUSTOM.lock().unwrap().as_ref().and_then(|m| m.get(&(k, appid)).cloned());
+    if let Some(b) = own.and_then(|p| std::fs::read(p).ok()) {
+        return Some(b);
+    }
+    let grid = GRID.lock().unwrap().clone()?;
+    grid_names(k, appid).into_iter().find_map(|n| std::fs::read(grid.join(n)).ok())
+}
+
+impl Covers {
+    /// Forget one game's pictures (after its artwork changed).
+    pub fn forget(&self, appid: u32) {
+        self.map.lock().unwrap().retain(|(_, a), _| *a != appid);
+    }
+}
+
+static LAST_ACC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Keep the artwork sources current: own pictures from settings (once, then on every change) and
+/// Steam's grid folder of the signed-in account. Cheap: called every frame.
+pub fn tick(steam_dir: Option<&Path>, art: &std::collections::BTreeMap<u32, [Option<String>; 4]>) {
+    if CUSTOM.lock().unwrap().is_none() {
+        sync_custom(art);
+    }
+    let acc = crate::launchopts::ACCOUNT.load(std::sync::atomic::Ordering::Relaxed);
+    if LAST_ACC.swap(acc, std::sync::atomic::Ordering::Relaxed) != acc {
+        let grid = steam_dir.and_then(crate::launchopts::find_localconfig).and_then(|p| p.parent().map(|c| c.join("grid")));
+        *GRID.lock().unwrap() = grid.filter(|g| g.is_dir());
+    }
+}
+
+/// Settings -> the map the loader reads.
+pub fn sync_custom(art: &std::collections::BTreeMap<u32, [Option<String>; 4]>) {
+    let mut m = HashMap::new();
+    for (appid, files) in art {
+        for (k, f) in files.iter().enumerate() {
+            if let Some(f) = f {
+                m.insert((k as u8, *appid), PathBuf::from(f));
+            }
+        }
+    }
+    *CUSTOM.lock().unwrap() = Some(m);
 }

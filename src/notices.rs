@@ -59,6 +59,17 @@ impl LauncherApp {
             let online = f.persona_state.is_some_and(|p| p != 0);
             let now = (online, f.game_app_id.filter(|g| *g != 0));
             let before = n.seen.insert(*id, now);
+            // Plugins (pluginhost.rs) get the same changes, also without notifications.
+            if let Some((was_online, was_game)) = before.filter(|_| !quiet) {
+                let pname = f.persona_name.clone().unwrap_or_default();
+                if online != was_online {
+                    crate::pluginhost::emit(if online { plugins::HostEvent::FriendOnline { steam_id: *id, name: pname.clone() } } else { plugins::HostEvent::FriendOffline { steam_id: *id, name: pname.clone() } });
+                }
+                if now.1 != was_game {
+                    let game = now.1.map(|g| f.game_name.clone().filter(|t| !t.is_empty()).or_else(|| net.app_names.get(&g).cloned()).unwrap_or_else(|| g.to_string()));
+                    crate::pluginhost::emit(plugins::HostEvent::FriendGame { steam_id: *id, name: pname, game });
+                }
+            }
             if quiet || !s.notify_on {
                 continue;
             }
@@ -161,6 +172,9 @@ impl LauncherApp {
         };
         let finished_ok = matches!(i.result, Some(Ok(())));
         let before = self.notices.install.replace((i.appid, i.result.is_some()));
+        if before == Some((i.appid, false)) && i.result.is_some() && i.download {
+            crate::pluginhost::emit(plugins::HostEvent::DownloadFinished { app_id: i.appid, ok: finished_ok });
+        }
         // Report only the "running -> finished successfully" transition and only for an install.
         // Downloaded to the temp folder while Steam was open: Steam sees it only after a restart.
         let staged = (self.unstaged_open.contains(&i.appid) || self.settings.staged.contains_key(&i.appid)) && crate::local::steam_running();

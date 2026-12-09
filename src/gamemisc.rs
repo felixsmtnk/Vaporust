@@ -114,6 +114,74 @@ impl LauncherApp {
         }
     }
 
+    /// "Custom artwork": the game's cover, background, logo and icon from your own files (like
+    /// Steam's "Set custom artwork"). Pictures set in Steam itself (its grid folder) are used too,
+    /// when Vaporust has none of its own.
+    pub(crate) fn art_dialog(&mut self, ctx: &egui::Context) {
+        let Some((appid, name)) = self.art_edit.clone() else { return };
+        let mut keep = !crate::theme::esc(ctx);
+        let mut changed = false;
+        egui::Window::new(trf!("Свои картинки: {name}", "Custom artwork: {name}"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.weak(tr!(
+                    "Файлы PNG, JPG или WEBP с вашего компьютера. Картинки, заданные в самом Steam, тоже подхватываются.",
+                    "PNG, JPG or WEBP files from your computer. Pictures set in Steam itself are picked up too."
+                ));
+                ui.add_space(6.0);
+                let kinds = [
+                    (tr!("Обложка", "Cover"), tr!("600x900", "600x900")),
+                    (tr!("Фон страницы", "Background"), tr!("3840x1240", "3840x1240")),
+                    (tr!("Логотип", "Logo"), tr!("прозрачный PNG", "transparent PNG")),
+                    (tr!("Значок", "Icon"), tr!("квадратный", "square")),
+                ];
+                egui::Grid::new("art_grid").num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
+                    for (k, (label, size)) in kinds.iter().enumerate() {
+                        let cur = self.settings.custom_art.get(&appid).and_then(|a| a[k].clone());
+                        ui.label(*label).on_hover_text(trf!("Лучший размер: {size}", "Best size: {size}"));
+                        let shown = cur
+                            .as_deref()
+                            .and_then(|p| std::path::Path::new(p).file_name())
+                            .map(|f| f.to_string_lossy().to_string())
+                            .unwrap_or_else(|| tr!("как в Steam", "as in Steam").to_string());
+                        ui.add(egui::Label::new(egui::RichText::new(shown).color(crate::theme::TEXT2)).truncate());
+                        ui.horizontal(|ui| {
+                            if ui.button(tr!("Выбрать...", "Choose...")).clicked() {
+                                if let Some(f) = rfd::FileDialog::new().add_filter(tr!("Картинки", "Pictures"), &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                                    let e = self.settings.custom_art.entry(appid).or_default();
+                                    e[k] = Some(f.to_string_lossy().to_string());
+                                    changed = true;
+                                }
+                            }
+                            if cur.is_some() && ui.button(tr!("Сбросить", "Reset")).clicked() {
+                                if let Some(e) = self.settings.custom_art.get_mut(&appid) {
+                                    e[k] = None;
+                                    if e.iter().all(Option::is_none) {
+                                        self.settings.custom_art.remove(&appid);
+                                    }
+                                }
+                                changed = true;
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(6.0);
+                if ui.button(tr!("Готово", "Done")).clicked() {
+                    keep = false;
+                }
+            });
+        if changed {
+            crate::covers::sync_custom(&self.settings.custom_art);
+            self.covers.forget(appid);
+        }
+        if !keep {
+            self.art_edit = None;
+        }
+    }
+
     /// Desktop shortcut: launches the game through Vaporust (`vaporust.exe --run <appid>`),
     /// the icon comes from the game's exe (if found), otherwise Vaporust's.
     pub(crate) fn make_shortcut(&mut self, appid: u32, name: &str) {

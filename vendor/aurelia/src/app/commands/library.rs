@@ -1,5 +1,6 @@
 //! `library` command handlers.
 
+use crate::app::output::table::Table;
 use crate::app::steam_urls;
 
 use crate::app::commands::common::*;
@@ -89,24 +90,137 @@ pub(crate) fn detect_installed_platform_set(install_path: &str) -> Option<(bool,
 }
 
 /// Best-effort detection of the platform whose depot is installed for a game, by
-/// looking for a Windows executable in its install directory: a Windows depot
-/// always ships a `.exe`, a native Linux/macOS build never does. Breadth-first so
-/// a Windows game's top-level `.exe` is found immediately; the walk is bounded so
-/// a large native install can't stall `list`. Returns `None` when the directory
-/// can't be read or the budget is exhausted before a verdict (the caller then
-/// leaves the platform unknown rather than guessing).
+/// looking for an app bundle or a Windows executable in its install directory: a
+/// macOS build ships an `.app` bundle, a Windows depot always ships a `.exe`, and
+/// a native Linux build has neither. Breadth-first so a Windows game's top-level
+/// `.exe` is found immediately, and a bundle's `Contents/Info.plist` before any
+/// `.exe` a Mono port keeps deeper inside it; the walk is bounded so a large native
+/// install can't stall `list`. Returns `None` when the directory can't be read or
+/// the budget is exhausted before a verdict (the caller then leaves the platform
+/// unknown rather than guessing).
 pub(crate) fn detect_installed_platform(install_path: &str) -> Option<String> {
-    let outcome = walk_install_dir(install_path, |path| {
+    let has_extension = |path: &std::path::Path, extension: &str| {
         path.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
-            .then(|| "windows".to_string())
+            .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+    };
+    // A macOS install also gets the depots without an OS limit, which can hold the
+    // Windows build, so on a Mac a top-level bundle outranks any `.exe`.
+    if cfg!(target_os = "macos")
+        && std::fs::read_dir(install_path).is_ok_and(|entries| {
+            entries.flatten().map(|entry| entry.path()).any(|path| {
+                has_extension(&path, "app") && path.join("Contents/Info.plist").is_file()
+            })
+        })
+    {
+        return Some("macos".to_string());
+    }
+    let outcome = walk_install_dir(install_path, |path| {
+        let bundle_plist = path.ends_with("Contents/Info.plist")
+            && path
+                .parent()
+                .and_then(std::path::Path::parent)
+                .is_some_and(|bundle| has_extension(bundle, "app"));
+        if bundle_plist {
+            Some("macos".to_string())
+        } else {
+            has_extension(path, "exe").then(|| "windows".to_string())
+        }
     });
     match outcome {
         WalkOutcome::Found(platform) => Some(platform),
         WalkOutcome::Complete => Some("linux".to_string()),
         WalkOutcome::NotDir | WalkOutcome::Exhausted => None,
     }
+}
+
+/// Apps whose art needs fetching.
+pub(crate) fn art_to_fetch(
+    ids: &[u32],
+    cache: &std::collections::HashMap<u32, aurelia::core::config::CachedArt>,
+    now: u64,
+) -> Vec<u32> {
+    use aurelia::core::config::ART_CACHE_TTL_SECS;
+    ids.iter()
+        .copied()
+        .filter(|id| {
+            cache
+                .get(id)
+                .is_none_or(|c| c.is_stale(now, ART_CACHE_TTL_SECS))
+        })
+        .collect()
+}
+
+/// Hashed art URLs, else flat.
+pub(crate) fn library_art(
+    app_id: u32,
+    cached: Option<&aurelia::core::config::CachedArt>,
+) -> serde_json::Value {
+    let store = cached.and_then(|c| c.assets.as_ref());
+    let pick = |url: Option<&String>, flat: String| url.cloned().unwrap_or(flat);
+    serde_json::json!({
+        "header": pick(store.and_then(|a| a.header.as_ref()), steam_urls::header_url(app_id)),
+        "capsule": pick(store.and_then(|a| a.capsule.as_ref()), steam_urls::capsule_url(app_id)),
+        "hero": pick(store.and_then(|a| a.hero.as_ref()), steam_urls::hero_url(app_id)),
+        // StoreBrowse has no logo field.
+        "logo": steam_urls::logo_url(app_id),
+    })
+}
+
+/// Removed/Delisted, store type, else `music/`.
+pub(crate) fn library_app_type(
+    game: &aurelia::core::models::LibraryGame,
+    cached: Option<&aurelia::core::config::CachedArt>,
+) -> Option<String> {
+    if let Some(label) = cached.and_then(|c| c.availability_label()) {
+        return Some(label.to_string());
+    }
+    cached.and_then(|c| c.app_type.clone()).or_else(|| {
+        game.install_path
+            .as_deref()
+            .map(std::path::Path::new)
+            .is_some_and(aurelia::library::is_music_install)
+            .then(|| "Soundtrack".to_string())
+    })
+}
+
+/// Cached art, fetching missing apps once.
+async fn resolve_library_art(
+    client: &aurelia::steam_client::SteamClient,
+    games: &[aurelia::core::models::LibraryGame],
+) -> std::collections::HashMap<u32, aurelia::core::config::CachedArt> {
+    use aurelia::core::config::{ART_CACHE_VERSION, CachedArt, load_art_cache, save_art_cache};
+    let mut cache = load_art_cache().await;
+    let now = aurelia::core::time::now_unix();
+    let ids: Vec<u32> = games.iter().map(|g| g.app_id).collect();
+    let missing = art_to_fetch(&ids, &cache, now);
+    if missing.is_empty() || !client.is_authenticated() || client.is_offline() {
+        return cache;
+    }
+    let country = resolve_steam_country(None)
+        .await
+        .unwrap_or_else(|_| "US".to_string());
+    match client.fetch_store_art(&missing, &country).await {
+        Ok(mut found) => {
+            for id in missing {
+                let art = found.remove(&id);
+                cache.insert(
+                    id,
+                    CachedArt {
+                        fetched_at: now,
+                        assets: art.as_ref().and_then(|a| a.assets.clone()),
+                        app_type: art.as_ref().and_then(|a| a.app_type.clone()),
+                        status: art.map(|a| a.status),
+                        version: ART_CACHE_VERSION,
+                    },
+                );
+            }
+            if let Err(e) = save_art_cache(&cache).await {
+                tracing::warn!("could not write the art cache: {e:#}");
+            }
+        }
+        Err(e) => tracing::warn!("could not fetch library art: {e:#}"),
+    }
+    cache
 }
 
 pub(crate) async fn cmd_list(
@@ -237,21 +351,18 @@ pub(crate) async fn cmd_list(
         }
     }
 
+    // Art cache also carries app types.
+    let art = resolve_library_art(&client, &games).await;
     if json {
-        // Bake the conventional artwork/store URLs
         let enriched: Vec<serde_json::Value> = games
             .iter()
             .map(|g| {
                 let mut v = serde_json::to_value(g).unwrap_or_default();
                 if let Some(obj) = v.as_object_mut() {
+                    obj.insert("assets".into(), library_art(g.app_id, art.get(&g.app_id)));
                     obj.insert(
-                        "assets".into(),
-                        serde_json::json!({
-                            "header": steam_urls::header_url(g.app_id),
-                            "capsule": steam_urls::capsule_url(g.app_id),
-                            "hero": steam_urls::hero_url(g.app_id),
-                            "logo": steam_urls::logo_url(g.app_id),
-                        }),
+                        "type".into(),
+                        serde_json::json!(library_app_type(g, art.get(&g.app_id))),
                     );
                     obj.insert(
                         "store_url".into(),
@@ -274,24 +385,15 @@ pub(crate) async fn cmd_list(
         return Ok(());
     }
 
+    let mut table = Table::new()
+        .right("AppId")
+        .left("Status")
+        .left("License")
+        .left("Type");
     if online {
-        cli_println!(
-            "{:>9}  {:<10}  {:<13}  {:<7}  {:<20}  NAME",
-            "APPID",
-            "STATUS",
-            "LICENSE",
-            "ONLINE",
-            "COLLECTIONS"
-        );
-    } else {
-        cli_println!(
-            "{:>9}  {:<10}  {:<13}  {:<20}  NAME",
-            "APPID",
-            "STATUS",
-            "LICENSE",
-            "COLLECTIONS"
-        );
+        table = table.left("Online");
     }
+    let mut table = table.left("Collections").left("Name");
     for g in &games {
         let status = if g.is_installed {
             if g.update_available {
@@ -312,46 +414,38 @@ pub(crate) async fn cmd_list(
             "unlicensed"
         };
         let mut branch = branch_suffix(g);
-        // Flag games whose only local copy lives in the in-Wine Steam runtime's own
+        // Flag games whose only local copy lives in the Steam-Wine client's own
         // library (installed via the in-Wine Steam, e.g. Family-Shared titles) — they
         // launch through the in-Wine Steam rather than Aurelia's Proton pipeline.
         if g.from_windows_steam {
             branch.push_str(" [wine]");
         }
+        let kind = library_app_type(g, art.get(&g.app_id)).unwrap_or_else(|| "-".to_string());
         let cols = game_collections(g.app_id);
         let cols = if cols.is_empty() {
             "-".to_string()
         } else {
             cols.join(", ")
         };
+        let mut row = vec![
+            g.app_id.to_string(),
+            status.to_string(),
+            license.to_string(),
+            kind,
+        ];
         if online {
             let online_col = match g.online_required {
                 Some(true) => "yes",
                 Some(false) => "no",
                 None => "?",
             };
-            cli_println!(
-                "{:>9}  {:<10}  {:<13}  {:<7}  {:<20}  {}{}",
-                g.app_id,
-                status,
-                license,
-                online_col,
-                cols,
-                g.name,
-                branch
-            );
-        } else {
-            cli_println!(
-                "{:>9}  {:<10}  {:<13}  {:<20}  {}{}",
-                g.app_id,
-                status,
-                license,
-                cols,
-                g.name,
-                branch
-            );
+            row.push(online_col.to_string());
         }
+        row.push(cols);
+        row.push(format!("{}{}", g.name, branch));
+        table.row(row);
     }
+    table.print();
 
     let shared = games.iter().filter(|g| g.is_family_shared).count();
     if shared > 0 {
@@ -449,3 +543,6 @@ pub(crate) async fn cmd_libraries(json: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

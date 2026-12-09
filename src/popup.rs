@@ -175,7 +175,7 @@ impl LauncherApp {
                 }
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(crate::theme::CARD))
+                .frame(egui::Frame::none().fill(crate::theme::CARD()))
                 .show(ctx, |ui| {
                     // Cards back to back: without egui's standard item spacing (otherwise the stack is
                     // taller than the window and the bottom card is cut off by the taskbar).
@@ -195,7 +195,7 @@ impl LauncherApp {
                         // A card in the program's colors: dark, thin border, lighter on hover.
                         let accent_color = p.accent.unwrap_or_else(|| color(p.kind));
                         // Like the program's other windows: a dark card with a colored stripe on the left (notification kind).
-                        let bg = if hovered { egui::Color32::from_rgb(42, 50, 63) } else { crate::theme::CARD };
+                        let bg = if hovered { egui::Color32::from_rgb(42, 50, 63) } else { crate::theme::CARD() };
                         painter.rect_filled(rect, 0.0, bg);
                         // A light highlight at the top - the card does not look flat and empty.
                         let top = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), rect.height() * 0.45));
@@ -213,7 +213,7 @@ impl LauncherApp {
                                         egui::Image::new(u.as_str()).rounding(5.0).paint_at(ui, icon);
                                     }
                                     None => {
-                                        painter.rect_filled(icon, 3.0, crate::theme::SIDEBAR);
+                                        painter.rect_filled(icon, 3.0, crate::theme::SIDEBAR());
                                     }
                                 }
                                 painter.rect_stroke(icon.expand(1.0), 5.0, egui::Stroke::new(2.0_f32, accent_color));
@@ -228,7 +228,7 @@ impl LauncherApp {
                                     .paint_at(ui, icon);
                             }
                             _ => {
-                                painter.rect_filled(icon, 3.0, crate::theme::SIDEBAR);
+                                painter.rect_filled(icon, 3.0, crate::theme::SIDEBAR());
                                 painter.circle_filled(icon.center(), 9.0, accent_color);
                             }
                         }

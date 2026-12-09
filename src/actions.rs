@@ -174,6 +174,8 @@ pub struct CartLine {
     #[allow(dead_code)] // the cart shows the package name from the store instead
     pub name: String,
     pub price: String,
+    /// A gift: the friend's account number (0 - for my account).
+    pub gift_to: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -199,15 +201,23 @@ pub async fn cart_get(c: &SteamClient, country: &str) -> Result<Cart, String> {
             bundleid: num(&l["bundleid"]) as u32,
             name: String::new(),
             price: money(&l["price_when_added"]),
+            gift_to: num(&l["gift_info"]["accountid_giftee"]) as u32,
         })
         .collect();
     Ok(Cart { lines, total: money(&cart["subtotal"]) })
 }
 
 /// Put a game package into the cart (first purchase option from the store page).
-pub async fn cart_add(c: &SteamClient, packageid: u32, country: &str) -> Result<(), String> {
+/// `gift_to` - a friend's SteamID: the copy is a gift for them (as Steam's own cart does it:
+/// gift_info.accountid_giftee + flags.is_gift).
+pub async fn cart_add(c: &SteamClient, packageid: u32, country: &str, gift_to: Option<u64>, bundle: bool) -> Result<(), String> {
     // The Web API accepts a nested item list only via input_json.
-    let input = serde_json::json!({ "user_country": country, "items": [{ "packageid": packageid }] }).to_string();
+    let mut item = if bundle { serde_json::json!({ "bundleid": packageid }) } else { serde_json::json!({ "packageid": packageid }) };
+    if let Some(id) = gift_to {
+        item["gift_info"] = serde_json::json!({ "accountid_giftee": (id & 0xFFFF_FFFF) as u32 });
+        item["flags"] = serde_json::json!({ "is_gift": true });
+    }
+    let input = serde_json::json!({ "user_country": country, "items": [item] }).to_string();
     let v = webapi::post(c, "IAccountCartService/AddItemsToCart/v1", &[("input_json", input)]).await?;
     let added = v["line_item_ids"].as_array().is_some_and(|a| !a.is_empty())
         || v["cart"]["line_items"].as_array().is_some_and(|a| !a.is_empty());
@@ -573,7 +583,7 @@ mod cart_live {
                 }
             }
             let pkg = pkg.expect("package");
-            let r = super::cart_add(&c, pkg, "UA").await;
+            let r = super::cart_add(&c, pkg, "UA", None, false).await;
             println!("add {pkg}: {r:?}");
             let cart = super::cart_get(&c, "UA").await.unwrap();
             println!("cart lines: {} total {}", cart.lines.len(), cart.total);

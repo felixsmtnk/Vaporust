@@ -67,13 +67,13 @@ impl SteamLayout {
                 .unwrap_or_else(|| ctx.launcher_config.steam_prefix_mode.clone())
         };
         // Only Shared+InWine consults the master prefix.
-        let master_wine_prefix = if steam_mode == SteamMode::InWineRuntime {
+        let master_wine_prefix = if steam_mode == SteamMode::InWineSteam {
             crate::core::steam_host::get_master_steam_config().wine_prefix
         } else {
             PathBuf::new()
         };
         // Compatdata follows the game's library.
-        let game_library = crate::core::paths::game_library_root(
+        let game_library = crate::core::paths::game_prefix_library(
             &ctx.launcher_config,
             ctx.app.app_id,
             ctx.app.install_path.as_deref().map(std::path::Path::new),
@@ -191,31 +191,31 @@ impl Runner for WineTkgRunner {
                 .collect();
         }
 
-        let (_install_dir, executable, game_working_dir) = ctx.game_paths()?;
+        let game = ctx.launch_info.command(ctx.install_dir()?);
 
-        spec.cwd = Some(game_working_dir);
-        spec.args.push(executable.to_string_lossy().to_string());
-
-        // Split args from launch_info
-        let args = ctx
-            .launch_info
-            .arguments
-            .split_whitespace()
-            .map(ToString::to_string);
-        spec.args.extend(args);
+        spec.cwd = Some(game.cwd);
+        // Bare wine needs ShellExecute for URLs.
+        if ctx.launch_info.is_url() && !use_umu && spec.args.is_empty() {
+            spec.args.push("start".to_string());
+        }
+        spec.args.push(game.program.to_string_lossy().to_string());
+        spec.args.extend(game.args);
 
         spec.env = self.build_env(ctx).await?;
 
         if use_umu {
-            // umu-run needs GAMEID (the Steam AppID) and PROTONPATH (the absolute
+            // umu-run needs GAMEID (`umu-<appid>`) and PROTONPATH (the absolute
             // directory of the resolved Proton tool) to select and run the game.
             let proton_root = crate::core::runner::derive_runner_root(&active_runner);
-            spec.env
-                .insert("GAMEID".to_string(), ctx.app.app_id.to_string());
+            spec.env.insert(
+                "GAMEID".to_string(),
+                crate::compat::umu::game_id(ctx.app.app_id),
+            );
             spec.env.insert(
                 "PROTONPATH".to_string(),
                 proton_root.to_string_lossy().to_string(),
             );
+            crate::compat::umu::apply_env(&mut spec.env, &ctx.umu_env);
         }
 
         Ok(spec)
@@ -281,7 +281,7 @@ fn game_compat_data_path(
     master_wine_prefix: &Path,
 ) -> PathBuf {
     use crate::core::models::SteamPrefixMode;
-    if steam_mode == SteamMode::InWineRuntime
+    if steam_mode == SteamMode::InWineSteam
         && steam_prefix_mode == SteamPrefixMode::Shared
         && let Some(parent) = master_wine_prefix.parent()
     {

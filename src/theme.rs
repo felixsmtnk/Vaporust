@@ -6,22 +6,115 @@ use egui::Color32;
 
 // ---------- Palette (Steam client values) ----------
 
-/// Top bars, bottom bar, the head of the game list: Steam #171d25.
-pub const TOP: Color32 = Color32::from_rgb(23, 29, 37);
-/// Main page background.
-pub const BG: Color32 = Color32::from_rgb(32, 36, 43);
-/// Game list on the left: Steam #23262e.
-pub const SIDEBAR: Color32 = Color32::from_rgb(35, 38, 46);
-/// Boxes on pages (right column, links band, cards).
-pub const CARD: Color32 = Color32::from_rgb(40, 47, 56);
-/// Secondary buttons and separators: Steam #3d4450.
-pub const BUTTON: Color32 = Color32::from_rgb(61, 68, 80);
-pub const BUTTON_HOVER: Color32 = Color32::from_rgb(82, 91, 106);
-/// Selected row of a list (the game list in the library).
-pub const SELECTED: Color32 = Color32::from_rgb(62, 78, 104);
-/// Steam blue: links, the selected section, progress bars: #1a9fff.
-pub const ACCENT: Color32 = Color32::from_rgb(26, 159, 255);
-pub const ACCENT_HOVER: Color32 = Color32::from_rgb(71, 191, 255);
+// The colors a theme changes (Settings -> Window -> Theme): backgrounds, buttons, the accent.
+// Text colors stay the same in every theme (all themes are dark). After SteamInRust's themes (MIT).
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const STEAM: [[u8; 3]; 10] = [
+    [23, 29, 37],    // TOP: top bars, bottom bar, the head of the game list (Steam #171d25)
+    [32, 36, 43],    // BG: main page background
+    [35, 38, 46],    // SIDEBAR: game list on the left (Steam #23262e)
+    [40, 47, 56],    // CARD: boxes on pages
+    [61, 68, 80],    // BUTTON: secondary buttons and separators (Steam #3d4450)
+    [82, 91, 106],   // BUTTON_HOVER
+    [62, 78, 104],   // SELECTED: selected row of a list
+    [26, 159, 255],  // ACCENT: Steam blue (links, selected section, progress) #1a9fff
+    [71, 191, 255],  // ACCENT_HOVER
+    [61, 68, 80],    // MENU: menus and pop-ups
+];
+/// Black backgrounds (OLED screens, night).
+const OLED: [[u8; 3]; 7] = [[0, 0, 0], [6, 6, 8], [10, 10, 12], [20, 21, 24], [44, 46, 52], [64, 67, 74], [40, 52, 72]];
+/// The classic Steam blue-grey (as the old client).
+const CLASSIC: [[u8; 3]; 7] = [[27, 40, 56], [23, 26, 33], [32, 44, 61], [42, 63, 90], [58, 82, 112], [76, 107, 140], [50, 84, 125]];
+
+static PAL: [AtomicU32; 10] = [const { AtomicU32::new(0) }; 10];
+static SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn pack(c: [u8; 3]) -> u32 {
+    (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32
+}
+
+fn pal(i: usize) -> Color32 {
+    if !SET.load(Ordering::Relaxed) {
+        let c = STEAM[i];
+        return Color32::from_rgb(c[0], c[1], c[2]);
+    }
+    let v = PAL[i].load(Ordering::Relaxed);
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// The themes: (id, caption).
+#[allow(non_snake_case)]
+pub fn THEMES() -> [(&'static str, &'static str); 3] {
+    [("steam", tr!("Steam", "Steam")), ("oled", tr!("Черная (OLED)", "Black (OLED)")), ("classic", tr!("Темно-синяя", "Dark blue"))]
+}
+
+/// Accent colors to choose from: (id, color).
+pub const ACCENTS: [(&str, [u8; 3]); 6] =
+    [("blue", [26, 159, 255]), ("green", [89, 191, 64]), ("orange", [240, 140, 40]), ("purple", [150, 110, 240]), ("pink", [230, 90, 150]), ("red", [220, 70, 70])];
+
+/// Apply a theme and an accent (ids from THEMES / ACCENTS; unknown - Steam's).
+pub fn set_palette(theme: &str, accent: &str) {
+    let mut p = STEAM;
+    let bg: Option<&[[u8; 3]; 7]> = match theme {
+        "oled" => Some(&OLED),
+        "classic" => Some(&CLASSIC),
+        _ => None,
+    };
+    if let Some(bg) = bg {
+        p[..7].copy_from_slice(bg);
+        p[9] = bg[4];
+    }
+    if let Some((_, a)) = ACCENTS.iter().find(|(id, _)| *id == accent).filter(|(id, _)| *id != "blue") {
+        p[7] = *a;
+        p[8] = [a[0].saturating_add(45), a[1].saturating_add(32), a[2].saturating_add(0)];
+    }
+    for (i, c) in p.iter().enumerate() {
+        PAL[i].store(pack(*c), Ordering::Relaxed);
+    }
+    SET.store(true, Ordering::Relaxed);
+}
+
+#[allow(non_snake_case)]
+pub fn TOP() -> Color32 {
+    pal(0)
+}
+#[allow(non_snake_case)]
+pub fn BG() -> Color32 {
+    pal(1)
+}
+#[allow(non_snake_case)]
+pub fn SIDEBAR() -> Color32 {
+    pal(2)
+}
+#[allow(non_snake_case)]
+pub fn CARD() -> Color32 {
+    pal(3)
+}
+#[allow(non_snake_case)]
+pub fn BUTTON() -> Color32 {
+    pal(4)
+}
+#[allow(non_snake_case)]
+pub fn BUTTON_HOVER() -> Color32 {
+    pal(5)
+}
+#[allow(non_snake_case)]
+pub fn SELECTED() -> Color32 {
+    pal(6)
+}
+#[allow(non_snake_case)]
+pub fn ACCENT() -> Color32 {
+    pal(7)
+}
+#[allow(non_snake_case)]
+pub fn ACCENT_HOVER() -> Color32 {
+    pal(8)
+}
+#[allow(non_snake_case)]
+pub fn MENU() -> Color32 {
+    pal(9)
+}
 /// The green "PLAY" button: Steam #59bf40 (gradient to PLAY_DARK).
 pub const PLAY: Color32 = Color32::from_rgb(89, 191, 64);
 pub const PLAY_DARK: Color32 = Color32::from_rgb(62, 160, 44);
@@ -43,8 +136,6 @@ pub const LIGHT_BLUE: Color32 = Color32::from_rgb(116, 209, 255);
 pub const ONLINE: Color32 = Color32::from_rgb(109, 207, 246);
 pub const IN_GAME: Color32 = Color32::from_rgb(144, 186, 60);
 pub const OFFLINE: Color32 = Color32::from_rgb(137, 137, 137);
-/// Menus and pop-ups.
-pub const MENU: Color32 = Color32::from_rgb(61, 68, 80);
 
 /// The semibold font (Segoe UI Semibold) for the top sections, titles and the "PLAY" button.
 pub fn semibold(size: f32) -> egui::FontId {
@@ -53,14 +144,14 @@ pub fn semibold(size: f32) -> egui::FontId {
 
 pub fn apply(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
-    v.panel_fill = BG;
-    v.window_fill = MENU;
+    v.panel_fill = BG();
+    v.window_fill = MENU();
     v.extreme_bg_color = Color32::from_rgb(24, 28, 35);
     v.faint_bg_color = Color32::from_rgb(37, 42, 50);
     v.code_bg_color = Color32::from_rgb(24, 28, 35);
-    v.hyperlink_color = ACCENT;
+    v.hyperlink_color = ACCENT();
     v.selection.bg_fill = Color32::from_rgb(35, 98, 160);
-    v.selection.stroke = egui::Stroke::new(1.0_f32, ACCENT);
+    v.selection.stroke = egui::Stroke::new(1.0_f32, ACCENT());
     v.override_text_color = None;
     v.warn_fg_color = Color32::from_rgb(230, 190, 90);
     v.error_fg_color = Color32::from_rgb(235, 110, 100);
@@ -70,19 +161,19 @@ pub fn apply(ctx: &egui::Context) {
     v.window_shadow = egui::epaint::Shadow { offset: egui::vec2(0.0, 6.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(140) };
     v.popup_shadow = egui::epaint::Shadow { offset: egui::vec2(0.0, 4.0), blur: 10.0, spread: 0.0, color: Color32::from_black_alpha(140) };
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = BG;
-    w.noninteractive.weak_bg_fill = BG;
+    w.noninteractive.bg_fill = BG();
+    w.noninteractive.weak_bg_fill = BG();
     w.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(52, 58, 68));
     w.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
     // Buttons, as in Steam: a flat slate plate (#3d4450), lighter on hover, blue when pressed or open.
-    w.inactive.bg_fill = BUTTON;
-    w.inactive.weak_bg_fill = BUTTON;
+    w.inactive.bg_fill = BUTTON();
+    w.inactive.weak_bg_fill = BUTTON();
     w.inactive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
-    w.hovered.bg_fill = BUTTON_HOVER;
-    w.hovered.weak_bg_fill = BUTTON_HOVER;
+    w.hovered.bg_fill = BUTTON_HOVER();
+    w.hovered.weak_bg_fill = BUTTON_HOVER();
     w.hovered.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
-    w.active.bg_fill = ACCENT;
-    w.active.weak_bg_fill = ACCENT;
+    w.active.bg_fill = ACCENT();
+    w.active.weak_bg_fill = ACCENT();
     w.active.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
     w.open.bg_fill = Color32::from_rgb(73, 81, 95);
     w.open.weak_bg_fill = Color32::from_rgb(73, 81, 95);
@@ -233,7 +324,7 @@ pub fn icon_home(p: &egui::Painter, r: egui::Rect, c: Color32) {
 /// A search field: a dark plate with a magnifier, like the fields of the sign-in page.
 pub fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> egui::Response {
     let mut out = None;
-    egui::Frame::none().fill(CARD).rounding(4.0).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }).show(ui, |ui| {
+    egui::Frame::none().fill(CARD()).rounding(4.0).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }).show(ui, |ui| {
         ui.set_width(width - 16.0);
         ui.set_height(28.0);
         ui.horizontal_centered(|ui| {
@@ -254,7 +345,7 @@ pub fn side_item(ui: &mut egui::Ui, selected: bool, text: &str, icon: Option<Ico
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     // As in Steam settings: the selected item is a slate plate, the hovered one a fainter one.
-    let fill = if selected { BUTTON } else { lerp_color(Color32::TRANSPARENT, Color32::from_rgb(45, 51, 61), t) };
+    let fill = if selected { BUTTON() } else { lerp_color(Color32::TRANSPARENT, Color32::from_rgb(45, 51, 61), t) };
     ui.painter().rect_filled(rect, 2.0, fill);
     let color = if selected { Color32::WHITE } else { lerp_color(TEXT, Color32::WHITE, t) };
     let mut x = rect.left() + 12.0;
@@ -310,7 +401,7 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let dim = if enabled { 1.0 } else { 0.4 };
     let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
-    let track = lerp_color(Color32::from_rgb(70, 77, 88), ACCENT, t).gamma_multiply(dim);
+    let track = lerp_color(Color32::from_rgb(70, 77, 88), ACCENT(), t).gamma_multiply(dim);
     ui.painter().rect_filled(rect, 9.0, track);
     let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, t);
     let knob = if resp.hovered() && enabled { Color32::WHITE } else { Color32::from_rgb(236, 238, 240) }.gamma_multiply(dim);
@@ -323,15 +414,15 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
-    ui.painter().rect_filled(rect, 2.0, lerp_color(BUTTON, BUTTON_HOVER, t));
-    let c = if on { ACCENT } else { lerp_color(TEXT2, Color32::WHITE, t) };
+    ui.painter().rect_filled(rect, 2.0, lerp_color(BUTTON(), BUTTON_HOVER(), t));
+    let c = if on { ACCENT() } else { lerp_color(TEXT2, Color32::WHITE, t) };
     icon(ui.painter(), rect.shrink(7.0), c);
     resp
 }
 
 /// The blue Steam button (the main action of a dialog).
 pub fn accent_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add(egui::Button::new(egui::RichText::new(text).color(Color32::WHITE)).fill(ACCENT))
+    ui.add(egui::Button::new(egui::RichText::new(text).color(Color32::WHITE)).fill(ACCENT()))
 }
 
 /// The big Steam action button ("PLAY", "INSTALL", "UPDATE"): a gradient plate, an icon and capitals.
@@ -343,7 +434,7 @@ pub fn action_button(ui: &mut egui::Ui, text: &str, fill: Color32, dark: Color32
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let t = if enabled { ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1) } else { 0.0 };
-    let (l, r) = if enabled { (lerp_color(fill, Color32::WHITE, t * 0.15), lerp_color(dark, fill, t * 0.6)) } else { (BUTTON, BUTTON) };
+    let (l, r) = if enabled { (lerp_color(fill, Color32::WHITE, t * 0.15), lerp_color(dark, fill, t * 0.6)) } else { (BUTTON(), BUTTON()) };
     gradient_rect(ui.painter(), rect, l, r);
     let x = rect.center().x - (galley.size().x + icon_w) / 2.0;
     if let Some(f) = icon {
@@ -405,7 +496,7 @@ pub fn icon_gear(p: &egui::Painter, r: egui::Rect, c: Color32) {
         p.line_segment([m + d * rad, m + d * rad * 1.55], egui::Stroke::new(rad * 0.55, c));
     }
     p.circle_filled(m, rad * 1.1, c);
-    p.circle_filled(m, rad * 0.45, BUTTON);
+    p.circle_filled(m, rad * 0.45, BUTTON());
 }
 
 /// "i" in a circle (game information).
@@ -413,8 +504,8 @@ pub fn icon_info(p: &egui::Painter, r: egui::Rect, c: Color32) {
     let m = r.center();
     let rad = r.height() * 0.5;
     p.circle_filled(m, rad, c);
-    p.circle_filled(m + egui::vec2(0.0, -rad * 0.45), rad * 0.16, BUTTON);
-    p.line_segment([m + egui::vec2(0.0, -rad * 0.1), m + egui::vec2(0.0, rad * 0.55)], egui::Stroke::new(rad * 0.3, BUTTON));
+    p.circle_filled(m + egui::vec2(0.0, -rad * 0.45), rad * 0.16, BUTTON());
+    p.line_segment([m + egui::vec2(0.0, -rad * 0.1), m + egui::vec2(0.0, rad * 0.55)], egui::Stroke::new(rad * 0.3, BUTTON()));
 }
 
 /// Heart (favorites).
@@ -496,9 +587,9 @@ pub fn bare_icon(ui: &mut egui::Ui, icon: Icon, size: f32, enabled: bool, on: bo
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let t = if enabled { ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1) } else { 0.0 };
     let c = if !enabled {
-        BUTTON
+        BUTTON()
     } else if on {
-        ACCENT
+        ACCENT()
     } else {
         lerp_color(WEAK, Color32::WHITE, t)
     };
@@ -517,7 +608,7 @@ pub fn progress(ui: &mut egui::Ui, frac: f32, width: f32, text: Option<String>) 
         ui.painter().rect_filled(bar, 3.0, Color32::from_rgb(14, 20, 27));
         let mut f = bar;
         f.set_width(bar.width() * frac.clamp(0.0, 1.0));
-        ui.painter().rect_filled(f, 3.0, ACCENT);
+        ui.painter().rect_filled(f, 3.0, ACCENT());
         if let Some(t) = text {
             ui.label(egui::RichText::new(t).size(12.0).color(TEXT2));
         }
@@ -555,7 +646,7 @@ pub fn tab(ui: &mut egui::Ui, on: bool, text: impl Into<egui::WidgetText>) -> eg
     let color = if on { Color32::WHITE } else { lerp_color(TEXT2, Color32::WHITE, t) };
     ui.painter().galley_with_override_text_color(rect.min + pad, galley, color);
     if on {
-        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left() + pad.x, rect.bottom() - 2.0), egui::pos2(rect.right() - pad.x, rect.bottom())), 1.0, ACCENT);
+        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left() + pad.x, rect.bottom() - 2.0), egui::pos2(rect.right() - pad.x, rect.bottom())), 1.0, ACCENT());
     }
     resp
 }

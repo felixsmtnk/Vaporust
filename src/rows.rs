@@ -154,7 +154,7 @@ impl LauncherApp {
             .cloned()
             .filter(|r| !self.only_installed || r.installed)
             // README screenshots (tour, private): the user's own non-Steam games are not shown.
-            .filter(|r| !(custom::is_custom(r.appid) && std::env::var_os("VAPORUST_TOUR_PRIVATE").is_some()))
+            .filter(|r| !(custom::is_custom(r.appid) && crate::demo::on()))
             // Collection: when selected - only its games; "all games" - without "Hidden", as in Steam.
             // "Family library" - only family games; in "All games" - by the checkbox in settings.
             .filter(|r| match (self.collection.as_deref(), selected) {
@@ -163,7 +163,21 @@ impl LauncherApp {
                 (Some(READY), _) => r.ready && !has_update(r) && !hidden.contains(&r.appid),
                 (Some(UPDATES), _) => r.ready && has_update(r),
                 (Some(id), _) if id.starts_with(smartcoll::PREFIX) => smart_rules.as_ref().is_some_and(|s| s.fits(r, None, has_update(r))) && !hidden.contains(&r.appid),
-                (_, Some(c)) => c.apps.contains(&r.appid),
+                (_, Some(c)) => match &c.filter {
+                    // A Steam dynamic collection: by its filters (store tags as loaded so far).
+                    Some(f) => {
+                        let tags: Option<Vec<u32>> = net.store.lock().unwrap().apps.get(&r.appid).map(|a| a.tags.iter().map(|t| t.id).collect());
+                        let facts = crate::dynfilter::Facts {
+                            appid: r.appid,
+                            name: &r.name,
+                            installed: r.installed,
+                            played: r.playtime_min.unwrap_or(0) > 0,
+                            tags: tags.as_deref(),
+                        };
+                        f.contains(&facts, &c.added, &c.removed)
+                    }
+                    None => c.apps.contains(&r.appid),
+                },
                 _ => !hidden.contains(&r.appid) && (self.settings.show_family || !r.family),
             })
             .filter(|r| r.name.to_lowercase().contains(&filter))

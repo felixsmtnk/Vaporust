@@ -1,0 +1,14 @@
+[package]
+name = "plugins"
+description = "Sandboxed user plugins (Rhai scripts) with declared permissions (adapted from SteamInRust, MIT)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+rhai = { version = "1.21", features = ["sync", "no_module"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"

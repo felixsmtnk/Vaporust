@@ -14,6 +14,38 @@ pub enum Kind {
     TrayUnread,
 }
 
+/// The chosen look of the program icon (Settings.app_icon): 0 rounded square, 1 circle,
+/// 2 rounded square with steam, 3 circle with a toothed rim.
+static STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_style(n: u8) {
+    STYLE.store(n.min(3), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn style_id() -> u8 {
+    STYLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Names for the settings, in the order of the ids.
+pub fn style_names() -> [&'static str; 4] {
+    [
+        tr!("Скругленный квадрат", "Rounded square"),
+        tr!("Круг", "Circle"),
+        tr!("Квадрат с паром", "Square with steam"),
+        tr!("Круг с зубцами", "Toothed circle"),
+    ]
+}
+
+fn style() -> crate::logo::Style {
+    use crate::logo::{Shape, Style};
+    match style_id() {
+        1 => Style { shape: Shape::Circle, rim: false, steam: false },
+        2 => Style { shape: Shape::Squircle, rim: false, steam: true },
+        3 => Style { shape: Shape::Circle, rim: true, steam: false },
+        _ => crate::logo::DEFAULT,
+    }
+}
+
 pub fn icon(kind: Kind) -> Arc<egui::IconData> {
     icon_sized(kind, 64)
 }
@@ -63,7 +95,8 @@ pub fn icon_sized(kind: Kind, n: usize) -> Arc<egui::IconData> {
                 rgba[i + 3] = (cov * 255.0) as u8;
             } else if matches!(kind, Kind::Launcher) {
                 // Window and exe - rounded square.
-                let style = crate::logo::DEFAULT;
+                let style = style();
+                let small = n <= 24 && style_id() == 0;
                 // Vaporust logo (src/logo.rs): a V made of a connecting rod with a piston and a blue lever on a copper gear.
                 // 4x4 samples per pixel for smooth edges.
                 let mut acc = [0.0f32; 4];
@@ -71,7 +104,7 @@ pub fn icon_sized(kind: Kind, n: usize) -> Arc<egui::IconData> {
                     for sx in 0..4 {
                         let px = (x as f32 + (sx as f32 + 0.5) / 4.0) * s;
                         let py = (y as f32 + (sy as f32 + 0.5) / 4.0) * s;
-                        let point = if n <= 24 { crate::logo::mark_small(px, py) } else { crate::logo::mark(px, py, style) };
+                        let point = if small { crate::logo::mark_small(px, py) } else { crate::logo::mark(px, py, style) };
                         if let Some(col) = point {
                             for c in 0..3 {
                                 acc[c] += col[c] / 16.0;
@@ -566,12 +599,26 @@ pub fn set_taskbar_icon(hwnd: isize) {
         GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON,
         SM_CYICON, SM_CYSMICON, WM_SETICON,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::CreateIcon;
     unsafe {
         let module = GetModuleHandleW(std::ptr::null());
         // Icon resource #1 (see build.rs).
         let id = 1usize as *const u16;
         for (kind, cx, cy) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
-            let icon = LoadImageW(module, id, IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_DEFAULTCOLOR);
+            let icon = if style_id() == 0 {
+                LoadImageW(module, id, IMAGE_ICON, GetSystemMetrics(cx), GetSystemMetrics(cy), LR_DEFAULTCOLOR)
+            } else {
+                // Another look chosen in the settings: drawn now (the exe file keeps its own icon).
+                let n = GetSystemMetrics(cx).clamp(16, 256) as usize;
+                let rgba = icon_sized(Kind::Launcher, n).rgba.clone();
+                let mut bgra = rgba;
+                for px in bgra.chunks_exact_mut(4) {
+                    px.swap(0, 2);
+                }
+                // AND mask: 1 bit per pixel, rows padded to 16 bits; all zero (alpha does the shape).
+                let and = vec![0u8; n.div_ceil(16) * 2 * n];
+                CreateIcon(module, n as i32, n as i32, 1, 32, and.as_ptr(), bgra.as_ptr()) as _
+            };
             if !icon.is_null() {
                 SendMessageW(hwnd as _, WM_SETICON, kind as usize, icon as isize);
             }

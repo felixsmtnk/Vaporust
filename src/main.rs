@@ -79,15 +79,19 @@ mod settings;
 mod settingsui;
 mod shotcomments;
 mod shots;
+mod pluginhost;
 mod popup;
 mod keys;
 mod social;
 mod socialwin;
 mod stats;
+mod steamdll;
 mod stats_ui;
 mod steamnotif;
 mod storage;
+mod support;
 mod store;
+mod storeextra;
 mod spin;
 mod storewin;
 mod tour;
@@ -96,7 +100,18 @@ mod nav;
 mod custom;
 mod friendspage;
 mod downloads;
+mod trailer;
 mod tray;
+mod taskbar;
+mod editmenu;
+mod joingame;
+mod friendinvite;
+mod demo;
+mod dynfilter;
+mod economy;
+mod econui;
+mod bigpicture;
+mod install;
 mod uninstall;
 mod wallet;
 mod updater;
@@ -134,6 +149,10 @@ pub enum View {
     Cart,
     /// Soundtracks from the library.
     Music,
+    /// Steam Support requests.
+    Support,
+    /// A plugin page (pluginhost.rs).
+    Plugin,
 }
 
 use eframe::egui;
@@ -260,6 +279,19 @@ struct LauncherApp {
     pub(crate) uninstall_ask: Option<(u32, String, u64)>,
     /// Own game note window: (appid, name, text).
     pub(crate) note_edit: Option<(u32, String, String)>,
+    /// The "Custom artwork" window: (appid, name).
+    pub(crate) art_edit: Option<(u32, String)>,
+    pub(crate) support: crate::support::SupportUi,
+    pub(crate) trailer: Option<crate::trailer::TrailerWin>,
+    pub(crate) plugin_host: crate::pluginhost::Host,
+    /// Big Picture (full screen for a controller).
+    pub(crate) bp: bigpicture::BigPicture,
+    bp_started: bool,
+    /// "Join game": the Steam command for the next launch instead of starting the game.
+    pub(crate) join_url: Option<String>,
+    /// "A download is running - quit?": asked / answered.
+    quit_ask: bool,
+    quit_ok: bool,
     /// When we last checked for a request to launch a game (shortcut).
     run_check: Option<std::time::Instant>,
     /// "My licenses": search; wallet history already requested.
@@ -356,6 +388,8 @@ struct LauncherApp {
     install_ask: Option<(u32, String)>,
     /// Games whose install languages were asked (the "Install game" window).
     lang_asked: std::collections::HashSet<u32>,
+    /// The language chosen in the open "Install game" window (saved only on "Install").
+    lang_pick: Option<(u32, String)>,
     dialogs: dialogs::Dialogs,
     accounts_open: bool,
     accounts_noted: Option<String>,
@@ -434,7 +468,7 @@ impl LauncherApp {
                 s
             })
             .unwrap_or_default();
-        crate::lang::set_en(crate::lang::resolve(&saved.language));
+        crate::lang::set_code(&crate::lang::resolve(&saved.language));
         // Intel GPUs: with the frame drawn by the program, on some laptops Windows draws its own
         // title bar on top (a black bar, the mouse misses). There the normal Windows frame is the
         // default; checked once, then it is the user's choice in "Settings -> Window".
@@ -453,11 +487,14 @@ impl LauncherApp {
         }
         let net: Shared = Arc::default();
         let tx = net::spawn_worker(net.clone(), ctx.clone());
+        steamdll::init(tx.clone());
         // In no-login mode the Steam session is not started at all (no password or login key needed).
         if !saved.local_mode {
             let _ = tx.send(Cmd::Restore);
         }
         // Colors in the style of the Steam client.
+        theme::set_palette(&saved.theme, &saved.accent);
+        icons::set_style(saved.app_icon);
         theme::apply(ctx);
         // Scroll bars are always visible (by default they are thin and appear only on hover).
         ctx.style_mut(|s| {
@@ -535,6 +572,15 @@ impl LauncherApp {
             custom_edit: None,
             uninstall_ask: None,
             note_edit: None,
+            art_edit: None,
+            support: Default::default(),
+            trailer: None,
+            plugin_host: Default::default(),
+            bp: Default::default(),
+            bp_started: false,
+            join_url: None,
+            quit_ask: false,
+            quit_ok: false,
             run_check: None,
             lic_filter: String::new(),
             wallet_asked: false,
@@ -601,6 +647,7 @@ impl LauncherApp {
             music: Default::default(),
             install_ask: None,
             lang_asked: Default::default(),
+            lang_pick: None,
             dialogs: Default::default(),
             accounts_open: false,
             accounts_noted: None,
@@ -766,6 +813,8 @@ impl LauncherApp {
                 self.cart_contents(ui, net)
             }
             View::Music => self.music_contents(ui),
+            View::Support => self.support_contents(ui, net),
+            View::Plugin => self.plugin_page_contents(ui, net),
             View::Profile => self.profile_contents(ui, net),
             View::Friends => self.friends_page_contents(ui, net),
             View::Downloads => self.downloads_contents(ui, net),
@@ -817,7 +866,7 @@ impl LauncherApp {
                 ));
                 // "Sign in": a menu of the saved accounts (their login is remembered, no password needed)
                 // and "Another account...".
-                let b = egui::Button::new(egui::RichText::new(tr!("Войти в аккаунт", "Sign in")).color(egui::Color32::WHITE)).fill(theme::ACCENT).rounding(3.0);
+                let b = egui::Button::new(egui::RichText::new(tr!("Войти в аккаунт", "Sign in")).color(egui::Color32::WHITE)).fill(theme::ACCENT()).rounding(3.0);
                 let resp = ui
                     .add(b)
                     .on_hover_text(tr!("Включит магазин, друзей и чат, загрузку и обновление игр без Steam", "Turns on the store, friends and chat, game downloads and updates without Steam"));
@@ -1062,6 +1111,18 @@ pub(crate) fn draw_seg(ui: &mut egui::Ui, seg: chatfmt::Seg, anims: &mut anim::C
             if r.clicked() {
                 chatwin::open_link(ui.ctx(), &url);
             }
+            // A Store link: a card with the game's picture, as Steam's chat shows it (a click opens the
+            // game's page in Vaporust's store).
+            if let Some(appid) = chatfmt::store_app_id(&url) {
+                let pic = format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/header.jpg");
+                let card = ui
+                    .add(egui::Image::new(pic).fit_to_exact_size(egui::vec2(230.0, 107.0)).rounding(3.0).sense(egui::Sense::click()))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(tr!("Открыть страницу игры в магазине", "Open the game's store page"));
+                if card.clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("chat_open_store"), appid));
+                }
+            }
         }
         Seg::Emoticon(name) => {
             ui.add(egui::Image::new(chatfmt::emoticon_url(&name)).fit_to_exact_size(egui::vec2(30.0, 30.0)))
@@ -1169,6 +1230,7 @@ impl eframe::App for LauncherApp {
     /// Vaporust closes: the launch thread is cut off, so whatever it froze is unfrozen here.
     /// Screenshot tour: the real mouse over the window must not leave hover effects and tooltips.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        editmenu::inject(raw);
         if self.tour.is_some() {
             raw.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. } | egui::Event::MouseWheel { .. }));
             raw.events.push(egui::Event::PointerGone);
@@ -1215,12 +1277,13 @@ impl eframe::App for LauncherApp {
         }
         crate::exp::set(self.settings.experimental);
         crate::lite::set(self.settings.light_mode);
-        crate::lang::set_en(crate::lang::resolve(&self.settings.language));
+        crate::lang::set_code(&crate::lang::resolve(&self.settings.language));
         self.language_tick();
         imgload::ANIMATIONS.store(self.settings.animations, Ordering::Relaxed);
         imgload::ECONOMY.store(self.settings.economy, Ordering::Relaxed);
         imgload::budget_tick(ctx);
         self.memory_tick(ctx);
+        covers::tick(self.steam.as_ref().map(|s| s.dir.as_path()), &self.settings.custom_art);
         self.music_tick(ctx);
         // Network state snapshot per frame so the lock is not held. Copied again only
         // when the state changed (and every 2 s just in case), otherwise the previous copy is used.
@@ -1235,6 +1298,7 @@ impl eframe::App for LauncherApp {
         let net_gen = std::mem::replace(&mut self.net_gen, u64::MAX);
         self.account_tick(&net);
         self.tour_tick(ctx, &net);
+        self.plugins_tick(ctx, &net);
 
         // Unread messages: a count in the window title; when everything is read - remove the tray dot.
         let unread: u32 = net.chats.values().map(|c| c.unread).sum();
@@ -1258,6 +1322,13 @@ impl eframe::App for LauncherApp {
             }
         }
         // Start with Windows (--tray): the window goes to the tray as soon as it has an HWND.
+        // "--bigpicture" on the command line: start in Big Picture (as Steam).
+        if !self.bp_started {
+            self.bp_started = true;
+            if std::env::args().any(|a| a == "--bigpicture") {
+                self.big_picture_toggle(ctx, true);
+            }
+        }
         if self.start_hidden && notify::main_hwnd() != 0 {
             self.start_hidden = false;
             tray::hide_main();
@@ -1271,6 +1342,44 @@ impl eframe::App for LauncherApp {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             tray::hide_main();
+        } else if ctx.input(|i| i.viewport().close_requested())
+            && !self.quit_ok
+            && !crate::portable::RESTARTING.load(Ordering::Relaxed)
+            && net.install.as_ref().is_some_and(|i| i.active() && i.download)
+        {
+            // A download is running: ask first, as Steam does (it continues at the next start).
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            tray::show_main();
+            self.quit_ask = true;
+        }
+        if self.quit_ask {
+            let mut close = crate::theme::esc(ctx);
+            egui::Window::new(tr!("Идет загрузка", "A download is running"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    let name = net.install.as_ref().map(|i| i.name.clone()).unwrap_or_default();
+                    ui.label(trf!(
+                        "Сейчас скачивается «{name}». Если выйти, загрузка остановится и продолжится при следующем запуске Vaporust.",
+                        "\"{name}\" is downloading now. If you quit, the download stops and continues the next time Vaporust starts."
+                    ));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(tr!("Выйти", "Quit")).clicked() {
+                            self.quit_ok = true;
+                            tray::request_exit();
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            close = true;
+                        }
+                        if ui.button(tr!("Остаться", "Stay")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            if close {
+                self.quit_ask = false;
+            }
         }
 
         self.auto_rescan(ctx);
@@ -1345,12 +1454,14 @@ impl eframe::App for LauncherApp {
         if !self.settings.system_frame && ctx.input(|i| i.time) < 10.0 {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
-        if !notify::in_tray() {
+        if self.bp.on && !notify::in_tray() {
+            self.big_picture_ui(ctx, &net);
+        } else if !notify::in_tray() {
             // As in Steam: there is no separate title bar - window buttons are on the right of the section row,
             // the window is dragged by the empty space of that row.
             winframe::frame_only(ctx);
             let own_frame = !winframe::system();
-            let top_frame = egui::Frame::none().fill(theme::TOP).inner_margin(if own_frame {
+            let top_frame = egui::Frame::none().fill(theme::TOP()).inner_margin(if own_frame {
                 egui::Margin { left: 10.0, right: 0.0, top: 0.0, bottom: 2.0 }
             } else {
                 egui::Margin::symmetric(10.0, 6.0)
@@ -1363,7 +1474,7 @@ impl eframe::App for LauncherApp {
             winframe::remember_drag(ctx, drag_id, top.response.rect);
             self.update_banner(ctx);
 
-            let bottom_frame = egui::Frame::none().fill(theme::TOP).inner_margin(egui::Margin::symmetric(8.0, 4.0));
+            let bottom_frame = egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(8.0, 4.0));
             // No bottom bar on the login page and in the first-run wizard: only the card is there.
             let bottom_bar = !(self.login_screen(&net) || self.wizard_active(&net));
             egui::TopBottomPanel::bottom("status").frame(bottom_frame).show_animated(ctx, bottom_bar, |ui| {
@@ -1458,7 +1569,7 @@ impl eframe::App for LauncherApp {
             let login_screen = self.login_screen(&net);
             let wizard = !login_screen && self.wizard_active(&net);
             if self.view == View::Library && !table_mode && !login_screen && !wizard {
-                let side = egui::Frame::none().fill(theme::SIDEBAR).inner_margin(egui::Margin::ZERO);
+                let side = egui::Frame::none().fill(theme::SIDEBAR()).inner_margin(egui::Margin::ZERO);
                 egui::SidePanel::left("games")
                     .frame(side)
                     .resizable(true)
@@ -1606,7 +1717,15 @@ impl eframe::App for LauncherApp {
                 match action {
                     Some(libview::Action::Play(appid)) => self.start(appid, ctx),
                     Some(libview::Action::Update(appid)) => self.start_update(appid, ctx),
-                    Some(libview::Action::Install(appid, name)) => self.enqueue(appid, name, &net),
+                    // A new install goes through the "Install game" window (library, free space, language);
+                    // an unfinished download continues at once.
+                    Some(libview::Action::Install(appid, name)) => {
+                        if self.games.iter().any(|g| g.appid == appid) || custom::is_custom(appid) {
+                            self.enqueue(appid, name, &net)
+                        } else {
+                            self.install_ask = Some((appid, name));
+                        }
+                    }
                     Some(libview::Action::AskInstall(appid, name)) => self.install_ask = Some((appid, name)),
                     Some(libview::Action::Props(appid, name)) => self.open_props(appid, name),
                     Some(libview::Action::Achievements(appid, name)) => {
@@ -1646,6 +1765,7 @@ impl eframe::App for LauncherApp {
                         self.note_edit = Some((appid, name, text));
                     }
                     Some(libview::Action::Shortcut(appid, name)) => self.make_shortcut(appid, &name),
+                    Some(libview::Action::Art(appid, name)) => self.art_edit = Some((appid, name)),
                     Some(libview::Action::Uninstall(appid, name)) => self.ask_uninstall(appid, name),
                     Some(libview::Action::Collection { id, appid, add }) => {
                         let _ = self.tx.send(Cmd::Coll(colls::CollCmd::Toggle { id, appid, add }));
@@ -1666,10 +1786,23 @@ impl eframe::App for LauncherApp {
         self.notices_tick(&net);
         self.steam_notifs_tick(&net);
         self.stats_tick(&net);
+        demo::tick(&net);
         self.popups_ui(ctx);
         self.custom_tick(ctx);
         self.uninstall_dialog(ctx, &net);
         self.note_dialog(ctx);
+        self.art_dialog(ctx);
+        self.shot_delete_dialog(ctx);
+        self.shot_caption_dialog(ctx);
+        crate::trailer::set_in_app(self.settings.trailer_in_app);
+        crate::trailer::tick(ctx, &mut self.trailer, &mut self.settings.trailer_volume);
+        self.group_leave_dialog(ctx);
+        editmenu::tick(ctx);
+        // A Store link card clicked in the chat: the game's page in the store.
+        if let Some(appid) = ctx.data_mut(|d| d.remove_temp::<u32>(egui::Id::new("chat_open_store"))) {
+            tray::show_main();
+            self.open_store(Some(appid), false);
+        }
         self.run_request_tick(ctx);
         self.status_popup();
         self.popup_clicks(ctx, &net);
@@ -1699,7 +1832,11 @@ impl eframe::App for LauncherApp {
         self.social_windows(ctx, &net);
         self.friends_window(ctx, &net);
         self.props_window(ctx, &net);
-        if self.smart_edit.open || self.smart_genre().is_some() {
+        let dynamic_coll = self
+            .collection
+            .as_ref()
+            .is_some_and(|id| net.collections.as_deref().unwrap_or(&[]).iter().any(|c| &c.id == id && c.filter.is_some()));
+        if self.smart_edit.open || self.smart_genre().is_some() || dynamic_coll {
             // Game tags come from the store: asked once for all library games (as for the genre filter),
             // also when a smart collection with a genre rule is chosen (after a restart nothing asked them).
             if !self.genre_asked && net.account.is_some() {
@@ -1715,7 +1852,11 @@ impl eframe::App for LauncherApp {
         self.key_window(ctx, &net);
         self.shot_comments_window(ctx, &net);
         self.workshop_window(ctx, &net);
-        chatwin::show(ctx, &self.chat, &self.net, &self.tx);
+        // In the "Friends & Chat" window the chat is drawn beside the friends list (friends_window).
+        let docked = self.settings.friends_window && self.settings.chat_docked && self.show_friends && net.account.is_some() && !self.settings.games_only;
+        if !docked {
+            chatwin::show(ctx, &self.chat, &self.net, &self.tx);
+        }
         // "Link to another site" from a group chat (the friend chat window draws its own).
         if !notify::chat_open() {
             chatwin::link_warning(ctx);
@@ -1727,6 +1868,11 @@ impl eframe::App for LauncherApp {
 }
 
 fn main() -> eframe::Result<()> {
+    // "Settings -> Apps -> Uninstall" of the installed copy.
+    if std::env::args().any(|a| a == "--uninstall") {
+        install::uninstall();
+        return Ok(());
+    }
     // Game shortcut ("--run <appid>"): if Vaporust is already open, pass it the request and exit.
     if gamemisc::hand_over_run() {
         return Ok(());
@@ -1737,9 +1883,15 @@ fn main() -> eframe::Result<()> {
     // Portable mode (portable.txt next to the exe): data goes into the VaporustData folder.
     let persistence_path = portable::init();
     accounts::init();
+    demo::init();
+    // The proxy from the settings (saved in Aurelia's config.json): Aurelia 0.3 applies it through the
+    // HTTP_PROXY / HTTPS_PROXY / ALL_PROXY variables, set once here, before any thread or runtime starts.
+    aurelia::core::net::install_proxy_env(&aurelia::core::config::load_proxy_config_blocking());
     errlog::install_panic_hook();
     // A fresh update that could not start twice is rolled back here (before any window).
     updater::startup_guard();
+    // The own steamclient: after a crash the registry may still point at our DLL.
+    steamdll::repair_registry();
     // Running for 15 s with the window open: a fresh update works. If the window fails to start,
     // the process ends earlier and the update stays "on trial".
     std::thread::spawn(|| {

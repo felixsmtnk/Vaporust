@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 
 use protobuf::{Message, MessageField};
 use steam_vent::auth::{
-    AuthConfirmationHandler, ClientInfo, ConfirmationMethod, DeviceConfirmationHandler,
-    FileGuardDataStore, RefreshToken, UserProvidedAuthConfirmationHandler,
+    AuthConfirmationHandler, ClientInfo, ConfirmationAction, ConfirmationMethod,
+    DeviceConfirmationHandler, FileGuardDataStore, RefreshToken,
+    UserProvidedAuthConfirmationHandler,
 };
 use steam_vent::connection::Connection;
 use steam_vent::{ConnectionError, ConnectionTrait, LoginError, ServerList};
@@ -69,6 +70,7 @@ mod achievements;
 pub mod connection;
 mod dlc;
 mod download;
+pub mod licence_list;
 pub mod pics;
 mod registry;
 mod store_mapping;
@@ -95,12 +97,17 @@ pub struct SteamClient {
     active_cm: Option<SocketAddr>,
     server_list: Option<ServerList>,
     pending_confirmations: Vec<ConfirmationPrompt>,
+    /// Told which confirmation methods Steam allows during a password login.
+    confirmation_hook: Option<ConfirmationHook>,
     /// Why the last session restore failed.
     restore_error: Option<Arc<anyhow::Error>>,
+    /// Whether this client may stop Steam for its changes, and whether it did.
+    steam_files: steam_files::SteamFileAccess,
 }
 
 // SteamClient methods are implemented across these submodules.
 mod anticheat;
+mod linux_runtime;
 
 mod chat;
 
@@ -115,7 +122,7 @@ mod vaporust_props; // vaporust: data for the "Game properties" window
 
 mod client;
 
-pub use client::CodeReader;
+pub use client::{CodeReader, ConfirmationHook};
 
 mod friends;
 
@@ -138,6 +145,10 @@ pub(crate) use content::ContentHost;
 
 mod language;
 
+mod platform_switch;
+
+mod stage;
+
 mod launch;
 
 mod library;
@@ -145,9 +156,10 @@ mod library;
 mod manage;
 
 pub use launch::{
-    LaunchFlags, LaunchTargetChoice, check_launch_option_target, find_launch_option,
-    forced_steam_reason, hide_uninstalled_launch_options, launch_executable_installed,
-    launch_targets, select_launch_entry,
+    LaunchFlags, LaunchTargetChoice, PinnedBuild, build_not_installed, check_launch_option_target,
+    find_launch_option, forced_steam_reason, hide_uninstalled_launch_options,
+    launch_executable_installed, launch_targets, pinned_build_state, require_windows_build,
+    select_launch_entry,
 };
 
 mod cloudconfig;
@@ -155,9 +167,12 @@ mod cloudconfig;
 mod collections;
 
 mod manifests;
-pub use manifests::AppManifestSpec;
+pub use manifests::{AppManifestSpec, PlatformOverride};
 
 mod process;
+
+mod steam_files;
+pub use steam_files::{Lease, restart_stopped_steam, steam_running};
 
 mod storequery;
 
@@ -195,11 +210,11 @@ pub use chat::{PlayingSession, check_invite};
 
 pub use collections::RemoteNamespace;
 
-pub use friends::{AddedFriend, Friend, Roster, WatcherEnd, host_steam_owns_presence};
+pub use friends::{AddedFriend, Friend, JoinInfo, Roster, WatcherEnd, host_steam_owns_presence};
 
 pub use market::{
     InventoryItem, MarketPrice, MarketSearchResult, MyMarketState, WalletBalance, MarketFeeRules, inventory_via,
-    inventory_via_lang, format_currency, market_price, market_search, my_listings_via, wallet_via,
+    inventory_of, inventory_via_lang, format_currency, market_price, market_search, my_listings_via, wallet_via,
 };
 
 /// Terminate the process with `pid` and any children it spawned.
@@ -244,30 +259,24 @@ pub(crate) fn choose_install_dir(
     }
 }
 
-/// Best-effort: relocate app `appid`'s entry from `from_lib` to `to_lib` in
-/// `libraryfolders.vdf` (or just add it when `from_lib == to_lib`, e.g. for an
-/// import). Logs and continues on any problem — Steam reconciles the index from
+/// Best-effort: relocate app `appid`'s entry from `from_lib` to `to_lib` in the
+/// leased `libraryfolders.vdf` (or just add it when `from_lib == to_lib`, e.g. for
+/// an import). Logs and continues on any problem — Steam reconciles the index from
 /// the appmanifests on its next launch.
-async fn update_libraryfolders_for(from_lib: &Path, to_lib: &Path, appid: u32, install_dir: &Path) {
-    let roots = crate::library::all_library_roots().await;
-    let Some(vdf_path) = crate::library::relocate::find_libraryfolders_vdf(&roots) else {
-        return;
-    };
-    let Ok(text) = std::fs::read_to_string(&vdf_path) else {
-        tracing::warn!("could not read libraryfolders.vdf");
-        return;
-    };
-    let size = crate::core::fsutil::dir_size(install_dir);
-    match crate::library::relocate::update_libraryfolders_apps(&text, appid, from_lib, to_lib, size)
-    {
-        Some(updated) => {
-            if let Err(e) = crate::core::atomic::write_atomic(&vdf_path, updated.as_bytes()) {
-                tracing::warn!("could not write libraryfolders.vdf: {e}");
-            }
-        }
-        None => tracing::warn!(
-            "could not locate the library entry in libraryfolders.vdf; Steam will reconcile on next launch"
-        ),
+fn update_libraryfolders_for(
+    lease: &steam_files::Lease,
+    vdf: &Path,
+    from_lib: &Path,
+    to_lib: &Path,
+    appid: u32,
+    size: u64,
+) {
+    let result = lease.edit(vdf, |text| {
+        crate::library::relocate::update_libraryfolders_apps(text, appid, from_lib, to_lib, size)
+            .context("could not locate the library entry; Steam will reconcile on next launch")
+    });
+    if let Err(e) = result {
+        tracing::warn!("{e:#}");
     }
 }
 

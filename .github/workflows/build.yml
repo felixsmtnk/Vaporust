@@ -64,6 +64,19 @@ jobs:
             exit 1
           }
 
+      # The experimental own steamclient (vendor/steamclient, from SteamInRust): 64-bit games only.
+      - name: Build the steamclient DLL
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $env:CARGO_TERM_COLOR = "never"
+          cargo build --release --locked --manifest-path vendor/steamclient/Cargo.toml --target-dir target/steamclient 2>&1 | Tee-Object -Variable log
+          if ($LASTEXITCODE -ne 0) {
+            $lines = $log | ForEach-Object { "$_" } | Where-Object { $_ -match '^\s*error' } | Select-Object -First 40
+            "::error::$($lines -join '%0A')"
+            exit 1
+          }
+
       - name: Tests
         if: matrix.arch == 'x64'
         shell: pwsh
@@ -103,7 +116,10 @@ jobs:
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           $name = "Vaporust-$v-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force pkg | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/vaporust.exe", README.md, README.ru.md, LICENSE pkg/
+          Copy-Item "target/${{ matrix.target }}/release/vaporust.exe", README.md, README.ru.md, LICENSE, THIRD_PARTY.md pkg/
+          if (Test-Path target/steamclient/release/vaporust_steamclient.dll) {
+            Copy-Item target/steamclient/release/vaporust_steamclient.dll pkg/vaporust_steamclient64.dll
+          }
           Compress-Archive -Path pkg/* -DestinationPath "$name.zip" -Force
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash | Out-File "$name.zip.sha256" -Encoding ascii
           "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append

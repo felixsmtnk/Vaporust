@@ -41,12 +41,14 @@ pub struct MarketUi {
     /// How much cheaper quick sell is than the lowest listing (minimal units; 0 - by one
     /// currency price step). Taken from settings every frame.
     pub undercut: i64,
+    /// Buying, gems, boosters, gifts, new offers (econui.rs).
+    pub econ: crate::econui::EconUi,
 }
 
 /// Price from the input field, in kopecks/cents. Strict: only digits and at most one
 /// separator ("," or ".") with 1-2 digits after it, for example "12", "12,5", "0.99".
 /// Any other text ("1.2.3", "12,345", "10р", "-5") - None, not a guess.
-fn parse_money(s: &str) -> Option<i64> {
+pub fn parse_money(s: &str) -> Option<i64> {
     let t = s.trim();
     let (int, frac) = match t.find([',', '.']) {
         Some(i) => (&t[..i], &t[i + 1..]),
@@ -114,6 +116,7 @@ pub fn market_block(ui: &mut egui::Ui, mk: &mut MarketUi, st: &crate::invent::In
     if let Some(Ok(h)) = st.trade.history.get(&key) {
         price_chart(ui, h, cur);
     }
+    crate::econui::item_actions(ui, mk, st, appid, ctx, it);
     if it.marketable && !crate::exp::on() {
         ui.add_space(4.0);
         crate::exp::note(ui, tr!("Продажа на площадке", "Selling on the market"));
@@ -421,8 +424,10 @@ pub fn offers_tab(ui: &mut egui::Ui, st: &crate::invent::InvState, mk: &mut Mark
         mk.offers_asked = true;
         req(MarketCmd::Offers);
     }
+    crate::econui::offer_window(ui.ctx(), mk, st);
     egui::CentralPanel::default().show_inside(ui, |ui| {
         ui.horizontal(|ui| {
+            crate::econui::offer_button(ui, mk);
             if ui.button(tr!("Обновить", "Refresh")).clicked() {
                 req(MarketCmd::Offers);
             }
@@ -446,12 +451,12 @@ pub fn offers_tab(ui: &mut egui::Ui, st: &crate::invent::InvState, mk: &mut Mark
             Some(Ok(o)) => o,
         };
         if offers.is_empty() {
-            ui.weak(tr!("Активных обменов нет. Предложить обмен другу пока можно на сайте Steam.", "No active trades. For now you can offer a friend a trade on the Steam website."));
+            ui.weak(tr!("Активных обменов нет.", "No active trades."));
             return;
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for o in offers {
-                egui::Frame::none().fill(crate::theme::CARD).rounding(4.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                egui::Frame::none().fill(crate::theme::CARD()).rounding(4.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.strong(if o.incoming { tr!("Вам предлагают обмен", "You are offered a trade") } else { tr!("Ваше предложение", "Your offer") });

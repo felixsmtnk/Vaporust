@@ -5,9 +5,9 @@
 	<stateMessage><![CDATA[Offline]]></stateMessage>
 	<privacyState>public</privacyState>
 	<visibilityState>3</visibilityState>
-	<avatarIcon><![CDATA[https://avatars.fastly.steamstatic.com/81b5478529dce13bf24b55ac42c1af7058aaf7a9.jpg]]></avatarIcon>
-	<avatarMedium><![CDATA[https://avatars.fastly.steamstatic.com/81b5478529dce13bf24b55ac42c1af7058aaf7a9_medium.jpg]]></avatarMedium>
-	<avatarFull><![CDATA[https://avatars.fastly.steamstatic.com/81b5478529dce13bf24b55ac42c1af7058aaf7a9_full.jpg]]></avatarFull>
+	<avatarIcon><![CDATA[https://avatars.akamai.steamstatic.com/81b5478529dce13bf24b55ac42c1af7058aaf7a9.jpg]]></avatarIcon>
+	<avatarMedium><![CDATA[https://avatars.akamai.steamstatic.com/81b5478529dce13bf24b55ac42c1af7058aaf7a9_medium.jpg]]></avatarMedium>
+	<avatarFull><![CDATA[https://avatars.akamai.steamstatic.com/81b5478529dce13bf24b55ac42c1af7058aaf7a9_full.jpg]]></avatarFull>
 	<vacBanned>0</vacBanned>
 	<tradeBanState>None</tradeBanState>
 	<isLimitedAccount>0</isLimitedAccount>
@@ -28,13 +28,13 @@
 			<groupURL><![CDATA[Valve]]></groupURL>
 			<headline><![CDATA[VALVE]]></headline>
 			<summary><![CDATA[In addition to producing best-selling entertainment titles, Valve is a developer of leading-edge technologies such as the Source™ game engine and Steam™, a broadband platform for the delivery and management of digital content.<br><br><a class="bb_link" href="http://www.valvesoftware.com" target="_blank" rel="" >Valve</a>]]></summary>
-			<avatarIcon><![CDATA[https://avatars.fastly.steamstatic.com/7ba781b5f0b8a99d4cc0b0b0dcaa22df73db7db2.jpg]]></avatarIcon>
-			<avatarMedium><![CDATA[https://avatars.fastly.steamstatic.com/7ba781b5f0b8a99d4cc0b0b0dcaa22df73db7db2_medium.jpg]]></avatarMedium>
-			<avatarFull><![CDATA[https://avatars.fastly.steamstatic.com/7ba781b5f0b8a99d4cc0b0b0dcaa22df73db7db2_full.jpg]]></avatarFull>
+			<avatarIcon><![CDATA[https://avatars.akamai.steamstatic.com/7ba781b5f0b8a99d4cc0b0b0dcaa22df73db7db2.jpg]]></avatarIcon>
+			<avatarMedium><![CDATA[https://avatars.akamai.steamstatic.com/7ba781b5f0b8a99d4cc0b0b0dcaa22df73db7db2_medium.jpg]]></avatarMedium>
+			<avatarFull><![CDATA[https://avatars.akamai.steamstatic.com/7ba781b5f0b8a99d4cc0b0b0dcaa22df73db7db2_full.jpg]]></avatarFull>
 			<memberCount>151</memberCount>
 			<membersInChat>53</membersInChat>
-			<membersInGame>2</membersInGame>
-			<membersOnline>54</membersOnline>
+			<membersInGame>0</membersInGame>
+			<membersOnline>55</membersOnline>
 		</group>
 		<group isPrimary="0">
 			<groupID64>103582791429521478</groupID64>
@@ -42,13 +42,13 @@
 			<groupURL><![CDATA[DotA]]></groupURL>
 			<headline><![CDATA[]]></headline>
 			<summary><![CDATA[No information given.]]></summary>
-			<avatarIcon><![CDATA[https://avatars.fastly.steamstatic.com/ad587614ab33f6cd96b24f7959dd1a21920f352e.jpg]]></avatarIcon>
-			<avatarMedium><![CDATA[https://avatars.fastly.steamstatic.com/ad587614ab33f6cd96b24f7959dd1a21920f352e_medium.jpg]]></avatarMedium>
-			<avatarFull><![CDATA[https://avatars.fastly.steamstatic.com/ad587614ab33f6cd96b24f7959dd1a21920f352e_full.jpg]]></avatarFull>
+			<avatarIcon><![CDATA[https://avatars.akamai.steamstatic.com/ad587614ab33f6cd96b24f7959dd1a21920f352e.jpg]]></avatarIcon>
+			<avatarMedium><![CDATA[https://avatars.akamai.steamstatic.com/ad587614ab33f6cd96b24f7959dd1a21920f352e_medium.jpg]]></avatarMedium>
+			<avatarFull><![CDATA[https://avatars.akamai.steamstatic.com/ad587614ab33f6cd96b24f7959dd1a21920f352e_full.jpg]]></avatarFull>
 			<memberCount>14</memberCount>
 			<membersInChat>0</membersInChat>
 			<membersInGame>0</membersInGame>
-			<membersOnline>6</membersOnline>
+			<membersOnline>3</membersOnline>
 		</group>
 		<group isPrimary="0">
 			<groupID64>103582791429521496</groupID64>
@@ -56,13 +56,13 @@
 			<groupURL><![CDATA[gmod]]></groupURL>
 			<headline><![CDATA[]]></headline>
 			<summary><![CDATA[No information given.]]></summary>
-			<avatarIcon><![CDATA[https://avatars.fastly.steamstatic.com/fb47a54d169e2f93abe3a07256cdcc82b9a261e3.jpg]]></avatarIcon>
-			<avatarMedium><![CDATA[https://avatars.fastly.steamstatic.com/fb47a54d169e2f93abe3a07256cdcc82b9a261e3_medium.jpg]]></avatarMedium>
-			<avatarFull><![CDATA[https://avatars.fastly.steamstatic.com/fb47a54d169e2f93abe3a07256cdcc82b9a261e3_full.jpg]]></avatarFull>
-			<memberCount>199606</memberCount>
-			<membersInChat>19004</membersInChat>
-			<membersInGame>6352</membersInGame>
-			<membersOnline>34390</membersOnline>
+			<avatarIcon><![CDATA[https://avatars.akamai.steamstatic.com/fb47a54d169e2f93abe3a07256cdcc82b9a261e3.jpg]]></avatarIcon>
+			<avatarMedium><![CDATA[https://avatars.akamai.steamstatic.com/fb47a54d169e2f93abe3a07256cdcc82b9a261e3_medium.jpg]]></avatarMedium>
+			<avatarFull><![CDATA[https://avatars.akamai.steamstatic.com/fb47a54d169e2f93abe3a07256cdcc82b9a261e3_full.jpg]]></avatarFull>
+			<memberCount>200046</memberCount>
+			<membersInChat>19170</membersInChat>
+			<membersInGame>5131</membersInGame>
+			<membersOnline>29013</membersOnline>
 		</group>
 			<group isPrimary="0">
 				<groupID64>103582791429521536</groupID64>

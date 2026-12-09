@@ -28,7 +28,7 @@ pub(crate) use workshop::*;
 #[derive(Parser)]
 #[command(
     name = "aurelia",
-    version,
+    version = aurelia::core::version::DISPLAY,
     about,
     long_about = None,
     // Default template, with a "Version: x.y.z" line inserted under the about text.
@@ -224,6 +224,9 @@ pub(crate) enum Command {
         /// Update even if the game is pinned (see `aurelia pin`), overriding the lock.
         #[arg(short = 'f', long)]
         force: bool,
+        /// Stop Steam only to apply the downloaded update, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
     },
     /// Launch a game and wait for it to exit.
     Play {
@@ -244,6 +247,23 @@ pub(crate) enum Command {
         /// Combine with `--proton` to pick the Proton build umu runs.
         #[arg(short = 'u', long, conflicts_with_all = ["windows", "native_engine"])]
         umu: bool,
+        /// Run this launch through an existing umu-launcher, such as Heroic's
+        /// (`~/.config/heroic/tools/runtimes/umu/umu_run.py`): the executable, under
+        /// any name, or a directory holding `umu-run`. Implies `--umu`; the plugin
+        /// doesn't need to be enabled and nothing is downloaded.
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["windows", "native_engine"])]
+        umu_run: Option<PathBuf>,
+        /// Pass a variable to umu-launcher, for example `PROTONPATH=umu-scout`.
+        /// Repeatable; overrides Aurelia's own `GAMEID` and `PROTONPATH`. Native Linux
+        /// games run in a Steam Linux Runtime container through umu, by default
+        /// `umu-scout` for 32-bit games and `umu-sniper` otherwise. Implies `--umu`.
+        #[arg(
+            long,
+            value_name = "KEY=VALUE",
+            value_parser = aurelia::compat::umu::parse_env,
+            conflicts_with_all = ["windows", "native_engine"]
+        )]
+        umu_env: Vec<(String, String)>,
         /// Wrap this launch with a specific launch script, overriding the per-game
         /// config and the auto-detected `<script_dir>/<app_id>.sh`. The script runs
         /// with the resolved launch command as its arguments. See `aurelia scripts`.
@@ -262,9 +282,9 @@ pub(crate) enum Command {
         /// overriding auto-detection for this launch. See `aurelia launch-targets`.
         #[arg(short = 't', long, conflicts_with = "native_engine")]
         platform: Option<PlatformArg>,
-        /// Steam integration for a Windows build, for this launch only: `runtime`
-        /// (in-Wine Steam), `host` (bridge to host Steam) or `none` (standalone).
-        /// Overrides the configured Steam-runtime policy.
+        /// Steam integration for a Windows build, for this launch only: `wine`
+        /// (Steam-Wine client), `host` (bridge to host Steam) or `none` (standalone).
+        /// Overrides the configured Steam-Wine policy.
         #[arg(short = 'm', long)]
         steam_mode: Option<SteamModeArg>,
         /// Start this entry from `aurelia launch-options`, by its id, instead of
@@ -294,8 +314,8 @@ pub(crate) enum Command {
         force: bool,
     },
     /// List the ways an installed game can be launched: each installed build
-    /// (native Linux / Windows) and, for Windows, each available Steam mode, with
-    /// the `play` flags selecting it and which one plain `play` would pick.
+    /// (native Linux, native macOS or Windows) and, for Windows, each available Steam
+    /// mode, with the `play` flags selecting it and which one plain `play` would pick.
     LaunchTargets {
         app_id: u32,
         /// Compute the default as for `play --steam`.
@@ -335,19 +355,30 @@ pub(crate) enum Command {
     /// Show account details for the logged-in user.
     Account,
     /// List a game's DLC.
-    Dlc { app_id: u32 },
+    Dlc {
+        app_id: u32,
+        /// Also list retired DLC.
+        #[arg(long)]
+        all: bool,
+        /// Skip the DLC cache.
+        #[arg(long)]
+        no_cache: bool,
+    },
     /// Enable an installed DLC for its base game.
     Enable {
-        app_id: u32,
-        /// Stop Steam while applying the change, then restart it, so the running
-        /// client picks it up (Windows and Linux). Steam reads DLC state only at startup.
+        /// One or more DLC app ids; several share a single Steam restart.
+        #[arg(required = true, value_name = "APP_ID")]
+        app_ids: Vec<u32>,
+        /// Stop Steam while applying the change, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },
     /// Disable a DLC for its base game.
     Disable {
-        app_id: u32,
-        /// Stop Steam while applying the change, then restart it (Windows and Linux).
+        /// One or more DLC app ids; several share a single Steam restart.
+        #[arg(required = true, value_name = "APP_ID")]
+        app_ids: Vec<u32>,
+        /// Stop Steam while applying the change, then restart it.
         #[arg(short = 'r', long)]
         restart_steam: bool,
     },
@@ -396,6 +427,18 @@ pub(crate) enum Command {
         /// unsafe; without this, the move refuses to run while Steam is open.
         #[arg(short = 'r', long)]
         restart_steam: bool,
+        /// If the game is already installed in the destination library, settle
+        /// it instead of refusing: `--unify` keeps that copy and deletes this
+        /// one; `--unify=source` replaces that copy with this one.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "COPY",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "destination"
+        )]
+        unify: Option<UnifyArg>,
     },
     /// Relink an install to a different Steam library.
     Relink {
@@ -421,12 +464,21 @@ pub(crate) enum Command {
     /// List available beta branches for a game.
     Branches { app_id: u32 },
     /// Switch a game to a different branch.
-    SetBranch { app_id: u32, branch: String },
+    SetBranch {
+        app_id: u32,
+        branch: String,
+        /// Stop Steam while switching, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
+    },
     /// Swap an installed game's language depots.
     SetLanguage {
         app_id: u32,
         /// Steam language name, e.g. `german`.
         language: String,
+        /// Stop Steam only to apply the downloaded language, then restart it.
+        #[arg(short = 'r', long)]
+        restart_steam: bool,
     },
     /// List depots for a game.
     Depots(DepotsArgs),
@@ -461,10 +513,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ProtonCommand,
     },
-    /// Install, repair, or inspect the master Windows Steam runtime prefix.
-    SteamRuntime {
+    /// Install, repair, or inspect the Steam-Wine client prefix.
+    SteamWine {
         #[command(subcommand)]
-        command: SteamRuntimeCommand,
+        command: SteamWineCommand,
     },
     /// Manage the optional luxtorpeda native-engine plugin.
     Luxtorpeda {
@@ -532,12 +584,25 @@ pub(crate) enum Command {
 #[derive(Subcommand)]
 pub(crate) enum DaemonCommand {
     /// Stop running aurelia daemon(s). With a PID, stop only that daemon.
+    ///
+    /// This config dir's daemon stops safely:
+    /// downloads pause after their current chunk,
+    /// moves and update swaps finish first.
     Stop {
         /// The daemon PID to stop (from `aurelia daemon list`). Omit to stop all.
         pid: Option<u32>,
+        /// Kill at once, even mid-move.
+        #[arg(long)]
+        force: bool,
+        /// Seconds to wait for exit.
+        #[arg(long, default_value_t = 10)]
+        wait: u64,
     },
     /// List running aurelia daemon(s) with their PID.
     List,
+    /// Shut this daemon down safely.
+    #[command(hide = true)]
+    Drain,
 }
 
 /// `aurelia login` flags.

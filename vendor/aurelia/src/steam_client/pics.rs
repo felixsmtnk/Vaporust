@@ -2,32 +2,50 @@
 
 use super::*;
 
-/// Platform-matched non-DLC depot rows.
+/// Platform-matched depot rows of `app_id`, other DLC's excluded.
 pub(crate) fn platform_depot_rows<'a, 'text>(
     depots: &'a steam_vdf_parser::Obj<'text>,
+    app_id: u32,
     platform: DepotPlatform,
 ) -> Vec<(
     u32,
     &'a steam_vdf_parser::Obj<'text>,
     Option<&'a steam_vdf_parser::Obj<'text>>,
 )> {
+    tagged_depot_rows(depots, app_id, platform)
+        .into_iter()
+        .filter(|row| row.dlc.is_none())
+        .map(|row| (row.depot_id, row.obj, row.public))
+        .collect()
+}
+
+/// A platform-matched depot row.
+pub(crate) struct DepotRow<'a, 'text> {
+    pub depot_id: u32,
+    /// Owning DLC, if not the app's.
+    pub dlc: Option<u32>,
+    pub obj: &'a steam_vdf_parser::Obj<'text>,
+    pub public: Option<&'a steam_vdf_parser::Obj<'text>>,
+}
+
+/// Platform-matched rows, DLC depots tagged.
+pub(crate) fn tagged_depot_rows<'a, 'text>(
+    depots: &'a steam_vdf_parser::Obj<'text>,
+    app_id: u32,
+    platform: DepotPlatform,
+) -> Vec<DepotRow<'a, 'text>> {
     let mut rows = Vec::new();
+    let superseded = depots::superseded_32bit(depots, platform);
     for (key, value) in depots.iter() {
         // Only numeric keys are depots.
         let Ok(depot_id) = key.parse::<u32>() else {
             continue;
         };
-        let Some(obj) = value.as_obj() else { continue };
-        // Exclude DLC content depots.
-        if obj.get("dlcappid").is_some() {
+        if superseded.contains(&depot_id) {
             continue;
         }
-        let oslist = obj
-            .get("config")
-            .and_then(|v| v.as_obj())
-            .and_then(|c| c.get("oslist"))
-            .and_then(|v| v.as_str());
-        if !should_keep_depot(oslist, platform) {
+        let Some(obj) = value.as_obj() else { continue };
+        if !should_keep_depot(depots::depot_oslist(value), platform) || depots::deck_only(value) {
             continue;
         }
         let public = obj
@@ -35,39 +53,61 @@ pub(crate) fn platform_depot_rows<'a, 'text>(
             .and_then(|v| v.as_obj())
             .and_then(|m| m.get("public"))
             .and_then(|v| v.as_obj());
-        rows.push((depot_id, obj, public));
+        rows.push(DepotRow {
+            depot_id,
+            dlc: depots::dlc_app(value, app_id),
+            obj,
+            public,
+        });
     }
     rows
 }
 
 pub fn should_keep_depot(oslist: Option<&str>, target: DepotPlatform) -> bool {
-    match target {
-        DepotPlatform::Windows => match oslist {
-            Some(os) => {
-                let os = os.to_lowercase();
-                if os.contains("windows") {
-                    return true;
-                }
-                if os.contains("linux") || os.contains("macos") {
-                    return false;
-                }
-                true
-            }
-            None => true,
-        },
-        DepotPlatform::Linux => match oslist {
-            Some(os) => {
-                let os = os.to_lowercase();
-                if os.contains("linux") {
-                    return true;
-                }
-                if os.contains("windows") || os.contains("macos") {
-                    return false;
-                }
-                true
-            }
-            None => true,
-        },
+    oslist.is_none_or(|os| {
+        target.in_oslist(os) || !DepotPlatform::ALL.iter().any(|p| p.in_oslist(os))
+    })
+}
+
+/// The one platform whose install keeps every installed non-DLC depot, if any.
+pub(crate) fn installed_depot_platform(
+    rows: &steam_vdf_parser::Obj<'_>,
+    app_id: u32,
+    installed: &HashMap<u64, u64>,
+) -> Option<DepotPlatform> {
+    let oslists: Vec<&str> = installed
+        .keys()
+        .filter_map(|depot| rows.get(&depot.to_string()))
+        .filter(|row| depots::dlc_app(row, app_id).is_none())
+        .filter_map(depots::depot_oslist)
+        .collect();
+    let fits: Vec<DepotPlatform> = DepotPlatform::ALL
+        .into_iter()
+        .filter(|&p| oslists.iter().all(|&os| should_keep_depot(Some(os), p)))
+        .collect();
+    match fits[..] {
+        [platform] => Some(platform),
+        _ => None,
+    }
+}
+
+/// Platforms some depot's oslist names, in `ALL` order. `[Windows]` when none does.
+pub(crate) fn available_platforms(
+    depots: Option<&steam_vdf_parser::Obj<'_>>,
+) -> Vec<DepotPlatform> {
+    let oslists: Vec<&str> = depots
+        .into_iter()
+        .flat_map(|depots| depots.values())
+        .filter_map(depots::depot_oslist)
+        .collect();
+    let platforms: Vec<DepotPlatform> = DepotPlatform::ALL
+        .into_iter()
+        .filter(|p| oslists.iter().any(|os| p.in_oslist(os)))
+        .collect();
+    if platforms.is_empty() {
+        vec![DepotPlatform::Windows]
+    } else {
+        platforms
     }
 }
 
@@ -91,7 +131,11 @@ pub(super) fn parse_product_info_envelope(vdf: &str) -> Result<ProductInfoEnvelo
         .context("product info envelope was empty")
 }
 
-pub(super) fn parse_launch_info_from_vdf(appid: u32, raw_vdf: &str) -> Result<Vec<LaunchInfo>> {
+pub(super) fn parse_launch_info_from_vdf(
+    appid: u32,
+    raw_vdf: &str,
+    host: DepotPlatform,
+) -> Result<Vec<LaunchInfo>> {
     let parsed: ProductInfoEnvelope =
         parse_product_info_envelope(raw_vdf).context("failed to parse product info VDF")?;
 
@@ -115,33 +159,36 @@ pub(super) fn parse_launch_info_from_vdf(appid: u32, raw_vdf: &str) -> Result<Ve
         // Pick the launch target from the entry's oslist, falling back to the
         // executable extension and finally the host OS.
         let target = if let Some(os) = os_list {
-            if os.contains("linux") {
+            if host == DepotPlatform::Macos && os.contains("macos") {
+                LaunchTarget::NativeMacos
+            } else if os.contains("linux") {
                 LaunchTarget::NativeLinux
             } else if os.contains("windows") {
                 LaunchTarget::WindowsProton
             } else if os.contains("macos") {
-                continue; // we don't launch macOS builds
+                LaunchTarget::NativeMacos
             } else {
                 LaunchTarget::WindowsProton
             }
-        } else if exe.ends_with(".exe") || exe.ends_with(".bat") {
+        } else if exe.ends_with(".exe") || exe.ends_with(".bat") || super::types::is_launch_url(exe)
+        {
+            // URL handlers live in the prefix.
             LaunchTarget::WindowsProton
         } else if exe.contains("linux") || exe.ends_with(".sh") {
             LaunchTarget::NativeLinux
         } else {
-            #[cfg(target_os = "linux")]
-            {
-                LaunchTarget::NativeLinux
-            }
-            #[cfg(target_os = "windows")]
-            {
-                LaunchTarget::WindowsProton
-            }
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-            {
-                LaunchTarget::WindowsProton
-            }
+            LaunchTarget::from(host)
         };
+        // A host only sees the builds it can run. A Mac runs its own builds
+        // natively and Windows builds through the Steam-Wine client.
+        let supported = match target {
+            LaunchTarget::NativeMacos => host == DepotPlatform::Macos,
+            LaunchTarget::NativeLinux => host == DepotPlatform::Linux,
+            LaunchTarget::WindowsProton => true,
+        };
+        if !supported {
+            continue;
+        }
 
         options.push(LaunchInfo {
             app_id: appid,
@@ -472,10 +519,6 @@ pub(super) struct ProductLaunchEntry {
 pub(super) struct ProductLaunchConfigInner {
     #[serde(default)]
     oslist: Option<String>,
-}
-
-pub(super) fn split_args(args: &str) -> Vec<String> {
-    args.split_whitespace().map(ToString::to_string).collect()
 }
 
 /// One-app PICS `ProductInfo` buffer request.

@@ -176,7 +176,7 @@ impl LauncherApp {
             });
             ui.add_space(10.0);
             if !g.summary.trim().is_empty() {
-                egui::Frame::none().fill(crate::theme::CARD).rounding(3.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                egui::Frame::none().fill(crate::theme::CARD()).rounding(3.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(crate::richtext::fix(ui, g.summary.trim()));
                 });

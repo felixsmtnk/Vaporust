@@ -170,7 +170,7 @@ impl LauncherApp {
         if let Some((a, t)) = m.playing {
             let name = albums.get(a).and_then(|al| al.tracks.get(t)).and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let pos = position();
-            egui::Frame::none().fill(crate::theme::CARD).rounding(4.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+            egui::Frame::none().fill(crate::theme::CARD()).rounding(4.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button(if m.paused { tr!("Играть", "Play") } else { tr!("Пауза", "Pause") }).clicked() {
                         let _ = mci(if m.paused { "resume vaporust_music" } else { "pause vaporust_music" });
@@ -199,7 +199,7 @@ impl LauncherApp {
             ui.add_space(6.0);
         }
         let album = m.album.min(albums.len() - 1);
-        egui::SidePanel::left("music_albums").resizable(true).default_width(240.0).frame(egui::Frame::none().fill(crate::theme::SIDEBAR).inner_margin(egui::Margin::same(6.0))).show_inside(ui, |ui| {
+        egui::SidePanel::left("music_albums").resizable(true).default_width(240.0).frame(egui::Frame::none().fill(crate::theme::SIDEBAR()).inner_margin(egui::Margin::same(6.0))).show_inside(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 for (i, al) in albums.iter().enumerate() {
                     if crate::theme::side_item(ui, i == album, &format!("{} ({})", al.name, al.tracks.len()), None).clicked() {
@@ -284,8 +284,12 @@ impl LauncherApp {
     /// The end is "stopped" mode (variable bitrate MP3 can stop a little before its length) or the length.
     pub(crate) fn music_tick(&mut self, ctx: &egui::Context) {
         let Some((a, t)) = self.music.playing else { return };
+        // Paused - nothing to watch, no repaints.
+        if self.music.paused {
+            return;
+        }
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
-        if self.music.paused || self.music_checked.is_some_and(|c| c.elapsed() < std::time::Duration::from_millis(700)) {
+        if self.music_checked.is_some_and(|c| c.elapsed() < std::time::Duration::from_millis(700)) {
             return;
         }
         self.music_checked = Some(std::time::Instant::now());

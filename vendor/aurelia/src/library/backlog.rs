@@ -54,7 +54,7 @@ pub struct BacklogEntry {
     #[serde(default)]
     pub name: String,
     pub state: BacklogState,
-    /// `windows` or `linux`, as resolved.
+    /// `windows`, `linux` or `macos`, as resolved.
     pub platform: String,
     /// Library root it installs into.
     pub library: String,
@@ -66,6 +66,14 @@ pub struct BacklogEntry {
     pub is_dlc: bool,
     #[serde(default)]
     pub restart_steam: bool,
+    /// Explicit `--language`, which a fresh install records nowhere else.
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub steam_deck: bool,
+    /// DLCs chosen at install.
+    #[serde(default)]
+    pub dlcs: crate::steam_client::DlcSelection,
     #[serde(default)]
     pub downloaded_bytes: u64,
     #[serde(default)]

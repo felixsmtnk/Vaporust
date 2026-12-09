@@ -1,0 +1,219 @@
+//! Big Picture: full screen for the TV, driven by a controller or the keyboard (after SteamInRust,
+//! MIT; its Big Picture is much larger). Large covers of your games: arrows / the stick move, A or
+//! Enter plays (or installs), Y switches "installed / all games", B or Esc leaves.
+//!
+//! The controller is read with Windows XInput (Xbox-style pads, as Steam's own Big Picture does
+//! by default); other pads work through the keyboard or Steam Input's keyboard mapping.
+
+use crate::net::NetState;
+use crate::{theme, LauncherApp};
+use eframe::egui;
+
+#[derive(Default)]
+pub struct BigPicture {
+    pub on: bool,
+    sel: usize,
+    all: bool,
+    /// Buttons held in the last poll and when a held direction last repeated.
+    held: u16,
+    repeat_at: f64,
+}
+
+// XInput buttons (XINPUT_GAMEPAD_*).
+const UP: u16 = 0x0001;
+const DOWN: u16 = 0x0002;
+const LEFT: u16 = 0x0004;
+const RIGHT: u16 = 0x0008;
+const A: u16 = 0x1000;
+const B: u16 = 0x2000;
+const Y: u16 = 0x8000;
+
+/// Buttons pressed on the first connected controller (the left stick counts as the D-pad).
+#[cfg(windows)]
+fn pad() -> u16 {
+    use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
+    for i in 0..4 {
+        let mut s: XINPUT_STATE = unsafe { std::mem::zeroed() };
+        if unsafe { XInputGetState(i, &mut s) } == 0 {
+            let g = s.Gamepad;
+            let mut b = g.wButtons;
+            const DEAD: i16 = 16000;
+            if g.sThumbLX < -DEAD {
+                b |= LEFT;
+            }
+            if g.sThumbLX > DEAD {
+                b |= RIGHT;
+            }
+            if g.sThumbLY > DEAD {
+                b |= UP;
+            }
+            if g.sThumbLY < -DEAD {
+                b |= DOWN;
+            }
+            return b;
+        }
+    }
+    0
+}
+
+#[cfg(not(windows))]
+fn pad() -> u16 {
+    0
+}
+
+impl LauncherApp {
+    pub(crate) fn big_picture_toggle(&mut self, ctx: &egui::Context, on: bool) {
+        self.bp.on = on;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+    }
+
+    pub(crate) fn big_picture_ui(&mut self, ctx: &egui::Context, net: &NetState) {
+        // The games: installed ones first (by last launch), or all of them.
+        let map = self.row_map(net);
+        let mut rows: Vec<_> = map.values().filter(|r| self.bp.all || r.installed).cloned().collect();
+        rows.sort_by(|a, b| b.installed.cmp(&a.installed).then(b.last_played.cmp(&a.last_played)).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        let now = ctx.input(|i| i.time);
+        // Input: controller and keyboard, a held direction repeats every 0.18 s.
+        let buttons = pad();
+        let pressed = buttons & !self.bp.held;
+        let held_dir = buttons & (UP | DOWN | LEFT | RIGHT);
+        let mut dir = pressed & (UP | DOWN | LEFT | RIGHT);
+        if held_dir != 0 && pressed & held_dir == 0 && now >= self.bp.repeat_at {
+            dir = held_dir;
+        }
+        if dir != 0 {
+            self.bp.repeat_at = now + if pressed & held_dir != 0 { 0.4 } else { 0.18 };
+        }
+        self.bp.held = buttons;
+        let key = |k| ctx.input(|i| i.key_pressed(k));
+        if key(egui::Key::ArrowLeft) {
+            dir |= LEFT;
+        }
+        if key(egui::Key::ArrowRight) {
+            dir |= RIGHT;
+        }
+        if key(egui::Key::ArrowUp) {
+            dir |= UP;
+        }
+        if key(egui::Key::ArrowDown) {
+            dir |= DOWN;
+        }
+        let play = pressed & A != 0 || key(egui::Key::Enter);
+        let back = pressed & B != 0 || key(egui::Key::Escape) || key(egui::Key::Backspace);
+        let toggle_all = pressed & Y != 0 || key(egui::Key::Tab);
+        // The controller is polled while Big Picture is open.
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+
+        let screen = ctx.screen_rect();
+        let cols = ((screen.width() - 80.0) / 230.0).floor().max(2.0) as usize;
+        if !rows.is_empty() {
+            let n = rows.len();
+            let s = self.bp.sel.min(n - 1);
+            self.bp.sel = match () {
+                _ if dir & LEFT != 0 => s.saturating_sub(1),
+                _ if dir & RIGHT != 0 => (s + 1).min(n - 1),
+                _ if dir & UP != 0 => s.saturating_sub(cols),
+                _ if dir & DOWN != 0 => (s + cols).min(n - 1),
+                _ => s,
+            };
+        }
+        if toggle_all {
+            self.bp.all = !self.bp.all;
+            self.bp.sel = 0;
+        }
+        if back {
+            self.big_picture_toggle(ctx, false);
+            return;
+        }
+        let chosen = rows.get(self.bp.sel).cloned();
+        if play {
+            if let Some(r) = &chosen {
+                if r.ready {
+                    self.start(r.appid, ctx);
+                } else if !r.installed {
+                    self.enqueue(r.appid, r.name.clone(), net);
+                }
+            }
+        }
+
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(40.0, 24.0))).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("VAPORUST").font(theme::semibold(28.0)).color(egui::Color32::WHITE));
+                ui.add_space(16.0);
+                ui.label(egui::RichText::new(if self.bp.all { tr!("Все игры", "All games") } else { tr!("Установленные", "Installed") }).size(20.0).color(theme::ACCENT()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let t = chrono::Local::now().format("%H:%M").to_string();
+                    ui.label(egui::RichText::new(t).size(24.0).color(egui::Color32::WHITE));
+                });
+            });
+            ui.add_space(10.0);
+            // The chosen game: name, hours, what A does.
+            if let Some(r) = &chosen {
+                ui.label(egui::RichText::new(crate::richtext::fix(ui, &r.name)).font(theme::semibold(30.0)).color(egui::Color32::WHITE));
+                let hours = r.playtime_min.map(|m| trf!("{:.1} ч в игре", "{:.1} h played", m as f32 / 60.0)).unwrap_or_default();
+                let action = if self.launching.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.launch_status.lock().unwrap().clone()
+                } else if r.ready {
+                    tr!("A - Играть", "A - Play").to_string()
+                } else if r.installed {
+                    tr!("Загружается", "Downloading").to_string()
+                } else {
+                    tr!("A - Установить", "A - Install").to_string()
+                };
+                let line = if hours.is_empty() { action } else { format!("{hours}    {action}") };
+                ui.label(egui::RichText::new(line).size(18.0).color(theme::TEXT2));
+            }
+            ui.add_space(12.0);
+            let tile = egui::vec2(200.0, 300.0);
+            let rows_n = rows.len().div_ceil(cols);
+            let sel_row = self.bp.sel / cols;
+            egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                for row in 0..rows_n {
+                    let line = ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 30.0;
+                        for c in 0..cols {
+                            let i = row * cols + c;
+                            let Some(r) = rows.get(i) else { break };
+                            let sel = i == self.bp.sel;
+                            let (rect, resp) = ui.allocate_exact_size(tile, egui::Sense::click());
+                            let rect = if sel { rect } else { rect.shrink(6.0) };
+                            match self.covers.get(r.appid) {
+                                crate::covers::Cover::Ready(t) => {
+                                    let tint = if r.installed { egui::Color32::WHITE } else { egui::Color32::from_gray(140) };
+                                    ui.painter().image(t.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
+                                }
+                                _ => {
+                                    ui.painter().rect_filled(rect, 4.0, theme::CARD());
+                                    let g = ui.painter().layout(r.name.clone(), egui::FontId::proportional(16.0), egui::Color32::WHITE, rect.width() - 16.0);
+                                    ui.painter().galley(rect.center() - g.size() / 2.0, g, egui::Color32::WHITE);
+                                }
+                            }
+                            if sel {
+                                ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(4.0_f32, theme::ACCENT()));
+                            }
+                            if resp.clicked() {
+                                self.bp.sel = i;
+                            }
+                            if resp.double_clicked() && r.ready {
+                                self.start(r.appid, ctx);
+                            }
+                        }
+                    });
+                    if row == sel_row && dir != 0 {
+                        line.response.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    ui.add_space(24.0);
+                }
+            });
+            ui.add_space(4.0);
+        });
+        // Hints at the bottom, as Steam's Big Picture.
+        egui::Area::new(egui::Id::new("bp_hints")).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-30.0, -18.0)).show(ctx, |ui| {
+            ui.label(
+                egui::RichText::new(tr!("A / Enter - играть    Y / Tab - все игры    B / Esc - выйти", "A / Enter - play    Y / Tab - all games    B / Esc - exit"))
+                    .size(16.0)
+                    .color(theme::TEXT2),
+            );
+        });
+    }
+}

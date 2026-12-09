@@ -15,6 +15,8 @@ pub struct CartUi {
     pub counted: bool,
     /// Package names already requested from the store.
     pub names_asked: std::collections::HashSet<u32>,
+    /// The copy being added is a gift for this friend (SteamID, name).
+    pub gift: Option<(u64, String)>,
 }
 
 impl LauncherApp {
@@ -94,14 +96,27 @@ impl LauncherApp {
                                 }
                                 None => {
                                     let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                    ui.painter().rect_filled(r, 2.0, theme::BUTTON);
+                                    ui.painter().rect_filled(r, 2.0, theme::BUTTON());
                                 }
                             }
                             ui.add_space(8.0);
                             ui.vertical(|ui| {
                                 ui.add_space(4.0);
                                 ui.label(egui::RichText::new(crate::richtext::fix(ui, &name)).size(16.0).color(egui::Color32::WHITE));
-                                ui.label(egui::RichText::new(tr!("Для своего аккаунта", "For my account")).size(12.0).color(theme::DIM));
+                                if l.gift_to != 0 {
+                                    // The friend by account number (the low half of the SteamID).
+                                    let who = net
+                                        .roster
+                                        .read()
+                                        .unwrap()
+                                        .values()
+                                        .find(|f| (f.steam_id & 0xFFFF_FFFF) as u32 == l.gift_to)
+                                        .and_then(|f| f.persona_name.clone())
+                                        .unwrap_or_else(|| tr!("друг", "a friend").to_string());
+                                    ui.label(egui::RichText::new(trf!("Подарок: {who}", "Gift: {who}")).size(12.0).color(theme::ACCENT()));
+                                } else {
+                                    ui.label(egui::RichText::new(tr!("Для своего аккаунта", "For my account")).size(12.0).color(theme::DIM));
+                                }
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.vertical(|ui| {
@@ -194,11 +209,14 @@ impl LauncherApp {
                         ui.label(tr!("У этой игры нет вариантов покупки для корзины.", "This game has no purchase options for the cart."));
                     }
                     Some(Ok(list)) => {
+                        if let Some((_, name)) = &self.cart_ui.gift {
+                            ui.label(egui::RichText::new(trf!("Подарок для: {name}", "A gift for: {name}")).color(crate::theme::ACCENT()));
+                        }
                         ui.label(tr!("Что положить в корзину:", "What to add to the cart:"));
                         for (pkg, name, _) in list.iter().take(8) {
                             let label = if name.is_empty() { trf!("Пакет {pkg}", "Package {pkg}") } else { name.clone() };
                             if ui.button(crate::richtext::fix(ui, &label)).clicked() {
-                                let _ = self.tx.send(Cmd::CartAdd(*pkg));
+                                let _ = self.tx.send(Cmd::CartAdd { pkg: *pkg, gift_to: self.cart_ui.gift.as_ref().map(|g| g.0), bundle: false });
                             }
                         }
                     }

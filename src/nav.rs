@@ -20,7 +20,7 @@ pub fn section_of(v: View) -> Option<Section> {
         View::Library | View::Screenshots | View::Stats | View::Storage | View::Downloads | View::Achievements | View::Music => Section::Library,
         View::Activity | View::Groups | View::Group | View::Community | View::Workshop => Section::Community,
         View::Inventory | View::Badges | View::Family | View::Profile | View::Friends | View::ProfileEdit => Section::Profile,
-        View::Settings => return None,
+        View::Settings | View::Support | View::Plugin => return None,
     })
 }
 
@@ -32,14 +32,14 @@ pub(crate) fn top_item(ui: &mut egui::Ui, on: bool, text: &str) -> egui::Respons
     let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    let color = if on { theme::ACCENT } else { theme::lerp_color(theme::TEXT, egui::Color32::WHITE, t) };
+    let color = if on { theme::ACCENT() } else { theme::lerp_color(theme::TEXT, egui::Color32::WHITE, t) };
     ui.painter().galley_with_override_text_color(rect.min + pad, galley, color);
     if on {
         let y = rect.bottom() - 3.0;
         ui.painter().rect_filled(
             egui::Rect::from_min_max(egui::pos2(rect.left() + pad.x, y), egui::pos2(rect.right() - pad.x, y + 3.0)),
             1.5,
-            theme::ACCENT,
+            theme::ACCENT(),
         );
     }
     resp
@@ -73,9 +73,9 @@ fn drop_item(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 2.0, theme::BUTTON_HOVER);
+        ui.painter().rect_filled(rect, 2.0, theme::BUTTON_HOVER());
     }
-    let color = if on { theme::ACCENT } else if resp.hovered() { egui::Color32::WHITE } else { theme::TEXT };
+    let color = if on { theme::ACCENT() } else if resp.hovered() { egui::Color32::WHITE } else { theme::TEXT };
     ui.painter().text(rect.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(13.0), color);
     resp
 }
@@ -288,7 +288,7 @@ impl LauncherApp {
             .order(egui::Order::Foreground)
             .fixed_pos(item.rect.left_bottom() + egui::vec2(0.0, 2.0))
             .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).fill(theme::MENU).inner_margin(egui::Margin::same(4.0)).show(ui, |ui| {
+                egui::Frame::popup(ui.style()).fill(theme::MENU()).inner_margin(egui::Margin::same(4.0)).show(ui, |ui| {
                     ui.set_min_width(180.0);
                     ui.set_max_width(230.0);
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -409,8 +409,17 @@ impl LauncherApp {
     fn account_chip(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let me = net.my_id.and_then(|m| net.profiles.get(&m)).and_then(|p| p.as_ref().ok());
         let name = me.and_then(|p| p.persona_name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| net.account.clone().unwrap_or_default());
-        let name = crate::richtext::fix(ui, &name);
-        let wallet = net.inv.lock().unwrap().wallet.as_ref().and_then(|w| w.as_ref().ok()).map(|w| crate::invent::money(w.balance_cents, w.currency));
+        // Demo mode (screenshots): no real name and no wallet.
+        let name = if crate::demo::on() { "Vaporust".to_string() } else { crate::richtext::fix(ui, &name) };
+        let wallet = net
+            .inv
+            .lock()
+            .unwrap()
+            .wallet
+            .as_ref()
+            .and_then(|w| w.as_ref().ok())
+            .map(|w| crate::invent::money(w.balance_cents, w.currency))
+            .filter(|_| !crate::demo::on());
         // The wallet is loaded once per account right away, as Steam shows it next to the name.
         if wallet.is_none() && net.my_id.is_some() {
             let mut asked = WALLET_ASKED.lock().unwrap();
@@ -454,11 +463,11 @@ impl LauncherApp {
         let rect = r.response.rect;
         let hovered = r.response.hovered();
         if hovered {
-            ui.painter().rect_filled(rect, 2.0, theme::BUTTON);
+            ui.painter().rect_filled(rect, 2.0, theme::BUTTON());
         }
         let p = ui.painter();
         let av = egui::Rect::from_min_size(egui::pos2(rect.left() + 3.0, rect.center().y - 10.0), egui::vec2(20.0, 20.0));
-        p.rect_filled(av, 2.0, theme::BUTTON);
+        p.rect_filled(av, 2.0, theme::BUTTON());
         if let Some(url) = me.and_then(|p| p.avatar_url.clone()) {
             egui::Image::new(url).paint_at(ui, av);
         }
@@ -514,6 +523,7 @@ impl LauncherApp {
                 self.accounts_open = true;
                 ui.close_menu();
             }
+            self.plugin_pages_menu(ui);
             if let Some((appid, name, _)) = &running {
                 ui.separator();
                 if ui
@@ -597,6 +607,11 @@ impl LauncherApp {
             if logged_in && !self.settings.games_only && ui.checkbox(&mut self.show_friends, tr!("Друзья и чат", "Friends & Chat")).changed() {
                 ui.close_menu();
             }
+            if ui.button(tr!("Big Picture", "Big Picture")).on_hover_text(tr!("Полный экран для телевизора и геймпада", "Full screen for the TV and a controller")).clicked() {
+                let ctx = ui.ctx().clone();
+                self.big_picture_toggle(&ctx, true);
+                ui.close_menu();
+            }
             ui.separator();
             if ui.button(tr!("Настройки", "Settings")).clicked() {
                 self.view = View::Settings;
@@ -664,6 +679,11 @@ impl LauncherApp {
         menu_title(ui, tr!("Справка", "Help"), |ui| {
             if ui.button(tr!("Vaporust на GitHub", "Vaporust on GitHub")).clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/felixsmtnk/Vaporust"));
+                ui.close_menu();
+            }
+            if ui.button(tr!("Поддержка Steam", "Steam Support")).clicked() {
+                self.close_extras(View::Support);
+                self.view = View::Support;
                 ui.close_menu();
             }
             if ui.button(tr!("Проверить обновления", "Check for updates")).clicked() {

@@ -45,7 +45,7 @@ pub struct ChatWin {
     snap: Option<NetState>,
     snap_gen: u64,
     /// Open conversations (tabs): friend and name; the current one - id.
-    tabs: Vec<(u64, String)>,
+    pub tabs: Vec<(u64, String)>,
     /// Unsent text of other tabs.
     drafts: std::collections::HashMap<u64, String>,
     /// Reply to a message: (author, text without formatting).
@@ -232,7 +232,7 @@ impl ChatWin {
 
         // Bottom part: status, emoticon panel, input field.
         egui::TopBottomPanel::bottom("chat_input")
-            .frame(egui::Frame::none().fill(crate::theme::TOP).inner_margin(egui::Margin::symmetric(10.0, 8.0)))
+            .frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::symmetric(10.0, 8.0)))
             .show_inside(ui, |ui| {
             if conv
                 .typing_at
@@ -261,7 +261,7 @@ impl ChatWin {
                 let _ = tx.send(Cmd::LoadChatEffects);
             }
             if self.picker_open {
-                egui::Frame::none().fill(crate::theme::SIDEBAR).rounding(6.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                egui::Frame::none().fill(crate::theme::SIDEBAR()).rounding(6.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                     if let Some(msg) = self.picker(ui, net) {
                         send = Some(msg);
                     }
@@ -272,7 +272,7 @@ impl ChatWin {
             if let Some((who, text)) = self.reply.clone() {
                 ui.horizontal(|ui| {
                     let (bar, _) = ui.allocate_exact_size(egui::vec2(3.0, 18.0), egui::Sense::hover());
-                    ui.painter().rect_filled(bar, 1.0, crate::theme::ACCENT);
+                    ui.painter().rect_filled(bar, 1.0, crate::theme::ACCENT());
                     ui.label(egui::RichText::new(trf!("Ответ {who}:", "Reply to {who}:")).color(crate::theme::WEAK));
                     let short: String = text.chars().take(60).collect();
                     ui.add(egui::Label::new(egui::RichText::new(short).italics()).truncate());
@@ -290,7 +290,7 @@ impl ChatWin {
                 let mut enter = false;
                 let mut edit_resp = None;
                 egui::Frame::none()
-                    .fill(crate::theme::CARD)
+                    .fill(crate::theme::CARD())
                     .rounding(6.0)
                     .inner_margin(egui::Margin { left: 10.0, right: 4.0, top: 0.0, bottom: 0.0 })
                     .show(ui, |ui| {
@@ -313,7 +313,7 @@ impl ChatWin {
                                     ui,
                                     egui::vec2(28.0, 28.0),
                                     false,
-                                    tr!("Отправить картинку (или перетащите файл в окно, или Ctrl+V)", "Send an image (or drag a file into the window, or Ctrl+V)"),
+                                    tr!("Отправить картинку (или перетащите файл в окно, или Ctrl+V; правый щелчок - последний скриншот)", "Send an image (or drag a file into the window, or Ctrl+V; right click - the latest screenshot)"),
                                     draw_picture,
                                 );
                                 if pic.clicked() {
@@ -325,6 +325,17 @@ impl ChatWin {
                                         send_image = Some(path);
                                     }
                                 }
+                                // The newest Steam screenshot on this PC, in one click (as SteamInRust's "+" menu).
+                                pic.context_menu(|ui| {
+                                    if ui.button(tr!("Отправить последний скриншот", "Send the latest screenshot")).clicked() {
+                                        let newest = crate::local::find_steam().and_then(|s| crate::shots::scan_local(&s.dir).into_iter().next());
+                                        match newest {
+                                            Some(s) => send_image = Some(s.path),
+                                            None => crate::popup::push(crate::popup::Kind::Info, tr!("Скриншоты", "Screenshots"), tr!("На этом ПК нет скриншотов Steam.", "There are no Steam screenshots on this PC.")),
+                                        }
+                                        ui.close_menu();
+                                    }
+                                });
                                 let smile = icon_button(
                                     ui,
                                     egui::vec2(28.0, 28.0),
@@ -348,8 +359,8 @@ impl ChatWin {
                 let sresp = sresp.on_hover_text(tr!("Отправить (Enter)", "Send (Enter)"));
                 let fill = match (has_text, sresp.hovered()) {
                     (true, true) => egui::Color32::from_rgb(70, 180, 255),
-                    (true, false) => crate::theme::ACCENT,
-                    _ => crate::theme::CARD,
+                    (true, false) => crate::theme::ACCENT(),
+                    _ => crate::theme::CARD(),
                 };
                 ui.painter().rect_filled(sr, 6.0, fill);
                 draw_send(ui.painter(), sr, if has_text { egui::Color32::WHITE } else { crate::theme::WEAK });
@@ -408,7 +419,7 @@ impl ChatWin {
         let mut close_tab: Option<u64> = None;
         // As in the Steam chat window: a strip of conversation tabs is always on top.
         {
-            egui::TopBottomPanel::top("chat_tabs").frame(egui::Frame::none().fill(crate::theme::TOP).inner_margin(egui::Margin { left: 4.0, right: 4.0, top: 4.0, bottom: 0.0 })).show_inside(ui, |ui| {
+            egui::TopBottomPanel::top("chat_tabs").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin { left: 4.0, right: 4.0, top: 4.0, bottom: 0.0 })).show_inside(ui, |ui| {
                 egui::ScrollArea::horizontal().id_salt("chat_tabs_scroll").show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
@@ -420,7 +431,7 @@ impl ChatWin {
                             let galley = ui.painter().layout_no_wrap(crate::richtext::fix(ui, &label), egui::FontId::proportional(12.5), color);
                             let w = (galley.size().x + 40.0).clamp(90.0, 220.0);
                             let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::click());
-                            let fill = if on { crate::theme::BG } else if resp.hovered() { egui::Color32::from_rgb(37, 43, 52) } else { crate::theme::TOP };
+                            let fill = if on { crate::theme::BG() } else if resp.hovered() { egui::Color32::from_rgb(37, 43, 52) } else { crate::theme::TOP() };
                             ui.painter().rect_filled(rect, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, fill);
                             ui.painter().with_clip_rect(rect.shrink2(egui::vec2(8.0, 0.0))).galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, color);
                             if resp.clicked() && !on {
@@ -459,7 +470,7 @@ impl ChatWin {
             }
         }
         egui::TopBottomPanel::top("chat_head")
-            .frame(egui::Frame::none().fill(crate::theme::TOP).inner_margin(egui::Margin::symmetric(10.0, 8.0)))
+            .frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::symmetric(10.0, 8.0)))
             .show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 let (ar, _) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
@@ -468,7 +479,7 @@ impl ChatWin {
                         egui::Image::new(u.as_str()).rounding(3.0).paint_at(ui, ar);
                     }
                     None => {
-                        ui.painter().rect_filled(ar, 3.0, crate::theme::CARD);
+                        ui.painter().rect_filled(ar, 3.0, crate::theme::CARD());
                     }
                 }
                 ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(1.5_f32, status_color));
@@ -501,7 +512,7 @@ impl ChatWin {
             // Search: closed by the magnifier or Esc, so no separate close button.
             if self.search_open {
                 ui.add_space(6.0);
-                egui::Frame::none().fill(crate::theme::CARD).rounding(6.0).inner_margin(egui::Margin::symmetric(8.0, 5.0)).show(ui, |ui| {
+                egui::Frame::none().fill(crate::theme::CARD()).rounding(6.0).inner_margin(egui::Margin::symmetric(8.0, 5.0)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let (ir, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
                         draw_magnifier(ui.painter(), ir.translate(egui::vec2(-1.0, -1.0)), crate::theme::WEAK);
@@ -621,7 +632,7 @@ impl ChatWin {
                                         egui::Image::new(u.as_str()).rounding(3.0).paint_at(ui, ar);
                                     }
                                     None => {
-                                        ui.painter().rect_filled(ar, 3.0, crate::theme::CARD);
+                                        ui.painter().rect_filled(ar, 3.0, crate::theme::CARD());
                                     }
                                 }
                             }
@@ -652,7 +663,7 @@ impl ChatWin {
                                             } else {
                                                 format!("https://community.fastly.steamstatic.com/economy/emoticonlarge/{name}")
                                             };
-                                            let fill = if mine { egui::Color32::from_rgb(40, 70, 100) } else { crate::theme::CARD };
+                                            let fill = if mine { egui::Color32::from_rgb(40, 70, 100) } else { crate::theme::CARD() };
                                             let r = egui::Frame::none().fill(fill).rounding(8.0).inner_margin(egui::Margin::symmetric(5.0, 1.0)).show(ui, |ui| {
                                                 ui.horizontal(|ui| {
                                                     ui.add(egui::Image::new(url).fit_to_exact_size(egui::vec2(16.0, 16.0)));
@@ -748,7 +759,7 @@ impl ChatWin {
                 let r = ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if on {
                     let y = r.rect.bottom() + 3.0;
-                    ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.right(), y)], egui::Stroke::new(2.0_f32, crate::theme::ACCENT));
+                    ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.right(), y)], egui::Stroke::new(2.0_f32, crate::theme::ACCENT()));
                 }
                 if r.clicked() {
                     self.picker_tab = i as u8;
@@ -946,7 +957,7 @@ fn draw_cross(p: &egui::Painter, r: egui::Rect, color: egui::Color32) {
 fn picker_tile(ui: &mut egui::Ui, url: String, size: f32, tip: &str) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(egui::vec2(size + 8.0, size + 8.0), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
-    let fill = if resp.hovered() { egui::Color32::from_rgb(58, 68, 82) } else { crate::theme::CARD };
+    let fill = if resp.hovered() { egui::Color32::from_rgb(58, 68, 82) } else { crate::theme::CARD() };
     ui.painter().rect_filled(r, 5.0, fill);
     // The chat window redraws only on input: while the picture is still loading, look again soon.
     if matches!(ui.ctx().try_load_image(&url, Default::default()), Ok(egui::load::ImagePoll::Pending { .. })) {

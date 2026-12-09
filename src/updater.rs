@@ -228,7 +228,7 @@ fn verify_sha(data: &[u8], expected: &str) -> Result<(), String> {
 /// Exe bitness from the PE header: Some(true) - 64 bit (x64), Some(false) - 32 bit (x86).
 /// Only for a whole executable: an executable image (not a DLL), an optional header that matches
 /// the machine, sections that lie inside the file. 70 bytes with the right start are not a program.
-fn pe_is_64(data: &[u8]) -> Option<bool> {
+pub(crate) fn pe_is_64(data: &[u8]) -> Option<bool> {
     let u16_at = |o: usize| data.get(o..o.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]));
     let u32_at = |o: usize| data.get(o..o.checked_add(4)?).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     if data.get(..2)? != b"MZ" {
@@ -307,6 +307,16 @@ pub fn replace_exe(exe: &Path, zip: &[u8]) -> Result<(), String> {
         // Restore as it was.
         let _ = std::fs::rename(&old, exe);
         return Err(trf!("не удалось записать новую версию: {e}", "could not write the new version: {e}"));
+    }
+    // The experimental steamclient DLL from the same (checksum-verified) archive, if it has one.
+    // A DLL a running game still holds cannot be replaced: then the old one stays, no error.
+    if let Some(i) = (0..z.len()).find(|&i| z.by_index(i).map(|f| f.name().to_ascii_lowercase().ends_with(crate::steamdll::DLL_NAME)).unwrap_or(false)) {
+        let mut dll = Vec::new();
+        if z.by_index(i).map(|mut f| f.read_to_end(&mut dll).is_ok()).unwrap_or(false) && pe_is_64(&dll) == Some(true) {
+            if let Some(dir) = exe.parent() {
+                let _ = crate::util::write_atomic(&dir.join(crate::steamdll::DLL_NAME), &dll);
+            }
+        }
     }
     let _ = std::fs::remove_dir_all(&tmp);
     Ok(())
@@ -425,10 +435,10 @@ impl crate::LauncherApp {
         let accent = match &state {
             State::Ready => crate::theme::PLAY,
             State::Failed(_) => egui::Color32::from_rgb(200, 90, 90),
-            _ => crate::theme::ACCENT,
+            _ => crate::theme::ACCENT(),
         };
         let frame = egui::Frame::none().fill(egui::Color32::from_rgb(24, 40, 58)).inner_margin(egui::Margin { left: 14.0, right: 10.0, top: 6.0, bottom: 6.0 });
-        let primary = |ui: &mut egui::Ui, text: &str| ui.add(egui::Button::new(egui::RichText::new(text).color(egui::Color32::WHITE)).fill(crate::theme::ACCENT).rounding(3.0));
+        let primary = |ui: &mut egui::Ui, text: &str| ui.add(egui::Button::new(egui::RichText::new(text).color(egui::Color32::WHITE)).fill(crate::theme::ACCENT()).rounding(3.0));
         let quiet = |ui: &mut egui::Ui, text: &str| ui.add(egui::Button::new(egui::RichText::new(text).color(crate::theme::WEAK)).frame(false)).on_hover_cursor(egui::CursorIcon::PointingHand);
         let panel = egui::TopBottomPanel::top("update_banner").frame(frame).show_separator_line(false).show(ctx, |ui| {
             ui.horizontal(|ui| match &state {

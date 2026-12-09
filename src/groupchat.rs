@@ -13,6 +13,8 @@ pub struct GroupsUi {
     pub asked: bool,
     /// Selected channel: (group, channel).
     pub current: Option<(u64, u64)>,
+    /// "Leave the group?" waiting for an answer: (group, name).
+    pub leave: Option<(u64, String)>,
     pub draft: String,
     pub polled: Option<Instant>,
     /// Whose names were already requested.
@@ -83,7 +85,7 @@ impl LauncherApp {
         }
         ui.ctx().request_repaint_after(Duration::from_secs(4));
 
-        egui::SidePanel::left("groups_list").resizable(true).default_width(230.0).frame(egui::Frame::none().fill(crate::theme::SIDEBAR).inner_margin(egui::Margin::same(8.0))).show_inside(ui, |ui| {
+        egui::SidePanel::left("groups_list").resizable(true).default_width(230.0).frame(egui::Frame::none().fill(crate::theme::SIDEBAR()).inner_margin(egui::Margin::same(8.0))).show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 crate::theme::caps_title(ui, tr!("Групповые чаты", "Group chats"), Some(groups.len()));
             });
@@ -118,8 +120,36 @@ impl LauncherApp {
                         } else {
                             g.name.clone()
                         };
-                        ui.label(egui::RichText::new(crate::richtext::fix(ui, &title)).size(14.0).color(egui::Color32::WHITE));
+                        let name_resp = ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &title)).size(14.0).color(egui::Color32::WHITE)).sense(egui::Sense::click()));
+                        // Managing the group, as Steam's group chat menu: an invite link, leaving.
+                        name_resp.on_hover_text(tr!("Правый щелчок - меню группы", "Right click - group menu")).context_menu(|ui| {
+                            if ui.button(tr!("Ссылка-приглашение", "Invite link")).clicked() {
+                                let _ = self.tx.send(Cmd::GroupInviteLink(g.group_id));
+                                ui.close_menu();
+                            }
+                            if crate::exp::button(ui, tr!("Покинуть группу...", "Leave the group...")).clicked() {
+                                self.groups_ui.leave = Some((g.group_id, title.clone()));
+                                ui.close_menu();
+                            }
+                        });
                     });
+                    if let Some((lg, link)) = &net.group_link {
+                        if *lg == g.group_id {
+                            match link {
+                                Ok(l) => {
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::Label::new(egui::RichText::new(l).monospace().size(11.0)).truncate());
+                                        if ui.small_button(tr!("Копировать", "Copy")).clicked() {
+                                            ui.ctx().copy_text(l.clone());
+                                        }
+                                    });
+                                }
+                                Err(e) => {
+                                    ui.weak(e);
+                                }
+                            }
+                        }
+                    }
                     if g.members_online > 0 {
                         ui.label(egui::RichText::new(trf!("в сети: {}", "online: {}", g.members_online)).size(11.5).color(crate::theme::ONLINE));
                     }
@@ -144,8 +174,8 @@ impl LauncherApp {
             None => Vec::new(),
         };
         let mut send = None;
-        egui::TopBottomPanel::bottom("group_input").frame(egui::Frame::none().fill(crate::theme::TOP).inner_margin(egui::Margin::same(8.0))).show_inside(ui, |ui| {
-            egui::Frame::none().fill(crate::theme::CARD).rounding(3.0).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+        egui::TopBottomPanel::bottom("group_input").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::same(8.0))).show_inside(ui, |ui| {
+            egui::Frame::none().fill(crate::theme::CARD()).rounding(3.0).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.groups_ui.draft)
@@ -233,5 +263,38 @@ mod tests {
                 println!("messages: {}, in order: {}", m.len(), m.windows(2).all(|w| w[0].time <= w[1].time));
             }
         });
+    }
+}
+
+impl LauncherApp {
+    /// "Leave the group?" (Steam's own question: you can come back only by a new invite).
+    pub(crate) fn group_leave_dialog(&mut self, ctx: &egui::Context) {
+        let Some((gid, name)) = self.groups_ui.leave.clone() else { return };
+        let mut close = crate::theme::esc(ctx);
+        egui::Window::new(tr!("Покинуть группу?", "Leave the group?"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(trf!(
+                    "Вы выйдете из группового чата «{name}». Вернуться можно только по новому приглашению.",
+                    "You will leave the group chat \"{name}\". You can come back only by a new invite."
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button(tr!("Покинуть", "Leave")).clicked() {
+                        let _ = self.tx.send(Cmd::GroupLeave(gid));
+                        if self.groups_ui.current.is_some_and(|c| c.0 == gid) {
+                            self.groups_ui.current = None;
+                        }
+                        close = true;
+                    }
+                    if ui.button(tr!("Отмена", "Cancel")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.groups_ui.leave = None;
+        }
     }
 }

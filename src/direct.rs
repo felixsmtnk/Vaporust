@@ -236,6 +236,33 @@ impl LauncherApp {
         cmd.args(&args).current_dir(&cwd);
         // Many games without Steam look for steam_appid.txt; the variable is for those that read it.
         cmd.env("SteamAppId", appid.to_string()).env("SteamGameId", appid.to_string());
+        // Experimental: Vaporust's own steamclient (account, achievements, stats, playtime) for this launch.
+        let mut dll_token: Option<String> = None;
+        let me = self.net.lock().unwrap().my_id;
+        if crate::exp::on() && self.settings.own_steamclient {
+            match (me, crate::steamdll::unsuitable(&game.dir, &exe)) {
+                (None, _) => *self.launch_status.lock().unwrap() = tr!("Свой steamclient: нужен вход в аккаунт, игра запускается без него.", "Own steamclient: sign in first; the game starts without it.").into(),
+                (Some(_), Some(why)) => *self.launch_status.lock().unwrap() = trf!("Свой steamclient не используется: {why}.", "The own steamclient is not used: {why}."),
+                (Some(me), None) => {
+                    let (env, token) = crate::steamdll::register(appid, &game.dir);
+                    let dll = crate::steamdll::dll_path().unwrap_or_default();
+                    match crate::steamdll::swap_begin(&token, &dll, (me & 0xFFFF_FFFF) as u32) {
+                        Ok(()) => {
+                            let account = self.net.lock().unwrap().account.clone().unwrap_or_default();
+                            cmd.env(crate::steamdll::protocol::ENV_IPC, env)
+                                .env("SteamOverlayGameId", appid.to_string())
+                                .env("SteamClientLaunch", "1")
+                                .env("SteamEnv", "1")
+                                .env("SteamAppUser", &account)
+                                .env("SteamUser", &account);
+                            crate::steamdll::watchdog(token.clone());
+                            dll_token = Some(token);
+                        }
+                        Err(e) => crate::errlog::write("steamclient", &format!("registry: {e}")),
+                    }
+                }
+            }
+        }
         let script = self.settings.scripts.get(&appid).cloned().unwrap_or_default();
         let (status, launching, rescan) = (self.launch_status.clone(), self.launching.clone(), self.rescan_needed.clone());
         let cancel = self.cancel.clone();
@@ -247,6 +274,8 @@ impl LauncherApp {
                 *status.lock().unwrap() = tr!("Выполняю команду перед запуском...", "Running the pre-launch command...").into();
             }
             let warn = crate::scripts::run_before(&script, appid, &game.name, &game.dir);
+            // The own steamclient: the registry goes back and "playing" stops when this thread ends.
+            let _dll = dll_token.map(|t| crate::steamdll::Finish(t, appid));
             match cmd.spawn() {
                 Ok(mut child) => {
                     *status.lock().unwrap() = trf!("Игра запущена без Steam: {}", "Game started without Steam: {}", game.name);

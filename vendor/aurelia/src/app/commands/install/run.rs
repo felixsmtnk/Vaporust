@@ -1,18 +1,32 @@
 //! Install, dry run, resume and backlog.
 
 use super::*;
+use aurelia::steam_client::{DlcSelection, PlatformOverride};
 
-/// Prefer the Windows depot; Proton runs it on Linux.
+/// Prefer the Windows depot off a Mac; Proton runs it on Linux.
 ///
 /// Native Linux builds are often older or fussier than the Windows build under
-/// Proton/DXVK, so Windows is the default everywhere; `--platform linux` opts
-/// into the native build explicitly.
-pub(super) fn auto_select_platform(platforms: &[DepotPlatform]) -> DepotPlatform {
-    platforms
+/// Proton/DXVK, so `--platform linux` opts into the native build explicitly.
+/// A Mac prefers its native build, which runs without the translation layer a
+/// Windows build needs there.
+pub(super) fn auto_select_platform(
+    platforms: &[DepotPlatform],
+    host: DepotPlatform,
+) -> DepotPlatform {
+    let preferred: &[DepotPlatform] = match host {
+        DepotPlatform::Macos => &[
+            DepotPlatform::Macos,
+            DepotPlatform::Windows,
+            DepotPlatform::Linux,
+        ],
+        DepotPlatform::Windows | DepotPlatform::Linux => {
+            &[DepotPlatform::Windows, DepotPlatform::Linux]
+        }
+    };
+    preferred
         .iter()
         .copied()
-        .find(|p| *p == DepotPlatform::Windows)
-        .or_else(|| platforms.first().copied())
+        .find(|p| platforms.contains(p))
         .unwrap_or(DepotPlatform::Windows)
 }
 
@@ -25,6 +39,8 @@ pub(crate) struct InstallCommand {
     pub(crate) library: Option<String>,
     /// Explicit `--language`, unvalidated.
     pub(crate) language: Option<String>,
+    pub(crate) steam_deck: bool,
+    pub(crate) dlcs: DlcSelection,
 }
 
 pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<()> {
@@ -35,12 +51,15 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         dry_run,
         library,
         language,
+        steam_deck,
+        dlcs,
     } = command;
+    let platform = platform.map(Into::into);
     // `--dry-run` reports the size estimate and stops — it never touches Steam or
     // downloads anything.
     if dry_run {
         let mut client = authed_client().await?;
-        return cmd_install_dry_run(&mut client, app_id, platform, json).await;
+        return cmd_install_dry_run(&mut client, app_id, platform, &dlcs, json).await;
     }
     let request = InstallRequest {
         app_id,
@@ -50,6 +69,8 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
         on_disk: 0,
         auto_attempts: 0,
         language,
+        steam_deck,
+        dlcs,
     };
     run_install(request, json).await
 }
@@ -57,7 +78,7 @@ pub(crate) async fn cmd_install(command: InstallCommand, json: bool) -> Result<(
 /// One install, fresh or resumed.
 pub(crate) struct InstallRequest {
     pub(crate) app_id: u32,
-    pub(crate) platform: Option<PlatformArg>,
+    pub(crate) platform: Option<DepotPlatform>,
     pub(crate) restart_steam: bool,
     pub(crate) library: Option<String>,
     /// Bytes a resume already has.
@@ -65,10 +86,47 @@ pub(crate) struct InstallRequest {
     pub(crate) auto_attempts: u32,
     /// Explicit `--language`, unvalidated.
     pub(crate) language: Option<String>,
+    pub(crate) steam_deck: bool,
+    pub(crate) dlcs: DlcSelection,
+}
+
+/// `app_id`'s appmanifest in `library`.
+fn appmanifest(library: impl AsRef<std::path::Path>, app_id: u32) -> std::path::PathBuf {
+    library
+        .as_ref()
+        .join("steamapps")
+        .join(format!("appmanifest_{app_id}.acf"))
 }
 
 /// Install, keeping the backlog in step.
+/// Bytes already installed for `app_id` in `library`.
+fn installed_size(library: &str, app_id: u32) -> u64 {
+    let steamapps = std::path::Path::new(library).join("steamapps");
+    std::fs::read_to_string(appmanifest(library, app_id))
+        .ok()
+        .and_then(|raw| aurelia::core::acf::parse_app_manifest(&raw).install_dir)
+        .map_or(0, |dir| {
+            aurelia::core::fsutil::dir_size(&steamapps.join("common").join(dir))
+        })
+}
+
 pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<()> {
+    let mut client = authed_client()
+        .await?
+        .with_steam_restart(request.restart_steam);
+    let result = install_with(&mut client, request, json).await?;
+    if json {
+        print_result_line(result);
+    }
+    Ok(())
+}
+
+/// Install on `client`; returns the result object.
+pub(crate) async fn install_with(
+    client: &mut SteamClient,
+    request: InstallRequest,
+    json: bool,
+) -> Result<serde_json::Value> {
     let InstallRequest {
         app_id,
         platform,
@@ -77,26 +135,53 @@ pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<(
         on_disk,
         auto_attempts,
         language,
+        steam_deck,
+        dlcs,
     } = request;
-    let mut client = authed_client().await?;
 
-    // Note whether this is a DLC so we can refresh Steam's view afterward.
-    let is_dlc = client.resolve_dlc_parent(app_id).await.is_some();
+    let dlc_parent = client.resolve_dlc_parent(app_id).await;
+    let is_dlc = dlc_parent.is_some();
+    check_dlc_selection(client, app_id, is_dlc, &dlcs).await?;
 
-    let (platform, cached_vdf) = match platform {
-        Some(p) => (p.into(), None),
+    let (platform, mut cached_vdf, mut platforms) = match platform {
+        Some(p) => (p, None, None),
         None => {
             let (platforms, buffer) = client
                 .get_available_platforms(app_id)
                 .await
                 .context("failed to detect available platforms")?;
-            let chosen = auto_select_platform(&platforms);
+            let chosen = auto_select_platform(&platforms, DepotPlatform::host());
             if !json {
                 cli_println!("Auto-selected platform: {chosen:?}");
             }
-            (chosen, Some(buffer))
+            (chosen, Some(buffer), Some(platforms))
         }
     };
+    // Steam swaps dual-platform builds on start.
+    let host = DepotPlatform::host();
+    if host == DepotPlatform::Linux && !is_dlc && platforms.is_none() {
+        let (found, buffer) = client
+            .get_available_platforms(app_id)
+            .await
+            .context("failed to detect available platforms")?;
+        platforms = Some(found);
+        cached_vdf = Some(buffer);
+    }
+    let available = platforms.as_deref().unwrap_or_default();
+    let (platform_override, pending_mapping) =
+        if windows_build::steam_prefers_linux(host, platform, available, is_dlc) {
+            (
+                PlatformOverride::WindowsOnLinux,
+                windows_build::plan_mapping(client, app_id)?,
+            )
+        } else if windows_build::native_with_windows_twin(host, platform, available, is_dlc) {
+            (
+                PlatformOverride::Clear,
+                windows_build::plan_unmapping(client, app_id)?,
+            )
+        } else {
+            (PlatformOverride::Keep, None)
+        };
 
     // Fail before any download.
     let language = match language {
@@ -118,25 +203,73 @@ pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<(
         None => None,
     };
 
-    // Refuse to start if the target drive can't hold the game. (DLC installs go
-    // into the base game's library and aren't covered by the base-game estimate,
-    // so they're skipped here.)
+    // A Proton prefix needs symlinks.
+    if host == DepotPlatform::Linux && platform == DepotPlatform::Windows && !is_dlc && !json {
+        let target = std::path::PathBuf::from(match &library {
+            Some(lib) => lib.clone(),
+            None => load_launcher_config().await?.steam_library_path,
+        });
+        if !aurelia::core::paths::library_supports_symlinks(&target) {
+            let main = std::path::PathBuf::from(load_launcher_config().await?.steam_library_path);
+            let home = aurelia::core::paths::prefix_library_root(
+                &target,
+                &main,
+                aurelia::core::paths::library_supports_symlinks,
+            );
+            if home == target {
+                cli_eprintln!(
+                    "Warning: {} cannot hold symlinks, and neither can the main library; \
+                     a Proton prefix created for this game will not work.",
+                    target.display()
+                );
+            } else {
+                cli_eprintln!(
+                    "Warning: {} cannot hold symlinks; the game's Proton prefix will live \
+                     in the main library ({}).",
+                    target.display(),
+                    aurelia::core::paths::compat_data_dir(&home, app_id).display()
+                );
+            }
+        }
+    }
+
+    // Refuse to start if the target drive can't hold the game. A DLC installs
+    // into its base game's library, so that drive is the one checked.
     let library_root = match &library {
         Some(lib) => lib.clone(),
         None => load_launcher_config().await?.steam_library_path,
     };
-    if !is_dlc {
+    let (space_root, dlc_installed) = match dlc_parent {
+        Some(parent) => match client.dlc_install_target(parent, app_id).await {
+            Some((root, installed)) => (Some(root), installed),
+            None => (None, false),
+        },
+        None => (Some(std::path::PathBuf::from(&library_root)), false),
+    };
+    // The appmanifest the install records into, a DLC's being its base game's.
+    let manifest = space_root
+        .as_ref()
+        .map(|root| appmanifest(root, dlc_parent.unwrap_or(app_id)));
+    // An installed DLC's files already count.
+    if let Some(space_root) = space_root.filter(|_| !dlc_installed) {
         let est = client
-            .estimate_install_size(app_id, platform)
+            .estimate_install_size(app_id, platform, &dlcs)
             .await
             .with_context(|| format!("failed to estimate install size for app {app_id}"))?;
-        if let Some(free) = available_space_for(std::path::Path::new(&library_root)) {
-            // A resume's partial files already count.
-            if est.disk_size.saturating_sub(on_disk) > free {
+        if let Some(free) = available_space_for(&space_root) {
+            // A resume's partial files, or a reinstall's existing ones, already count.
+            // A switch rechecks its real need.
+            let present = if is_dlc {
+                on_disk
+            } else {
+                on_disk.max(installed_size(&library_root, app_id))
+            };
+            if est.disk_size.saturating_sub(present) > free {
                 return Err(aurelia::core::error::TypedError::new(
                     aurelia::core::error::ErrorKind::DiskFull,
                     format!(
-                        "not enough space on {library_root}: needs {} but only {} free",
+                        "not enough space on {}: needs {} but only {} free",
+                        space_root.display(),
                         human_bytes(est.disk_size),
                         human_bytes(free)
                     ),
@@ -153,21 +286,45 @@ pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<(
     let state = Arc::new(RwLock::new(DownloadState::default()));
     let _install_guard = InstallGuard::register(app_id, Arc::clone(&state))?;
 
-    // Stop late; nothing below `?`-returns.
-    let manage_steam = steam_guard_stop_optional(restart_steam && is_dlc, json)?;
+    // Unless allowed to stop Steam, an unattended resume with Steam open would
+    // re-check every downloaded file only to be refused, so it waits.
+    if auto_attempts > 0
+        && let Some(manifest) = &manifest
+    {
+        client.check_steam_files(&[manifest], "Steam is running and would undo this install")?;
+    }
 
+    // Over an installed build, a Steam running from the mapping to the end would
+    // switch builds. A fresh install gives it nothing to switch, so it maps last.
+    let fresh = !is_dlc && manifest.as_ref().is_some_and(|m| !m.exists());
+    let (early_mapping, late_mapping) = match pending_mapping {
+        Some(pending) if fresh => (None, Some(pending)),
+        pending => (pending, None),
+    };
+    let mapping_lease = match &early_mapping {
+        Some(pending) => Some(client.lease_steam_files(&[&pending.config_vdf()]).await?),
+        None => None,
+    };
+    let mut applied = early_mapping
+        .as_ref()
+        .map(|p| windows_build::apply_mapping(p, app_id, json))
+        .unwrap_or_default();
+
+    let prior = backlog::get(app_id);
     // Recorded first, so a crash stays resumable.
-    let platform_name = format!("{platform:?}").to_lowercase();
     let started = aurelia::core::time::now_unix();
     let mut record = backlog::BacklogEntry {
         app_id,
         name: String::new(),
         state: backlog::BacklogState::Interrupted,
-        platform: platform_name,
+        platform: platform.as_str().to_string(),
         library: library_root.clone(),
         install_dir: None,
         is_dlc,
         restart_steam,
+        language: language.clone(),
+        steam_deck,
+        dlcs: dlcs.clone(),
         downloaded_bytes: on_disk,
         total_bytes: 0,
         reason: Some("install did not finish".into()),
@@ -178,7 +335,7 @@ pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<(
     };
     note_backlog(backlog::upsert(record.clone()));
 
-    let outcome = match client
+    let mut outcome = match client
         .install_game(
             app_id,
             platform,
@@ -186,6 +343,9 @@ pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<(
                 cached_vdf,
                 library_override: Some(library_root.clone()),
                 language,
+                platform_override,
+                steam_deck,
+                dlcs,
                 ..Default::default()
             },
             Arc::clone(&state),
@@ -214,37 +374,100 @@ pub(crate) async fn run_install(request: InstallRequest, json: bool) -> Result<(
         }
         Err(err) => Err(err).with_context(|| format!("failed to start install for app {app_id}")),
     };
-    // Always restore a Steam client that we stopped, including when the download
-    // failed or was cancelled. Otherwise a failed DLC install can leave Steam
-    // stopped and hide the original install error behind cleanup failure.
-    let settled = finish_backlog(app_id, record, &state, outcome);
-    settle_with_restart(settled, || steam_guard_restart(manage_steam, json))?;
-    let steam_restarted = manage_steam;
-
-    // A newly installed DLC is invisible to an already-running Steam client until it
-    // re-reads the appmanifest (which it does at startup).
-    let steam_restart_required = is_dlc && !manage_steam && SteamClient::steam_is_running();
-    if steam_restart_required && !json {
-        cli_eprintln!();
-        cli_eprintln!(
-            "Note: the DLC content is installed, but a running Steam client reads DLC state"
-        );
-        cli_eprintln!(
-            "      only at startup. Restart Steam (or re-run with --restart-steam) for it to"
-        );
-        cli_eprintln!("      be recognized in-game.");
+    // A refusal changed no Steam file, so the backlog goes back as it was. A new
+    // install refused only once downloaded keeps its entry, so a resume finds it.
+    if let Err(e) = &outcome
+        && classify(e).kind == ErrorKind::SteamRunning
+        && let Ok(prior) = prior
+    {
+        let (downloaded, total) = state
+            .read()
+            .map(|s| (s.downloaded_bytes, s.total_bytes))
+            .unwrap_or_default();
+        match prior {
+            None if downloaded > 0 => {
+                record.downloaded_bytes = record.downloaded_bytes.max(downloaded);
+                record.total_bytes = total;
+                record.reason = Some(format!("{e:#}"));
+                note_backlog(backlog::upsert(record));
+            }
+            prior => restore_backlog(app_id, prior),
+        }
+        return outcome.map(|()| serde_json::Value::Null);
     }
+    if outcome.is_ok()
+        && let Some(pending) = &late_mapping
+    {
+        // Refused, the install stays in the backlog, and its resume maps first.
+        match client.lease_steam_files(&[&pending.config_vdf()]).await {
+            Ok(_steam_closed) => applied = windows_build::apply_mapping(pending, app_id, json),
+            Err(err) => outcome = Err(err),
+        }
+    }
+    finish_backlog(app_id, record, &state, outcome)?;
+    drop(mapping_lease);
+    let steam_restarted = client.steam_restarted()?;
 
-    if json {
-        print_result_line(serde_json::json!({
-            "app_id": app_id,
-            "status": "installed",
-            "dlc": is_dlc,
-            "steam_restart_required": steam_restart_required,
-            "steam_restarted": steam_restarted,
-        }));
+    Ok(serde_json::json!({
+        "app_id": app_id,
+        "status": "installed",
+        "dlc": is_dlc,
+        "steam_restart_required": false,
+        "steam_restarted": steam_restarted,
+        "compat_tool": applied.added,
+        "compat_tool_removed": applied.removed,
+    }))
+}
+
+/// Validate `--dlcs` against the app.
+async fn check_dlc_selection(
+    client: &SteamClient,
+    app_id: u32,
+    is_dlc: bool,
+    dlcs: &DlcSelection,
+) -> Result<()> {
+    if dlcs.is_all() {
+        return Ok(());
+    }
+    if is_dlc {
+        return Err(TypedError::new(
+            ErrorKind::InvalidInput,
+            format!("--dlcs and --skip-dlcs apply to a base game; app {app_id} is a DLC"),
+        )
+        .into());
+    }
+    let DlcSelection::Only(ids) = dlcs else {
+        return Ok(());
+    };
+    let known = client
+        .get_extended_app_info(app_id)
+        .await
+        .with_context(|| format!("failed to read the DLC list of app {app_id}"))?
+        .dlcs;
+    let foreign: Vec<String> = ids
+        .iter()
+        .filter(|id| !known.contains(id))
+        .map(u32::to_string)
+        .collect();
+    if !foreign.is_empty() {
+        return Err(TypedError::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "not a DLC of app {app_id}: {} (see `aurelia dlc {app_id}`)",
+                foreign.join(", ")
+            ),
+        )
+        .into());
     }
     Ok(())
+}
+
+/// Put back the backlog entry an install replaced before Steam refused it.
+fn restore_backlog(app_id: u32, prior: Option<backlog::BacklogEntry>) {
+    note_backlog(match prior {
+        Some(entry) => backlog::upsert(entry),
+        None => backlog::remove(app_id).map(drop),
+    });
 }
 
 /// Log, never fail on, backlog writes.
@@ -260,6 +483,13 @@ pub(super) fn stop_requested(state: &Arc<RwLock<DownloadState>>) -> bool {
         .read()
         .map(|s| s.abort_signal.load(Ordering::SeqCst))
         .unwrap_or(false)
+}
+
+/// `kind` as the backlog records it.
+fn error_type(kind: ErrorKind) -> Option<String> {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
 }
 
 /// Settle the backlog entry from `outcome`.
@@ -282,7 +512,16 @@ pub(super) fn finish_backlog(
     }
     let kind = classify(&err).kind;
     record.updated_at = aurelia::core::time::now_unix();
-    let err = if kind == ErrorKind::Cancelled {
+    // Shutdown, not the user: resumable.
+    let shutdown = kind == ErrorKind::Cancelled && !paused && crate::app::daemon::draining();
+    let err = if shutdown {
+        record.state = backlog::BacklogState::Interrupted;
+        record.reason = Some("the aurelia daemon shut down".to_string());
+        record.error_type = None;
+        err.context(format!(
+            "install of app {app_id} interrupted by daemon shutdown; it resumes later"
+        ))
+    } else if kind == ErrorKind::Cancelled {
         record.reason = None;
         record.error_type = None;
         if paused {
@@ -302,9 +541,7 @@ pub(super) fn finish_backlog(
     } else {
         record.state = backlog::BacklogState::Interrupted;
         record.reason = Some(format!("{err:#}"));
-        record.error_type = serde_json::to_value(kind)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string));
+        record.error_type = error_type(kind);
         err
     };
     note_backlog(backlog::upsert(record));
@@ -316,29 +553,33 @@ pub(super) fn finish_backlog(
 pub(crate) async fn cmd_install_dry_run(
     client: &mut SteamClient,
     app_id: u32,
-    platform: Option<PlatformArg>,
+    platform: Option<DepotPlatform>,
+    dlcs: &DlcSelection,
     json: bool,
 ) -> Result<()> {
-    let platform: DepotPlatform = match platform {
-        Some(p) => p.into(),
+    let is_dlc = client.resolve_dlc_parent(app_id).await.is_some();
+    check_dlc_selection(client, app_id, is_dlc, dlcs).await?;
+    let platform = match platform {
+        Some(p) => p,
         None => {
             let (platforms, _) = client
                 .get_available_platforms(app_id)
                 .await
                 .context("failed to detect available platforms")?;
-            auto_select_platform(&platforms)
+            auto_select_platform(&platforms, DepotPlatform::host())
         }
     };
 
     let preview = client
-        .install_preview(app_id, platform)
+        .install_preview(app_id, platform, dlcs)
         .await
         .with_context(|| format!("failed to estimate install size for app {app_id}"))?;
     let est = &preview.estimate;
+    let names = dlc_names(client, &preview.dlcs).await;
 
-    let platform_str = format!("{platform:?}").to_lowercase();
+    let platform_str = platform.as_str();
     if json {
-        print_json(&dry_run_json(app_id, &platform_str, &preview));
+        print_json(&dry_run_json(app_id, platform_str, &preview, &names));
     } else {
         cli_println!("Install estimate for app {app_id} ({platform_str}):");
         cli_println!("  Download size: {}", human_bytes(est.download_size));
@@ -351,8 +592,51 @@ pub(crate) async fn cmd_install_dry_run(
         if let Some(lang) = &preview.installed_language {
             cli_println!("  Installed    : {lang}");
         }
+        if !preview.dlcs.is_empty() {
+            cli_println!("  DLCs         :");
+            for dlc in &preview.dlcs {
+                let mark = if dlc.selected { "x" } else { " " };
+                let owned = match dlc.owned {
+                    Some(true) => "",
+                    Some(false) => " (not owned)",
+                    None => " (ownership unknown)",
+                };
+                let name = names.get(&dlc.app_id).map_or("", String::as_str);
+                cli_println!(
+                    "    [{mark}] {:>8}  {:>10}  {name}{owned}",
+                    dlc.app_id,
+                    human_bytes(dlc.download_size)
+                );
+            }
+        }
     }
     Ok(())
+}
+
+/// Store names of content DLCs, best-effort.
+async fn dlc_names(
+    client: &SteamClient,
+    dlcs: &[aurelia::steam_client::DlcPreview],
+) -> std::collections::HashMap<u32, String> {
+    if dlcs.is_empty() {
+        return Default::default();
+    }
+    let ids: Vec<u32> = dlcs.iter().map(|d| d.app_id).collect();
+    let lang = resolve_steam_language(None).await;
+    let Ok(country) = resolve_steam_country(None).await else {
+        return Default::default();
+    };
+    match client.fetch_store_apps(&ids, &lang, &country).await {
+        Ok(apps) => apps
+            .into_iter()
+            .filter(|a| !a.name.is_empty())
+            .map(|a| (a.app_id, a.name))
+            .collect(),
+        Err(e) => {
+            tracing::warn!("could not fetch DLC names: {e:#}");
+            Default::default()
+        }
+    }
 }
 
 /// The `install --dry-run --json` object.
@@ -360,6 +644,7 @@ pub(crate) fn dry_run_json(
     app_id: u32,
     platform: &str,
     preview: &aurelia::steam_client::InstallPreview,
+    names: &std::collections::HashMap<u32, String>,
 ) -> serde_json::Value {
     let est = &preview.estimate;
     serde_json::json!({
@@ -368,6 +653,18 @@ pub(crate) fn dry_run_json(
         "download_size": est.download_size,
         "disk_size": est.disk_size,
         "depot_count": est.depot_count,
+        "base": {
+            "download_size": preview.base.download_size,
+            "disk_size": preview.base.disk_size,
+        },
+        "dlcs": preview.dlcs.iter().map(|d| serde_json::json!({
+            "app_id": d.app_id,
+            "name": names.get(&d.app_id),
+            "download_size": d.download_size,
+            "disk_size": d.disk_size,
+            "owned": d.owned,
+            "selected": d.selected,
+        })).collect::<Vec<_>>(),
         "languages": preview.languages,
         "default_language": preview.default_language,
         "installed_language": preview.installed_language,
@@ -375,7 +672,12 @@ pub(crate) fn dry_run_json(
 }
 
 /// `aurelia install resume <app_id>|--all`.
-pub(crate) async fn cmd_install_resume(app_id: Option<u32>, all: bool, json: bool) -> Result<()> {
+pub(crate) async fn cmd_install_resume(
+    app_id: Option<u32>,
+    all: bool,
+    restart_steam: bool,
+    json: bool,
+) -> Result<()> {
     let entries = backlog::load()?;
     let ids: Vec<u32> = if all {
         entries.iter().map(|e| e.app_id).collect()
@@ -396,13 +698,18 @@ pub(crate) async fn cmd_install_resume(app_id: Option<u32>, all: bool, json: boo
         }
         return Ok(());
     }
-    resume_entries(&ids, false, json).await
+    resume_entries(&ids, false, restart_steam, json).await
 }
 
 /// Resume `ids` one after another.
 ///
 /// `auto` counts attempts; manual resets them.
-pub(crate) async fn resume_entries(ids: &[u32], auto: bool, json: bool) -> Result<()> {
+pub(crate) async fn resume_entries(
+    ids: &[u32],
+    auto: bool,
+    restart_steam: bool,
+    json: bool,
+) -> Result<()> {
     let mut failures: Vec<(u32, anyhow::Error)> = Vec::new();
     for &app_id in ids {
         let Some(entry) = backlog::get(app_id)? else {
@@ -437,19 +744,36 @@ pub(crate) async fn resume_entries(ids: &[u32], auto: bool, json: bool) -> Resul
         };
         let request = InstallRequest {
             app_id,
-            platform: Some(if entry.platform == "linux" {
-                PlatformArg::Linux
-            } else {
-                PlatformArg::Windows
-            }),
-            restart_steam: entry.restart_steam,
+            platform: Some(
+                DepotPlatform::from_name(&entry.platform).unwrap_or(DepotPlatform::Windows),
+            ),
+            restart_steam: restart_steam || entry.restart_steam,
             library: Some(entry.library.clone()),
             on_disk: entry.downloaded_bytes,
             auto_attempts,
-            // Manifest keeps the earlier choice.
-            language: None,
+            // Else the appmanifest keeps the earlier choice.
+            language: entry.language.clone(),
+            steam_deck: entry.steam_deck,
+            dlcs: entry.dlcs.clone(),
         };
-        if let Err(e) = run_install(request, json).await {
+        let result = run_install(request, json).await;
+        if auto
+            && let Err(e) = &result
+            && classify(e).kind == ErrorKind::SteamRunning
+        {
+            // Its output reaches no one, so `install list` shows why.
+            let reason = format!("{e:#} To resume it, run `aurelia install resume {app_id}`.");
+            tracing::warn!("App {app_id} was not resumed: {reason}");
+            // Steam refused it before it changed anything, so it doesn't count.
+            note_backlog(backlog::update(|entries| {
+                if let Some(entry) = entries.iter_mut().find(|e| e.app_id == app_id) {
+                    entry.auto_attempts = entry.auto_attempts.saturating_sub(1);
+                    entry.reason = Some(reason);
+                    entry.error_type = error_type(ErrorKind::SteamRunning);
+                }
+            }));
+        }
+        if let Err(e) = result {
             if ids.len() == 1 {
                 return Err(e);
             }

@@ -6,12 +6,18 @@ mod dlc;
 mod download;
 mod install_dir;
 mod launch;
+mod launch_command;
 mod launch_legacy;
+mod licence_list;
 mod licences;
 mod login;
 mod pics;
+mod platform_switch;
 mod pools;
 mod registry;
+mod stage;
+#[cfg(unix)]
+mod stage_convergence;
 mod store_mapping;
 mod ticket;
 mod ufs;

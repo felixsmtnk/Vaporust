@@ -12,7 +12,7 @@ use std::{
 const APPS_PATH: [&str; 5] = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"];
 
 /// SteamID of the account signed in to Vaporust (0 - none): its Steam folder is used first.
-static ACCOUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static ACCOUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Called on login and logout.
 pub fn set_account(steam_id: u64) {

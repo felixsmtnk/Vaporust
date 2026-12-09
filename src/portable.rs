@@ -74,6 +74,9 @@ pub fn restart() -> Result<(), String> {
         .arg(std::process::id().to_string())
         .env_remove("AURELIA_CONFIG_DIR")
         .spawn()
-        .map(|_| ())
+        .map(|_| RESTARTING.store(true, std::sync::atomic::Ordering::Relaxed))
         .map_err(|e| trf!("Не удалось перезапустить: {e}", "Could not restart: {e}"))
 }
+
+/// A restart is under way (the closing window does not ask questions).
+pub static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

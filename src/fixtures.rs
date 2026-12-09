@@ -72,6 +72,15 @@ pub(crate) mod capture {
         Some(&s[i..j])
     }
 
+    /// The first `sharedfiles/filedetails/?id=<digits>` on a page: digits only. A link can also sit in
+    /// plain text with words after it (a mod description "…?id=3411768379 感谢…" made Steam answer 500).
+    fn first_id(page: &str) -> String {
+        page.match_indices("sharedfiles/filedetails/?id=")
+            .map(|(i, m)| page[i + m.len()..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+            .find(|id| !id.is_empty())
+            .expect("no item link on the page")
+    }
+
     /// Capture the pages again: `cargo test capture_live -- --ignored`. Read only, no login.
     #[test]
     #[ignore]
@@ -114,11 +123,11 @@ pub(crate) mod capture {
                 .expect("no topics");
             save("topic.html", &get(format!("{topic_url}?l=english")).await);
             let guides = get("https://steamcommunity.com/app/70/guides/?browsefilter=toprated&l=russian".into()).await;
-            let guide = first_between(&guides, "sharedfiles/filedetails/?id=", "\"").unwrap().split('&').next().unwrap().to_string();
+            let guide = first_id(&guides);
             save("guide.html", &get(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={guide}&l=russian")).await);
             // L4D2 Workshop mod (screenshots).
             let ws = get("https://steamcommunity.com/workshop/browse/?appid=550&browsesort=trend&section=readytouseitems".into()).await;
-            let item = first_between(&ws, "sharedfiles/filedetails/?id=", "\"").unwrap().split('&').next().unwrap().to_string();
+            let item = first_id(&ws);
             save("workshop_item.html", &get(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={item}")).await);
             // Reviews (community page) and a single review page.
             let reviews = get(
@@ -136,10 +145,15 @@ pub(crate) mod capture {
                 &get("https://store.steampowered.com/curators/ajaxgetcurators/render/?query=&start=0&count=10&filter=top_curators_reviewing&appid=70&l=russian".into()).await,
             );
             save("appdetails.json", &get("https://store.steampowered.com/api/appdetails?appids=70&l=russian".into()).await);
-            save(
-                "market_search.json",
-                &get("https://steamcommunity.com/market/search/render/?norender=1&l=russian&start=0&count=10&query=Mann%20Co".into()).await,
-            );
+            // The new market page's search (the old /market/search/render/ answers 404 since December 2026).
+            let r = http
+                .get(crate::invent::search_url("Mann Co", 0, 1))
+                .header("x-valve-request-type", "queryAction")
+                .send()
+                .await
+                .unwrap();
+            assert!(r.status().is_success(), "market search: {}", r.status());
+            save("market_search.json", &r.text().await.unwrap());
             // GitHub, not Steam: without a login it allows 60 requests an hour per address, and the build
             // machine shares its address with others. A refusal there must not look like "Steam changed
             // its pages" - the saved file simply stays as it was.

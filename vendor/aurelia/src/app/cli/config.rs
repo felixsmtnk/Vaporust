@@ -32,6 +32,15 @@ pub(crate) enum ConfigCommand {
         #[arg(value_parser = clap::value_parser!(u64).range(1..=300))]
         seconds: Option<u64>,
     },
+    /// View or set DLC cache seconds.
+    DlcCache {
+        /// DLC list seconds (default 86400).
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=2_592_000))]
+        list: Option<u64>,
+        /// Ownership seconds (default 3600).
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=2_592_000))]
+        owned: Option<u64>,
+    },
     /// View or set the price country.
     #[command(alias = "cc")]
     Country {
@@ -50,28 +59,28 @@ pub(crate) enum ConfigCommand {
         /// `true` or `false`. Omit to print the current setting.
         enabled: Option<bool>,
     },
-    /// View or set the Wine/Proton runner that hosts the Windows Steam runtime.
+    /// View or set the Wine/Proton runner that hosts the Steam-Wine client.
     ///
-    /// Used by `steam-runtime install`/`repair` to drive `SteamSetup.exe` and the
+    /// Used by `steam-wine install`/`repair` to drive `SteamSetup.exe` and the
     /// background Steam client under a bare Wine. Accepts an installed runtime name
     /// (see `aurelia proton list`) such as `GE-Proton9-20` or `experimental`, or an
     /// absolute path to a Wine build. A Proton tree is fine — its bundled bare Wine
     /// is used automatically. Pass an empty value to clear it.
-    SteamRuntimeRunner {
+    SteamWineRunner {
         /// Installed runtime name or absolute Wine path. Omit to print the current
         /// setting; pass `""` to clear it.
         runner: Option<String>,
     },
     /// View or set the global default Steam-integration policy for launches.
     ///
-    /// Applied when a game's own policy (`config game <id> --steam-runtime …`) is
+    /// Applied when a game's own policy (`config game <id> --steam-wine …`) is
     /// `auto`. Controls how `aurelia play --steam` provides Steam DRM / Steamworks:
-    /// `auto` prefers the host Steam client and falls back to the in-Wine Steam
-    /// runtime when no host Steam is installed; `on` always uses the in-Wine runtime;
+    /// `auto` prefers the host Steam client and falls back to the Steam-Wine
+    /// client when no host Steam is installed; `on` always uses the Steam-Wine client;
     /// `off` never does (host Steam only). Omit the value to print the current setting.
-    SteamRuntimePolicy {
+    SteamWinePolicy {
         /// `auto`, `on`, or `off`. Omit to print the current setting.
-        policy: Option<SteamRuntimeArg>,
+        policy: Option<SteamWineArg>,
     },
     /// View or set whether the daemon resumes interrupted installs when it starts.
     /// `manual` (default) waits for `install resume`; `auto` resumes `interrupted`
@@ -79,6 +88,13 @@ pub(crate) enum ConfigCommand {
     InstallResume {
         /// `manual` or `auto`. Omit to print the current setting.
         mode: Option<InstallResumeArg>,
+    },
+    /// View or set when a game switched to another platform with `config game
+    /// --platform` downloads that build (Linux). `play` (default) downloads it on
+    /// the next `play`; `switch` downloads it as soon as the platform is set.
+    PlatformSwitchInstall {
+        /// `play` or `switch`. Omit to print the current setting.
+        mode: Option<PlatformSwitchInstallArg>,
     },
     /// View or set the global download limit.
     ///
@@ -88,6 +104,17 @@ pub(crate) enum ConfigCommand {
         /// kbit/s, or `off`. Omit to print.
         #[arg(value_parser = parse_download_limit)]
         kbit: Option<u64>,
+    },
+    /// View or set the daemon idle timeout.
+    ///
+    /// The session daemon exits after this many idle minutes; the next command
+    /// starts a fresh one. `0` or `off` (default) keeps it running. A running
+    /// daemon picks up a change within a minute.
+    /// `AURELIA_DAEMON_IDLE_TIMEOUT` overrides it.
+    DaemonIdleTimeout {
+        /// Minutes, or `off`. Omit to print.
+        #[arg(value_parser = parse_idle_minutes)]
+        minutes: Option<u64>,
     },
     /// View or set Vulkan shader pre-caching before `play` (Linux). `auto` (default)
     /// replays the game's Steam pipeline cache with `fossilize_replay` and points the
@@ -114,6 +141,23 @@ pub(crate) enum ConfigCommand {
     /// (default) downloads it before the Proton launch, like Steam; `off` never
     /// downloads (install manually with `aurelia proton anticheat`).
     AnticheatAutoInstall {
+        /// `on` or `off`. Omit to print the current setting.
+        mode: Option<OnOffArg>,
+    },
+    /// View or set whether `play` runs games in a Steam Linux Runtime container,
+    /// like Steam. `on` (default): native games use the runtime Steam picks for
+    /// them (Steam Linux Runtime 1.0 unless Steam or you mapped another), and
+    /// Proton runs in the runtime its `toolmanifest.vdf` requires. `off` runs
+    /// everything on the host. `config game --linux-runtime` overrides it per game.
+    /// umu, luxtorpeda and in-Wine Steam launches are never wrapped.
+    LinuxRuntime {
+        /// `on` or `off`. Omit to print the current setting.
+        mode: Option<OnOffArg>,
+    },
+    /// View or set whether `play` installs a missing Steam Linux Runtime before
+    /// launching. `on` (default) downloads it like Steam does; `off` runs the game
+    /// without the container instead.
+    LinuxRuntimeAutoInstall {
         /// `on` or `off`. Omit to print the current setting.
         mode: Option<OnOffArg>,
     },
@@ -160,6 +204,9 @@ pub(crate) struct GameConfigArgs {
     #[arg(short = 'P', long, conflicts_with = "proton")]
     pub(crate) clear_proton: bool,
     /// Force the game's platform target (`windows` runs through Proton on Linux).
+    /// On Linux, `play` then runs only that build: a build Steam swapped for the
+    /// other platform is installed again first (not with `--no-update`), and a
+    /// missing one fails. `play --platform` overrides this for one launch.
     #[arg(short = 't', long)]
     pub(crate) platform: Option<PlatformArg>,
     /// Clear the platform preference (back to auto-detection).
@@ -168,8 +215,8 @@ pub(crate) struct GameConfigArgs {
     /// Reset ALL of this game's per-game settings to defaults (both stores).
     #[arg(long, conflicts_with_all = ["proton", "clear_proton", "platform", "no_platform",
         "native_engine", "no_native_engine", "umu", "no_umu", "launch_script",
-        "no_launch_script", "steam_runtime", "steam_prefix_mode", "launch_options",
-        "no_launch_options", "cloud_sync", "prefix", "no_prefix"])]
+        "no_launch_script", "steam_wine", "steam_prefix_mode", "launch_options",
+        "no_launch_options", "cloud_sync", "prefix", "no_prefix", "linux_runtime"])]
     pub(crate) clear: bool,
     /// Route this game through the luxtorpeda native-engine plugin (Linux only;
     /// requires `aurelia luxtorpeda enable`).
@@ -192,12 +239,12 @@ pub(crate) struct GameConfigArgs {
     /// Clear the per-game launch script (falls back to the auto-detected script).
     #[arg(short = 'S', long, conflicts_with = "launch_script")]
     pub(crate) no_launch_script: bool,
-    /// Use the self-contained Windows Steam runtime for this game: `on` starts the
+    /// Use the Steam-Wine client for this game: `on` starts the
     /// master Steam client in Wine to satisfy Steamworks/DRM handshakes without the
-    /// host Steam client. Requires `aurelia config steam-runtime-runner` and
-    /// `aurelia steam-runtime install`. `auto` is the default (off).
+    /// host Steam client. Requires `aurelia config steam-wine-runner` and
+    /// `aurelia steam-wine install`. `auto` is the default (off).
     #[arg(short = 'r', long, value_name = "auto|on|off")]
-    pub(crate) steam_runtime: Option<SteamRuntimeArg>,
+    pub(crate) steam_wine: Option<SteamWineArg>,
     /// How the master Steam prefix backs this game: `shared` runs it in the master
     /// prefix directly; `per-game` copies Steam into the game's own prefix.
     #[arg(short = 'm', long, value_name = "shared|per-game")]
@@ -222,4 +269,9 @@ pub(crate) struct GameConfigArgs {
     /// Go back to Steam's compatdata folder.
     #[arg(long, conflicts_with = "prefix")]
     pub(crate) no_prefix: bool,
+    /// Steam Linux Runtime container for this game: `auto` (what Steam would
+    /// use), `none` (run on the host), or a specific runtime. For Proton games
+    /// only `none` changes anything; Proton picks its own runtime.
+    #[arg(long, value_name = "RUNTIME")]
+    pub(crate) linux_runtime: Option<LinuxRuntimeArg>,
 }

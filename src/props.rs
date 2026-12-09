@@ -171,7 +171,7 @@ impl LauncherApp {
         let mut close = false;
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("vaporust_props"), builder, |ctx, _| {
             crate::winframe::title_bar_auto(ctx);
-            egui::CentralPanel::default().frame(egui::Frame::none().fill(crate::theme::BG)).show(ctx, |ui| self.props_contents(ui, net));
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(crate::theme::BG())).show(ctx, |ui| self.props_contents(ui, net));
             if ctx.input(|i| i.viewport().close_requested()) {
                 close = true;
             }
@@ -207,9 +207,9 @@ impl LauncherApp {
         egui::SidePanel::left("props_tabs")
             .resizable(false)
             .exact_width(180.0)
-            .frame(egui::Frame::none().fill(crate::theme::TOP).inner_margin(egui::Margin::symmetric(8.0, 10.0)))
+            .frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::symmetric(8.0, 10.0)))
             .show_inside(ui, |ui| {
-                ui.add(egui::Label::new(crate::theme::spaced(&tr!("Свойства", "Properties").to_uppercase(), crate::theme::semibold(12.5), crate::theme::ACCENT, 1.0)).selectable(false));
+                ui.add(egui::Label::new(crate::theme::spaced(&tr!("Свойства", "Properties").to_uppercase(), crate::theme::semibold(12.5), crate::theme::ACCENT(), 1.0)).selectable(false));
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (tab, label) in [
@@ -233,7 +233,7 @@ impl LauncherApp {
             });
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(crate::theme::BG).inner_margin(egui::Margin { left: 20.0, right: 14.0, top: 12.0, bottom: 8.0 })).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(crate::theme::BG()).inner_margin(egui::Margin { left: 20.0, right: 14.0, top: 12.0, bottom: 8.0 })).show_inside(ui, |ui| {
             ui.label(egui::RichText::new(&w.name).font(crate::theme::semibold(20.0)).color(egui::Color32::WHITE));
             if steam_running {
                 ui.horizontal(|ui| {

@@ -13,6 +13,7 @@ fn friend(id: u64, name: &str) -> Friend {
         avatar_hash: None,
         nickname: None,    // vaporust: nickname and detailed status fields
         rich_status: None,
+        join: None,
     }
 }
 

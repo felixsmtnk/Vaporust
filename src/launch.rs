@@ -208,6 +208,7 @@ impl LauncherApp {
             freeze_webhelper: self.freeze_webhelper,
             freeze_soft: self.settings.freeze_soft,
             steam_args: self.settings.steam_args.clone(),
+            url: if update { None } else { self.join_url.take() },
         };
         self.launching.store(true, Ordering::Relaxed);
         self.cancel.store(false, Ordering::Relaxed);

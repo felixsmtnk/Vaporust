@@ -40,6 +40,8 @@ fn mock_context() -> LaunchContext {
         steam_enabled: false,
         use_umu: false,
         umu_run: None,
+        umu_env: Vec::new(),
+        linux_runtime: None,
         target_architecture: crate::core::models::ExecutableArchitecture::X86_64,
         dll_resolutions: Vec::new(),
         game_fixups: Default::default(),
@@ -129,6 +131,8 @@ async fn test_wine_tkg_runner_graphics_policy_autodetect() {
         steam_enabled: false,
         use_umu: false,
         umu_run: None,
+        umu_env: Vec::new(),
+        linux_runtime: None,
         target_architecture: crate::core::models::ExecutableArchitecture::X86_64,
         dll_resolutions: Vec::new(),
         game_fixups: Default::default(),
@@ -152,6 +156,45 @@ async fn test_wine_tkg_runner_graphics_policy_autodetect() {
     // Strict mode uses 'n', not 'n,b'
     assert!(overrides_dxvk.contains("d3d11=n"));
     assert!(!overrides_dxvk.contains("d3d11=n,b"));
+}
+
+#[tokio::test]
+async fn wine_env_keeps_dlls_the_game_ships_next_to_its_exe() {
+    use crate::core::models::UserAppConfig;
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("bin/x64")).unwrap();
+    let mut ctx = mock_context();
+    ctx.app.install_path = Some(tmp.path().to_string_lossy().into_owned());
+    ctx.launch_info.executable = "bin/x64/game.exe".into();
+    ctx.launch_info.workingdir = Some("bin".into());
+    let mut user = UserAppConfig::default();
+    user.graphics_layers.dxvk_enabled = true;
+    ctx.user_config = Some(user);
+    let d3d11 = |env: &HashMap<String, String>| {
+        crate::core::dll_overrides::dll_override_mode(&env["WINEDLLOVERRIDES"], "d3d11")
+    };
+
+    let env = WineTkgRunner.build_env(&ctx).await.unwrap();
+    assert_eq!(d3d11(&env).as_deref(), Some("n,b"));
+
+    // Wine loads a game's own DLLs from its exe's folder, not its working dir.
+    std::fs::write(tmp.path().join("bin/x64/d3d11.dll"), "").unwrap();
+    let env = WineTkgRunner.build_env(&ctx).await.unwrap();
+    assert_eq!(d3d11(&env), None);
+}
+
+#[tokio::test]
+async fn wine_runner_starts_in_the_install_dir_without_a_workingdir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ctx = mock_context();
+    ctx.app.install_path = Some(tmp.path().to_string_lossy().into_owned());
+    ctx.launch_info.executable = "x64/game.exe".into();
+    ctx.use_umu = true;
+    ctx.umu_run = Some(PathBuf::from("/usr/bin/umu-run"));
+
+    let spec = WineTkgRunner.build_command(&ctx).await.unwrap();
+
+    assert_eq!(spec.cwd.as_deref(), Some(tmp.path()));
 }
 
 #[tokio::test]
@@ -200,7 +243,7 @@ async fn test_user_dll_overrides_merge_per_dll() {
     let runner = WineTkgRunner;
     let mut ctx = mock_context();
     // Standalone regardless of host Steam.
-    ctx.launcher_config.steam_runtime_policy = crate::core::models::SteamRuntimePolicy::Disabled;
+    ctx.launcher_config.steam_wine_policy = crate::core::models::SteamWinePolicy::Disabled;
     let base = runner.build_env(&ctx).await.unwrap();
     let computed = base.get("WINEDLLOVERRIDES").unwrap().clone();
     assert!(computed.contains("steamclient=n"), "computed: {computed}");
@@ -232,7 +275,7 @@ async fn test_fixup_env_dll_overrides_fill_only() {
     let runner = WineTkgRunner;
     let mut ctx = mock_context();
     // Standalone regardless of host Steam.
-    ctx.launcher_config.steam_runtime_policy = crate::core::models::SteamRuntimePolicy::Disabled;
+    ctx.launcher_config.steam_wine_policy = crate::core::models::SteamWinePolicy::Disabled;
     ctx.game_fixups = crate::launch::fixups::GameFixups {
         env: vec![(
             "WINEDLLOVERRIDES".to_string(),
@@ -325,4 +368,19 @@ async fn test_wine_tkg_runner_stubs() {
     // build_env should succeed without real filesystem
     let env = runner.build_env(&ctx).await.unwrap();
     assert_eq!(env.get("SteamAppId").unwrap(), "123");
+}
+
+#[tokio::test]
+async fn umu_user_env_overrides_protonpath() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ctx = mock_context();
+    ctx.app.install_path = Some(tmp.path().to_string_lossy().into_owned());
+    ctx.use_umu = true;
+    ctx.umu_run = Some(PathBuf::from("/usr/bin/umu-run"));
+    ctx.umu_env = vec![("PROTONPATH".to_string(), "GE-Proton".to_string())];
+
+    let spec = WineTkgRunner.build_command(&ctx).await.unwrap();
+
+    assert_eq!(spec.env["PROTONPATH"], "GE-Proton");
+    assert_eq!(spec.env["GAMEID"], format!("umu-{}", ctx.app.app_id));
 }

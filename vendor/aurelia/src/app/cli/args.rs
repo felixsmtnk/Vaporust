@@ -10,11 +10,29 @@ pub(crate) enum PlatformArg {
     Linux,
 }
 
+/// `move --unify` choices.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum UnifyArg {
+    /// Keep the destination's copy.
+    Destination,
+    /// Keep this copy.
+    Source,
+}
+
+impl From<UnifyArg> for aurelia::library::relocate::plan::Unify {
+    fn from(arg: UnifyArg) -> Self {
+        match arg {
+            UnifyArg::Destination => Self::Destination,
+            UnifyArg::Source => Self::Source,
+        }
+    }
+}
+
 /// `play --steam-mode` choices.
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum SteamModeArg {
-    /// The in-Wine Steam runtime.
-    Runtime,
+    /// The Steam-Wine client.
+    Wine,
     /// Bridge to the host Steam client.
     Host,
     /// Standalone, no Steam client.
@@ -71,6 +89,38 @@ pub(crate) fn parse_download_limit(raw: &str) -> Result<u64, String> {
         .map_err(|_| format!("`{raw}` is not a number of kbit/s or `off`"))
 }
 
+/// Minutes or `off`/`never`.
+pub(crate) fn parse_idle_minutes(raw: &str) -> Result<u64, String> {
+    let value = raw.trim();
+    if ["off", "none", "never"]
+        .iter()
+        .any(|w| value.eq_ignore_ascii_case(w))
+    {
+        return Ok(0);
+    }
+    value
+        .parse::<u64>()
+        .map_err(|_| format!("`{raw}` is not a number of minutes or `off`"))
+}
+
+/// `config platform-switch-install` choices.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum PlatformSwitchInstallArg {
+    /// Download on the next `play`.
+    Play,
+    /// Download when the platform is set.
+    Switch,
+}
+
+impl From<PlatformSwitchInstallArg> for aurelia::core::config::PlatformSwitchInstall {
+    fn from(value: PlatformSwitchInstallArg) -> Self {
+        match value {
+            PlatformSwitchInstallArg::Play => Self::Play,
+            PlatformSwitchInstallArg::Switch => Self::Switch,
+        }
+    }
+}
+
 /// `config install-resume` choices.
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum InstallResumeArg {
@@ -89,25 +139,56 @@ impl From<InstallResumeArg> for aurelia::library::backlog::InstallResume {
     }
 }
 
-/// `--steam-runtime auto|on|off`: per-game policy for the self-contained Windows Steam
-/// runtime (background master Steam in Wine).
+/// `--linux-runtime`: per-game Steam Linux Runtime.
 #[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum SteamRuntimeArg {
+pub(crate) enum LinuxRuntimeArg {
+    /// What Steam would use (default).
+    Auto,
+    /// No container; run on the host.
+    None,
+    /// Steam Linux Runtime 1.0 (scout).
+    Scout,
+    /// Steam Linux Runtime 2.0 (soldier).
+    Soldier,
+    /// Steam Linux Runtime 3.0 (sniper).
+    Sniper,
+    /// Steam Linux Runtime 4.0.
+    Steamrt4,
+}
+
+impl From<LinuxRuntimeArg> for aurelia::launch::linux_runtime::RuntimeChoice {
+    fn from(value: LinuxRuntimeArg) -> Self {
+        use aurelia::launch::linux_runtime::RuntimeChoice;
+        match value {
+            LinuxRuntimeArg::Auto => RuntimeChoice::Auto,
+            LinuxRuntimeArg::None => RuntimeChoice::None,
+            LinuxRuntimeArg::Scout => RuntimeChoice::Scout,
+            LinuxRuntimeArg::Soldier => RuntimeChoice::Soldier,
+            LinuxRuntimeArg::Sniper => RuntimeChoice::Sniper,
+            LinuxRuntimeArg::Steamrt4 => RuntimeChoice::Steamrt4,
+        }
+    }
+}
+
+/// `--steam-wine auto|on|off`: per-game policy for the Steam-Wine client
+/// (background Windows Steam in Wine).
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum SteamWineArg {
     /// Default behavior (currently off).
     Auto,
     /// Start the master Steam client in Wine for this game's Steamworks/DRM handshake.
     On,
-    /// Never use the master Steam runtime for this game.
+    /// Never use the Steam-Wine client for this game.
     Off,
 }
 
-impl From<SteamRuntimeArg> for aurelia::core::models::SteamRuntimePolicy {
-    fn from(value: SteamRuntimeArg) -> Self {
-        use aurelia::core::models::SteamRuntimePolicy;
+impl From<SteamWineArg> for aurelia::core::models::SteamWinePolicy {
+    fn from(value: SteamWineArg) -> Self {
+        use aurelia::core::models::SteamWinePolicy;
         match value {
-            SteamRuntimeArg::Auto => SteamRuntimePolicy::Auto,
-            SteamRuntimeArg::On => SteamRuntimePolicy::Enabled,
-            SteamRuntimeArg::Off => SteamRuntimePolicy::Disabled,
+            SteamWineArg::Auto => SteamWinePolicy::Auto,
+            SteamWineArg::On => SteamWinePolicy::Enabled,
+            SteamWineArg::Off => SteamWinePolicy::Disabled,
         }
     }
 }

@@ -33,6 +33,12 @@ pub enum ErrorKind {
     Offline,
     /// Steam wants other depots.
     SteamConfigMismatch,
+    /// Requested platform build missing.
+    BuildNotInstalled,
+    /// A running Steam holds a file the command would change.
+    SteamRunning,
+    /// Destination library already has the game.
+    AlreadyInstalled,
     Unknown,
 }
 
@@ -55,6 +61,9 @@ impl ErrorKind {
         Self::DiskFull,
         Self::Offline,
         Self::SteamConfigMismatch,
+        Self::BuildNotInstalled,
+        Self::SteamRunning,
+        Self::AlreadyInstalled,
         Self::Unknown,
     ];
 
@@ -76,6 +85,13 @@ impl ErrorKind {
                 "Steam wants a different platform or language depot set; check the game's \
                  language and compatibility tool in Steam (`aurelia proton mappings` lists dangling tools)",
             ),
+            Self::BuildNotInstalled => Some(
+                "install that platform's build with `aurelia install <app> --platform <platform>`",
+            ),
+            Self::SteamRunning => Some("close Steam, or re-run with --restart-steam (-r)"),
+            Self::AlreadyInstalled => Some(
+                "re-run with --unify to keep the destination copy, or --unify=source to replace it",
+            ),
             _ => None,
         }
     }
@@ -93,6 +109,9 @@ impl ErrorKind {
             Self::DiskFull => 85,
             Self::Offline => 86,
             Self::SteamConfigMismatch => 87,
+            Self::BuildNotInstalled => 88,
+            Self::SteamRunning => 89,
+            Self::AlreadyInstalled => 90,
             _ => 1,
         }
     }

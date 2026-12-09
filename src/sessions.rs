@@ -76,3 +76,47 @@ mod tests {
         assert_eq!(s[0].name, "без названия");
     }
 }
+
+/// Steam Guard, authenticator, phone and credential change dates (Steam's Credentials service,
+/// as SteamInRust shows them in its account page; read only).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Security {
+    pub guard: bool,
+    pub guard_since: u64,
+    pub authenticator: bool,
+    pub authenticator_since: u64,
+    pub phone: bool,
+    pub password_changed: u64,
+    pub email_changed: u64,
+}
+
+pub async fn security(c: &aurelia::steam_client::SteamClient) -> Result<Security, String> {
+    let g = crate::webapi::get(c, "ICredentialsService/GetSteamGuardDetails/v1", &[]).await?;
+    let ch = crate::webapi::get(c, "ICredentialsService/GetCredentialChangeTimeDetails/v1", &[("user_changes_only", "false".into())]).await.unwrap_or_default();
+    Ok(parse_security(&g, &ch))
+}
+
+pub fn parse_security(g: &serde_json::Value, ch: &serde_json::Value) -> Security {
+    let n = |v: &serde_json::Value| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
+    let b = |v: &serde_json::Value| v.as_bool().unwrap_or(false);
+    Security {
+        guard: b(&g["is_steamguard_enabled"]),
+        guard_since: n(&g["timestamp_steamguard_enabled"]),
+        authenticator: b(&g["is_twofactor_enabled"]),
+        authenticator_since: n(&g["timestamp_twofactor_enabled"]),
+        phone: b(&g["is_phone_verified"]),
+        password_changed: n(&ch["timestamp_last_password_change"]),
+        email_changed: n(&ch["timestamp_last_email_change"]),
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    #[test]
+    fn reads_guard_details() {
+        let g: serde_json::Value = serde_json::from_str(r#"{"is_steamguard_enabled":true,"timestamp_steamguard_enabled":1500000000,"is_twofactor_enabled":false,"is_phone_verified":true}"#).unwrap();
+        let s = super::parse_security(&g, &serde_json::json!({"timestamp_last_password_change": 1600000000}));
+        assert!(s.guard && s.phone && !s.authenticator);
+        assert_eq!((s.guard_since, s.password_changed, s.email_changed), (1500000000, 1600000000, 0));
+    }
+}

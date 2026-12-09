@@ -142,7 +142,7 @@ impl crate::LauncherApp {
                 });
                 ui.horizontal_wrapped(|ui| {
                     for p in &g.players {
-                        egui::Frame::none().fill(crate::theme::CARD).rounding(3.0).inner_margin(egui::Margin::same(5.0)).show(ui, |ui| {
+                        egui::Frame::none().fill(crate::theme::CARD()).rounding(3.0).inner_margin(egui::Margin::same(5.0)).show(ui, |ui| {
                             ui.set_width(220.0);
                             ui.horizontal(|ui| {
                                 if !p.avatar.is_empty() {

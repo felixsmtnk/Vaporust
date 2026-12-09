@@ -6,6 +6,28 @@ use super::*;
 pub enum LaunchTarget {
     NativeLinux,
     WindowsProton,
+    NativeMacos,
+}
+
+impl LaunchTarget {
+    /// The OS the build is for.
+    pub const fn platform(self) -> DepotPlatform {
+        match self {
+            Self::NativeLinux => DepotPlatform::Linux,
+            Self::WindowsProton => DepotPlatform::Windows,
+            Self::NativeMacos => DepotPlatform::Macos,
+        }
+    }
+}
+
+impl From<DepotPlatform> for LaunchTarget {
+    fn from(value: DepotPlatform) -> Self {
+        match value {
+            DepotPlatform::Linux => Self::NativeLinux,
+            DepotPlatform::Windows => Self::WindowsProton,
+            DepotPlatform::Macos => Self::NativeMacos,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -17,6 +39,72 @@ pub struct LaunchInfo {
     pub arguments: String,
     pub workingdir: Option<String>,
     pub target: LaunchTarget,
+}
+
+/// What Steam starts for one launch entry.
+#[derive(Debug, Clone)]
+pub struct GameCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// Where the game starts, and so where `steam_appid.txt` belongs.
+    pub cwd: PathBuf,
+}
+
+impl LaunchInfo {
+    /// Steam's rule for this entry under `install_dir`.
+    ///
+    /// Every path is install-relative, even with a leading separator. The game starts in
+    /// `workingdir`, else in `install_dir`.
+    pub fn command(&self, install_dir: &Path) -> GameCommand {
+        let program = if self.is_url() {
+            // Proton's steam.exe opens it.
+            PathBuf::from(&self.executable)
+        } else {
+            install_dir.join(install_relative(&self.executable))
+        };
+        let cwd = self
+            .workingdir
+            .as_deref()
+            .map(install_relative)
+            .filter(|wd| !wd.as_os_str().is_empty())
+            .map_or_else(|| install_dir.to_path_buf(), |wd| install_dir.join(wd));
+        GameCommand {
+            program,
+            args: self
+                .arguments
+                .split_whitespace()
+                .map(str::to_string)
+                .collect(),
+            cwd,
+        }
+    }
+}
+
+impl LaunchInfo {
+    /// Is the executable a protocol URL?
+    pub fn is_url(&self) -> bool {
+        is_launch_url(&self.executable)
+    }
+}
+
+/// Is `executable` a `scheme://` URL?
+pub fn is_launch_url(executable: &str) -> bool {
+    executable.split_once("://").is_some_and(|(scheme, _)| {
+        // One letter is a drive.
+        scheme.len() > 1
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+/// `raw` as a path under the install dir. Steam takes either separator and reads a leading
+/// separator or a `.` part as nothing.
+fn install_relative(raw: &str) -> PathBuf {
+    raw.split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -77,10 +165,55 @@ pub struct InstallSizeEstimate {
     pub depot_count: u64,
 }
 
+/// Which DLCs a base install downloads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DlcSelection {
+    /// Every owned DLC.
+    #[default]
+    All,
+    /// Base game only.
+    None,
+    /// Only these DLC app ids.
+    Only(Vec<u32>),
+}
+
+impl DlcSelection {
+    /// Whether DLC `app_id` is downloaded.
+    pub fn keeps(&self, app_id: u32) -> bool {
+        match self {
+            Self::All => true,
+            Self::None => false,
+            Self::Only(ids) => ids.contains(&app_id),
+        }
+    }
+
+    pub fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+}
+
+/// One DLC in a preview.
+#[derive(Debug, Clone, Default)]
+pub struct DlcPreview {
+    pub app_id: u32,
+    pub download_size: u64,
+    pub disk_size: u64,
+    /// `None` when ownership is unknown.
+    pub owned: Option<bool>,
+    /// Counted in the total.
+    pub selected: bool,
+}
+
 /// What `install --dry-run` reports.
 #[derive(Debug, Clone, Default)]
 pub struct InstallPreview {
+    /// Base game plus selected DLCs.
     pub estimate: InstallSizeEstimate,
+    /// Base game only.
+    pub base: InstallSizeEstimate,
+    /// DLCs with their own depots.
+    pub dlcs: Vec<DlcPreview>,
     /// Valid `--language` values, sorted.
     pub languages: Vec<String>,
     /// What a plain install picks.

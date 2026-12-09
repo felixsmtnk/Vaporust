@@ -3,6 +3,7 @@
 //! Shares the parent's imports via `use super::*`.
 use super::*;
 use crate::core::acf;
+use crate::core::vdf_text::{Tok, vdf_tokens};
 
 /// Fields of one appmanifest.
 #[derive(Clone, Debug, Default)]
@@ -16,9 +17,33 @@ pub struct AppManifestSpec<'a> {
     pub fully_installed: bool,
     pub pin_updates: bool,
     pub language: Option<&'a str>,
+    pub platform_override: PlatformOverride,
+    /// SteamID64 recorded as `LastOwner` when the manifest has none.
+    pub owner: Option<u64>,
+}
+
+/// Manifest `platform_override_*` handling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlatformOverride {
+    /// Copy existing keys verbatim.
+    #[default]
+    Keep,
+    /// Windows build on Linux host.
+    WindowsOnLinux,
+    /// Native build: drop the keys.
+    Clear,
 }
 
 impl SteamClient {
+    /// Library root holding DLC `dlc`'s base game `parent`, and whether the
+    /// base game's appmanifest already records the DLC. `None` if not installed.
+    pub async fn dlc_install_target(&self, parent: u32, dlc: u32) -> Option<(PathBuf, bool)> {
+        let manifest = self.appmanifest_path(parent).await.ok()?;
+        let raw = tokio::fs::read_to_string(&manifest).await.ok()?;
+        let root = manifest.parent()?.parent()?.to_path_buf();
+        Some((root, parse_installed_dlc_appids(&raw).contains(&dlc)))
+    }
+
     pub(crate) async fn appmanifest_path(&self, appid: u32) -> Result<PathBuf> {
         let file = format!("appmanifest_{appid}.acf");
 
@@ -72,7 +97,7 @@ impl SteamClient {
             let raw = std::fs::read_to_string(&manifest_path)
                 .with_context(|| format!("failed reading {}", manifest_path.display()))?;
             if let Some(installdir) = acf::parse_app_manifest(&raw).install_dir {
-                let p = steamapps.join("common").join(&installdir);
+                let p = crate::library::resolve_install_dir(&steamapps, &installdir);
                 if p.exists() {
                     return Ok(p);
                 }
@@ -143,14 +168,22 @@ impl SteamClient {
 
     /// If `appid` is a DLC, return the base game's appid it depends on.
     /// Returns `None` for base games (or if the relationship can't be determined).
-    /// Tries the authoritative PICS appinfo first, then the StoreBrowse service as
-    /// a fallback (some DLC don't carry the parent reference in their PICS appinfo).
-    /// Both sources go over the Steam CM connection — no storefront API.
+    /// Reads the PICS appinfo; asks the StoreBrowse service only for a DLC without
+    /// a parent reference, or when the appinfo is unavailable. Both sources go over
+    /// the Steam CM connection — no storefront API.
     pub async fn resolve_dlc_parent(&self, appid: u32) -> Option<u32> {
-        if let Some(base) = self.dlc_parent_from_pics(appid).await {
-            return Some(base);
+        let vdf = self
+            .pics_buffer(
+                appid,
+                "failed requesting appinfo product info for update metadata",
+            )
+            .await
+            .ok()
+            .and_then(|buffer| find_vdf_in_pics(&buffer).ok());
+        match vdf {
+            Some(vdf) => self.dlc_parent_in(appid, &vdf).await,
+            None => self.dlc_parent_from_store(appid).await,
         }
-        self.dlc_parent_from_store(appid).await
     }
 
     /// DLC → base-game lookup via `StoreBrowse.GetItems` (`related_items.parent_appid`).
@@ -176,17 +209,12 @@ impl SteamClient {
             .filter(|&base| base != 0 && base != appid)
     }
 
-    pub(crate) async fn dlc_parent_from_pics(&self, appid: u32) -> Option<u32> {
-        let connection = self.connection.as_ref()?;
-
-        let buffer = pics_app_buffer(
-            connection,
-            appid,
-            "failed requesting appinfo product info for update metadata",
-        )
-        .await
-        .ok()?;
-        let vdf = find_vdf_in_pics(&buffer).ok()?;
+    /// Base game of `appid`, if its parsed appinfo marks a DLC.
+    pub(crate) async fn dlc_parent_in(
+        &self,
+        appid: u32,
+        vdf: &steam_vdf_parser::Vdf<'_>,
+    ) -> Option<u32> {
         let section = pics_app_section(vdf.value());
 
         let is_dlc = section
@@ -197,15 +225,10 @@ impl SteamClient {
             return None;
         }
 
-        section
-            .get_str(&["extended", "dependantonapp"])
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .or_else(|| {
-                section
-                    .get_str(&["common", "parent"])
-                    .and_then(|s| s.trim().parse::<u32>().ok())
-            })
-            .filter(|&base| base != 0 && base != appid)
+        match dlc_parent_from_section(section, appid) {
+            Some(base) => Some(base),
+            None => self.dlc_parent_from_store(appid).await,
+        }
     }
 
     /// Resolve the display name and Steam install directory for `appid` from PICS
@@ -271,235 +294,8 @@ impl SteamClient {
         self.resolve_install_game_info(appid).await.0
     }
 
-    /// Write a Steam `appmanifest_<appid>.acf` that the desktop client recognises as a
-    /// complete, up-to-date install — so opening the Steam launcher does **not** treat
-    /// the game as out-of-date and re-download over the files we just wrote.
-    ///
-    /// The two fields that resolve that clash are `buildid` (Steam compares it against
-    /// the latest build in PICS; a missing/zero value reads as "update available") and
-    /// `StateFlags`. When `fully_installed` is false the manifest is written in the
-    /// "update required" state (4 → fully installed, 2 → update required) so an install
-    /// in progress is registered with Steam rather than appearing as a fresh download.
-    ///
-    /// `pin_updates` writes `AutoUpdateBehavior "1"` ("only update on launch") instead
-    /// of the default `"0"`, so the official Steam client won't eagerly re-patch a
-    /// downgraded/pinned install out from under Aurelia. Normal installs pass `false`.
-    ///
-    /// Existing `UserConfig`/`MountedConfig` are copied verbatim.
-    /// `language` fills a missing `UserConfig` language.
-    pub fn write_appmanifest(path: &Path, spec: AppManifestSpec<'_>) -> Result<()> {
-        let AppManifestSpec {
-            appid,
-            game_name,
-            installdir,
-            installed_depots,
-            buildid,
-            fully_installed,
-            pin_updates,
-            language,
-        } = spec;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("failed creating {}", parent.display()))?;
-        }
-
-        // Preserve existing manifest
-        let existing = std::fs::read_to_string(path).ok();
-        let (last_owner, beta_key) = match existing.as_deref() {
-            Some(existing) => {
-                let parsed = acf::parse_app_manifest(existing);
-                (
-                    parsed.last_owner.unwrap_or(0),
-                    Some(parsed.active_branch).filter(|b| b != "public"),
-                )
-            }
-            None => (0, None),
-        };
-        let old_user_config = existing
-            .as_deref()
-            .and_then(|raw| top_level_block(raw, "UserConfig"));
-        let mounted_config = existing
-            .as_deref()
-            .and_then(|raw| top_level_block(raw, "MountedConfig"));
-        let kept = existing
-            .as_deref()
-            .map(|raw| kept_fields(raw, fully_installed))
-            .unwrap_or_default();
-        let old_depots = existing
-            .as_deref()
-            .and_then(|raw| top_level_block(raw, "InstalledDepots"))
-            .map(depot_entries)
-            .unwrap_or_default();
-
-        // Strip characters that are structurally significant in VDF text so a name
-        // cannot break out of its quoted value or inject extra keys/blocks.
-        let game_name = game_name.replace(['"', '\n', '\r', '{', '}', '\\'], "");
-        let buildid = buildid.unwrap_or("0");
-        // DLC content stays on disk.
-        let carried: Vec<&DepotEntry> = old_depots
-            .iter()
-            .filter(|d| d.is_dlc() && !installed_depots.iter().any(|(id, ..)| *id == d.id))
-            .collect();
-        let size_on_disk: u64 = installed_depots
-            .iter()
-            .map(|(_, _, size)| *size)
-            .sum::<u64>()
-            + carried.iter().map(|d| d.size).sum::<u64>();
-        // 4 = StateFullyInstalled, 2 = StateUpdateRequired.
-        let state_flags = if fully_installed { 4 } else { 2 };
-        // 0 = auto-update always, 1 = only update on launch (used to hold a pinned/
-        // downgraded build in place against the official client's eager re-patching).
-        let auto_update_behavior = if pin_updates { 1 } else { 0 };
-        let bytes_have = if fully_installed { size_on_disk } else { 0 };
-        let last_updated = crate::core::time::now_unix();
-
-        let mut content = format!(
-            "\"AppState\"\n{{\n\
-             \t\"appid\"\t\t\"{appid}\"\n\
-             \t\"Universe\"\t\t\"1\"\n\
-             \t\"name\"\t\t\"{game_name}\"\n\
-             \t\"StateFlags\"\t\t\"{state_flags}\"\n\
-             \t\"installdir\"\t\t\"{installdir}\"\n\
-             \t\"LastUpdated\"\t\t\"{last_updated}\"\n\
-             \t\"SizeOnDisk\"\t\t\"{size_on_disk}\"\n\
-             \t\"StagingSize\"\t\t\"0\"\n\
-             \t\"buildid\"\t\t\"{buildid}\"\n\
-             \t\"LastOwner\"\t\t\"{last_owner}\"\n\
-             \t\"UpdateResult\"\t\t\"0\"\n\
-             \t\"BytesToDownload\"\t\t\"{size_on_disk}\"\n\
-             \t\"BytesDownloaded\"\t\t\"{bytes_have}\"\n\
-             \t\"BytesToStage\"\t\t\"{size_on_disk}\"\n\
-             \t\"BytesStaged\"\t\t\"{bytes_have}\"\n\
-             \t\"AutoUpdateBehavior\"\t\t\"{auto_update_behavior}\"\n\
-             \t\"AllowOtherDownloadsWhileRunning\"\t\t\"0\"\n\
-             \t\"ScheduledAutoUpdate\"\t\t\"0\"\n"
-        );
-        content.push_str(&kept.pairs);
-
-        if !installed_depots.is_empty() || !carried.is_empty() {
-            content.push_str("\t\"InstalledDepots\"\n\t{\n");
-            for (depot_id, manifest_id, size) in installed_depots {
-                let extras = old_depots
-                    .iter()
-                    .find(|d| d.id == depot_id)
-                    .map(|d| d.extras.as_str())
-                    .unwrap_or("");
-                content.push_str(&format!(
-                    "\t\t\"{depot_id}\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"{manifest_id}\"\n\t\t\t\"size\"\t\t\"{size}\"\n{extras}\t\t}}\n"
-                ));
-            }
-            for depot in carried {
-                content.push_str(&format!("\t\t{}\n", depot.raw));
-            }
-            content.push_str("\t}\n");
-        }
-
-        let clean = |s: &str| s.replace(['"', '\n', '\r', '{', '}', '\\'], "");
-        let user_config = match old_user_config {
-            Some(block) => Some(block.to_string()),
-            None => {
-                let mut entries = String::new();
-                if let Some(branch) = beta_key {
-                    entries.push_str(&format!("\t\t\"betakey\"\t\t\"{}\"\n", clean(&branch)));
-                }
-                (!entries.is_empty()).then(|| format!("\"UserConfig\"\n\t{{\n{entries}\t}}"))
-            }
-        };
-        let language = language.map(clean).filter(|l| !l.is_empty());
-        let user_config = match (user_config, language) {
-            (Some(block), Some(lang)) => Some(block_with_key(&block, "language", &lang)),
-            (None, Some(lang)) => Some(format!(
-                "\"UserConfig\"\n\t{{\n\t\t\"language\"\t\t\"{lang}\"\n\t}}"
-            )),
-            (block, None) => block,
-        };
-        for block in user_config.iter().map(String::as_str).chain(mounted_config) {
-            content.push('\t');
-            content.push_str(block);
-            content.push('\n');
-        }
-        content.push_str(&kept.blocks);
-
-        content.push_str("}\n");
-
-        crate::core::atomic::write_atomic(path, content.as_bytes())?;
-        Ok(())
-    }
-
-    /// Mark a DLC as installed and enabled in the base game's appmanifest:
-    ///
-    /// 1. Add the DLC's downloaded depots to `InstalledDepots`, tagged with `dlcappid`
-    ///    (how Steam records DLC content as present).
-    /// 2. Remove the DLC's appid from every `DisabledDLC` list (how Steam records the
-    ///    DLC as enabled vs. disabled).
-    ///
-    /// Existing depot entries are left untouched, so re-installs are idempotent.
-    pub fn enable_dlc_in_appmanifest(
-        base_manifest: &Path,
-        dlc_appid: u32,
-        depots: &[(u32, u64, u64)],
-    ) -> Result<()> {
-        let mut content = std::fs::read_to_string(base_manifest)
-            .with_context(|| format!("failed reading {}", base_manifest.display()))?;
-        let mut changed = false;
-
-        // 1. Ensure the DLC's depots are recorded with their dlcappid.
-        let mut entries = String::new();
-        for (depot_id, manifest_id, size) in depots {
-            if content.contains(&format!("\"{depot_id}\"")) {
-                continue; // already recorded
-            }
-            entries.push_str(&format!(
-                "\t\t\"{depot_id}\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"{manifest_id}\"\n\t\t\t\"size\"\t\t\"{size}\"\n\t\t\t\"dlcappid\"\t\t\"{dlc_appid}\"\n\t\t}}\n"
-            ));
-        }
-        if !entries.is_empty() {
-            if let Some(pos) = content.find("\"InstalledDepots\"") {
-                let rel = content[pos..].find('{').ok_or_else(|| {
-                    anyhow!(
-                        "malformed InstalledDepots block in {}",
-                        base_manifest.display()
-                    )
-                })?;
-                let insert_at = pos + rel + 1;
-                content.insert_str(insert_at, &format!("\n{entries}"));
-            } else {
-                let last = content
-                    .rfind('}')
-                    .ok_or_else(|| anyhow!("malformed appmanifest {}", base_manifest.display()))?;
-                content.insert_str(
-                    last,
-                    &format!("\t\"InstalledDepots\"\n\t{{\n{entries}\t}}\n"),
-                );
-            }
-            changed = true;
-        }
-
-        // 2. Remove the DLC appid from any "DisabledDLC" lists (enable it).
-        let updated = apply_dlc_disabled(&content, dlc_appid, false);
-        if updated != content {
-            content = updated;
-            changed = true;
-        }
-
-        if changed {
-            crate::core::atomic::write_atomic(base_manifest, content.as_bytes())?;
-            tracing::info!("Enabled DLC {dlc_appid} in {}", base_manifest.display());
-        } else {
-            tracing::info!(
-                "DLC {dlc_appid} already enabled in {}",
-                base_manifest.display()
-            );
-        }
-        Ok(())
-    }
-
-    /// Enable or disable an owned DLC by editing the base game's appmanifest
-    /// `DisabledDLC` lists. Returns the base game's appid.
-    ///
-    /// Note: the running Steam client is authoritative for DLC enable/disable and may
-    /// rewrite this state on launch; this edits the on-disk manifest only.
-    pub async fn set_dlc_enabled(&self, dlc_appid: u32, enabled: bool) -> Result<u32> {
+    /// The base game of DLC `dlc_appid` and the appmanifest that enables it.
+    pub async fn dlc_base_manifest(&self, dlc_appid: u32) -> Result<(u32, PathBuf)> {
         let base_appid = self.resolve_dlc_parent(dlc_appid).await.ok_or_else(|| {
             anyhow!("app {dlc_appid} is not a DLC, or its base game could not be determined")
         })?;
@@ -508,19 +304,26 @@ impl SteamClient {
         if !manifest.exists() {
             bail!("base game (app {base_appid}) for DLC {dlc_appid} is not installed");
         }
+        Ok((base_appid, manifest))
+    }
 
-        let content = std::fs::read_to_string(&manifest)
-            .with_context(|| format!("failed reading {}", manifest.display()))?;
-        let updated = apply_dlc_disabled(&content, dlc_appid, !enabled);
-        if updated != content {
-            crate::core::atomic::write_atomic(&manifest, updated.as_bytes())?;
-        }
+    /// Enable or disable an owned DLC by editing the `DisabledDLC` list of its
+    /// base game's leased appmanifest.
+    pub fn set_dlc_enabled(
+        lease: &Lease,
+        manifest: &Path,
+        dlc_appid: u32,
+        enabled: bool,
+    ) -> Result<()> {
+        lease.edit(manifest, |raw| {
+            Ok(apply_dlc_disabled(raw, dlc_appid, !enabled))
+        })?;
         tracing::info!(
             "{} DLC {dlc_appid} in {}",
             if enabled { "Enabled" } else { "Disabled" },
             manifest.display()
         );
-        Ok(base_appid)
+        Ok(())
     }
 
     /// Resolve the ownership / install / enable status of each DLC of a base game.
@@ -529,6 +332,18 @@ impl SteamClient {
     /// licensed apps). `installed` and `disabled` are read from the base game's
     /// appmanifest — if the base game isn't installed, both are `false` for every DLC.
     pub async fn dlc_states(&self, base_appid: u32, dlc_ids: &[u32]) -> Result<Vec<DlcState>> {
+        let owned = self.owned_among(base_appid, dlc_ids).await?;
+        self.dlc_states_with_owned(base_appid, dlc_ids, &owned)
+            .await
+    }
+
+    /// DLC states from a known set.
+    pub async fn dlc_states_with_owned(
+        &self,
+        base_appid: u32,
+        dlc_ids: &[u32],
+        owned: &HashSet<u32>,
+    ) -> Result<Vec<DlcState>> {
         // Local install/enable state lives in the base game's appmanifest.
         let (installed, disabled) = match self.appmanifest_path(base_appid).await {
             Ok(path) if path.exists() => {
@@ -541,59 +356,285 @@ impl SteamClient {
             }
             _ => (HashSet::new(), HashSet::new()),
         };
-
-        let mut out = Vec::with_capacity(dlc_ids.len());
-        for &dlc_id in dlc_ids {
-            // An ownership ticket is only issued for apps the account is licensed for.
-            let owned = self.get_app_ticket(dlc_id).await.is_ok();
-            out.push(DlcState {
+        Ok(dlc_ids
+            .iter()
+            .map(|&dlc_id| DlcState {
                 app_id: dlc_id,
-                owned,
+                owned: owned.contains(&dlc_id),
                 installed: installed.contains(&dlc_id),
                 disabled: disabled.contains(&dlc_id),
-            });
-        }
-        Ok(out)
+            })
+            .collect())
     }
-}
 
-/// One lexical token of VDF text.
-#[derive(Clone, Copy)]
-enum Tok<'a> {
-    /// Quoted string, with its start offset.
-    Str(usize, &'a str),
-    Open,
-    /// Closing brace offset.
-    Close(usize),
-}
-
-/// Lex quoted strings and braces.
-fn vdf_tokens(raw: &str) -> Vec<Tok<'_>> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => {
-                let start = i;
-                i += 1;
-                while i < bytes.len() && bytes[i] != b'"' {
-                    // Skip escaped characters.
-                    if bytes[i] == b'\\' {
-                        i += 1;
-                    }
-                    i += 1;
-                }
-                let end = i.min(bytes.len());
-                out.push(Tok::Str(start, raw.get(start + 1..end).unwrap_or("")));
+    /// Owned DLC of `base_appid` among `app_ids`.
+    pub async fn owned_among(&self, base_appid: u32, app_ids: &[u32]) -> Result<HashSet<u32>> {
+        let Some(connection) = self.connection() else {
+            return Ok(HashSet::new());
+        };
+        if app_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        match super::licence_list::owned_apps(connection).await {
+            Ok(Some(apps)) => {
+                return Ok(app_ids
+                    .iter()
+                    .copied()
+                    .filter(|&id| apps.owns_dlc(base_appid, id))
+                    .collect());
             }
-            b'{' => out.push(Tok::Open),
-            b'}' => out.push(Tok::Close(i)),
-            _ => {}
+            Ok(None) => tracing::debug!("no licence list; checking ownership tickets"),
+            Err(e) => tracing::warn!("licence list lookup failed ({e:#}); checking tickets"),
         }
-        i += 1;
+        Self::owned_by_tickets(connection, app_ids).await
     }
-    out
+
+    /// Ownership tickets, eight at once.
+    async fn owned_by_tickets(connection: &Connection, app_ids: &[u32]) -> Result<HashSet<u32>> {
+        let mut owned = HashSet::new();
+        for chunk in app_ids.chunks(8) {
+            let mut set = tokio::task::JoinSet::new();
+            for &app_id in chunk {
+                let connection = connection.clone();
+                set.spawn(async move {
+                    let result = super::client::app_ticket(&connection, app_id).await;
+                    (app_id, result)
+                });
+            }
+            while let Some(joined) = set.join_next().await {
+                let (app_id, result) = joined.context("ownership check task failed")?;
+                match result {
+                    Ok(_) => {
+                        owned.insert(app_id);
+                    }
+                    Err(e) if ownership_check_inconclusive(&e) => {
+                        return Err(e.context(format!("could not check ownership of app {app_id}")));
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        Ok(owned)
+    }
+}
+
+/// The text of a Steam `appmanifest_<appid>.acf` that the desktop client recognises
+/// as a complete, up-to-date install — so opening the Steam launcher does **not**
+/// treat the game as out-of-date and re-download over the files we just wrote.
+///
+/// The two fields that resolve that clash are `buildid` (Steam compares it against
+/// the latest build in PICS; a missing/zero value reads as "update available") and
+/// `StateFlags`. When `fully_installed` is false the manifest is written in the
+/// "update required" state (4 → fully installed, 2 → update required) so an install
+/// in progress is registered with Steam rather than appearing as a fresh download.
+///
+/// `pin_updates` writes `AutoUpdateBehavior "1"` ("only update on launch") instead
+/// of the default `"0"`, so the official Steam client won't eagerly re-patch a
+/// downgraded/pinned install out from under Aurelia. Normal installs pass `false`.
+///
+/// `existing` is the manifest's current text: its `UserConfig`/`MountedConfig` are
+/// copied verbatim. `language` fills a missing `UserConfig` language.
+pub(crate) fn render_appmanifest(existing: Option<&str>, spec: AppManifestSpec<'_>) -> String {
+    let AppManifestSpec {
+        appid,
+        game_name,
+        installdir,
+        installed_depots,
+        buildid,
+        fully_installed,
+        pin_updates,
+        language,
+        platform_override,
+        owner,
+    } = spec;
+
+    let (last_owner, beta_key) = match existing {
+        Some(existing) => {
+            let parsed = acf::parse_app_manifest(existing);
+            (
+                parsed.last_owner.or(owner).unwrap_or(0),
+                Some(parsed.active_branch).filter(|b| b != "public"),
+            )
+        }
+        None => (owner.unwrap_or(0), None),
+    };
+    let old_user_config = existing.and_then(|raw| top_level_block(raw, "UserConfig"));
+    let mounted_config = existing.and_then(|raw| top_level_block(raw, "MountedConfig"));
+    let kept = existing
+        .map(|raw| kept_fields(raw, fully_installed))
+        .unwrap_or_default();
+    let old_depots = existing
+        .and_then(|raw| top_level_block(raw, "InstalledDepots"))
+        .map(depot_entries)
+        .unwrap_or_default();
+
+    // Strip characters that are structurally significant in VDF text so a name
+    // cannot break out of its quoted value or inject extra keys/blocks.
+    let game_name = game_name.replace(['"', '\n', '\r', '{', '}', '\\'], "");
+    let buildid = buildid.unwrap_or("0");
+    // DLC content stays on disk.
+    let carried: Vec<&DepotEntry> = old_depots
+        .iter()
+        .filter(|d| d.is_dlc() && !installed_depots.iter().any(|(id, ..)| *id == d.id))
+        .collect();
+    let size_on_disk: u64 = installed_depots
+        .iter()
+        .map(|(_, _, size)| *size)
+        .sum::<u64>()
+        + carried.iter().map(|d| d.size).sum::<u64>();
+    // 4 = StateFullyInstalled, 2 = StateUpdateRequired.
+    let state_flags = if fully_installed { 4 } else { 2 };
+    // 0 = auto-update always, 1 = only update on launch (used to hold a pinned/
+    // downgraded build in place against the official client's eager re-patching).
+    let auto_update_behavior = if pin_updates { 1 } else { 0 };
+    let bytes_have = if fully_installed { size_on_disk } else { 0 };
+    let last_updated = crate::core::time::now_unix();
+
+    let mut content = format!(
+        "\"AppState\"\n{{\n\
+         \t\"appid\"\t\t\"{appid}\"\n\
+         \t\"Universe\"\t\t\"1\"\n\
+         \t\"name\"\t\t\"{game_name}\"\n\
+         \t\"StateFlags\"\t\t\"{state_flags}\"\n\
+         \t\"installdir\"\t\t\"{installdir}\"\n\
+         \t\"LastUpdated\"\t\t\"{last_updated}\"\n\
+         \t\"SizeOnDisk\"\t\t\"{size_on_disk}\"\n\
+         \t\"StagingSize\"\t\t\"0\"\n\
+         \t\"buildid\"\t\t\"{buildid}\"\n\
+         \t\"LastOwner\"\t\t\"{last_owner}\"\n\
+         \t\"UpdateResult\"\t\t\"0\"\n\
+         \t\"BytesToDownload\"\t\t\"{size_on_disk}\"\n\
+         \t\"BytesDownloaded\"\t\t\"{bytes_have}\"\n\
+         \t\"BytesToStage\"\t\t\"{size_on_disk}\"\n\
+         \t\"BytesStaged\"\t\t\"{bytes_have}\"\n\
+         \t\"AutoUpdateBehavior\"\t\t\"{auto_update_behavior}\"\n\
+         \t\"AllowOtherDownloadsWhileRunning\"\t\t\"0\"\n\
+         \t\"ScheduledAutoUpdate\"\t\t\"0\"\n"
+    );
+    content.push_str(&kept.pairs);
+
+    if !installed_depots.is_empty() || !carried.is_empty() {
+        content.push_str("\t\"InstalledDepots\"\n\t{\n");
+        for (depot_id, manifest_id, size) in installed_depots {
+            let extras = old_depots
+                .iter()
+                .find(|d| d.id == depot_id)
+                .map(|d| d.extras.as_str())
+                .unwrap_or("");
+            content.push_str(&format!(
+                "\t\t\"{depot_id}\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"{manifest_id}\"\n\t\t\t\"size\"\t\t\"{size}\"\n{extras}\t\t}}\n"
+            ));
+        }
+        for depot in carried {
+            content.push_str(&format!("\t\t{}\n", depot.raw));
+        }
+        content.push_str("\t}\n");
+    }
+
+    let clean = |s: &str| s.replace(['"', '\n', '\r', '{', '}', '\\'], "");
+    let user_config = match old_user_config {
+        Some(block) => Some(block.to_string()),
+        None => {
+            let mut entries = String::new();
+            if let Some(branch) = beta_key {
+                entries.push_str(&format!("\t\t\"betakey\"\t\t\"{}\"\n", clean(&branch)));
+            }
+            (!entries.is_empty()).then(|| format!("\"UserConfig\"\n\t{{\n{entries}\t}}"))
+        }
+    };
+    let language = language.map(clean).filter(|l| !l.is_empty());
+    let user_config = match (user_config, language) {
+        (Some(block), Some(lang)) => Some(block_with_key(&block, "language", &lang)),
+        (None, Some(lang)) => Some(format!(
+            "\"UserConfig\"\n\t{{\n\t\t\"language\"\t\t\"{lang}\"\n\t}}"
+        )),
+        (block, None) => block,
+    };
+    let mut user_config = user_config;
+    let mut mounted_config = mounted_config.map(str::to_string);
+    match platform_override {
+        PlatformOverride::Keep => {}
+        PlatformOverride::WindowsOnLinux => {
+            // Steam writes these with a tool.
+            user_config = Some(with_platform_override(user_config, "UserConfig"));
+            mounted_config = Some(with_platform_override(mounted_config, "MountedConfig"));
+        }
+        PlatformOverride::Clear => {
+            user_config = user_config.map(|b| without_platform_override(&b));
+            mounted_config = mounted_config.map(|b| without_platform_override(&b));
+        }
+    }
+    for block in user_config
+        .iter()
+        .chain(mounted_config.iter())
+        .map(String::as_str)
+    {
+        content.push('\t');
+        content.push_str(block);
+        content.push('\n');
+    }
+    content.push_str(&kept.blocks);
+
+    content.push_str("}\n");
+    content
+}
+
+/// The base game's appmanifest `raw` with a DLC marked installed and enabled:
+///
+/// 1. Add the DLC's downloaded depots to `InstalledDepots`, tagged with `dlcappid`
+///    (how Steam records DLC content as present).
+/// 2. Remove the DLC's appid from every `DisabledDLC` list (how Steam records the
+///    DLC as enabled vs. disabled).
+///
+/// A depot already recorded gets the new manifest and size, so re-installs are idempotent.
+pub(crate) fn enable_dlc_text(
+    raw: &str,
+    dlc_appid: u32,
+    depots: &[(u32, u64, u64)],
+) -> Result<String> {
+    let mut content = raw.to_string();
+
+    // 1. Ensure the DLC's depots are recorded with their dlcappid.
+    let mut entries = String::new();
+    for (depot_id, manifest_id, size) in depots {
+        // Recorded already: refresh manifest and size.
+        if let Some(updated) = refresh_depot_entry(&content, *depot_id, *manifest_id, *size) {
+            content = updated;
+            continue;
+        }
+        entries.push_str(&format!(
+            "\t\t\"{depot_id}\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"{manifest_id}\"\n\t\t\t\"size\"\t\t\"{size}\"\n\t\t\t\"dlcappid\"\t\t\"{dlc_appid}\"\n\t\t}}\n"
+        ));
+    }
+    if !entries.is_empty() {
+        if let Some(pos) = content.find("\"InstalledDepots\"") {
+            let rel = content[pos..]
+                .find('{')
+                .ok_or_else(|| anyhow!("malformed InstalledDepots block"))?;
+            let insert_at = pos + rel + 1;
+            content.insert_str(insert_at, &format!("\n{entries}"));
+        } else {
+            let last = content
+                .rfind('}')
+                .ok_or_else(|| anyhow!("malformed appmanifest"))?;
+            content.insert_str(
+                last,
+                &format!("\t\"InstalledDepots\"\n\t{{\n{entries}\t}}\n"),
+            );
+        }
+    }
+
+    // 2. Remove the DLC appid from any "DisabledDLC" lists (enable it).
+    Ok(apply_dlc_disabled(&content, dlc_appid, false))
+}
+
+/// Failure says nothing about the licence.
+pub(super) fn ownership_check_inconclusive(err: &anyhow::Error) -> bool {
+    use crate::core::error::{ErrorKind, classify};
+    matches!(
+        classify(err).kind,
+        ErrorKind::RateLimited | ErrorKind::NetworkTimeout | ErrorKind::Offline
+    )
 }
 
 /// Raw top-level `name` block text.
@@ -603,7 +644,7 @@ pub(crate) fn top_level_block<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
     let mut start = None;
     for (idx, tok) in toks.iter().enumerate() {
         match *tok {
-            Tok::Open => {
+            Tok::Open(_) => {
                 if depth == 1
                     && start.is_none()
                     && let Some(Tok::Str(s, key)) = idx.checked_sub(1).map(|p| toks[p])
@@ -635,7 +676,7 @@ fn block_pairs(block: &str) -> Vec<(&str, &str)> {
     let mut i = 0;
     while i < toks.len() {
         match toks[i] {
-            Tok::Open => depth += 1,
+            Tok::Open(_) => depth += 1,
             Tok::Close(_) => depth = depth.saturating_sub(1),
             Tok::Str(_, key) if depth == 1 => {
                 if let Some(Tok::Str(_, value)) = toks.get(i + 1) {
@@ -648,6 +689,48 @@ fn block_pairs(block: &str) -> Vec<(&str, &str)> {
         i += 1;
     }
     pairs
+}
+
+/// Add the Windows-on-Linux override keys.
+fn with_platform_override(block: Option<String>, name: &str) -> String {
+    let base = block.unwrap_or_else(|| format!("\"{name}\"\n\t{{\n\t}}"));
+    let base = block_with_key(&base, "platform_override_dest", "linux");
+    block_with_key(&base, "platform_override_source", "windows")
+}
+
+/// Drop the override keys.
+pub(super) fn without_platform_override(block: &str) -> String {
+    let mut out = block.to_string();
+    for key in ["platform_override_dest", "platform_override_source"] {
+        let toks = vdf_tokens(&out);
+        let mut depth = 0usize;
+        let mut range = None;
+        for (i, tok) in toks.iter().enumerate() {
+            match *tok {
+                Tok::Open(_) => depth += 1,
+                Tok::Close(_) => depth = depth.saturating_sub(1),
+                Tok::Str(start, k) if depth == 1 && k.eq_ignore_ascii_case(key) => {
+                    if let Some(Tok::Str(vs, v)) = toks.get(i + 1) {
+                        range = Some((start, vs + v.len() + 2));
+                        break;
+                    }
+                }
+                Tok::Str(..) => {}
+            }
+        }
+        let Some((start, end)) = range else { continue };
+        let line_start = out[..start].rfind('\n').map_or(start, |n| n + 1);
+        let line_end = out[end..].find('\n').map_or(end, |n| end + n + 1);
+        // Whole line only when alone.
+        let alone =
+            out[line_start..start].trim().is_empty() && out[end..line_end].trim().is_empty();
+        if alone {
+            out.replace_range(line_start..line_end, "");
+        } else {
+            out.replace_range(start..end, "");
+        }
+    }
+    out
 }
 
 /// Add `key` unless already present.
@@ -678,7 +761,7 @@ fn child_blocks(block: &str) -> Vec<(&str, usize, usize)> {
     let mut open: Option<(&str, usize)> = None;
     for (idx, tok) in toks.iter().enumerate() {
         match *tok {
-            Tok::Open => {
+            Tok::Open(_) => {
                 if depth == 1
                     && let Some(Tok::Str(s, key)) = idx.checked_sub(1).map(|p| toks[p])
                 {
@@ -707,7 +790,7 @@ fn block_set_key(block: &str, key: &str, value: &str) -> String {
     let mut i = 0;
     while i < toks.len() {
         match toks[i] {
-            Tok::Open => depth += 1,
+            Tok::Open(_) => depth += 1,
             Tok::Close(_) => depth = depth.saturating_sub(1),
             Tok::Str(_, k) if depth == 1 => {
                 if let Some(Tok::Str(vs, old)) = toks.get(i + 1) {
@@ -749,6 +832,34 @@ pub(crate) fn switch_language_in_manifest(
     add: &[(u32, u64, u64)],
     dlc: &HashMap<u32, u32>,
     language: &str,
+) -> String {
+    let out = replace_depots_in_manifest(raw, remove, add, dlc);
+    switch_language_tail(out, language)
+}
+
+/// Tag installed `depots` that `dlc` maps to a DLC with its `dlcappid`.
+pub(crate) fn tag_dlc_depots(
+    raw: &str,
+    depots: &[(u32, u64, u64)],
+    dlc: &HashMap<u32, u32>,
+) -> String {
+    let tagged: Vec<_> = depots
+        .iter()
+        .filter(|(depot, ..)| dlc.contains_key(depot))
+        .copied()
+        .collect();
+    if tagged.is_empty() {
+        return raw.to_string();
+    }
+    replace_depots_in_manifest(raw, &HashSet::new(), &tagged, dlc)
+}
+
+/// Drop `remove` and add `add` in `InstalledDepots`, keeping `SizeOnDisk` in step.
+pub(crate) fn replace_depots_in_manifest(
+    raw: &str,
+    remove: &HashSet<u32>,
+    add: &[(u32, u64, u64)],
+    dlc: &HashMap<u32, u32>,
 ) -> String {
     let mut out = raw.to_string();
     let new_entries: String = add
@@ -803,7 +914,11 @@ pub(crate) fn switch_language_in_manifest(
     {
         out = block_set_key(&out, "SizeOnDisk", &size.to_string());
     }
+    out
+}
 
+/// Record `language` in `UserConfig` and, when present, `MountedConfig`.
+fn switch_language_tail(mut out: String, language: &str) -> String {
     match top_level_range(&out, "UserConfig") {
         Some(range) => {
             let updated = block_set_key(&out[range.clone()], "language", language);
@@ -828,7 +943,7 @@ pub(crate) fn switch_language_in_manifest(
     out
 }
 
-/// Top-level keys `write_appmanifest` writes itself.
+/// Top-level keys `render_appmanifest` writes itself.
 const OWNED_KEYS: &[&str] = &[
     "appid",
     "universe",
@@ -898,13 +1013,13 @@ struct DepotEntry {
     raw: String,
     /// Lines besides manifest and size.
     extras: String,
-    dlc: bool,
+    dlc: Option<u32>,
     size: u64,
 }
 
 impl DepotEntry {
     fn is_dlc(&self) -> bool {
-        self.dlc
+        self.dlc.is_some()
     }
 }
 
@@ -916,7 +1031,7 @@ fn depot_entries(block: &str) -> Vec<DepotEntry> {
             let id = key.parse().ok()?;
             let text = &block[start..=end];
             let mut extras = String::new();
-            let mut dlc = false;
+            let mut dlc = None;
             let mut size = 0;
             for (k, v) in block_pairs(text) {
                 let lower = k.to_ascii_lowercase();
@@ -927,7 +1042,9 @@ fn depot_entries(block: &str) -> Vec<DepotEntry> {
                 if lower == "manifest" {
                     continue;
                 }
-                dlc |= lower == "dlcappid";
+                if lower == "dlcappid" {
+                    dlc = v.parse().ok();
+                }
                 extras.push_str(&format!("\t\t\t\"{k}\"\t\t\"{v}\"\n"));
             }
             Some(DepotEntry {
@@ -941,13 +1058,37 @@ fn depot_entries(block: &str) -> Vec<DepotEntry> {
         .collect()
 }
 
-/// Installed depots tagged with `dlcappid`.
-pub(crate) fn installed_dlc_depots(raw: &str) -> HashSet<u64> {
+/// Installed depots tagged with `dlcappid`, mapped to that DLC.
+pub(crate) fn installed_dlc_depots(raw: &str) -> HashMap<u64, u32> {
     top_level_block(raw, "InstalledDepots")
         .map(depot_entries)
         .unwrap_or_default()
         .into_iter()
-        .filter(|d| d.is_dlc())
+        .filter_map(|d| Some((u64::from(d.id), d.dlc?)))
+        .collect()
+}
+
+/// `raw` with depot `id`'s manifest and size replaced; `None` if unrecorded.
+fn refresh_depot_entry(raw: &str, id: u32, manifest: u64, size: u64) -> Option<String> {
+    let block = top_level_block(raw, "InstalledDepots")?;
+    let offset = block.as_ptr() as usize - raw.as_ptr() as usize;
+    let (_, start, end) = child_blocks(block)
+        .into_iter()
+        .find(|(key, ..)| key.parse() == Ok(id))?;
+    let entry = block_set_key(&block[start..=end], "manifest", &manifest.to_string());
+    let entry = block_set_key(&entry, "size", &size.to_string());
+    let mut out = raw.to_string();
+    out.replace_range(offset + start..=offset + end, &entry);
+    Some(out)
+}
+
+/// Installed depots without a `dlcappid` tag.
+pub(crate) fn installed_base_depots(raw: &str) -> HashSet<u64> {
+    top_level_block(raw, "InstalledDepots")
+        .map(depot_entries)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| !d.is_dlc())
         .map(|d| u64::from(d.id))
         .collect()
 }

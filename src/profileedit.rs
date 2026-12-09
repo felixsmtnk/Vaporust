@@ -32,6 +32,8 @@ pub struct ProfileEdit {
     pub city: String,
     pub avatar_hash: String,
     pub privacy: Privacy,
+    /// "Hide profile awards" as set on Steam: sent back unchanged when the profile is saved.
+    pub hide_awards: bool,
 }
 
 fn unescape_attr(s: &str) -> String {
@@ -58,6 +60,7 @@ pub fn parse(html: &str) -> Option<ProfileEdit> {
         state: l("locStateCode"),
         city: l("locCityCode"),
         avatar_hash: s("strAvatarHash"),
+        hide_awards: v["ProfilePreferences"]["hide_profile_awards"].as_u64().unwrap_or(0) == 1,
         privacy: Privacy {
             profile: n("PrivacyProfile"),
             inventory: n("PrivacyInventory"),
@@ -95,6 +98,7 @@ pub async fn save(c: &SteamClient, e: &ProfileEdit) -> Result<(), String> {
     let fields = [
         ("sessionID", web.sessionid().to_string()),
         ("type", "profileSave".into()),
+        // Steam no longer has profile web links; its own page sends these empty too.
         ("weblink_1_title", String::new()),
         ("weblink_1_url", String::new()),
         ("weblink_2_title", String::new()),
@@ -108,7 +112,8 @@ pub async fn save(c: &SteamClient, e: &ProfileEdit) -> Result<(), String> {
         ("state", e.state.clone()),
         ("city", e.city.clone()),
         ("summary", e.summary.clone()),
-        ("hide_profile_awards", "0".into()),
+        // Kept as it is on Steam (it was reset to "show" before).
+        ("hide_profile_awards", if e.hide_awards { "1" } else { "0" }.into()),
         ("json", "1".into()),
     ];
     let page = format!("https://steamcommunity.com/profiles/{me}/edit/info");
@@ -405,6 +410,43 @@ mod live {
             c.restore_session().await.unwrap();
             let e = super::load(&c).await.unwrap();
             println!("has name: {}, summary: {} chars, avatar: {}, profile privacy: {}", !e.persona.is_empty(), e.summary.chars().count(), !e.avatar_hash.is_empty(), e.privacy.profile);
+        });
+    }
+}
+
+#[cfg(test)]
+mod keys_live {
+    /// Read only: the key names of the profile-edit data (values are not printed).
+    #[test]
+    #[ignore]
+    fn profile_edit_keys_live() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            let me = c.my_steam_id().unwrap();
+            let web = crate::webapi::web_session(&c).await.unwrap();
+            let t = web.get_text(&format!("https://steamcommunity.com/profiles/{me}/edit/info?l=english")).await.unwrap();
+            let i = t.find("data-profile-edit=\"").unwrap() + "data-profile-edit=\"".len();
+            let j = t[i..].find('"').unwrap() + i;
+            let v: serde_json::Value = serde_json::from_str(&crate::util::html_unescape(&t[i..j])).unwrap();
+            fn walk(v: &serde_json::Value, path: &str) {
+                match v {
+                    serde_json::Value::Object(m) => {
+                        for (k, x) in m {
+                            walk(x, &format!("{path}/{k}"));
+                        }
+                    }
+                    serde_json::Value::Array(a) => {
+                        println!("{path} [array {}]", a.len());
+                        if let Some(x) = a.first() {
+                            walk(x, &format!("{path}[0]"));
+                        }
+                    }
+                    other => println!("{path} : {}", match other { serde_json::Value::String(_) => "string", serde_json::Value::Bool(_) => "bool", serde_json::Value::Number(_) => "number", _ => "null" }),
+                }
+            }
+            walk(&v, "");
         });
     }
 }

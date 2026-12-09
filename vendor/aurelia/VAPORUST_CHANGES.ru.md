@@ -1,8 +1,8 @@
-# Изменения Vaporust в Aurelia 0.3.1
+# Изменения Vaporust в Aurelia 0.5.7
 
 [English](VAPORUST_CHANGES.md) · **Русский**
 
-Этот каталог - копия [Aurelia](https://github.com/Drackrath/Aurelia) версии 0.3.1
+Этот каталог - копия [Aurelia](https://github.com/Drackrath/Aurelia) версии 0.5.7
 (crate `aurelia-steam`, автор - Drackrath, лицензия GPL-3.0-or-later, см. `LICENSE`).
 Vaporust использует ее как библиотеку и внес перечисленные ниже изменения (ноябрь 2026).
 Остальные файлы не менялись. Каждое изменение в коде помечено комментарием `vaporust`.
@@ -25,6 +25,12 @@ Vaporust использует ее как библиотеку и внес пе�
   (испорченная загрузка - ошибка), тест - в `tests/body.rs`. Автор убрал поле `sessionid` у `WebSession`;
   оно снова добавлено для наших отправок форм. `windows-sys` теперь 0.61 (с нашим `Win32_System_Com`).
   Aurelia 0.3 требует Rust 1.100.
+- **0.3.1 -> 0.5.7:** так же (тег v0.5.7). Конфликты: `Cargo.toml` (новые возможности `windows-sys` у автора
+  плюс наша `Win32_System_Com`), `core/models.rs` и `steam_client/workshop.rs` (автор сам добавил те же поля
+  Мастерской и больше, взята его версия), `library/cloud_sync/paths.rs` (имена папок стали значениями
+  `RootToken`; наши папки Windows сохранены). Новое API, которым пользуется Vaporust: выбор DLC при подсчете
+  размера, `plan_move` / `plan_import` перед переносом или добавлением, переключение DLC под блокировкой
+  файлов Steam. Вход по QR-коду учитывает смену номера клиента (0.5.7).
 
 ## Измененные файлы
 
@@ -43,6 +49,9 @@ Vaporust использует ее как библиотеку и внес пе�
   - `Friend.nickname` (свой ник для друга из `CMsgClientPlayerNicknameList`, разбирается вместе со
     списком друзей сразу после входа, `apply_nicknames`) и `Friend.rich_status` (текст "status" из
     rich presence игры); `PERSONA_REQUEST_FLAGS` дополнен флагом 4096 (rich presence).
+  - `Friend.join` / `JoinInfo` (экспортируется): где играет друг - адрес игрового сервера и порт
+    запросов, номер лобби и строка "connect" из rich presence - для «Присоединиться к игре» и «Сведения
+    о сервере». В тестовом `Friend` в `ident/tests/parse.rs` добавлено `join: None`.
 - `src/steam_client/ident_tests.rs` - в тестовом `Friend` добавлены поля `nickname` и `rich_status`
   (иначе тесты Aurelia не собирались после доработки друзей).
 - `src/steam_client/install.rs` - `set_download_limit_now` (ограничение скорости применяется сразу, а
@@ -55,15 +64,17 @@ Vaporust использует ее как библиотеку и внес пе�
     `wallet_publisher_fee_percent_default`), вынесены наружу - для расчета цен площадки как на сайте Steam.
   - `InventoryItem.name_color` (цвет редкости) и `InventoryItem.description` (строки описания без
     HTML-тегов) - для плиток и карточки предмета, как на странице инвентаря Steam.
-- `src/steam_client/workshop.rs`, `src/core/models.rs` - у `WorkshopItem` добавлены картинка,
-  подписчики и оценки (`preview_url`, `subscriptions`, `votes_up`, `votes_down`); запрос модов просит оценки.
+  - `InventoryItem.market_fee_app`, `can_grind`, `is_booster`, `context_id` (игра предмета Steam и
+    его действия «Превратить в самоцветы» / «Открыть набор») и `inventory_of` (открытый инвентарь
+    любого человека - для предложения обмена).
 - `src/web/web_session.rs`:
   - `post_form` (POST формы с куками веб-сессии) и `put_bytes` (PUT файла на сервер загрузки);
   - `post_raw` (POST готового тела - JSON, multipart - с заголовками) и `get_raw` (GET с заголовками,
     например `x-valve-action-type` для новых страниц площадки);
   - `get_text` проходит обычные перенаправления внутри steamcommunity.com (до 4 переходов, кроме входа
     и eligibilitycheck): иначе профили с коротким адресом (`/profiles/<id>/` -> `/id/<имя>/`)
-    возвращались ошибкой.
+    возвращались ошибкой. Переход принимается только по https и только на тот же сайт (steamcommunity.com
+    или store.steampowered.com).
 
 ## Новые файлы
 

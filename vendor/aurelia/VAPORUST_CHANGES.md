@@ -1,8 +1,8 @@
-# Vaporust changes to Aurelia 0.3.1
+# Vaporust changes to Aurelia 0.5.7
 
 **English** · [Русский](VAPORUST_CHANGES.ru.md)
 
-This directory is a copy of [Aurelia](https://github.com/Drackrath/Aurelia) version 0.3.1
+This directory is a copy of [Aurelia](https://github.com/Drackrath/Aurelia) version 0.5.7
 (crate `aurelia-steam`, author Drackrath, license GPL-3.0-or-later, see `LICENSE`).
 Vaporust uses it as a library and made the changes listed below (November 2026).
 All other files are unchanged. Every change in the code is marked with a `vaporust` comment.
@@ -26,6 +26,12 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
   (a damaged download is an error) with the test in `tests/body.rs`. The author removed the `sessionid`
   field of `WebSession`; it is kept again for our form posts. `windows-sys` is 0.61 now (with our
   `Win32_System_Com`). Aurelia 0.3 needs Rust 1.100.
+- **0.3.1 -> 0.5.7:** merged the same way (tag v0.5.7). Conflicts: `Cargo.toml` (the author's new
+  `windows-sys` features plus our `Win32_System_Com`), `core/models.rs` and `steam_client/workshop.rs` (the
+  author added the same Workshop fields and more, so his version was taken), `library/cloud_sync/paths.rs`
+  (the root names became `RootToken` values; our known folders kept). New API used by Vaporust: DLC
+  selection in size estimates, `plan_move` / `plan_import` before a move or import, DLC switching under a
+  lease on Steam's files. The QR login follows the rotated client id (0.5.7).
 
 ## Changed files
 
@@ -44,6 +50,9 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
   - `Friend.nickname` (own nickname for a friend from `CMsgClientPlayerNicknameList`, parsed together
     with the friends list right after login, `apply_nicknames`) and `Friend.rich_status` (the "status"
     text from the game's rich presence); `PERSONA_REQUEST_FLAGS` gains flag 4096 (rich presence).
+  - `Friend.join` / `JoinInfo` (exported): where a friend plays - game server address and query port,
+    lobby id and the rich presence "connect" string - for "Join game" and "View server info". The test
+    `Friend` in `ident/tests/parse.rs` gets `join: None`.
 - `src/steam_client/ident_tests.rs` - the test `Friend` gets the `nickname` and `rich_status` fields
   (otherwise the Aurelia tests did not build after the friends changes).
 - `src/steam_client/install.rs` - `set_download_limit_now` (the speed limit applies at once instead of
@@ -56,15 +65,17 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
     `wallet_publisher_fee_percent_default`), exported - to calculate market prices as the Steam site does.
   - `InventoryItem.name_color` (rarity color) and `InventoryItem.description` (description lines without
     HTML tags) - for the item tiles and the item card, as on the Steam inventory page.
-- `src/steam_client/workshop.rs`, `src/core/models.rs` - `WorkshopItem` gets an image, subscribers and
-  votes (`preview_url`, `subscriptions`, `votes_up`, `votes_down`); the mods query asks for votes.
+  - `InventoryItem.market_fee_app`, `can_grind`, `is_booster`, `context_id` (the game of a Steam item and
+    its "Turn into Gems" / "Open booster" actions) and `inventory_of` (anyone's public inventory, for a
+    trade offer).
 - `src/web/web_session.rs`:
   - `post_form` (a form POST with the web session cookies) and `put_bytes` (a file PUT to the upload server);
   - `post_raw` (POST of a ready body - JSON, multipart - with headers) and `get_raw` (GET with headers,
     for example `x-valve-action-type` for the new market pages);
   - `get_text` follows ordinary redirects inside steamcommunity.com (up to 4 hops, except login and
     eligibilitycheck): otherwise profiles with a short address (`/profiles/<id>/` -> `/id/<name>/`)
-    returned an error.
+    returned an error. A redirect is followed only over https and only to the same host (steamcommunity.com or
+    store.steampowered.com).
 
 ## New files
 

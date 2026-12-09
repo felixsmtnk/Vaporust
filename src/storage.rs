@@ -557,7 +557,7 @@ fn disk_bar(ui: &mut egui::Ui, total: u64, games: u64, free: u64) {
     let p = ui.painter();
     p.rect_filled(rect, 2.0, egui::Color32::from_rgb(24, 28, 34));
     let mut x = rect.left();
-    for (part, color) in [(games, crate::theme::ACCENT), (other, egui::Color32::from_rgb(103, 112, 123))] {
+    for (part, color) in [(games, crate::theme::ACCENT()), (other, egui::Color32::from_rgb(103, 112, 123))] {
         let w = rect.width() * part as f32 / total as f32;
         if w > 0.5 {
             p.rect_filled(egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height())), 0.0, color);
@@ -567,7 +567,7 @@ fn disk_bar(ui: &mut egui::Ui, total: u64, games: u64, free: u64) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         for (label, size, color) in [
-            (tr!("Игры", "Games"), games, crate::theme::ACCENT),
+            (tr!("Игры", "Games"), games, crate::theme::ACCENT()),
             (tr!("Другое", "Other"), other, egui::Color32::from_rgb(103, 112, 123)),
             (tr!("Свободно", "Free"), free, egui::Color32::from_rgb(24, 28, 34)),
         ] {

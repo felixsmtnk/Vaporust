@@ -80,21 +80,21 @@ fn must_run_locally(cli: &Cli) -> bool {
         })
     );
 
-    // The Steam-runtime install/repair/login flows spawn the Windows Steam installer
+    // The Steam-Wine install/repair/login flows spawn the Windows Steam installer
     // and the Steam **client GUI** under Wine. Those must inherit the user's *live*
     // session — DISPLAY/WAYLAND_DISPLAY/XAUTHORITY/XDG_RUNTIME_DIR and per-invocation
     // env like AURELIA_DIAGNOSE_INSTALL — so the window actually appears. A long-lived
     // daemon has a stale/absent display env, so a forwarded launch spawns Steam
     // headless (no window) or attached to the wrong session. Run them locally.
     // (`status` reads config only and may still forward.)
-    let steam_runtime_gui = matches!(
+    let steam_wine_gui = matches!(
         cli.command,
-        Command::SteamRuntime {
-            command: SteamRuntimeCommand::Install { .. }
-                | SteamRuntimeCommand::Repair
-                | SteamRuntimeCommand::Uninstall
-                | SteamRuntimeCommand::Login
-                | SteamRuntimeCommand::Stop,
+        Command::SteamWine {
+            command: SteamWineCommand::Install { .. }
+                | SteamWineCommand::Repair
+                | SteamWineCommand::Uninstall
+                | SteamWineCommand::Login
+                | SteamWineCommand::Stop,
         }
     );
 
@@ -106,7 +106,7 @@ fn must_run_locally(cli: &Cli) -> bool {
 
     interactive_login
         || web_token_login
-        || steam_runtime_gui
+        || steam_wine_gui
         || local_disk_scan
         || matches!(
             cli.command,
@@ -114,7 +114,7 @@ fn must_run_locally(cli: &Cli) -> bool {
             Command::Kill
                 | Command::Capabilities { .. }
                 | Command::Daemon {
-                    command: Some(_),
+                    command: Some(DaemonCommand::Stop { .. } | DaemonCommand::List),
                     ..
                 }
         )
@@ -132,6 +132,11 @@ async fn async_main() {
                 ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
             ) {
                 print_banner_and_help();
+                std::process::exit(0);
+            }
+            // Version line omits the program name.
+            if e.kind() == ErrorKind::DisplayVersion {
+                cli_println!("{}", aurelia::core::version::DISPLAY);
                 std::process::exit(0);
             }
             // Everything else (genuine parse errors, --help, --version) keeps clap's
@@ -185,6 +190,8 @@ async fn async_main() {
     }
 
     let code = run_and_report(cli).await;
+    // Spawned work dies with the process, before its lease can start Steam again.
+    aurelia::steam_client::restart_stopped_steam();
     std::process::exit(code);
 }
 
@@ -198,10 +205,13 @@ pub(crate) async fn run_argv(argv: Vec<String>) -> i32 {
             use clap::error::ErrorKind;
             let rendered = e.render().to_string();
             match e.kind() {
-                // --help / --version are "errors" that print to stdout, exit 0.
-                ErrorKind::DisplayHelp
-                | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-                | ErrorKind::DisplayVersion => {
+                // Version line omits the program name.
+                ErrorKind::DisplayVersion => {
+                    cli_println!("{}", aurelia::core::version::DISPLAY);
+                    0
+                }
+                // --help prints to stdout.
+                ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
                     cli_print!("{rendered}");
                     0
                 }
@@ -273,10 +283,14 @@ pub(crate) fn absolutize_path_args(command: &mut Command) {
     };
     match command {
         Command::Play {
-            proton: p, script, ..
+            proton: p,
+            script,
+            umu_run,
+            ..
         } => {
             proton(p);
             opt_path(script);
+            opt_path(umu_run);
         }
         Command::Image { output, .. }
         | Command::Depots(DepotsArgs {
@@ -305,7 +319,7 @@ pub(crate) fn absolutize_path_args(command: &mut Command) {
             opt_path(&mut args.prefix);
         }
         Command::Config {
-            command: ConfigCommand::SteamRuntimeRunner { runner },
+            command: ConfigCommand::SteamWineRunner { runner },
         } => proton(runner),
         _ => {}
     }
@@ -382,9 +396,11 @@ async fn run(mut cli: Cli) -> Result<()> {
             Some(InstallAction::List) => cmd_install_list(json).await,
             Some(InstallAction::Stop { app_id }) => cmd_install_stop(app_id, json).await,
             Some(InstallAction::Pause { app_id }) => cmd_install_pause(app_id, json).await,
-            Some(InstallAction::Resume { app_id, all }) => {
-                cmd_install_resume(app_id, all, json).await
-            }
+            Some(InstallAction::Resume {
+                app_id,
+                all,
+                restart_steam,
+            }) => cmd_install_resume(app_id, all, restart_steam, json).await,
             Some(InstallAction::Forget {
                 app_id,
                 delete_files,
@@ -401,6 +417,12 @@ async fn run(mut cli: Cli) -> Result<()> {
                         dry_run: args.dry_run,
                         library: args.library,
                         language: args.language,
+                        steam_deck: args.steam_deck,
+                        dlcs: match (args.dlcs, args.skip_dlcs) {
+                            (_, true) => aurelia::steam_client::DlcSelection::None,
+                            (Some(ids), false) => aurelia::steam_client::DlcSelection::Only(ids),
+                            (None, false) => aurelia::steam_client::DlcSelection::All,
+                        },
                     },
                     json,
                 )
@@ -416,7 +438,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             app_id,
             library,
             restart_steam,
-        } => cmd_move(app_id, library, restart_steam, json).await,
+            unify,
+        } => cmd_move(app_id, library, restart_steam, unify, json).await,
         Command::Relink {
             app_id,
             library,
@@ -432,8 +455,12 @@ async fn run(mut cli: Cli) -> Result<()> {
         Command::Drm { app_id } => cmd_drm(app_id, json).await,
         Command::Verify { app_id } => cmd_verify(app_id, json).await,
         Command::Duplicates => cmd_duplicates(json).await,
-        Command::Update { app_id, force } => match app_id {
-            Some(id) => cmd_update(id, force, json).await,
+        Command::Update {
+            app_id,
+            force,
+            restart_steam,
+        } => match app_id {
+            Some(id) => cmd_update(id, force, restart_steam, json).await,
             None => cmd_check_updates(json).await,
         },
         Command::Manifests { app_id, depot } => cmd_manifests(app_id, depot, json).await,
@@ -446,6 +473,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             windows,
             native_engine,
             umu,
+            umu_run,
+            umu_env,
             script,
             no_script,
             steam,
@@ -470,6 +499,10 @@ async fn run(mut cli: Cli) -> Result<()> {
                 windows,
                 native_engine,
                 umu,
+                umu_request: aurelia::compat::umu::UmuRequest {
+                    run: umu_run,
+                    env: umu_env,
+                },
                 script,
                 no_script,
                 steam,
@@ -481,16 +514,24 @@ async fn run(mut cli: Cli) -> Result<()> {
         Command::Running => cmd_running(json),
         Command::Stop { app_id, force } => cmd_stop(app_id, force, json).await,
         Command::Enable {
-            app_id,
+            app_ids,
             restart_steam,
-        } => cmd_set_dlc(app_id, true, restart_steam, json).await,
+        } => cmd_set_dlc(&app_ids, true, restart_steam, json).await,
         Command::Disable {
-            app_id,
+            app_ids,
             restart_steam,
-        } => cmd_set_dlc(app_id, false, restart_steam, json).await,
+        } => cmd_set_dlc(&app_ids, false, restart_steam, json).await,
         Command::Branches { app_id } => cmd_branches(app_id, json).await,
-        Command::SetBranch { app_id, branch } => cmd_set_branch(app_id, branch, json).await,
-        Command::SetLanguage { app_id, language } => cmd_set_language(app_id, language, json).await,
+        Command::SetBranch {
+            app_id,
+            branch,
+            restart_steam,
+        } => cmd_set_branch(app_id, branch, restart_steam, json).await,
+        Command::SetLanguage {
+            app_id,
+            language,
+            restart_steam,
+        } => cmd_set_language(app_id, language, restart_steam, json).await,
         Command::Info {
             app_ids,
             extended,
@@ -545,7 +586,11 @@ async fn run(mut cli: Cli) -> Result<()> {
             max_length,
         } => cmd_news(app_id, count, max_length, json).await,
         Command::Reviews(args) => cmd_reviews(args, json).await,
-        Command::Dlc { app_id } => cmd_dlc(app_id, json).await,
+        Command::Dlc {
+            app_id,
+            all,
+            no_cache,
+        } => cmd_dlc(app_id, all, no_cache, json).await,
         Command::Achievements { app_id, lang } => cmd_achievements(app_id, lang, json).await,
         Command::Depots(args) => match (args.command, args.app_id) {
             (Some(command), _) => cmd_depots_command(command, json).await,
@@ -575,12 +620,21 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::Language { lang } => cmd_config_language(lang, json).await,
             ConfigCommand::Country { country } => cmd_config_country(country, json).await,
             ConfigCommand::PersonaWait { seconds } => cmd_config_persona_wait(seconds, json).await,
+            ConfigCommand::DlcCache { list, owned } => {
+                cmd_config_dlc_cache(list, owned, json).await
+            }
             ConfigCommand::Experimental { enabled } => cmd_config_experimental(enabled, json).await,
-            ConfigCommand::SteamRuntimePolicy { policy } => {
-                cmd_config_steam_runtime_policy(policy, json).await
+            ConfigCommand::SteamWinePolicy { policy } => {
+                cmd_config_steam_wine_policy(policy, json).await
             }
             ConfigCommand::InstallResume { mode } => cmd_config_install_resume(mode, json).await,
+            ConfigCommand::PlatformSwitchInstall { mode } => {
+                cmd_config_platform_switch_install(mode, json).await
+            }
             ConfigCommand::DownloadLimit { kbit } => cmd_config_download_limit(kbit, json).await,
+            ConfigCommand::DaemonIdleTimeout { minutes } => {
+                cmd_config_daemon_idle_timeout(minutes, json).await
+            }
             ConfigCommand::ShaderPrecache { mode } => cmd_config_shader_precache(mode, json).await,
             ConfigCommand::HideUninstalledLaunchOptions { mode } => {
                 cmd_config_hide_uninstalled_launch_options(mode, json).await
@@ -589,8 +643,12 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::AnticheatAutoInstall { mode } => {
                 cmd_config_anticheat_auto_install(mode, json).await
             }
-            ConfigCommand::SteamRuntimeRunner { runner } => {
-                cmd_config_steam_runtime_runner(runner, json).await
+            ConfigCommand::LinuxRuntime { mode } => cmd_config_linux_runtime(mode, json).await,
+            ConfigCommand::LinuxRuntimeAutoInstall { mode } => {
+                cmd_config_linux_runtime_auto_install(mode, json).await
+            }
+            ConfigCommand::SteamWineRunner { runner } => {
+                cmd_config_steam_wine_runner(runner, json).await
             }
             ConfigCommand::Proxy {
                 url,
@@ -620,6 +678,19 @@ async fn run(mut cli: Cli) -> Result<()> {
                 tags,
             } => cmd_workshop_browse(app_id, search, sort, count, cursor, tags, json).await,
             WorkshopCommand::Info { ids } => cmd_workshop_info(ids, json).await,
+            WorkshopCommand::Show { id } => cmd_workshop_show(id, json).await,
+            WorkshopCommand::Changes { id, count, start } => {
+                cmd_workshop_changes(id, start, count, json).await
+            }
+            WorkshopCommand::Favorites { app_id } => cmd_workshop_favorites(app_id, json).await,
+            WorkshopCommand::UserFiles {
+                steam_id,
+                app_id,
+                page,
+                count,
+            } => cmd_workshop_user_files(steam_id, app_id, page, count, json).await,
+            WorkshopCommand::Favorite { id } => cmd_workshop_favorite(id, true, json).await,
+            WorkshopCommand::Unfavorite { id } => cmd_workshop_favorite(id, false, json).await,
             WorkshopCommand::List { app_id } => cmd_workshop_list(app_id, json).await,
             WorkshopCommand::Install { ids, no_recurse } => {
                 cmd_workshop_install(ids, no_recurse, json).await
@@ -646,27 +717,33 @@ async fn run(mut cli: Cli) -> Result<()> {
         },
         Command::Proton { command } => match command {
             ProtonCommand::List { installed } => cmd_proton_list(installed, json).await,
-            ProtonCommand::Install { version } => cmd_proton_install(version, json).await,
+            ProtonCommand::Install {
+                version,
+                restart_steam,
+            } => cmd_proton_install(version, restart_steam, json).await,
             ProtonCommand::Uninstall { version } => cmd_proton_uninstall(version, json).await,
             ProtonCommand::Default { version } => cmd_proton_default(version, json).await,
             ProtonCommand::Mappings => cmd_proton_mappings(json).await,
-            ProtonCommand::Anticheat { runtime } => {
+            ProtonCommand::Anticheat {
+                runtime,
+                restart_steam,
+            } => {
                 let kind = match runtime {
                     AntiCheatArg::Eac => aurelia::compat::anticheat::AntiCheat::EasyAntiCheat,
                     AntiCheatArg::Battleye => aurelia::compat::anticheat::AntiCheat::BattlEye,
                 };
-                cmd_proton_anticheat(kind, json).await
+                cmd_proton_anticheat(kind, restart_steam, json).await
             }
         },
-        Command::SteamRuntime { command } => match command {
-            SteamRuntimeCommand::Install { reinstall } => {
-                cmd_steam_runtime_install(reinstall, json).await
+        Command::SteamWine { command } => match command {
+            SteamWineCommand::Install { reinstall } => {
+                cmd_steam_wine_install(reinstall, json).await
             }
-            SteamRuntimeCommand::Repair => cmd_steam_runtime_repair(json).await,
-            SteamRuntimeCommand::Uninstall => cmd_steam_runtime_uninstall(json).await,
-            SteamRuntimeCommand::Login => cmd_steam_runtime_login(json).await,
-            SteamRuntimeCommand::Stop => cmd_steam_runtime_stop(json).await,
-            SteamRuntimeCommand::Status => cmd_steam_runtime_status(json).await,
+            SteamWineCommand::Repair => cmd_steam_wine_repair(json).await,
+            SteamWineCommand::Uninstall => cmd_steam_wine_uninstall(json).await,
+            SteamWineCommand::Login => cmd_steam_wine_login(json).await,
+            SteamWineCommand::Stop => cmd_steam_wine_stop(json).await,
+            SteamWineCommand::Status => cmd_steam_wine_status(json).await,
         },
         Command::Luxtorpeda { command } => match command {
             LuxtorpedaCommand::Enable => cmd_luxtorpeda_toggle(true, json).await,
@@ -698,8 +775,11 @@ async fn run(mut cli: Cli) -> Result<()> {
         Command::Daemon {
             command: Some(sub), ..
         } => match sub {
-            DaemonCommand::Stop { pid } => cmd_daemon_stop(pid, json),
+            DaemonCommand::Stop { pid, force, wait } => {
+                cmd_daemon_stop(pid, force, wait, json).await
+            }
             DaemonCommand::List => cmd_daemon_list(json),
+            DaemonCommand::Drain => cmd_daemon_drain(json),
         },
         // Bare `daemon` is intercepted in `async_main`; it never reaches here.
         Command::Daemon { command: None, .. } => {

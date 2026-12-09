@@ -281,7 +281,7 @@ impl LauncherApp {
         let table = self.settings.view == settings::View::List || !self.settings.covers;
         // The head of the list, as in Steam: a darker block with "Home" and the collections button,
         // the list choice with "recent" and "ready to play" icons, the search with the filter button.
-        egui::Frame::none().fill(theme::TOP).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 6.0, bottom: 6.0 }).show(ui, |ui| {
+        egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 6.0, bottom: 6.0 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 5.0);
             ui.horizontal(|ui| {
@@ -289,7 +289,7 @@ impl LauncherApp {
                 let w = ui.available_width() - 32.0;
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let fill = if home { theme::SELECTED } else if resp.hovered() { theme::BUTTON } else { theme::SIDEBAR };
+                let fill = if home { theme::SELECTED() } else if resp.hovered() { theme::BUTTON() } else { theme::SIDEBAR() };
                 ui.painter().rect_filled(rect, 2.0, fill);
                 theme::icon_home(ui.painter(), egui::Rect::from_center_size(rect.left_center() + egui::vec2(16.0, 0.0), egui::vec2(14.0, 14.0)), theme::TEXT);
                 ui.painter().text(rect.left_center() + egui::vec2(30.0, 0.0), egui::Align2::LEFT_CENTER, tr!("Главная", "Home"), egui::FontId::proportional(13.5), egui::Color32::WHITE);
@@ -299,7 +299,7 @@ impl LauncherApp {
                 }
                 let (g, gr) = ui.allocate_exact_size(egui::vec2(28.0, 30.0), egui::Sense::click());
                 let gr = gr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Коллекции", "Collections"));
-                ui.painter().rect_filled(g, 2.0, if self.collections_page { theme::SELECTED } else if gr.hovered() { theme::BUTTON } else { theme::SIDEBAR });
+                ui.painter().rect_filled(g, 2.0, if self.collections_page { theme::SELECTED() } else if gr.hovered() { theme::BUTTON() } else { theme::SIDEBAR() });
                 theme::icon_grid(ui.painter(), g.shrink2(egui::vec2(7.0, 8.0)), theme::TEXT2);
                 if gr.clicked() {
                     self.lib_page = None;

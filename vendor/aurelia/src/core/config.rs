@@ -59,9 +59,17 @@ pub struct GameConfig {
     /// Custom compatdata folder; prefix is `<dir>/pfx`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_dir: Option<PathBuf>,
+    /// Steam Linux Runtime for this game.
+    #[serde(default, skip_serializing_if = "is_auto_runtime")]
+    pub linux_runtime: crate::launch::linux_runtime::RuntimeChoice,
     /// Unknown keys, kept on save.
     #[serde(flatten)]
     pub extra: ExtraKeys,
+}
+
+/// Skip serializing the default choice.
+fn is_auto_runtime(choice: &crate::launch::linux_runtime::RuntimeChoice) -> bool {
+    *choice == crate::launch::linux_runtime::RuntimeChoice::Auto
 }
 
 /// Per-game launch backend selection.
@@ -115,6 +123,17 @@ impl ChatPresence {
     }
 }
 
+/// `config platform-switch-install` modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlatformSwitchInstall {
+    /// Download on the next `play`.
+    #[default]
+    Play,
+    /// Download when the platform is set.
+    Switch,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherConfig {
     pub steam_library_path: String,
@@ -123,7 +142,7 @@ pub struct LauncherConfig {
     #[serde(default)]
     pub chat_presence: ChatPresence,
     #[serde(default)]
-    pub steam_runtime_runner: PathBuf,
+    pub steam_wine_runner: PathBuf,
     #[serde(default)]
     pub steam_prefix_mode: SteamPrefixMode,
     pub enable_cloud_sync: bool,
@@ -165,15 +184,18 @@ pub struct LauncherConfig {
     #[serde(default)]
     pub proxy: ProxyConfig,
     /// Global default Steam-integration policy for game launches, applied when a
-    /// game's own `steam_runtime_policy` is `Auto`. `Auto` (default) prefers the host
-    /// Steam client and falls back to the in-Wine Steam runtime when `--steam` is used
-    /// and no host Steam is installed; `Enabled` always uses the in-Wine runtime;
-    /// `Disabled` never does. Set with `aurelia config steam-runtime-policy`.
+    /// game's own `steam_wine_policy` is `Auto`. `Auto` (default) prefers the host
+    /// Steam client and falls back to the Steam-Wine client when `--steam` is used
+    /// and no host Steam is installed; `Enabled` always uses the Steam-Wine client;
+    /// `Disabled` never does. Set with `aurelia config steam-wine-policy`.
     #[serde(default)]
-    pub steam_runtime_policy: crate::core::models::SteamRuntimePolicy,
+    pub steam_wine_policy: crate::core::models::SteamWinePolicy,
     /// Whether the daemon resumes interrupted installs on start.
     #[serde(default)]
     pub install_resume: crate::library::backlog::InstallResume,
+    /// When a newly pinned platform downloads.
+    #[serde(default)]
+    pub platform_switch_install: PlatformSwitchInstall,
     /// Vulkan shader pre-caching before launch.
     #[serde(default)]
     pub shader_precache: crate::launch::shaders::ShaderPrecache,
@@ -183,6 +205,12 @@ pub struct LauncherConfig {
     /// Auto-install Proton anti-cheat runtimes.
     #[serde(default = "crate::core::models::default_true")]
     pub anticheat_auto_install: bool,
+    /// Run games in Steam Linux Runtimes.
+    #[serde(default = "crate::core::models::default_true")]
+    pub linux_runtime: bool,
+    /// Auto-install missing Steam Linux Runtimes.
+    #[serde(default = "crate::core::models::default_true")]
+    pub linux_runtime_auto_install: bool,
     /// Opt-in gate for experimental features. Off by default. Currently gates the
     /// browser/OpenID identity check (`login --openid`) and web-token auth
     /// (`login --web-token`), which prove identity / enable web-surface commands
@@ -200,6 +228,15 @@ pub struct LauncherConfig {
     /// Global download limit in kbit/s; 0 is unlimited.
     #[serde(default)]
     pub download_limit_kbit: u64,
+    /// Seconds a DLC list stays cached.
+    #[serde(default = "default_dlc_list_cache_secs")]
+    pub dlc_list_cache_secs: u64,
+    /// Seconds DLC ownership stays cached.
+    #[serde(default = "default_dlc_owned_cache_secs")]
+    pub dlc_owned_cache_secs: u64,
+    /// Idle minutes before daemon exits; 0 off.
+    #[serde(default)]
+    pub daemon_idle_timeout_mins: u64,
     /// Unknown keys, kept on save.
     #[serde(flatten)]
     pub extra: ExtraKeys,
@@ -215,6 +252,14 @@ pub const DEFAULT_PERSONA_WAIT_SECS: u64 = 30;
 
 fn default_persona_wait_secs() -> u64 {
     DEFAULT_PERSONA_WAIT_SECS
+}
+
+fn default_dlc_list_cache_secs() -> u64 {
+    DLC_LIST_TTL_SECS
+}
+
+fn default_dlc_owned_cache_secs() -> u64 {
+    DLC_OWNED_TTL_SECS
 }
 
 impl LauncherConfig {
@@ -263,7 +308,7 @@ impl Default for LauncherConfig {
             steam_library_path,
             proton_version: "experimental".to_string(),
             chat_presence: ChatPresence::default(),
-            steam_runtime_runner: PathBuf::new(),
+            steam_wine_runner: PathBuf::new(),
             steam_prefix_mode: SteamPrefixMode::default(),
             enable_cloud_sync: true,
             use_shared_compat_data: false,
@@ -277,15 +322,21 @@ impl Default for LauncherConfig {
             language: None,
             country: None,
             proxy: ProxyConfig::default(),
-            steam_runtime_policy: crate::core::models::SteamRuntimePolicy::default(),
+            steam_wine_policy: crate::core::models::SteamWinePolicy::default(),
             install_resume: crate::library::backlog::InstallResume::default(),
+            platform_switch_install: PlatformSwitchInstall::default(),
             shader_precache: crate::launch::shaders::ShaderPrecache::default(),
             hide_uninstalled_launch_options: true,
             anticheat_auto_install: true,
+            linux_runtime: true,
+            linux_runtime_auto_install: true,
             experimental: false,
             encrypt_session: false,
             persona_wait_secs: DEFAULT_PERSONA_WAIT_SECS,
             download_limit_kbit: 0,
+            dlc_list_cache_secs: DLC_LIST_TTL_SECS,
+            dlc_owned_cache_secs: DLC_OWNED_TTL_SECS,
+            daemon_idle_timeout_mins: 0,
             extra: ExtraKeys::new(),
         }
     }
@@ -820,6 +871,154 @@ pub async fn save_info_cache(
     write_json_pretty(&info_cache_path(app_id, language, country)?, &record).await
 }
 
+/// Default DLC list cache seconds.
+pub const DLC_LIST_TTL_SECS: u64 = 24 * 3600;
+/// Default seconds DLC ownership stays fresh.
+pub const DLC_OWNED_TTL_SECS: u64 = 3600;
+/// Pause after Steam throttled ownership checks.
+pub const DLC_OWNED_BACKOFF_SECS: u64 = 600;
+
+/// Cached DLC result, minus local state.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CachedDlcList {
+    /// When ids and store were fetched.
+    pub fetched_at: u64,
+    pub dlc_ids: Vec<u32>,
+    pub store: Vec<crate::steam_client::StoreAppInfo>,
+    /// When ownership was checked.
+    pub owned_at: u64,
+    pub owned: Vec<u32>,
+    /// No ownership checks before this time.
+    #[serde(default)]
+    pub retry_after: u64,
+    /// Account the ownership set belongs to.
+    #[serde(default)]
+    pub steam_id: Option<u64>,
+    /// Licence list behind `owned`.
+    #[serde(default)]
+    pub licence_fingerprint: Option<u64>,
+}
+
+/// DLC cache parts to fetch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DlcRefresh {
+    pub list: bool,
+    pub owned: bool,
+}
+
+impl CachedDlcList {
+    /// Stale parts at `now`.
+    pub fn refresh_needed(&self, now: u64, list_ttl: u64, owned_ttl: u64) -> DlcRefresh {
+        // TTL 0 means always fetch.
+        let list = now.saturating_sub(self.fetched_at) >= list_ttl;
+        // New ids need fresh ownership.
+        let owned = list || self.owned_at == 0 || now.saturating_sub(self.owned_at) >= owned_ttl;
+        DlcRefresh { list, owned }
+    }
+
+    /// Drop ownership cached for another account.
+    pub fn bind_account(&mut self, steam_id: Option<u64>) {
+        if self.steam_id != steam_id {
+            self.owned.clear();
+            self.owned_at = 0;
+            self.steam_id = steam_id;
+        }
+    }
+
+    /// Newer licence list: ownership is stale.
+    pub fn bind_licences(&mut self, live: Option<u64>) {
+        if live.is_some() && self.licence_fingerprint != live {
+            self.owned_at = 0;
+        }
+    }
+
+    /// Steam throttled us recently; don't ask.
+    pub fn ownership_paused(&self, now: u64) -> bool {
+        now < self.retry_after
+    }
+}
+
+fn dlc_cache_path(app_id: u32, language: &str, country: &str) -> Result<PathBuf> {
+    let info = info_cache_path(app_id, language, country)?;
+    let name = info
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(info_cache_dir()?.join("dlc").join(name))
+}
+
+/// Cached DLC list, any age.
+pub async fn load_dlc_cache(app_id: u32, language: &str, country: &str) -> Option<CachedDlcList> {
+    let path = dlc_cache_path(app_id, language, country).ok()?;
+    let raw = fs::read_to_string(&path).await.ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Persist a DLC list for `app_id`.
+pub async fn save_dlc_cache(
+    app_id: u32,
+    language: &str,
+    country: &str,
+    record: &CachedDlcList,
+) -> Result<()> {
+    write_json_pretty(&dlc_cache_path(app_id, language, country)?, record).await
+}
+
+/// Seconds cached library art stays fresh.
+pub const ART_CACHE_TTL_SECS: u64 = 14 * 24 * 3600;
+
+/// Store artwork of one app.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CachedArt {
+    pub fetched_at: u64,
+    /// `None`: store has no hashed art.
+    pub assets: Option<crate::steam_client::StoreAppAssets>,
+    /// Store app type, e.g. "Soundtrack".
+    #[serde(default)]
+    pub app_type: Option<String>,
+    /// `None`: not in the reply.
+    #[serde(default)]
+    pub status: Option<crate::steam_client::StoreStatus>,
+    /// Entry layout; older ones refetch.
+    #[serde(default)]
+    pub version: u32,
+}
+
+/// Current art cache entry layout.
+pub const ART_CACHE_VERSION: u32 = 2;
+
+impl CachedArt {
+    /// Expired, or an older layout.
+    pub fn is_stale(&self, now: u64, ttl: u64) -> bool {
+        self.version < ART_CACHE_VERSION || now.saturating_sub(self.fetched_at) >= ttl
+    }
+
+    /// "Removed" or "Delisted", if so.
+    pub fn availability_label(&self) -> Option<&'static str> {
+        self.status.as_ref().and_then(|s| s.availability_label())
+    }
+}
+
+fn art_cache_path() -> Result<PathBuf> {
+    Ok(info_cache_dir()?.join("art_cache.json"))
+}
+
+/// Library art cache; empty if unreadable.
+pub async fn load_art_cache() -> HashMap<u32, CachedArt> {
+    let Ok(path) = art_cache_path() else {
+        return HashMap::new();
+    };
+    let Ok(raw) = fs::read_to_string(&path).await else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Persist the library art cache.
+pub async fn save_art_cache(cache: &HashMap<u32, CachedArt>) -> Result<()> {
+    write_json_pretty(&art_cache_path()?, cache).await
+}
+
 fn tag_name_cache_path(language: &str) -> Result<PathBuf> {
     let lang: String = language
         .chars()
@@ -855,7 +1054,7 @@ pub async fn save_tag_name_cache(
 /// A *missing* file is not an error — it yields an empty store. So an `Err` here always
 /// means the file exists but could not be parsed, and callers must propagate it rather
 /// than falling back to an empty store: silently dropping every per-game setting (launch
-/// options, env vars, the Steam-runtime policy) on one typo is exactly the footgun this
+/// options, env vars, the Steam-Wine policy) on one typo is exactly the footgun this
 /// avoids. See the same contract on [`load_launcher_config`].
 pub async fn load_user_configs() -> Result<UserConfigStore> {
     load_user_configs_at(&config_dir()?.join("user_apps.json")).await
@@ -865,54 +1064,12 @@ pub(crate) async fn load_user_configs_at(path: &Path) -> Result<UserConfigStore>
     if !path.exists() {
         return Ok(UserConfigStore::new());
     }
-    if let Some(store) = convert_use_steam_runtime(path).await {
-        return Ok(store);
-    }
     read_json(path).await.with_context(|| {
         format!(
             "invalid per-game config — fix the JSON in {}, or delete it to start fresh",
             path.display()
         )
     })
-}
-
-/// Rewrite v0.2 `use_steam_runtime` keys once.
-async fn convert_use_steam_runtime(path: &Path) -> Option<UserConfigStore> {
-    let raw = fs::read_to_string(path).await.ok()?;
-    if !raw.contains("\"use_steam_runtime\"") {
-        return None;
-    }
-    let mut value: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    if !fold_use_steam_runtime(&mut value) {
-        return None;
-    }
-    let store: UserConfigStore = serde_json::from_value(value).ok()?;
-    if let Err(e) = write_json_pretty(path, &store).await {
-        tracing::warn!("could not convert {}: {e:#}", path.display());
-    }
-    Some(store)
-}
-
-/// `use_steam_runtime: true` on `Auto` means `Enabled`.
-pub(crate) fn fold_use_steam_runtime(store: &mut serde_json::Value) -> bool {
-    let Some(entries) = store.as_object_mut() else {
-        return false;
-    };
-    let mut changed = false;
-    for entry in entries.values_mut() {
-        let Some(obj) = entry.as_object_mut() else {
-            continue;
-        };
-        let Some(legacy) = obj.remove("use_steam_runtime") else {
-            continue;
-        };
-        changed = true;
-        let auto = obj.get("steam_runtime_policy").is_none_or(|p| p == "Auto");
-        if legacy == true && auto {
-            obj.insert("steam_runtime_policy".into(), "Enabled".into());
-        }
-    }
-    changed
 }
 
 pub async fn save_user_configs(configs: &UserConfigStore) -> Result<()> {

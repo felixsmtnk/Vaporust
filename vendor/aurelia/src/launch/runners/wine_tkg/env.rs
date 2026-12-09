@@ -55,7 +55,7 @@ pub(super) async fn build_env(
         .map(|c| c.steam_launch_config.no_overlay)
         .unwrap_or(true);
 
-    let (_install_dir, _executable, game_working_dir) = ctx.game_paths()?;
+    let game = ctx.launch_info.command(ctx.install_dir()?);
 
     // Resolve proton version for component detection and DLL path building
     let proton = forced_proton(ctx)
@@ -72,7 +72,7 @@ pub(super) async fn build_env(
 
     // Resolve the Steam-integration mode once for the whole env build. Only the
     // host-bridge mode leaves Steam's client DLLs at Proton's defaults (so
-    // `lsteamclient` bridges to the host client). The in-Wine runtime and
+    // `lsteamclient` bridges to the host client). The Steam-Wine client and
     // standalone modes both want the native/neutralised set (`steamclient=n`, …)
     // so the game loads the in-Wine `steamclient.dll` (or none at all).
     let host_bridge = steam_mode == SteamMode::HostBridge;
@@ -82,7 +82,7 @@ pub(super) async fn build_env(
         ctx,
         flags,
         no_overlay,
-        &game_working_dir,
+        game.program.parent(),
         host_bridge,
         use_symlinks,
     );
@@ -202,7 +202,7 @@ fn wine_dll_overrides(
     ctx: &LaunchContext,
     flags: GraphicsFlags,
     no_overlay: bool,
-    game_working_dir: &Path,
+    game_exe_dir: Option<&Path>,
     host_bridge: bool,
     use_symlinks: bool,
 ) -> String {
@@ -220,7 +220,7 @@ fn wine_dll_overrides(
             vkd3d_active: effective_vkd3d,
             no_overlay,
             force_builtin_d3d,
-            game_dir: Some(game_working_dir),
+            game_dir: game_exe_dir,
             strict_dxvk,
             steam_enabled: host_bridge,
         },
@@ -412,7 +412,7 @@ fn expose_steam_client(
     // Expose the Steam client install path the game's DRM/Steamworks bootstrap
     // reads (`STEAM_COMPAT_CLIENT_INSTALL_PATH`), matching the resolved mode:
     //   - HostBridge    → the host Steam install (Proton's lsteamclient bridges).
-    //   - InWineRuntime → the in-Wine Steam runtime (real steamclient.dll +
+    //   - InWineSteam → the Steam-Wine client (real steamclient.dll +
     //                     the steam.exe prepare_prefix starts) — provides DRM
     //                     with no host Steam (issue #3).
     //   - Standalone    → the fake-Steam trap (no DRM).
@@ -443,7 +443,7 @@ fn expose_steam_client(
             // this is defensive (a Steam install vanishing mid-launch).
             None => fake_trap(env)?,
         },
-        SteamMode::InWineRuntime => {
+        SteamMode::InWineSteam => {
             let steam_cfg = crate::core::steam_host::get_master_steam_config();
             let steam_client_path = match layout.steam_prefix_mode.clone() {
                 crate::core::models::SteamPrefixMode::Shared => steam_cfg
@@ -463,9 +463,9 @@ fn expose_steam_client(
         SteamMode::Standalone => {
             if ctx.steam_enabled {
                 tracing::warn!(
-                    "--steam was requested but neither a host Steam client nor the in-Wine \
-                     Steam runtime is installed; launching standalone. DRM-protected games \
-                     will not run. Install the runtime with `aurelia steam-runtime install`."
+                    "--steam was requested but neither a host Steam client nor the \
+                     Steam-Wine client is installed; launching standalone. DRM-protected games \
+                     will not run. Install it with `aurelia steam-wine install`."
                 );
             }
             fake_trap(env)?;

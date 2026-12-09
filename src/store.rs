@@ -174,6 +174,21 @@ pub struct StoreState {
     pub bundle_names: HashMap<u32, (String, Option<u32>)>,
     /// Curators who reviewed the game.
     pub curators: HashMap<u32, Result<Vec<crate::actions::Curator>, String>>,
+    /// Search suggestions: (query, games).
+    pub suggest: Option<(String, Vec<crate::storeextra::Suggestion>)>,
+    /// Price history by game.
+    pub price_hist: HashMap<u32, Result<crate::storeextra::PriceHistory, String>>,
+    /// Gift checks: (game, friend) -> result.
+    pub gift: HashMap<(u32, u64), Result<crate::storeextra::GiftCheck, String>>,
+    /// Bundle and package pages: (bundle, id) -> page.
+    pub offers: HashMap<(bool, u32), Result<crate::storeextra::Offer, String>>,
+    /// Followed curators by name and, per game, the followed curators who recommend it.
+    pub followed_names: HashMap<u64, String>,
+    pub curations: HashMap<u32, Vec<u64>>,
+    /// Curator pages; their reviews (list, total, loading).
+    pub curator_info: HashMap<u64, Result<crate::storeextra::CuratorInfo, String>>,
+    pub curator_picks: HashMap<u64, (Vec<crate::storeextra::Pick>, u64, bool)>,
+    pub top_curators: Option<Result<Vec<crate::storeextra::CuratorInfo>, String>>,
 }
 
 /// A wishlisted game on sale.
@@ -228,6 +243,19 @@ pub enum StoreCmd {
     FollowCurator(u64, bool),
     /// Which games are already hidden from recommendations (once per session).
     IgnoredList,
+    /// Suggestions while typing in the store search.
+    Suggest(String),
+    /// Price history from IsThereAnyDeal (the user's own key).
+    PriceHistory { appid: u32, key: String },
+    /// Can this game be gifted to that friend (their region price).
+    GiftCheck { appid: u32, friend: u64 },
+    /// A bundle's (true) or package's page.
+    Offer { bundle: bool, id: u32 },
+    /// A curator's page and the first reviews; more reviews from `start`.
+    Curator(u64),
+    CuratorPicks { id: u64, start: u32 },
+    /// The most followed curators.
+    TopCurators,
 }
 
 /// Russian name of a Steam event kind (MarketingMessage).
@@ -598,9 +626,61 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 }
             }
             StoreCmd::IgnoredList => {
-                if let Ok(set) = ignored_list(&c).await {
-                    st.lock().unwrap().ignored = Some(set);
+                if let Ok((set, followed, curations)) = ignored_list(&c).await {
+                    let mut s = st.lock().unwrap();
+                    s.ignored = Some(set);
+                    s.followed.extend(followed.keys().copied());
+                    s.followed_names = followed;
+                    s.curations = curations;
                 }
+            }
+            StoreCmd::Suggest(term) => {
+                let cc = country(&c, &st).await;
+                if let Ok(list) = crate::storeextra::suggest(&term, &cc).await {
+                    st.lock().unwrap().suggest = Some((term, list));
+                }
+            }
+            StoreCmd::PriceHistory { appid, key } => {
+                let cc = country(&c, &st).await;
+                let r = crate::storeextra::price_history(&key, appid, &cc).await;
+                if let Err(e) = &r {
+                    crate::errlog::write("itad", e);
+                }
+                st.lock().unwrap().price_hist.insert(appid, r);
+            }
+            StoreCmd::GiftCheck { appid, friend } => {
+                let cc = country(&c, &st).await;
+                let r = crate::storeextra::gift_check(appid, &cc, friend).await;
+                st.lock().unwrap().gift.insert((appid, friend), r);
+            }
+            StoreCmd::Curator(id) => {
+                let cc = country(&c, &st).await;
+                let info = crate::storeextra::curator(id, &cc).await;
+                st.lock().unwrap().curator_info.insert(id, info);
+                let picks = crate::storeextra::curator_picks(id, 0, &cc).await.unwrap_or_default();
+                st.lock().unwrap().curator_picks.insert(id, (picks.0, picks.1, false));
+            }
+            StoreCmd::CuratorPicks { id, start } => {
+                let cc = country(&c, &st).await;
+                st.lock().unwrap().curator_picks.entry(id).or_default().2 = true;
+                let r = crate::storeextra::curator_picks(id, start, &cc).await;
+                let mut s = st.lock().unwrap();
+                let e = s.curator_picks.entry(id).or_default();
+                e.2 = false;
+                if let Ok((more, total)) = r {
+                    e.0.extend(more);
+                    e.1 = total;
+                }
+            }
+            StoreCmd::TopCurators => {
+                let cc = country(&c, &st).await;
+                let r = crate::storeextra::top_curators(&cc).await;
+                st.lock().unwrap().top_curators = Some(r);
+            }
+            StoreCmd::Offer { bundle, id } => {
+                let cc = country(&c, &st).await;
+                let r = crate::storeextra::offer(bundle, id, &cc).await;
+                st.lock().unwrap().offers.insert((bundle, id), r);
             }
             StoreCmd::Country(cc) => {
                 let mut s = st.lock().unwrap();
@@ -826,7 +906,7 @@ pub(crate) fn parse_appdetails(v: &serde_json::Value, appid: u32) -> AppDetails 
     let (min, rec) = (get("minimum"), get("recommended"));
     // Trailer: the first video, a file link (mp4 or webm), otherwise a stream (hls).
     let trailer = data["movies"].as_array().and_then(|m| m.first()).and_then(|m| {
-        [&m["mp4"]["max"], &m["webm"]["max"], &m["hls_h264"], &m["dash_h264"]]
+        [&m["hls_h264"], &m["mp4"]["max"], &m["webm"]["max"], &m["dash_h264"]]
             .into_iter()
             .find_map(|x| x.as_str().filter(|s| s.starts_with("http")).map(str::to_string))
     });
@@ -1318,14 +1398,18 @@ async fn ignore(c: &SteamClient, appid: u32, on: bool) -> Result<(), String> {
 }
 
 /// Games hidden from recommendations: dynamicstore/userdata (rgIgnoredApps).
-async fn ignored_list(c: &SteamClient) -> Result<HashSet<u32>, String> {
+type UserData = (HashSet<u32>, HashMap<u64, String>, HashMap<u32, Vec<u64>>);
+
+/// The store's userdata: hidden games, followed curators and what they recommend.
+async fn ignored_list(c: &SteamClient) -> Result<UserData, String> {
     let web = crate::webapi::web_session(c).await?;
     let text = web
         .get_text("https://store.steampowered.com/dynamicstore/userdata/")
         .await
         .map_err(|e| format!("{e:#}"))?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    Ok(parse_ignored(&v))
+    let (followed, curations) = crate::storeextra::parse_followed(&v);
+    Ok((parse_ignored(&v), followed, curations))
 }
 
 fn parse_ignored(v: &serde_json::Value) -> HashSet<u32> {

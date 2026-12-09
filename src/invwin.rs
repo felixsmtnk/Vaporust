@@ -14,6 +14,7 @@ enum Tab {
     Listings,
     Market,
     Offers,
+    Extras,
 }
 
 pub struct InvWin {
@@ -158,7 +159,7 @@ impl LauncherApp {
             crate::theme::page_title(ui, tr!("Инвентарь", "Inventory"));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                for (tab, label) in [(Tab::Items, tr!("Инвентарь", "Inventory")), (Tab::Listings, tr!("Мои лоты", "My listings")), (Tab::Market, tr!("Торговая площадка", "Community Market")), (Tab::Offers, tr!("Обмены", "Trades"))] {
+                for (tab, label) in [(Tab::Items, tr!("Инвентарь", "Inventory")), (Tab::Listings, tr!("Мои лоты", "My listings")), (Tab::Market, tr!("Торговая площадка", "Community Market")), (Tab::Offers, tr!("Обмены", "Trades")), (Tab::Extras, tr!("Самоцветы и подарки", "Gems and gifts"))] {
                     crate::theme::tab_value(ui, &mut w.tab, tab, label);
                 }
                 ui.separator();
@@ -191,6 +192,11 @@ impl LauncherApp {
             Tab::Listings => listings_tab(ui, &st, &mut w.mk),
             Tab::Market => market_tab(ui, w, &st, &mut cmds),
             Tab::Offers => crate::trade::offers_tab(ui, &st, &mut w.mk),
+            Tab::Extras => crate::econui::extras_tab(ui, &mut w.mk, &st),
+        }
+        crate::econui::windows(ui.ctx(), &mut w.mk, &st);
+        if let Some((appid, ctx)) = crate::econui::wanted_inventory(&mut w.mk) {
+            cmds.push(InvCmd::Items { appid, ctx });
         }
 
         drop(st);
@@ -244,7 +250,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                     };
                     ui.painter().rect_filled(rect, 3.0, fill);
                     if sel {
-                        ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(2.0_f32, crate::theme::ACCENT));
+                        ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(2.0_f32, crate::theme::ACCENT()));
                     }
                     let ir = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 7.0), egui::vec2(20.0, 20.0));
                     if let Some(u) = a.icon.as_deref().filter(|u| u.starts_with("http")) {
@@ -465,10 +471,29 @@ fn item_row(ui: &mut egui::Ui, icon_url: &Option<String>, name: &str, url: Strin
 
 fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketUi) {
     egui::CentralPanel::default().show_inside(ui, |ui| {
-        if ui.button(tr!("Торговая площадка в браузере", "Community Market in the browser")).clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab("https://steamcommunity.com/market/"));
-        }
+        let hist_key = egui::Id::new("market_history_open");
+        let mut hist: bool = ui.data(|d| d.get_temp(hist_key)).unwrap_or(false);
+        ui.horizontal(|ui| {
+            if crate::theme::tab(ui, !hist, tr!("Лоты и заявки", "Listings and orders")).clicked() {
+                hist = false;
+            }
+            if crate::theme::tab(ui, hist, tr!("История", "History")).clicked() {
+                hist = true;
+                if st.trade.my_history.is_none() {
+                    crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: 0 });
+                }
+            }
+            ui.add_space(12.0);
+            if ui.button(tr!("Торговая площадка в браузере", "Community Market in the browser")).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab("https://steamcommunity.com/market/"));
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(hist_key, hist));
         ui.add_space(6.0);
+        if hist {
+            market_history(ui, st);
+            return;
+        }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match &st.listings {
             None => {
                 crate::spin::spinner(ui);
@@ -574,6 +599,9 @@ fn market_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, cmds: &mut Vec<I
                         &r.price_text,
                         "",
                     );
+                    if r.listings > 0 {
+                        crate::econui::search_buy(ui, &mut w.mk, st, r.appid, &r.hash_name, &r.name);
+                    }
                 }
                 if (list.len() as u32) < *total {
                     ui.horizontal(|ui| {
@@ -602,4 +630,47 @@ impl InvWin {
 /// The key of a shown item instance: its inventory section and asset id (unique per copy).
 fn sel_key(s: &Stack) -> String {
     format!("{}:{}", s.ctx, s.item.asset_id)
+}
+
+/// Own market history: what was sold (-), bought (+), listed and removed, 50 at a time.
+fn market_history(ui: &mut egui::Ui, st: &InvState) {
+    match &st.trade.my_history {
+        None => {
+            crate::spin::spinner(ui);
+        }
+        Some(Err(e)) => {
+            ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
+        }
+        Some(Ok((rows, total))) => {
+            ui.weak(trf!("Записей: {total}", "Entries: {total}"));
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                egui::Grid::new("market_history").num_columns(5).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
+                    for r in rows {
+                        let (sign, col) = match r.sign.as_str() {
+                            "+" => ("+", crate::theme::PLAY_TEXT),
+                            "-" => ("-", egui::Color32::from_rgb(230, 120, 110)),
+                            _ => ("", crate::theme::WEAK),
+                        };
+                        ui.label(egui::RichText::new(sign).strong().color(col));
+                        ui.horizontal(|ui| {
+                            if !r.icon.is_empty() {
+                                ui.add(egui::Image::new(r.icon.as_str()).fit_to_exact_size(egui::vec2(32.0, 32.0)));
+                            }
+                            ui.vertical(|ui| {
+                                ui.label(crate::richtext::fix(ui, &r.name));
+                                ui.weak(&r.game);
+                            });
+                        });
+                        ui.label(&r.price);
+                        ui.weak(&r.who);
+                        ui.weak(if r.listed.is_empty() { r.acted.clone() } else { format!("{} / {}", r.acted, r.listed) });
+                        ui.end_row();
+                    }
+                });
+                if (rows.len() as u32) < *total && ui.button(tr!("Показать еще", "Show more")).clicked() {
+                    crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: rows.len() as u32 });
+                }
+            });
+        }
+    }
 }

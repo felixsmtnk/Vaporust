@@ -1,0 +1,10 @@
+[package]
+name = "vdf"
+description = "Parser for Valve's KeyValues (VDF / ACF) text format (from SteamInRust, MIT)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+thiserror = "2"

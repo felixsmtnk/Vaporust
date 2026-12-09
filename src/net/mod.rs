@@ -74,6 +74,18 @@ pub enum Cmd {
     /// Own screenshots in the Steam cloud: game (0 - all), page (from 1).
     /// Screenshots in the Steam cloud: whose (0 - own), game (0 - all), page.
     CloudShots { user: u64, appid: u32, page: u32 },
+    /// Delete an own uploaded screenshot from Steam (experimental).
+    DeleteShot { id: u64, appid: u32 },
+    /// A new caption for an own uploaded screenshot.
+    ShotCaption { id: u64, appid: u32, caption: String },
+    SupportTickets,
+    /// A request from a game using the own steamclient (steamdll.rs).
+    DllCall(Box<crate::steamdll::Call>),
+    /// That game closed: stop "playing".
+    DllGameClosed(u32),
+    SupportMessages(String),
+    /// Someone's games (public profile): appid, name, minutes played.
+    UserGames(u64),
     /// Account info (country by IP, SteamID).
     AccountInfo,
     /// Steam notifications (the bell) and "mark all read".
@@ -115,6 +127,8 @@ pub enum Cmd {
     CommTopic(String),
     CommReply { topic: Box<crate::community::TopicView>, text: String },
     CommGuides { appid: u32, search: String },
+    /// Popular community screenshots (kind 4) or artwork (2) of a game.
+    CommExplore { appid: u32, kind: u32 },
     /// Open a guide in the program.
     CommGuide(u64),
     /// Group chats: list, channel messages, sending.
@@ -148,7 +162,8 @@ pub enum Cmd {
     WishlistReorder(Vec<(u32, u32)>),
     /// Cart: load, add a game (package), remove a line.
     CartLoad,
-    CartAdd(u32),
+    /// A package (or with `bundle` - a bundle) into the cart; `gift_to` - a gift for this friend.
+    CartAdd { pkg: u32, gift_to: Option<u64>, bundle: bool },
     CartRemove(u64),
     /// Purchase options of a game (packages) - for "Add to cart".
     AppPackages(u32),
@@ -168,11 +183,16 @@ pub enum Cmd {
     Coplay,
     /// Where the account is logged in.
     Sessions,
+    /// Steam Guard, authenticator, phone, credential change dates.
+    Security,
     /// Load an earlier part of the conversation with a friend.
     OlderChat(u64),
     ChatGroups,
     GroupMessages { group: u64, chat: u64 },
     GroupSend { group: u64, chat: u64, text: String },
+    /// A group chat invite link; leaving a group (experimental).
+    GroupInviteLink(u64),
+    GroupLeave(u64),
     /// News feed of these games (appid, name).
     NewsFeed(Vec<(u32, String)>),
     /// Activate a Steam product key.
@@ -420,9 +440,12 @@ pub struct NetState {
     pub comm_topics: Option<Result<(u32, u32, Vec<crate::community::Topic>), String>>,
     pub comm_topic: Option<Result<crate::community::TopicView, String>>,
     pub comm_guides: Option<Result<(u32, Vec<crate::community::Guide>), String>>,
+    pub comm_explore: Option<Result<(u32, u32, Vec<crate::community::Guide>), String>>,
     pub comm_msg: Option<String>,
     pub comm_guide: Option<Result<crate::community::GuideView, String>>,
     pub chat_groups: Option<Result<Vec<aurelia::steam_client::ChatGroup>, String>>,
+    /// The last invite link made: (group, link).
+    pub group_link: Option<(u64, Result<String, String>)>,
     pub group_messages: HashMap<(u64, u64), Result<Vec<aurelia::steam_client::GroupMessage>, String>>,
     pub group_error: Option<String>,
     pub feed: Option<Result<crate::feed::FeedPage, String>>,
@@ -443,6 +466,7 @@ pub struct NetState {
     pub ws_collections: HashMap<(u32, String), Result<Vec<crate::actions::WsCollection>, String>>,
     pub ws_collection_items: HashMap<u64, Result<Vec<u64>, String>>,
     pub sessions: Option<Result<Vec<crate::sessions::Session>, String>>,
+    pub security: Option<Result<crate::sessions::Security, String>>,
     /// News feed of own games.
     pub news_feed: Option<Result<Vec<crate::newsfeed::FeedItem>, String>>,
     pub news_busy: bool,
@@ -465,6 +489,15 @@ pub struct NetState {
     pub vanity: HashMap<String, Result<u64, String>>,
     /// Result of the last friend action (request, removal).
     pub friend_msg: Option<String>,
+    /// Own Quick Invite link: (link, expires).
+    pub invite_link: Option<Result<(String, u64), String>>,
+    /// Someone's games: SteamID -> (appid, name, minutes), most played first.
+    pub user_games: HashMap<u64, Result<Vec<(u32, String, u32)>, String>>,
+    /// Steam Support requests and their messages (by request address).
+    pub support_tickets: Option<Result<Vec<crate::support::Ticket>, String>>,
+    pub support_messages: HashMap<String, Result<Vec<crate::support::Message>, String>>,
+    /// Profiles found by name: (text, page, (results, total)).
+    pub user_search: Option<(String, u32, Result<(Vec<crate::friendinvite::FoundUser>, u32), String>)>,
     /// Who was blocked in this session (Steam reports a block with a delay).
     pub blocked: std::collections::HashSet<u64>,
     /// Workshop (separate: lists can be large).
@@ -765,10 +798,12 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             });
             // The install runs in a separate task so other commands do not wait.
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            let mine = abort.clone();
             tokio::spawn(async move {
                 let res = run_install(client, appid, library, language, abort, &st, &ctx).await;
                 upd(&st, &ctx, |s| {
-                    if let Some(i) = s.install.as_mut() {
+                    // Only into its own download: after a logout another one may have started meanwhile.
+                    if let Some(i) = s.install.as_mut().filter(|i| Arc::ptr_eq(&i.abort, &mine)) {
                         i.result = Some(res);
                         i.speed = 0.0;
                     }
@@ -780,7 +815,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
                 let r = client
-                    .install_preview(appid, aurelia::core::models::DepotPlatform::Windows)
+                    .install_preview(appid, aurelia::core::models::DepotPlatform::Windows, &aurelia::steam_client::DlcSelection::All)
                     .await
                     .map(|p| (p.languages, p.default_language))
                     .map_err(es);
@@ -856,7 +891,14 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 }
             });
         }
-        Cmd::SendChat { to, text } => {
+        Cmd::SendChat { to, mut text } => {
+            // "/store <game>" (as SteamInRust's chat): the game's store link instead of the command.
+            if let Some(name) = text.trim().strip_prefix("/store ").map(str::trim).filter(|n| !n.is_empty()) {
+                let cc = client.store_country();
+                if let Some(first) = crate::storeextra::suggest(name, &cc).await.ok().and_then(|l| l.into_iter().next()) {
+                    text = format!("https://store.steampowered.com/app/{}/", first.appid);
+                }
+            }
             let orig = text.clone();
             let res = client.send_chat_message_ordered(to, text.clone()).await;
             upd(st, ctx, |s| {
@@ -938,7 +980,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         Cmd::SetDlc { base, dlc, enabled } => {
             let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
-                let res = c.set_dlc_enabled(dlc, enabled).await.map_err(|e| format!("{e:#}"));
+                let res = set_dlc(&c, dlc, enabled).await;
                 let list = load_dlc(&c, base).await;
                 upd(&st, &ctx, |s| {
                     let p = s.props.entry(base).or_default();
@@ -1010,8 +1052,12 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let c = client.clone();
             let (st2, ctx2) = (st.clone(), ctx.clone());
             start_op(appid, trf!("Перенос: {name}", "Moving: {name}"), tr!("перенесена.", "moved."), st, ctx, move |abort| async move {
+                let plan = c
+                    .plan_move(appid, dest, None)
+                    .await
+                    .map_err(|e| trf!("Не удалось начать перенос: {e:#}", "Could not start moving: {e:#}"))?;
                 let rx = c
-                    .move_install(appid, dest)
+                    .move_install(plan)
                     .await
                     .map_err(|e| trf!("Не удалось начать перенос: {e:#}", "Could not start moving: {e:#}"))?;
                 drain_progress(rx, &abort, tr!("Перенос отменен (исходные файлы на месте).", "Moving cancelled (the original files are in place)."), &st2, &ctx2).await
@@ -1045,7 +1091,11 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let c = client.clone();
             let (st2, ctx2) = (st.clone(), ctx.clone());
             start_op(appid, trf!("Добавление: {name}", "Adding: {name}"), tr!("добавлена и проверена.", "added and verified."), st, ctx, move |abort| async move {
-                c.import_install(appid, library, DepotPlatform::Windows)
+                let plan = c
+                    .plan_import(appid, library, DepotPlatform::Windows)
+                    .await
+                    .map_err(|e| trf!("Не удалось добавить игру: {e:#}", "Could not add the game: {e:#}"))?;
+                c.import_install(plan)
                     .await
                     .map_err(|e| trf!("Не удалось добавить игру: {e:#}", "Could not add the game: {e:#}"))?;
                 // Files may be of an old version - verification downloads the differences.
@@ -1561,6 +1611,14 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 });
             });
         }
+        Cmd::CommExplore { appid, kind } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            upd(&st, &ctx, |s| s.comm_explore = None);
+            spawn_session(async move {
+                let r = crate::community::explore(&client, appid, kind).await.map(|v| (appid, kind, v));
+                upd(&st, &ctx, |s| s.comm_explore = Some(r));
+            });
+        }
         Cmd::CommGuides { appid, search } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             upd(&st, &ctx, |s| s.comm_guides = None);
@@ -1618,6 +1676,13 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 });
             });
         }
+        Cmd::Security => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::sessions::security(&client).await;
+                upd(&st, &ctx, |s| s.security = Some(r));
+            });
+        }
         Cmd::Sessions => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
@@ -1648,7 +1713,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         | Cmd::Award { .. }
         | Cmd::WishlistReorder(_)
         | Cmd::CartLoad
-        | Cmd::CartAdd(_)
+        | Cmd::CartAdd { .. }
         | Cmd::CartRemove(_)
         | Cmd::AppPackages(_)
         | Cmd::Curators(_)
@@ -1711,6 +1776,33 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 });
             });
         }
+        Cmd::GroupInviteLink(group) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                // A link valid for a week, as Steam offers by default.
+                let r = crate::webapi::post(&client, "IChatRoomService/CreateInviteLink/v1", &[("chat_group_id", group.to_string()), ("seconds_valid", (7 * 24 * 3600).to_string())])
+                    .await
+                    .and_then(|v| v["invite_code"].as_str().filter(|c| !c.is_empty()).map(|c| format!("https://s.team/chat/{c}")).ok_or_else(|| tr!("Steam не создал ссылку", "Steam did not make a link").to_string()));
+                upd(&st, &ctx, |s| s.group_link = Some((group, r)));
+            });
+        }
+        Cmd::GroupLeave(group) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::webapi::post(&client, "IChatRoomService/LeaveChatRoomGroup/v1", &[("chat_group_id", group.to_string())]).await;
+                upd(&st, &ctx, |s| {
+                    match &r {
+                        Ok(_) => {
+                            if let Some(Ok(list)) = s.chat_groups.as_mut() {
+                                list.retain(|g| g.group_id != group);
+                            }
+                            s.action_msg = Some(tr!("Вы покинули группу.", "You left the group.").into());
+                        }
+                        Err(e) => s.action_msg = Some(trf!("Не получилось: {e}", "It did not work: {e}")),
+                    }
+                });
+            });
+        }
         Cmd::GroupSend { group, chat, text } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
@@ -1729,6 +1821,98 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             spawn_session(async move {
                 let d = client.get_account_data().await;
                 upd(&st, &ctx, |s| s.account_data = Some(d));
+            });
+        }
+        Cmd::UserGames(uid) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::webapi::get(
+                    &client,
+                    "IPlayerService/GetOwnedGames/v1",
+                    &[("steamid", uid.to_string()), ("include_appinfo", "1".into()), ("include_played_free_games", "1".into())],
+                )
+                .await
+                .and_then(|v| {
+                    let games = v["games"].as_array().cloned();
+                    match games {
+                        None => Err(tr!("Список игр скрыт настройками приватности", "The games list is hidden by privacy settings").to_string()),
+                        Some(g) => {
+                            let mut list: Vec<(u32, String, u32)> = g
+                                .iter()
+                                .filter_map(|x| Some((x["appid"].as_u64()? as u32, x["name"].as_str().unwrap_or("").to_string(), x["playtime_forever"].as_u64().unwrap_or(0) as u32)))
+                                .collect();
+                            list.sort_by(|a, b| b.2.cmp(&a.2));
+                            Ok(list)
+                        }
+                    }
+                });
+                upd(&st, &ctx, |s| {
+                    s.user_games.insert(uid, r);
+                });
+            });
+        }
+        Cmd::DeleteShot { id, appid } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::webapi::post(&client, "IPublishedFileService/Delete/v1", &[("publishedfileid", id.to_string()), ("appid", appid.to_string())]).await;
+                upd(&st, &ctx, |s| {
+                    match &r {
+                        Ok(_) => {
+                            // Out of the shown list right away (Steam's list is asked again on the next visit).
+                            if let Some(Ok((_, total, list))) = s.cloud_shots.as_mut() {
+                                list.retain(|x| x.id != id);
+                                *total = total.saturating_sub(1);
+                            }
+                            s.action_msg = Some(tr!("Скриншот удален из Steam.", "The screenshot was deleted from Steam.").into());
+                        }
+                        Err(e) => s.action_msg = Some(trf!("Скриншот не удален: {e}", "The screenshot was not deleted: {e}")),
+                    }
+                });
+            });
+        }
+        Cmd::DllCall(call) => {
+            let (client, st) = (client.clone(), st.clone());
+            tokio::spawn(async move {
+                crate::steamdll::answer(&client, &st, *call).await;
+            });
+        }
+        Cmd::DllGameClosed(_appid) => {
+            let client = client.clone();
+            tokio::spawn(async move {
+                crate::steamdll::games_played(&client, None).await;
+            });
+        }
+        Cmd::SupportTickets => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::support::load_tickets(&client).await;
+                upd(&st, &ctx, |s| s.support_tickets = Some(r));
+            });
+        }
+        Cmd::SupportMessages(url) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::support::load_messages(&client, &url).await;
+                upd(&st, &ctx, |s| {
+                    s.support_messages.insert(url, r);
+                });
+            });
+        }
+        Cmd::ShotCaption { id, appid, caption } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::webapi::post(&client, "IPublishedFileService/Update/v1", &[("publishedfileid", id.to_string()), ("appid", appid.to_string()), ("title", caption.clone())]).await;
+                upd(&st, &ctx, |s| match &r {
+                    Ok(_) => {
+                        if let Some(Ok((_, _, list))) = s.cloud_shots.as_mut() {
+                            if let Some(x) = list.iter_mut().find(|x| x.id == id) {
+                                x.caption = caption.clone();
+                            }
+                        }
+                        s.action_msg = Some(tr!("Подпись сохранена.", "The caption was saved.").into());
+                    }
+                    Err(e) => s.action_msg = Some(trf!("Подпись не сохранена: {e}", "The caption was not saved: {e}")),
+                });
             });
         }
         Cmd::CloudShots { user, appid, page } => {

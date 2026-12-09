@@ -73,6 +73,18 @@ pub struct Friend {
     pub nickname: Option<String>,
     /// vaporust: rich presence "status" text from the game (e.g. map and score), if any.
     pub rich_status: Option<String>,
+    /// vaporust: where the friend plays, for "Join game": server (ip, port, query port), lobby, rich presence "connect".
+    pub join: Option<JoinInfo>,
+}
+
+/// vaporust: a friend's game server, lobby or connect string (CMsgClientPersonaState).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct JoinInfo {
+    pub server_ip: u32,
+    pub server_port: u16,
+    pub query_port: u16,
+    pub lobby: u64,
+    pub connect: String,
 }
 
 impl Friend {
@@ -89,6 +101,7 @@ impl Friend {
             game_name: None,
             nickname: None,
             rich_status: None,
+            join: None,
         }
     }
 }
@@ -203,6 +216,7 @@ pub fn apply_persona_state(roster: &mut Roster, msg: &CMsgClientPersonaState) {
             if entry.game_app_id.is_none() {
                 entry.game_name = None;
                 entry.rich_status = None;
+                entry.join = None;
             }
         }
         if fr.has_game_name() && entry.game_app_id.is_some() {
@@ -216,6 +230,26 @@ pub fn apply_persona_state(roster: &mut Roster, msg: &CMsgClientPersonaState) {
                 .find(|kv| kv.key().eq_ignore_ascii_case("status"))
                 .map(|kv| kv.value().trim().to_string())
                 .filter(|v| !v.is_empty() && !v.starts_with('#'));
+        }
+        // vaporust: where the friend plays (for "Join game" and the server info).
+        if entry.game_app_id.is_some() && (fr.has_game_server_ip() || fr.has_game_lobby_id() || !fr.rich_presence.is_empty()) {
+            let j = entry.join.get_or_insert_with(JoinInfo::default);
+            if fr.has_game_server_ip() {
+                j.server_ip = fr.game_server_ip();
+                j.server_port = fr.game_server_port() as u16;
+                j.query_port = fr.query_port() as u16;
+            }
+            if fr.has_game_lobby_id() {
+                j.lobby = fr.game_lobby_id();
+            }
+            if !fr.rich_presence.is_empty() {
+                j.connect = fr
+                    .rich_presence
+                    .iter()
+                    .find(|kv| kv.key().eq_ignore_ascii_case("connect"))
+                    .map(|kv| kv.value().trim().to_string())
+                    .unwrap_or_default();
+            }
         }
         // vaporust: avatar hash (all-zero hash = no avatar set).
         let hash = fr.avatar_hash();

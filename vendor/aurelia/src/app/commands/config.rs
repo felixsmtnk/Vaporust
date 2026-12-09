@@ -90,6 +90,38 @@ pub(crate) async fn cmd_config_persona_wait(seconds: Option<u64>, json: bool) ->
     Ok(())
 }
 
+/// View or set DLC cache times.
+pub(crate) async fn cmd_config_dlc_cache(
+    list: Option<u64>,
+    owned: Option<u64>,
+    json: bool,
+) -> Result<()> {
+    let value = (list.is_some() || owned.is_some()).then_some((list, owned));
+    let (config, changed) = view_or_set(value, |c, (list, owned)| {
+        if let Some(secs) = list {
+            c.dlc_list_cache_secs = secs;
+        }
+        if let Some(secs) = owned {
+            c.dlc_owned_cache_secs = secs;
+        }
+    })
+    .await?;
+    let (list, owned) = (config.dlc_list_cache_secs, config.dlc_owned_cache_secs);
+    if json {
+        print_json(&serde_json::json!({
+            "dlc_list_cache_secs": list,
+            "dlc_owned_cache_secs": owned,
+        }));
+    } else {
+        cli_println!("DLC list cache: {list}s");
+        cli_println!("DLC ownership cache: {owned}s");
+        if changed {
+            cli_println!("Saved.");
+        }
+    }
+    Ok(())
+}
+
 /// View or set the price country.
 pub(crate) async fn cmd_config_country(country: Option<String>, json: bool) -> Result<()> {
     use aurelia::core::error::{ErrorKind, TypedError};
@@ -219,14 +251,11 @@ pub(crate) async fn cmd_config_proxy(
     Ok(())
 }
 
-/// `config steam-runtime-runner [<name>]`: view or set the Wine/Proton runner that
-/// hosts the Windows Steam runtime (`steam-runtime install`/`repair`). Pass an empty
+/// `config steam-wine-runner [<name>]`: view or set the Wine/Proton runner that
+/// hosts the Steam-Wine client (`steam-wine install`/`repair`). Pass an empty
 /// string to clear it. On set, the value is resolved against the installed runtimes so
 /// a typo is caught immediately rather than at install time.
-pub(crate) async fn cmd_config_steam_runtime_runner(
-    runner: Option<String>,
-    json: bool,
-) -> Result<()> {
+pub(crate) async fn cmd_config_steam_wine_runner(runner: Option<String>, json: bool) -> Result<()> {
     use std::path::PathBuf;
 
     let mut config = load_launcher_config().await?;
@@ -234,11 +263,11 @@ pub(crate) async fn cmd_config_steam_runtime_runner(
 
     if let Some(runner) = runner {
         let value = runner.trim();
-        config.steam_runtime_runner = PathBuf::from(value);
+        config.steam_wine_runner = PathBuf::from(value);
         save_launcher_config(&config).await?;
     }
 
-    let current = config.steam_runtime_runner.to_string_lossy().to_string();
+    let current = config.steam_wine_runner.to_string_lossy().to_string();
     let configured = !current.is_empty();
 
     // Soft validation: resolve the saved name to a bare Wine binary so the user learns
@@ -247,40 +276,40 @@ pub(crate) async fn cmd_config_steam_runtime_runner(
     // no installed runtime — mirroring how `proton default` warns on an uninstalled pick.
     let library_root = PathBuf::from(&config.steam_library_path);
     let resolved = if configured {
-        aurelia::core::runner::resolve_steam_runtime_wine(&current, &library_root).ok()
+        aurelia::core::runner::resolve_steam_wine_wine(&current, &library_root).ok()
     } else {
         None
     };
 
     if json {
         print_json(&serde_json::json!({
-            "steam_runtime_runner": configured.then(|| current.clone()),
+            "steam_wine_runner": configured.then(|| current.clone()),
             "resolved_wine": resolved.as_ref().map(|p: &PathBuf| p.display().to_string()),
-            "steam_runtime_supported": aurelia::core::runner::STEAM_RUNTIME_SUPPORTED,
+            "steam_wine_supported": aurelia::core::runner::STEAM_WINE_SUPPORTED,
         }));
         return Ok(());
     }
-    if !aurelia::core::runner::STEAM_RUNTIME_SUPPORTED {
+    if !aurelia::core::runner::STEAM_WINE_SUPPORTED {
         cli_eprintln!(
             "Note: {}",
-            aurelia::core::runner::steam_runtime_unsupported_msg()
+            aurelia::core::runner::steam_wine_unsupported_msg()
         );
     }
 
     match (configured, &resolved) {
         (false, _) => {
-            cli_println!("Steam runtime runner: (unset)");
+            cli_println!("Steam-Wine runner: (unset)");
             cli_println!(
-                "Set one with `aurelia config steam-runtime-runner <NAME>` — see \
+                "Set one with `aurelia config steam-wine-runner <NAME>` — see \
                  `aurelia proton list` for installed runtime names (e.g. GE-Proton9-20)."
             );
         }
         (true, Some(wine)) => {
-            cli_println!("Steam runtime runner: {current}");
+            cli_println!("Steam-Wine runner: {current}");
             cli_println!("Resolves to bare Wine   : {}", wine.display());
         }
         (true, None) => {
-            cli_println!("Steam runtime runner: {current}");
+            cli_println!("Steam-Wine runner: {current}");
             cli_eprintln!(
                 "Warning: '{current}' does not resolve to an installed Wine/Proton runtime yet. \
                  Install it (`aurelia proton install {current}`) or pick another — \
@@ -294,10 +323,10 @@ pub(crate) async fn cmd_config_steam_runtime_runner(
     Ok(())
 }
 
-/// `config steam-runtime-policy [auto|on|off]`: view or set the global default
+/// `config steam-wine-policy [auto|on|off]`: view or set the global default
 /// Steam-integration policy applied when a game's own policy is `auto`. Governs how
-/// `aurelia play --steam` provides Steam DRM/Steamworks (host client vs the in-Wine
-/// Steam runtime). See [`crate::app::cli::ConfigCommand::SteamRuntimePolicy`].
+/// `aurelia play --steam` provides Steam DRM/Steamworks (host client vs the Steam-Wine
+/// client). See [`crate::app::cli::ConfigCommand::SteamWinePolicy`].
 /// `config shader-precache [auto|off]`.
 pub(crate) async fn cmd_config_shader_precache(
     mode: Option<ShaderPrecacheArg>,
@@ -409,6 +438,86 @@ pub(crate) async fn cmd_config_anticheat_auto_install(
     Ok(())
 }
 
+/// JSON name of a pick.
+fn pick_name(pick: aurelia::launch::linux_runtime::Pick) -> &'static str {
+    match pick {
+        aurelia::launch::linux_runtime::Pick::Container(runtime) => runtime.name(),
+        aurelia::launch::linux_runtime::Pick::Host => "none",
+    }
+}
+
+/// Effective runtime for `config game`.
+fn linux_runtime_label(
+    cfg: &aurelia::core::config::LauncherConfig,
+    app_id: u32,
+    pick: aurelia::launch::linux_runtime::Pick,
+) -> String {
+    use aurelia::launch::linux_runtime::{Pick, RuntimeChoice};
+    let choice = cfg
+        .game_configs
+        .get(&app_id)
+        .map(|g| g.linux_runtime)
+        .unwrap_or_default();
+    let name = match pick {
+        Pick::Container(runtime) => runtime.display_name().to_string(),
+        Pick::Host => "host, no container".to_string(),
+    };
+    match choice {
+        RuntimeChoice::Auto if !cfg.linux_runtime => "auto (off, from global)".to_string(),
+        RuntimeChoice::Auto => format!("auto (native: {name}; Proton: its own)"),
+        _ => name,
+    }
+}
+
+/// `config linux-runtime [on|off]`.
+pub(crate) async fn cmd_config_linux_runtime(mode: Option<OnOffArg>, json: bool) -> Result<()> {
+    let (config, changed) = view_or_set(mode, |c, m| {
+        c.linux_runtime = matches!(m, OnOffArg::On);
+    })
+    .await?;
+    if json {
+        print_json(&serde_json::json!({ "linux_runtime": config.linux_runtime }));
+        return Ok(());
+    }
+    let label = if config.linux_runtime {
+        "on (games run in the Steam Linux Runtime Steam would use)"
+    } else {
+        "off (games run on the host unless a game sets --linux-runtime)"
+    };
+    cli_println!("Steam Linux Runtime: {label}");
+    if changed {
+        cli_println!("Saved. Applies to the next launch.");
+    }
+    Ok(())
+}
+
+/// `config linux-runtime-auto-install [on|off]`.
+pub(crate) async fn cmd_config_linux_runtime_auto_install(
+    mode: Option<OnOffArg>,
+    json: bool,
+) -> Result<()> {
+    let (config, changed) = view_or_set(mode, |c, m| {
+        c.linux_runtime_auto_install = matches!(m, OnOffArg::On);
+    })
+    .await?;
+    if json {
+        print_json(&serde_json::json!({
+            "linux_runtime_auto_install": config.linux_runtime_auto_install
+        }));
+        return Ok(());
+    }
+    let label = if config.linux_runtime_auto_install {
+        "on (`play` installs a missing Steam Linux Runtime first)"
+    } else {
+        "off (a missing runtime means running on the host)"
+    };
+    cli_println!("Steam Linux Runtime auto-install: {label}");
+    if changed {
+        cli_println!("Saved. Applies to the next launch.");
+    }
+    Ok(())
+}
+
 /// Human form of a kbit/s limit.
 pub(crate) fn describe_download_limit(kbit: u64) -> String {
     if kbit == 0 {
@@ -438,6 +547,58 @@ pub(crate) async fn cmd_config_download_limit(kbit: Option<u64>, json: bool) -> 
     Ok(())
 }
 
+/// Idle timeout as text.
+pub(crate) fn describe_idle_timeout(minutes: u64) -> String {
+    match minutes {
+        0 => "off (the daemon runs until `aurelia daemon stop`)".to_string(),
+        1 => "1 minute".to_string(),
+        n => format!("{n} minutes"),
+    }
+}
+
+/// `config daemon-idle-timeout [<minutes>|off]`.
+pub(crate) async fn cmd_config_daemon_idle_timeout(minutes: Option<u64>, json: bool) -> Result<()> {
+    let (config, changed) = view_or_set(minutes, |c, m| c.daemon_idle_timeout_mins = m).await?;
+    let current = config.daemon_idle_timeout_mins;
+    if json {
+        print_json(&serde_json::json!({ "daemon_idle_timeout_mins": current }));
+        return Ok(());
+    }
+    cli_println!("Daemon idle timeout: {}", describe_idle_timeout(current));
+    if changed {
+        cli_println!("Saved. A running daemon follows within a minute.");
+    }
+    Ok(())
+}
+
+/// `config platform-switch-install [play|switch]`.
+pub(crate) async fn cmd_config_platform_switch_install(
+    mode: Option<PlatformSwitchInstallArg>,
+    json: bool,
+) -> Result<()> {
+    use aurelia::core::config::PlatformSwitchInstall;
+    let (config, changed) = view_or_set(mode, |c, m| c.platform_switch_install = m.into()).await?;
+    if json {
+        print_json(&serde_json::json!({
+            "platform_switch_install": config.platform_switch_install
+        }));
+        return Ok(());
+    }
+    let label = match config.platform_switch_install {
+        PlatformSwitchInstall::Play => {
+            "play (a switched platform downloads on the next `aurelia play`)"
+        }
+        PlatformSwitchInstall::Switch => {
+            "switch (a switched platform downloads when `config game --platform` sets it)"
+        }
+    };
+    cli_println!("Platform switch install: {label}");
+    if changed {
+        cli_println!("Saved.");
+    }
+    Ok(())
+}
+
 /// `config install-resume [manual|auto]`.
 pub(crate) async fn cmd_config_install_resume(
     mode: Option<InstallResumeArg>,
@@ -462,37 +623,36 @@ pub(crate) async fn cmd_config_install_resume(
     Ok(())
 }
 
-pub(crate) async fn cmd_config_steam_runtime_policy(
-    policy: Option<SteamRuntimeArg>,
+pub(crate) async fn cmd_config_steam_wine_policy(
+    policy: Option<SteamWineArg>,
     json: bool,
 ) -> Result<()> {
-    use aurelia::core::models::SteamRuntimePolicy;
+    use aurelia::core::models::SteamWinePolicy;
 
-    let (config, changed) =
-        view_or_set(policy, |c, arg| c.steam_runtime_policy = arg.into()).await?;
+    let (config, changed) = view_or_set(policy, |c, arg| c.steam_wine_policy = arg.into()).await?;
 
-    let label = match config.steam_runtime_policy {
-        SteamRuntimePolicy::Auto => {
-            "auto (host Steam preferred; in-Wine runtime used under --steam when no host Steam)"
+    let label = match config.steam_wine_policy {
+        SteamWinePolicy::Auto => {
+            "auto (host Steam preferred; Steam-Wine client used under --steam when no host Steam)"
         }
-        SteamRuntimePolicy::Enabled => "on (always use the in-Wine Steam runtime)",
-        SteamRuntimePolicy::Disabled => "off (host Steam only; never the in-Wine runtime)",
+        SteamWinePolicy::Enabled => "on (always use the Steam-Wine client)",
+        SteamWinePolicy::Disabled => "off (host Steam only; never the Steam-Wine client)",
     };
     if json {
         print_json(&serde_json::json!({
-            "steam_runtime_policy": config.steam_runtime_policy,
+            "steam_wine_policy": config.steam_wine_policy,
         }));
     } else {
-        cli_println!("Steam runtime policy (global default): {label}");
+        cli_println!("Steam-Wine policy (global default): {label}");
         if changed {
             cli_println!("Saved. Applies to games whose own policy is `auto`.");
         }
-        if config.steam_runtime_policy == SteamRuntimePolicy::Enabled
-            && !aurelia::core::runner::STEAM_RUNTIME_SUPPORTED
+        if config.steam_wine_policy == SteamWinePolicy::Enabled
+            && !aurelia::core::runner::STEAM_WINE_SUPPORTED
         {
             cli_eprintln!(
                 "Note: {}",
-                aurelia::core::runner::steam_runtime_unsupported_msg()
+                aurelia::core::runner::steam_wine_unsupported_msg()
             );
         }
     }
@@ -648,13 +808,14 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         no_umu,
         launch_script,
         no_launch_script,
-        steam_runtime,
+        steam_wine,
         steam_prefix_mode,
         launch_options,
         no_launch_options,
         cloud_sync,
         prefix,
         no_prefix,
+        linux_runtime,
     } = args;
     let prefix = prefix.map(absolute_prefix_dir).transpose()?;
     if let Some(line) = &launch_options {
@@ -662,7 +823,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             .map_err(|e| anyhow::anyhow!("invalid --launch-options {line:?}: {e}"))?;
     }
     use aurelia::core::config::GameRunner;
-    use aurelia::core::models::{SteamPrefixMode, SteamRuntimePolicy};
+    use aurelia::core::models::{SteamPrefixMode, SteamWinePolicy};
 
     // Saved anyway (a shared config may also be used on Linux), but say so.
     if !json && !aurelia::core::runner::PROTON_SUPPORTED {
@@ -675,8 +836,8 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             (native_engine, "--native-engine"),
             (umu, "--umu"),
             (
-                matches!(steam_runtime, Some(SteamRuntimeArg::On)),
-                "--steam-runtime on",
+                matches!(steam_wine, Some(SteamWineArg::On)),
+                "--steam-wine on",
             ),
             (steam_prefix_mode.is_some(), "--steam-prefix-mode"),
             (prefix.is_some(), "--prefix"),
@@ -693,7 +854,7 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         }
     }
 
-    // The Steam-runtime knobs live in a separate per-game store (user_apps.json) from the
+    // The Steam-Wine knobs live in a separate per-game store (user_apps.json) from the
     // GameConfig fields above (config.json). Update whichever store each flag targets.
     let mut user_configs = aurelia::core::config::load_user_configs().await?;
     let user_before = user_configs.get(&app_id).cloned();
@@ -701,8 +862,8 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         user_configs.remove(&app_id);
     } else {
         let ua = user_configs.entry(app_id).or_default();
-        if let Some(sr) = steam_runtime {
-            ua.steam_runtime_policy = sr.into();
+        if let Some(sr) = steam_wine {
+            ua.steam_wine_policy = sr.into();
         }
         if let Some(pm) = steam_prefix_mode {
             ua.steam_prefix_mode = pm.into();
@@ -764,11 +925,24 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         } else if let Some(dir) = prefix {
             entry.prefix_dir = Some(dir);
         }
+        if let Some(choice) = linux_runtime {
+            entry.linux_runtime = choice.into();
+        }
     }
     let changed = settle_entry(&mut cfg.game_configs, app_id, before);
     if changed {
         cfg.save().await.context("failed saving game config")?;
     }
+    // `platform-switch-install switch`: fetch it now.
+    let install_now = platform.is_some()
+        && cfg.platform_switch_install == aurelia::core::config::PlatformSwitchInstall::Switch;
+    let platform_installed = if install_now {
+        crate::app::commands::launch::install_pinned_now(app_id, json)
+            .await
+            .context("the platform is saved, but its build could not be installed")?
+    } else {
+        false
+    };
 
     let entry = cfg.game_configs.get(&app_id).cloned().unwrap_or_default();
     let ua = user_configs.get(&app_id).cloned().unwrap_or_default();
@@ -795,16 +969,16 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         GameRunner::Luxtorpeda => "luxtorpeda (native engine)".to_string(),
         GameRunner::Umu => "umu (Proton via umu-launcher)".to_string(),
     };
-    let steam_runtime_label = match ua.steam_runtime_policy {
-        SteamRuntimePolicy::Auto => match cfg.steam_runtime_policy {
-            SteamRuntimePolicy::Enabled => "auto (on, from global)".to_string(),
-            SteamRuntimePolicy::Disabled => "auto (off, from global)".to_string(),
-            SteamRuntimePolicy::Auto => {
+    let steam_wine_label = match ua.steam_wine_policy {
+        SteamWinePolicy::Auto => match cfg.steam_wine_policy {
+            SteamWinePolicy::Enabled => "auto (on, from global)".to_string(),
+            SteamWinePolicy::Disabled => "auto (off, from global)".to_string(),
+            SteamWinePolicy::Auto => {
                 "auto (global auto: bridges host Steam if running, else standalone)".to_string()
             }
         },
-        SteamRuntimePolicy::Enabled => "on".to_string(),
-        SteamRuntimePolicy::Disabled => "off".to_string(),
+        SteamWinePolicy::Enabled => "on".to_string(),
+        SteamWinePolicy::Disabled => "off".to_string(),
     };
     let cloud_sync_effective = cfg.cloud_sync_enabled(app_id);
     let on_off = |on: bool| if on { "on" } else { "off" };
@@ -813,6 +987,9 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
         None => format!("auto ({}, from global)", on_off(cloud_sync_effective)),
     };
     let wine_prefix = aurelia::core::paths::proton_compat_prefix(&cfg, app_id, None);
+    let runtime_pick =
+        aurelia::launch::linux_runtime::native_pick(entry.linux_runtime, cfg.linux_runtime, app_id)
+            .await;
     let prefix_mode_label = match ua.steam_prefix_mode {
         SteamPrefixMode::Shared => "shared",
         SteamPrefixMode::PerGame => "per-game",
@@ -822,15 +999,18 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
             "app_id": app_id,
             "forced_proton_version": entry.forced_proton_version,
             "platform_preference": entry.platform_preference,
+            "platform_installed": platform_installed,
             "runner": entry.runner,
             "launch_script": entry.launch_script,
-            "steam_runtime_policy": ua.steam_runtime_policy,
+            "steam_wine_policy": ua.steam_wine_policy,
             "steam_prefix_mode": ua.steam_prefix_mode,
             "launch_options": ua.launch_options,
             "cloud_sync": entry.cloud_sync,
             "cloud_sync_effective": cloud_sync_effective,
             "prefix_dir": entry.prefix_dir,
             "wine_prefix": wine_prefix,
+            "linux_runtime": entry.linux_runtime,
+            "linux_runtime_effective": pick_name(runtime_pick),
         }));
     } else {
         cli_println!("App {app_id}:");
@@ -858,9 +1038,13 @@ pub(crate) async fn cmd_config_game(args: GameConfigArgs, json: bool) -> Result<
                 .as_deref()
                 .unwrap_or("(auto-detected / none)")
         );
-        cli_println!("  Steam runtime: {steam_runtime_label}");
+        cli_println!("  Steam-Wine: {steam_wine_label}");
         cli_println!("  Prefix mode  : {prefix_mode_label}");
         cli_println!("  Cloud sync   : {cloud_sync_label}");
+        cli_println!(
+            "  Linux runtime: {}",
+            linux_runtime_label(&cfg, app_id, runtime_pick)
+        );
         cli_println!(
             "  Wine prefix  : {}{}",
             wine_prefix.display(),

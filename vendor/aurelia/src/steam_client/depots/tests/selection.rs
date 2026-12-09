@@ -16,14 +16,44 @@ fn key_failures_skip_only_automatic_optional_or_denied_depots() {
         })
         .context("request failed");
         // Required: only access denied skips.
-        assert_eq!(skip_key_failure(&error, false, true), eresult == 15);
+        assert_eq!(skip_key_failure(&error, &depot(true, false)), eresult == 15);
         // Optional: any Steam refusal skips.
-        assert!(skip_key_failure(&error, false, false));
-        assert!(!skip_key_failure(&error, true, false));
+        assert!(skip_key_failure(&error, &depot(false, false)));
+        assert!(!skip_key_failure(&error, &depot(false, true)));
     }
     // Transport errors never skip.
-    assert!(!skip_key_failure(&anyhow!("network timeout"), false, false));
-    assert!(!skip_key_failure(&anyhow!("eresult 15"), false, true));
+    assert!(!skip_key_failure(
+        &anyhow!("network timeout"),
+        &depot(false, false)
+    ));
+    assert!(!skip_key_failure(
+        &anyhow!("eresult 15"),
+        &depot(true, false)
+    ));
+}
+
+fn depot(required: bool, pinned: bool) -> ManifestSelection {
+    ManifestSelection {
+        app_id: 476600,
+        depot_id: 476604,
+        manifest_id: 1,
+        appinfo_vdf: String::new(),
+        required,
+        pinned,
+    }
+}
+
+#[test]
+fn accessible_total_drops_skipped_depot_sizes() {
+    let sizes: HashMap<u32, u64> = [(750921, 34_000), (849165, 2_000), (849166, 1_500)]
+        .into_iter()
+        .collect();
+    assert_eq!(accessible_total(37_500, &sizes, &[]), 37_500);
+    assert_eq!(accessible_total(37_500, &sizes, &[849165, 849166]), 34_000);
+    // Depots without a known size leave the total alone.
+    assert_eq!(accessible_total(37_500, &sizes, &[999_999]), 37_500);
+    // Never underflows.
+    assert_eq!(accessible_total(1_000, &sizes, &[750921]), 0);
 }
 
 #[test]
@@ -35,6 +65,7 @@ fn installed_dlc_depots_become_optional() {
             manifest_id: 1,
             appinfo_vdf: String::new(),
             required: true,
+            pinned: false,
         },
         ManifestSelection {
             app_id: 977950,
@@ -42,9 +73,10 @@ fn installed_dlc_depots_become_optional() {
             manifest_id: 7,
             appinfo_vdf: String::new(),
             required: true,
+            pinned: false,
         },
     ];
-    let dlc: HashSet<u64> = [1977574].into_iter().collect();
+    let dlc: HashMap<u64, u32> = [(1977574, 1977570)].into_iter().collect();
     mark_dlc_optional(&mut selections, &dlc);
     assert!(selections[0].required);
     assert!(!selections[1].required);
@@ -389,12 +421,8 @@ const LANGUAGE_DEPOTS: &str = r#"
     "1086943" { "config" { "oslist" "windows" "language" "french" } }
 "#;
 
-/// Install via the real manifest writer.
-fn fresh_install(dir: &Path, existing: Option<&str>, rows: &str, steam: &str) -> String {
-    let path = dir.join("appmanifest_1.acf");
-    if let Some(existing) = existing {
-        std::fs::write(&path, existing).unwrap();
-    }
+/// Install via the real manifest renderer.
+fn fresh_install(existing: Option<&str>, rows: &str, steam: &str) -> String {
     let manifest_language = existing.and_then(manifests::user_config_language);
     let wanted =
         crate::core::locale::pick_install_language(manifest_language.as_deref(), Some(steam), None);
@@ -406,8 +434,8 @@ fn fresh_install(dir: &Path, existing: Option<&str>, rows: &str, steam: &str) ->
         &wanted,
         false,
     );
-    SteamClient::write_appmanifest(
-        &path,
+    manifests::render_appmanifest(
+        existing,
         AppManifestSpec {
             appid: 1,
             game_name: "Game",
@@ -417,10 +445,10 @@ fn fresh_install(dir: &Path, existing: Option<&str>, rows: &str, steam: &str) ->
             fully_installed: true,
             pin_updates: false,
             language: recorded.as_deref(),
+            platform_override: crate::steam_client::PlatformOverride::Keep,
+            owner: None,
         },
     )
-    .unwrap();
-    std::fs::read_to_string(&path).unwrap()
 }
 
 #[test]
@@ -436,8 +464,7 @@ fn no_language_depots_writes_no_language() {
         None
     );
 
-    let dir = tempfile::tempdir().unwrap();
-    let raw = fresh_install(dir.path(), None, NO_LANGUAGE_DEPOTS, "german");
+    let raw = fresh_install(None, NO_LANGUAGE_DEPOTS, "german");
     assert_eq!(manifests::user_config_language(&raw), None);
 }
 
@@ -450,8 +477,7 @@ fn wanted_language_depot_is_recorded() {
         Some("german")
     );
 
-    let dir = tempfile::tempdir().unwrap();
-    let raw = fresh_install(dir.path(), None, LANGUAGE_DEPOTS, "german");
+    let raw = fresh_install(None, LANGUAGE_DEPOTS, "german");
     assert_eq!(
         manifests::user_config_language(&raw).as_deref(),
         Some("german")
@@ -476,8 +502,7 @@ fn missing_language_depot_records_no_fallback() {
         None
     );
 
-    let dir = tempfile::tempdir().unwrap();
-    let raw = fresh_install(dir.path(), None, LANGUAGE_DEPOTS, "polish");
+    let raw = fresh_install(None, LANGUAGE_DEPOTS, "polish");
     assert_eq!(manifests::user_config_language(&raw), None);
 }
 
@@ -487,21 +512,130 @@ fn existing_manifest_language_is_kept_verbatim() {
         \t\"UserConfig\"\n\t{\n\t\t\"language\"\t\t\"polish\"\n\t\t\"DisabledDLC\"\t\t\"5\"\n\t}\n}\n";
     let block =
         "\"UserConfig\"\n\t{\n\t\t\"language\"\t\t\"polish\"\n\t\t\"DisabledDLC\"\t\t\"5\"\n\t}";
-    let dir = tempfile::tempdir().unwrap();
 
     // No Polish depot: nothing recorded, kept.
-    let raw = fresh_install(dir.path(), Some(existing), LANGUAGE_DEPOTS, "german");
+    let raw = fresh_install(Some(existing), LANGUAGE_DEPOTS, "german");
     assert!(raw.contains(block));
     assert_eq!(raw.matches("\"language\"").count(), 1);
 
     // No language depots at all: kept.
-    let raw = fresh_install(dir.path(), Some(existing), NO_LANGUAGE_DEPOTS, "german");
+    let raw = fresh_install(Some(existing), NO_LANGUAGE_DEPOTS, "german");
     assert!(raw.contains(block));
     assert_eq!(raw.matches("\"language\"").count(), 1);
 
     // Manifest language beats Steam's.
     let german = existing.replace("polish", "german");
-    let raw = fresh_install(dir.path(), Some(&german), LANGUAGE_DEPOTS, "english");
+    let raw = fresh_install(Some(&german), LANGUAGE_DEPOTS, "english");
     assert!(raw.contains(&block.replace("polish", "german")));
     assert_eq!(raw.matches("\"language\"").count(), 1);
+}
+
+#[test]
+fn legacy_32bit_depots_yield_to_a_64bit_sibling() {
+    // Factorio: both ship `data/base`.
+    let vdf = appinfo(
+        r#""depots" {
+            "427521" { "config" { "osarch" "64" "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "100" } } }
+            "427522" { "config" { "osarch" "32" "oslist" "windows" } "manifests" { "public" { "gid" "2" "size" "10" } } }
+            "427523" { "config" { "osarch" "64" "oslist" "linux" } "manifests" { "public" { "gid" "3" "size" "100" } } }
+            "427524" { "config" { "osarch" "32" "oslist" "linux" } "manifests" { "public" { "gid" "4" "size" "10" } } }
+            "645393" { "config" { "osarch" "64" "oslist" "windows" } "dlcappid" "645390" }
+            "900001" { "config" { "osarch" "32" "oslist" "windows" } "dlcappid" "900000" }
+            "900002" { "config" { "osarch" "32" "oslist" "macos" } }
+        }"#,
+    );
+    let rows = vdf.value().get_obj(&["depots"]).unwrap();
+
+    let windows = superseded_32bit(rows, DepotPlatform::Windows);
+    assert_eq!(windows, HashSet::from([427522]));
+    assert_eq!(
+        superseded_32bit(rows, DepotPlatform::Linux),
+        HashSet::from([427524])
+    );
+    // No 64-bit sibling: the only build.
+    assert!(superseded_32bit(rows, DepotPlatform::Macos).is_empty());
+
+    let kept: Vec<u32> = pics::platform_depot_rows(rows, 427520, DepotPlatform::Windows)
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert_eq!(kept, vec![427521]);
+    assert_eq!(
+        estimate_from_rows(rows, 427520, DepotPlatform::Windows).disk_size,
+        100
+    );
+}
+
+#[test]
+fn steam_deck_depots_are_skipped() {
+    let vdf = appinfo(
+        r#""depots" {
+            "252373" { "config" { "oslist" "linux" } }
+            "252374" { "config" { "oslist" "linux" "steamdeck" "1" } }
+        }"#,
+    );
+    let rows = vdf.value().get_obj(&["depots"]).unwrap();
+    let kept: Vec<u32> = pics::platform_depot_rows(rows, 252370, DepotPlatform::Linux)
+        .into_iter()
+        .map(|(id, ..)| id)
+        .collect();
+    assert_eq!(kept, vec![252373]);
+}
+
+#[tokio::test]
+async fn update_keeps_appinfo_depot_order() {
+    let child = appinfo(
+        r#""depots" {
+            "252373" { "manifests" { "public" { "gid" "1" } } }
+            "252374" { "manifests" { "public" { "gid" "2" } } }
+            "252371" { "manifests" { "public" { "gid" "3" } } }
+        }"#,
+    );
+    let resolved = resolve_with(252370, child, None, |_| {
+        std::future::ready(Err(anyhow!("ordinary depots need no parent request")))
+    })
+    .await
+    .unwrap();
+    let installed: HashMap<u64, u64> = [(252374, 2), (252371, 3), (252373, 1)].into();
+    let order: Vec<u32> = resolved
+        .download_selections(&installed, "public", false)
+        .iter()
+        .map(|s| s.depot_id)
+        .collect();
+    assert_eq!(order, vec![252373, 252374, 252371]);
+}
+
+#[test]
+fn dlc_depots_sized_per_dlc() {
+    let vdf = appinfo(
+        r#""depots" {
+            "1001" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "100" "download" "50" } } }
+            "2001" { "config" { "oslist" "windows" } "dlcappid" "2000" "manifests" { "public" { "gid" "2" "size" "30" "download" "20" } } }
+            "2002" { "config" { "oslist" "linux" } "dlcappid" "2000" "manifests" { "public" { "gid" "3" "size" "7" } } }
+            "3001" { "dlcappid" "3000" "manifests" { "public" { "gid" "4" "size" "9" } } }
+        }"#,
+    );
+    let rows = vdf.value().get_obj(&["depots"]).unwrap();
+    let per_dlc = dlc_estimates_from_rows(rows, 1000, DepotPlatform::Windows);
+    assert_eq!(
+        per_dlc.keys().copied().collect::<Vec<_>>(),
+        vec![2000, 3000]
+    );
+    assert_eq!(per_dlc[&2000].disk_size, 30);
+    assert_eq!(per_dlc[&2000].download_size, 20);
+
+    let base = InstallSizeEstimate {
+        download_size: 50,
+        disk_size: 100,
+        depot_count: 1,
+    };
+    let dlc = |app_id, selected| DlcPreview {
+        app_id,
+        download_size: 20,
+        disk_size: 30,
+        owned: Some(true),
+        selected,
+    };
+    let total = selected_total(&base, &[dlc(2000, true), dlc(3000, false)]);
+    assert_eq!((total.download_size, total.disk_size), (70, 130));
 }

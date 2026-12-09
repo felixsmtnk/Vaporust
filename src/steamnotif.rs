@@ -270,7 +270,7 @@ impl LauncherApp {
                         let mut item_drawn = false;
                         if let Some(icon) = n.asset.as_ref().and_then(|a| net.notif_icons.get(&a.2)) {
                             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 3.0, crate::theme::CARD);
+                            ui.painter().rect_filled(rect, 3.0, crate::theme::CARD());
                             let sq = egui::Rect::from_center_size(rect.center(), egui::vec2(38.0, 38.0));
                             egui::Image::new(icon.as_str()).paint_at(ui, sq);
                             item_drawn = true;
@@ -290,7 +290,7 @@ impl LauncherApp {
                             None if item_drawn => {}
                             None => {
                                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                ui.painter().rect_filled(rect, 3.0, crate::theme::CARD);
+                                ui.painter().rect_filled(rect, 3.0, crate::theme::CARD());
                                 let mark = match n.kind {
                                     2 => tr!("подарок", "gift"),
                                     3 => tr!("комментарий", "comment"),
@@ -314,7 +314,7 @@ impl LauncherApp {
                     let fill = match (n.read, resp.hovered()) {
                         (false, false) => egui::Color32::from_rgb(33, 52, 74),
                         (false, true) => egui::Color32::from_rgb(42, 66, 94),
-                        (true, true) => crate::theme::BUTTON,
+                        (true, true) => crate::theme::BUTTON(),
                         (true, false) => egui::Color32::TRANSPARENT,
                     };
                     ui.painter().set(bg, egui::Shape::rect_filled(row.response.rect.expand(3.0), 2.0, fill));

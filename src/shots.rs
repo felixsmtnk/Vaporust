@@ -203,6 +203,9 @@ impl LauncherApp {
 
     pub(crate) fn shots_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let Some(mut w) = self.shots_win.take() else { return };
+        if SHOTS_RESCAN.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            w.local = None;
+        }
         if w.rescan.swap(false, std::sync::atomic::Ordering::Relaxed) {
             w.local = None;
         }
@@ -319,6 +322,18 @@ impl LauncherApp {
                             show_in_folder(&s.path);
                             ui.close_menu();
                         }
+                        // As Steam's screenshot manager "Delete": here the file goes to the Recycle Bin.
+                        if ui.button(tr!("Удалить в Корзину", "Delete to the Recycle Bin")).clicked() {
+                            let mut paths: Vec<&std::path::Path> = vec![s.path.as_path()];
+                            if let Some(t) = &s.thumb {
+                                paths.push(t.as_path());
+                            }
+                            if let Err(e) = crate::storage::to_recycle_bin(&paths) {
+                                crate::popup::push(crate::popup::Kind::Info, tr!("Скриншоты", "Screenshots"), e);
+                            }
+                            app.shots_rescan();
+                            ui.close_menu();
+                        }
                     });
                     let name = s.game.clone().unwrap_or_else(|| app.game_name(s.appid, net));
                     let from = if s.game.is_some() { tr!(" · скачан", " · downloaded") } else { "" };
@@ -366,6 +381,16 @@ impl LauncherApp {
                                 if ui.button(tr!("Комментарии и оценка", "Comments and rating")).clicked() {
                                     let owner = if uid != 0 { uid } else { net.my_id.unwrap_or(0) };
                                     app.open_shot_comments(owner, s.id, s.caption.clone(), s.preview_url.clone());
+                                    ui.close_menu();
+                                }
+                                // Own uploaded screenshot: change its caption (shown on the profile; experimental).
+                                if uid == 0 && crate::exp::button(ui, tr!("Изменить подпись...", "Edit the caption...")).clicked() {
+                                    *SHOT_CAPTION.lock().unwrap() = Some((s.id, s.appid, s.caption.clone()));
+                                    ui.close_menu();
+                                }
+                                // Own uploaded screenshot: delete it from Steam (asked first; experimental).
+                                if uid == 0 && crate::exp::button(ui, tr!("Удалить из Steam...", "Delete from Steam...")).clicked() {
+                                    *SHOT_DELETE.lock().unwrap() = Some((s.id, s.appid, s.caption.clone()));
                                     ui.close_menu();
                                 }
                             });
@@ -513,5 +538,76 @@ mod friend_live {
             }
             assert!(any, "no friend has visible screenshots");
         });
+    }
+}
+
+/// "Delete from Steam" waiting for confirmation: (file id, game, caption).
+static SHOT_DELETE: std::sync::Mutex<Option<(u64, u32, String)>> = std::sync::Mutex::new(None);
+/// "Edit the caption" being typed: (file id, game, text).
+static SHOT_CAPTION: std::sync::Mutex<Option<(u64, u32, String)>> = std::sync::Mutex::new(None);
+/// The local screenshots changed (deleted): read the folders again.
+static SHOTS_RESCAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl LauncherApp {
+    pub(crate) fn shots_rescan(&mut self) {
+        SHOTS_RESCAN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The caption editor of an uploaded screenshot.
+    pub(crate) fn shot_caption_dialog(&mut self, ctx: &egui::Context) {
+        let mut guard = SHOT_CAPTION.lock().unwrap();
+        let Some((id, appid, text)) = guard.as_mut() else { return };
+        let mut close = crate::theme::esc(ctx);
+        egui::Window::new(tr!("Подпись скриншота", "Screenshot caption"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(tr!("Подпись видна в вашем профиле и в облаке Steam.", "The caption is shown on your profile and in the Steam cloud."));
+                ui.add(egui::TextEdit::singleline(text).desired_width(360.0).char_limit(140));
+                ui.horizontal(|ui| {
+                    if ui.button(tr!("Сохранить", "Save")).clicked() {
+                        let _ = self.tx.send(Cmd::ShotCaption { id: *id, appid: *appid, caption: text.trim().to_string() });
+                        close = true;
+                    }
+                    if ui.button(tr!("Отмена", "Cancel")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            *guard = None;
+        }
+    }
+
+    /// The confirmation for deleting an uploaded screenshot from Steam (it cannot be undone).
+    pub(crate) fn shot_delete_dialog(&mut self, ctx: &egui::Context) {
+        let Some((id, appid, caption)) = SHOT_DELETE.lock().unwrap().clone() else { return };
+        let mut close = crate::theme::esc(ctx);
+        egui::Window::new(tr!("Удалить скриншот из Steam?", "Delete the screenshot from Steam?"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                if !caption.is_empty() {
+                    ui.label(egui::RichText::new(&caption).italics());
+                }
+                ui.label(tr!(
+                    "Скриншот пропадет из облака Steam и из вашего профиля вместе с оценками и комментариями. Отменить это нельзя. Файл на этом ПК (если есть) останется.",
+                    "The screenshot disappears from the Steam cloud and your profile with its votes and comments. This cannot be undone. The file on this PC (if any) stays."
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button(tr!("Удалить", "Delete")).clicked() {
+                        let _ = self.tx.send(Cmd::DeleteShot { id, appid });
+                        close = true;
+                    }
+                    if ui.button(tr!("Отмена", "Cancel")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            *SHOT_DELETE.lock().unwrap() = None;
+        }
     }
 }
