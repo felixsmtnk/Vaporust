@@ -8,12 +8,13 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.10.1-alpha"><b>Download for Windows</b></a> ·
+  <a href="../../releases/tag/v0.10.2-alpha"><b>Download for Windows</b></a> ·
   <a href="#password-and-security">Password and security</a> ·
   <a href="#features">Features</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
-  <a href="README.ru.md">Русский</a>
+  <a href="README.ru.md">Русский</a> ·
+  <a href="README.es.md">Español</a>
 </p>
 
 <p align="center">
@@ -43,7 +44,7 @@
 > talks to the Steam network without the official client; it is provided "as is", without any
 > warranty. Use it at your own risk. Details - in the [Disclaimer](#disclaimer).
 
-The interface is available in **English, Russian and Ukrainian** (Settings -> Window -> Interface language;
+The interface is available in **English, Russian, Ukrainian and Spanish** (Settings -> Window -> Interface language;
 by default it follows the Windows language). Your own translation: a file like [`lang/template.tsv`](lang/template.tsv).
 
 ---
@@ -104,7 +105,7 @@ The name comes from *vapor* + *Rust*.
 
 **Convenience and safety**
 - **Without login mode**: installed games only, launched through Steam, no password needed.
-- Several accounts, tray, autostart, 75-200% scale, first-run wizard, English and Russian interface.
+- Several accounts, tray, autostart, 75-200% scale, first-run wizard, interface in English, Russian, Ukrainian and Spanish.
 - The saved login is encrypted with a Windows key (if the key storage is unavailable, Vaporust
   warns you); Vaporust updates install with one button and are checked by a checksum.
 - Market prices follow the rules of your currency, as on the Steam website (minimum price,
@@ -114,7 +115,7 @@ The name comes from *vapor* + *Rust*.
 
 1. You need **Windows 10 or 11** and an installed **Steam** that you have logged in to at least
    once with "Remember password" checked.
-2. Download `Vaporust-0.10.1-alpha-windows-x64.zip` from the [latest release](../../releases/tag/v0.10.1-alpha)
+2. Download `Vaporust-0.10.2-alpha-windows-x64.zip` from the [latest release](../../releases/tag/v0.10.2-alpha)
    page (for 32-bit Windows - `windows-x86`).
 3. Unpack it into any folder and run `vaporust.exe`. No installation needed.
 4. Log in to your Steam account: password and Steam Guard code, or a QR code from the Steam app.
@@ -248,8 +249,8 @@ the interface and everything else are its own.
   library; its modified copy is in `vendor/aurelia` (version 0.5.7), the changes are listed in
   [`VAPORUST_CHANGES.md`](vendor/aurelia/VAPORUST_CHANGES.md).
 - **Interface** - [egui](https://github.com/emilk/egui), no browser. Russian and English sit side by
-  side in the code (`tr!("Готово.", "Done.")`), other languages are `lang/<code>.tsv` files (Ukrainian
-  is bundled), see `src/lang.rs`.
+  side in the code (`tr!("Готово.", "Done.")`), other languages are `lang/<code>.tsv` files (Ukrainian and Spanish
+  are bundled), see `src/lang.rs`.
 - **Launching** - the real Steam, hidden (`-silent`). Modern Steam ignores the `-no-browser`
   flag, so it is not what saves memory: 20 seconds after a game starts Vaporust suspends the
   steamwebhelper processes and moves them out of RAM, and unfreezes them before closing Steam.

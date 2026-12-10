@@ -808,6 +808,37 @@ impl LauncherApp {
                          at low priority and in Windows efficiency mode, its memory is moved out every 10 s: the Steam overlay \
                          opens, but less memory is freed (the way NoSteamWebHelper-Reloaded does it)."),
                     );
+                    if crate::exp::on() {
+                        row(ui, tr!("Заморозить и закрыть", "Freeze and exit"), |ui| {
+                            let idle = !self.launching.load(std::sync::atomic::Ordering::Relaxed);
+                            ui.add_enabled_ui(idle && !self.settings.freeze_soft, |ui| {
+                                check(
+                                    ui,
+                                    &mut self.settings.freeze_exit,
+                                    tr!("Закрывать Vaporust после заморозки (эксперимент)", "Close Vaporust after freezing (experimental)"),
+                                );
+                            });
+                        });
+                        note(
+                            ui,
+                            tr!(
+                                "Когда steamwebhelper заморожен (примерно через 40 с после старта игры), Vaporust закрывается сам и \
+                                 не занимает память. Но после игры никто не разморозит Steam и не закроет его: Steam останется \
+                                 открытым с замороженным интерфейсом. Его окно, оверлей и значок в трее могут не отвечать. \
+                                 Чтобы вернуть все как было, снова запустите Vaporust: он разморозит Steam, затем «Vaporust» -> \
+                                 «Закрыть Steam». Время в игре, достижения и облачные сохранения считает сам steam.exe, но после \
+                                 игры проверьте, что сохранения ушли в облако. Только режим «Полностью»; во время загрузки \
+                                 Vaporust не закрывается. Друзья, чат и уведомления до следующего запуска не работают.",
+                                "Once steamwebhelper is frozen (about 40 s after the game starts), Vaporust closes itself and takes \
+                                 no memory. But after the game nobody unfreezes Steam or closes it: Steam stays open with a frozen \
+                                 interface. Its window, overlay and tray icon may not respond. To put everything back, start \
+                                 Vaporust again: it unfreezes Steam, then \"Vaporust\" -> \"Close Steam\". Playtime, achievements \
+                                 and cloud saves are handled by steam.exe itself, but after the game check that the saves reached \
+                                 the cloud. Only the \"Fully\" mode; Vaporust does not close during a download. Friends, chat and \
+                                 notifications do not work until the next start."
+                            ),
+                        );
+                    }
                 }
                 note(
                     ui,

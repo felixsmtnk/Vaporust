@@ -56,6 +56,8 @@ pub struct Settings {
     pub freeze_webhelper: bool,
     /// Freeze softly (low priority, efficiency mode) instead of suspending steamwebhelper.
     pub freeze_soft: bool,
+    /// Experimental: once steamwebhelper is frozen in a game, close Vaporust and leave it frozen.
+    pub freeze_exit: bool,
     /// Launch flags of the hidden Steam (local::DEFAULT_STEAM_ARGS by default).
     pub steam_args: String,
     pub only_installed: bool,
@@ -254,6 +256,7 @@ impl Default for Settings {
         Self {
             freeze_webhelper: true,
             freeze_soft: false,
+            freeze_exit: false,
             steam_args: crate::local::DEFAULT_STEAM_ARGS.to_string(),
             only_installed: false,
             show_friends: true,

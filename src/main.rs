@@ -1238,7 +1238,10 @@ impl eframe::App for LauncherApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        local::thaw_leftovers();
+        // "Freeze and exit" leaves steamwebhelper frozen on purpose: the next start unfreezes it.
+        if !local::KEEP_FROZEN.load(Ordering::Relaxed) {
+            local::thaw_leftovers();
+        }
         // Closed normally: a fresh update works.
         updater::confirm_update();
     }
@@ -1380,6 +1383,21 @@ impl eframe::App for LauncherApp {
             if close {
                 self.quit_ask = false;
             }
+        }
+        // "Freeze and exit" (experimental): steamwebhelper is frozen in a game, so Vaporust closes and
+        // leaves it frozen. Not while a download or a file operation runs: it would be cut off.
+        if local::DETACH_ASK.load(Ordering::Relaxed)
+            && !local::KEEP_FROZEN.load(Ordering::Relaxed)
+            && !net.install.as_ref().is_some_and(|i| i.active())
+        {
+            local::KEEP_FROZEN.store(true, Ordering::Relaxed);
+            crate::errlog::write(
+                tr!("заморозка", "freeze"),
+                tr!("Vaporust закрыт, steamwebhelper оставлен замороженным (разморозится при следующем запуске).", "Vaporust closed, steamwebhelper left frozen (it is unfrozen at the next start)."),
+            );
+            self.quit_ok = true;
+            tray::request_exit();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
         self.auto_rescan(ctx);

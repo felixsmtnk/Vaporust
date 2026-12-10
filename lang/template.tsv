@@ -348,6 +348,7 @@ Close Steam first (the "Close Steam" button at the bottom), then press "Update" 
 Close Steam first.	Сначала закройте Steam.
 Close Steam first: otherwise it overwrites its list of non-Steam games.	Сначала закройте Steam: иначе он перезапишет список своих сторонних игр.
 Close Steam to add the game (the "Close Steam" button at the bottom).	Закройте Steam, чтобы добавить игру (кнопка «Закрыть Steam» внизу).
+Close Vaporust after freezing (experimental)	Закрывать Vaporust после заморозки (эксперимент)
 Close button minimizes to the tray	Крестик сворачивает в трей
 Close conversation	Закрыть беседу
 Closes Steam (forcibly if it hangs)	Закрывает Steam (если он завис - принудительно)
@@ -671,6 +672,7 @@ Free	Свободно
 Free only	Только бесплатные
 Free slots: {}	Свободных мест: {}
 Free up	Освободить
+Freeze and exit	Заморозить и закрыть
 Freeze steamwebhelper	Замораживать steamwebhelper
 Freeze the Steam interface during games	Замораживать интерфейс Steam во время игры
 French	Французский
@@ -1192,6 +1194,7 @@ On Wishlist ✓	В желаемом ✓
 On disk	На диске
 On the right of the main window	Справа в главном окне
 On this PC ({})	На этом ПК ({})
+Once steamwebhelper is frozen (about 40 s after the game starts), Vaporust closes itself and takes no memory. But after the game nobody unfreezes Steam or closes it: Steam stays open with a frozen interface. Its window, overlay and tray icon may not respond. To put everything back, start Vaporust again: it unfreezes Steam, then "Vaporust" -> "Close Steam". Playtime, achievements and cloud saves are handled by steam.exe itself, but after the game check that the saves reached the cloud. Only the "Fully" mode; Vaporust does not close during a download. Friends, chat and notifications do not work until the next start.	Когда steamwebhelper заморожен (примерно через 40 с после старта игры), Vaporust закрывается сам и не занимает память. Но после игры никто не разморозит Steam и не закроет его: Steam останется открытым с замороженным интерфейсом. Его окно, оверлей и значок в трее могут не отвечать. Чтобы вернуть все как было, снова запустите Vaporust: он разморозит Steam, затем «Vaporust» -> «Закрыть Steam». Время в игре, достижения и облачные сохранения считает сам steam.exe, но после игры проверьте, что сохранения ушли в облако. Только режим «Полностью»; во время загрузки Vaporust не закрывается. Друзья, чат и уведомления до следующего запуска не работают.
 Online	в сети
 Online Friends	Друзья в сети
 Only update when I launch it	Обновлять только при запуске
@@ -2005,6 +2008,7 @@ User unblocked.	Пользователь разблокирован.
 Using {:.0} MB (as in Task Manager), images {:.0} MB of it	Занято {:.0} МБ (как в Диспетчере задач), из них картинки {:.0} МБ
 Vaporust - my games.csv	Vaporust - мои игры.csv
 Vaporust - new messages	Vaporust - новые сообщения
+Vaporust closed, steamwebhelper left frozen (it is unfrozen at the next start).	Vaporust закрыт, steamwebhelper оставлен замороженным (разморозится при следующем запуске).
 Vaporust errors (without login and SteamID)	Ошибки Vaporust (без логина и SteamID)
 Vaporust is possible thanks to the work of these people and projects. Thank you!	Vaporust стал возможен благодаря работе этих людей и проектов. Спасибо!
 Vaporust now runs from the archive folder.	Сейчас Vaporust запущен из папки архива.
@@ -2258,6 +2262,7 @@ found: {}	найдено: {}
 frame {}, style {style:08x}, ex style {ex:08x}, window {}x{} ({},{}), client area {}x{}, program {:.0}x{:.0} at scale {:.2}, maximized {}	рамка {}, стиль {style:08x}, доп. стиль {ex:08x}, окно {}x{} ({},{}), рабочая область {}x{}, программа {:.0}x{:.0} при масштабе {:.2}, развернуто {}
 free	бесплатно
 free weekend	бесплатные выходные
+freeze	заморозка
 friend	в друзьях
 friends: {count} · {}	друзей: {count} · {}
 from	с

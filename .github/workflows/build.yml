@@ -116,7 +116,7 @@ jobs:
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           $name = "Vaporust-$v-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force pkg | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/vaporust.exe", README.md, README.ru.md, LICENSE, THIRD_PARTY.md pkg/
+          Copy-Item "target/${{ matrix.target }}/release/vaporust.exe", README.md, README.ru.md, README.es.md, LICENSE, THIRD_PARTY.md pkg/
           if (Test-Path target/steamclient/release/vaporust_steamclient.dll) {
             Copy-Item target/steamclient/release/vaporust_steamclient.dll pkg/vaporust_steamclient64.dll
           }

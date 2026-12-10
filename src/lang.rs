@@ -30,7 +30,10 @@ pub struct Lang {
 static CUR: AtomicUsize = AtomicUsize::new(0);
 
 /// Translations bundled into the program.
-const BUNDLED: &[(&str, &str)] = &[("uk", include_str!("../lang/uk.tsv"))];
+const BUNDLED: &[(&str, &str)] = &[
+    ("uk", include_str!("../lang/uk.tsv")),
+    ("es", include_str!("../lang/es.tsv")),
+];
 
 fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -287,10 +290,11 @@ pub fn resolve(setting: &str) -> String {
 }
 
 /// The language of the Windows interface: Ukrainian -> "uk" (if there is a translation), Russian,
-/// Belarusian, Kazakh -> "ru" (such users usually read Russian), everyone else -> "en".
+/// Belarusian, Kazakh -> "ru" (such users usually read Russian), Spanish -> "es", everyone else -> "en".
 pub fn windows_lang() -> &'static str {
     match windows_primary() {
         0x22 if all().iter().any(|l| l.code == "uk") => "uk",
+        0x0a if all().iter().any(|l| l.code == "es") => "es",
         0x19 | 0x22 | 0x23 | 0x3f => "ru",
         _ => "en",
     }
@@ -303,7 +307,7 @@ fn windows_primary() -> u16 {
         extern "system" {
             fn GetUserDefaultUILanguage() -> u16;
         }
-        // Primary language id: lower 10 bits. 0x19 Russian, 0x22 Ukrainian, 0x23 Belarusian, 0x3F Kazakh.
+        // Primary language id: lower 10 bits. 0x19 Russian, 0x22 Ukrainian, 0x23 Belarusian, 0x3F Kazakh, 0x0A Spanish.
         unsafe { GetUserDefaultUILanguage() & 0x3ff }
     }
     #[cfg(not(windows))]

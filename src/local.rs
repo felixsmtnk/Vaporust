@@ -48,6 +48,8 @@ pub struct LaunchOptions {
     pub freeze_webhelper: bool,
     /// Soft freezing (priority and efficiency mode) instead of suspending the process.
     pub freeze_soft: bool,
+    /// "Freeze and exit": after the first full freeze, ask the program to close (see DETACH_ASK).
+    pub freeze_exit: bool,
     /// Launch flags of the hidden Steam; empty - DEFAULT_STEAM_ARGS.
     pub steam_args: String,
     /// Instead of "launch the game": this Steam command (joining a friend's lobby or server).
@@ -691,6 +693,13 @@ pub struct FreezeResult {
 
 pub static LAST_FREEZE: std::sync::Mutex<Option<FreezeResult>> = std::sync::Mutex::new(None);
 
+/// "Freeze and exit": run_chain has frozen steamwebhelper and asks the program to close.
+/// The main window checks it every frame and closes when no download or file operation runs.
+pub static DETACH_ASK: AtomicBool = AtomicBool::new(false);
+/// Set right before such an exit: on_exit must not unfreeze. The list stays in
+/// frozen_webhelper.txt, so the next Vaporust start unfreezes these processes.
+pub static KEEP_FROZEN: AtomicBool = AtomicBool::new(false);
+
 pub fn steam_memory(steam_dir: &Path) -> SteamMem {
     let mut procs = Procs::new();
     let sum = |pids: &[u32]| pids.iter().filter_map(|p| crate::stats::memory_of(*p)).sum::<u64>();
@@ -980,6 +989,10 @@ impl Frozen {
     }
 
     fn resume_all(&mut self) {
+        // "Freeze and exit" is closing the program: the processes stay frozen on purpose.
+        if KEEP_FROZEN.load(Ordering::Relaxed) {
+            return;
+        }
         for (pid, t, soft) in self.list.drain(..) {
             // Only the process that was frozen: its number may belong to another one by now.
             if t == 0 || freeze::started(pid) != t {
@@ -1284,6 +1297,15 @@ pub fn run_chain(
     let mut gone_since: Option<Instant> = None;
     let mut frozen = Frozen::new(opts.freeze_soft);
     let mut last_freeze: Option<Instant> = None;
+    // The game is over (or no longer followed): no more reason to close the program.
+    struct AskReset;
+    impl Drop for AskReset {
+        fn drop(&mut self) {
+            DETACH_ASK.store(false, Ordering::Relaxed);
+        }
+    }
+    let _ask_reset = AskReset;
+    let mut stable_checks = 0u32;
     let mut web_before: u64 = 0;
     loop {
         thread::sleep(Duration::from_secs(1));
@@ -1308,6 +1330,17 @@ pub fn run_chain(
             let fresh: Vec<u32> = pids.iter().copied().filter(|p| !frozen.list.iter().any(|(q, _, _)| q == p)).collect();
             web_before += fresh.iter().filter_map(|p| crate::stats::memory_of(*p)).sum::<u64>();
             frozen.freeze_new(pids);
+            // "Freeze and exit": only a full freeze survives without Vaporust (the soft one needs
+            // its memory trimmed every 10 s). Asked once the list has not grown for two checks in
+            // a row (Steam sometimes starts new webhelper processes right after the first freeze).
+            if frozen.len() == before && !frozen.list.is_empty() {
+                stable_checks += 1;
+                if opts.freeze_exit && !opts.freeze_soft && stable_checks >= 2 {
+                    DETACH_ASK.store(true, Ordering::Relaxed);
+                }
+            } else {
+                stable_checks = 0;
+            }
             if frozen.len() != before {
                 set(&trf!(
                     "Игра запущена, жду выхода... (steamwebhelper заморожен, процессов: {})", "The game is running, waiting for it to exit... (steamwebhelper frozen, processes: {})",

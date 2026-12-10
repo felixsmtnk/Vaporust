@@ -5,6 +5,25 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## ✅ 0.10.2-alpha: Spanish interface, "Freeze and exit"
+
+- **Spanish interface** (Español): the whole program is translated; on a Spanish Windows it is picked by
+  itself, otherwise in "Settings -> Window -> Interface language". The GitHub page is in Spanish too:
+  [README.es.md](README.es.md).
+- **"Freeze and exit"** (experimental, [#6](../../issues/6)): once steamwebhelper is frozen in a game,
+  Vaporust closes itself and takes no memory at all. Turn it on in "Settings -> Launching games" (the
+  "Experimental features" switch must be on, freezing must be "Fully"). Know before turning it on:
+  - After the game nobody unfreezes or closes Steam: it stays open with a frozen interface. Its window,
+    the overlay (Shift+Tab) and its tray icon may not respond, and Steam does not close by itself.
+  - To put everything back, start Vaporust again: it unfreezes Steam, then "Vaporust" -> "Close Steam".
+  - Playtime, achievements and cloud saves are handled by steam.exe itself, not by the frozen browser,
+    so they should keep working, but this mode is little tested: after the game check that the saves
+    reached the cloud.
+  - Vaporust closes about 40 s after the game starts (when the freeze has held for two checks in a row),
+    and not while a download or a file operation runs. Friends, chat and notifications do not work until
+    the next start. Webhelper processes Steam starts after Vaporust closed are not frozen.
+  - Only the "Fully" mode: "Softly" needs Vaporust to keep trimming the memory.
+
 ## ✅ 0.10.1-alpha: editable library shelves, chat pictures, wallet
 
 - Library home shelves as in Steam: add a shelf ("+ Add shelf"), change what it shows (click its title),
