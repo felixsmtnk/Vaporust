@@ -345,7 +345,6 @@ impl LauncherApp {
                         w.tab = Tab::Wishlist;
                         w.pages.clear();
                     }
-                    region_combo(ui, &st.country.clone(), &mut self.settings.store_country, &mut cmds, w);
                     // Search: a dark field with a blue magnifier button, as on the Steam store.
                     let (b, _) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::hover());
                     let go = ui.interact(b, ui.id().with("store_search_go"), egui::Sense::click());
@@ -961,6 +960,8 @@ fn home_view(
     const CARD_W: f32 = 230.0;
     const GAP: f32 = 10.0;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        // As on the Steam store: the shelves keep a readable width in a wide window.
+        theme::centered(ui, 1240.0, |ui| {
         for (title, ids, tab, chart_no) in shelves {
             // An empty wishlist discount shelf is not shown.
             if tab == Tab::Wishlist && ids.as_ref().map_or(true, |r| r.as_ref().map_or(true, |v| v.is_empty())) {
@@ -1005,6 +1006,7 @@ fn home_view(
             }
         }
         ui.add_space(8.0);
+        });
     });
 }
 
@@ -1178,6 +1180,8 @@ fn game_page(
         area = area.vertical_scroll_offset(off as f32);
     }
     area.show(ui, |ui| {
+        // As on the Steam store: the page keeps its width and stays in the middle of a wide window.
+        theme::centered(ui, 1060.0, |ui| {
         // Steam store page colors (the web store palette).
         let link = egui::Color32::from_rgb(102, 192, 244);
         let label_c = egui::Color32::from_rgb(85, 105, 120);
@@ -1554,6 +1558,7 @@ fn game_page(
                 });
             }
         }
+        });
     });
 }
 
@@ -1685,32 +1690,6 @@ pub(crate) fn ru_date(d: &str) -> String {
     }
 }
 
-/// Price region choice (country). By default - the Steam wallet region.
-fn region_combo(ui: &mut egui::Ui, current: &str, saved: &mut Option<String>, cmds: &mut Vec<Cmd>, w: &mut StoreWin) {
-    let label = store::COUNTRIES()
-        .iter()
-        .find(|(c, _)| *c == current)
-        .map(|(_, n)| n.to_string())
-        .unwrap_or_else(|| if current.is_empty() { "...".into() } else { current.to_string() });
-    egui::ComboBox::from_id_salt("country")
-        .selected_text(label)
-        .show_ui(ui, |ui| {
-            for &(cc, name) in store::COUNTRIES().iter() {
-                if ui.selectable_label(current == cc, name).clicked() && current != cc {
-                    *saved = Some(cc.to_string());
-                    cmds.push(Cmd::Store(StoreCmd::Country(cc.to_string())));
-                    w.asked.clear();
-                    w.deals_asked = false;
-                    w.events_asked = false;
-                    if let Some(&p) = w.pages.last() {
-                        cmds.push(Cmd::Store(StoreCmd::Details(vec![p])));
-                    }
-                }
-            }
-        })
-        .response
-        .on_hover_text(tr!("Регион цен. По умолчанию - регион вашего кошелька Steam.", "Price region. By default - the region of your Steam wallet."));
-}
 
 /// A section of the Steam store bar: white text on the blue band, a lighter plate on hover / when open.
 fn store_bar_item(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {

@@ -45,6 +45,8 @@ pub enum Action {
     AskInstall(u32, String),
     /// Uninstall the game from disk (with confirmation).
     Uninstall(u32, String),
+    /// A change of the library home shelves.
+    Shelf(ShelfEdit),
 }
 
 /// State needed for the buttons (the same for all rows of a frame).
@@ -214,8 +216,8 @@ pub fn list(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, sort: &mu
 }
 
 /// Grid of covers. Only visible rows are drawn (and loaded).
-/// `recent` - the "Recent games" shelf as the first row (as on Steam's library home); empty - no shelf.
-pub fn grid(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, recent: &[Row], next: &[Row]) -> Option<Action> {
+/// `shelves` - the library home shelves above the grid; `kinds` - what a shelf can show (empty - no shelf editing).
+pub fn grid(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, shelves: &[Shelf], kinds: &[(String, String)]) -> Option<Action> {
     let mut out = None;
     // How many covers at least 140 points wide fit, stretched to the full width -
     // no empty space is left on the right at any window size.
@@ -226,16 +228,10 @@ pub fn grid(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, recent: &
     let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).clamp(min_w, 260.0);
     let tile = egui::vec2(w, w * 1.5);
     let row_h = tile.y + gap;
-    // The "Recent games" shelf on top, the same size as the grid (same number of covers per row),
-    // plus a caption. Rows differ in height, so visible rows are computed manually (show_viewport).
+    // Shelves on top (the same cover size as the grid, one row each, with a caption), then the
+    // "ALL GAMES (n)" header, as on the Steam library home. Rows differ in height, so visible rows
+    // are computed manually (show_viewport). Empty shelves keep their header, so they can be changed.
     let label_h = 26.0;
-    // Under the shelf - a separator line: the shelf and the full list are different sections.
-    // Shelves on top, then the "ALL GAMES (n)" header, as on the Steam library home.
-    // The shelves: "Recent Games" and "Play Next" (owned, never launched), each a caption and one row.
-    let shelves: Vec<(&str, &[Row], u8)> = [(tr!("Недавние игры", "Recent Games"), recent, 0u8), (tr!("Во что сыграть дальше", "Play Next"), next, 2u8)]
-        .into_iter()
-        .filter(|s| !s.1.is_empty())
-        .collect();
     let one_shelf = label_h + row_h + 8.0;
     let shelf_h = shelves.len() as f32 * one_shelf + label_h;
     let n_rows = rows.len().div_ceil(cols);
@@ -259,28 +255,57 @@ pub fn grid(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, recent: &
             let rect = egui::Rect::from_min_size(egui::pos2(origin.x, origin.y + y), egui::vec2(width, h));
             ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Min)))
         };
-        for (i, (title, list, section)) in shelves.iter().enumerate() {
+        for (i, shelf) in shelves.iter().enumerate() {
             let top = i as f32 * one_shelf;
             if vp.min.y < top + one_shelf && vp.max.y > top {
                 let mut lab = row_ui(ui, top, label_h);
                 lab.set_width(width - 16.0);
-                theme::shelf_title(&mut lab, title);
+                shelf_header(&mut lab, i, shelves.len(), shelf, kinds, &mut out);
                 let mut child = row_ui(ui, top + label_h, row_h);
                 child.spacing_mut().item_spacing.x = gap;
-                for r in list.iter().take(cols) {
-                    tile_ui(&mut child, r, c, covers, tile, *section, &mut out);
+                if shelf.rows.is_empty() {
+                    child.add_space(4.0);
+                    child.label(egui::RichText::new(tr!("Здесь пока нет игр.", "No games here yet.")).size(12.5).color(theme::DIM));
+                }
+                for r in shelf.rows.iter().take(cols) {
+                    // Each shelf has its own hover animation id: one game can be on several shelves.
+                    tile_ui(&mut child, r, c, covers, tile, 10u8.saturating_add(i as u8), &mut out);
                 }
             }
         }
         if vp.min.y < shelf_h {
             let mut lab = row_ui(ui, shelf_h - label_h, label_h);
             lab.set_width(width - 16.0);
+            let right = origin.x + width - 16.0;
+            // "+ Add shelf" on the right of the list header (only on the library home).
+            let mut line_end = right;
+            if !kinds.is_empty() {
+                let text = tr!("+ Добавить полку", "+ Add shelf");
+                let g = lab.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.5), theme::TEXT2);
+                let r = egui::Rect::from_min_size(egui::pos2(right - g.size().x - 6.0, lab.max_rect().top() + 3.0), egui::vec2(g.size().x + 6.0, 20.0));
+                let resp = lab.interact(r, lab.id().with("add_shelf"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let col = if resp.hovered() { egui::Color32::WHITE } else { theme::TEXT2 };
+                lab.painter().galley_with_override_text_color(egui::pos2(r.left() + 3.0, r.center().y - g.size().y / 2.0), g, col);
+                let pid = lab.id().with("add_shelf_menu");
+                if resp.clicked() {
+                    lab.memory_mut(|m| m.toggle_popup(pid));
+                }
+                egui::popup::popup_below_widget(&lab, pid, &resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    ui.set_min_width(220.0);
+                    for (k, t) in kinds {
+                        if ui.selectable_label(false, t).clicked() {
+                            out = Some(Action::Shelf(ShelfEdit::Add(k.clone())));
+                        }
+                    }
+                });
+                line_end = r.left() - 10.0;
+            }
             let mut job = theme::spaced(&c.list_title.to_uppercase(), theme::semibold(12.5), theme::SECTION, 1.0);
             job.append(&format!("  ({})", rows.len()), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: theme::DIM, ..Default::default() });
             let resp = lab.add(egui::Label::new(job).selectable(false));
             let y = resp.rect.center().y + 1.0;
-            if resp.rect.right() + 10.0 < origin.x + width - 16.0 {
-                lab.painter().hline(resp.rect.right() + 10.0..=origin.x + width - 16.0, y, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(103, 112, 123, 70)));
+            if resp.rect.right() + 10.0 < line_end {
+                lab.painter().hline(resp.rect.right() + 10.0..=line_end, y, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(103, 112, 123, 70)));
             }
         }
         let first = (((vp.min.y - shelf_h) / row_h).floor().max(0.0)) as usize;
@@ -296,7 +321,7 @@ pub fn grid(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, recent: &
     out
 }
 
-/// `section` - where the tile is (0 the "Recent" shelf, 1 the grid): one game can be in both, and
+/// `section` - where the tile is (1 the grid, 10 + n the shelf n): one game can be in both, and
 /// each has its own hover animation - otherwise both were highlighted.
 fn tile_ui(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, tile: egui::Vec2, section: u8, out: &mut Option<Action>) {
     // The grid slot is normal size, but clicks and hover are caught on an enlarged area: otherwise
@@ -1127,3 +1152,78 @@ fn family_text(r: &Row, c: &Ctx) -> String {
 
 /// For the screenshot tour: open the grid at row N (value N + 1, 0 - leave as is).
 pub static TOUR_GRID_ROW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One library home shelf: its kind (settings), title and games.
+pub struct Shelf {
+    pub kind: String,
+    pub title: String,
+    pub rows: Vec<Row>,
+}
+
+/// What the user did with the shelves.
+pub enum ShelfEdit {
+    Add(String),
+    /// Show another kind on shelf N.
+    Set(usize, String),
+    Remove(usize),
+    /// Move shelf N up (true) or down.
+    Move(usize, bool),
+}
+
+/// A shelf caption as in Steam: the title with a caret opens the choice of what the shelf shows,
+/// the menu also moves and removes it; the "x" on the right removes the shelf.
+fn shelf_header(ui: &mut egui::Ui, i: usize, n: usize, shelf: &Shelf, kinds: &[(String, String)], out: &mut Option<Action>) {
+    let font = theme::semibold(15.0);
+    let g = ui.painter().layout_no_wrap(shelf.title.clone(), font, theme::SECTION);
+    let top = ui.max_rect().top();
+    let left = ui.max_rect().left();
+    let right = ui.max_rect().right();
+    let title_r = egui::Rect::from_min_size(egui::pos2(left, top + 2.0), egui::vec2(g.size().x + 22.0, 22.0));
+    let resp = ui.interact(title_r, ui.id().with(("shelf_title", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let col = if resp.hovered() { egui::Color32::WHITE } else { theme::SECTION };
+    ui.painter().galley_with_override_text_color(egui::pos2(left, title_r.center().y - g.size().y / 2.0), g.clone(), col);
+    theme::icon_caret(ui.painter(), egui::Rect::from_center_size(egui::pos2(left + g.size().x + 11.0, title_r.center().y + 1.0), egui::vec2(9.0, 9.0)), col);
+    // The removal cross: visible while the pointer is over the shelf caption.
+    let row = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, top + 26.0));
+    let hover = ui.rect_contains_pointer(row);
+    let x_r = egui::Rect::from_center_size(egui::pos2(right - 9.0, title_r.center().y), egui::vec2(18.0, 18.0));
+    let mut line_end = right;
+    if hover {
+        let x = ui.interact(x_r, ui.id().with(("shelf_x", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Убрать полку", "Remove the shelf"));
+        let c = if x.hovered() { egui::Color32::WHITE } else { theme::TEXT2 };
+        let r = x_r.shrink(5.0);
+        let st = egui::Stroke::new(1.5_f32, c);
+        ui.painter().line_segment([r.left_top(), r.right_bottom()], st);
+        ui.painter().line_segment([r.right_top(), r.left_bottom()], st);
+        if x.clicked() {
+            *out = Some(Action::Shelf(ShelfEdit::Remove(i)));
+        }
+        line_end = x_r.left() - 6.0;
+    }
+    let y = title_r.center().y + 1.0;
+    if title_r.right() + 8.0 < line_end {
+        ui.painter().hline(title_r.right() + 8.0..=line_end, y, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(103, 112, 123, 70)));
+    }
+    let pid = ui.id().with(("shelf_menu", i));
+    if resp.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(pid));
+    }
+    egui::popup::popup_below_widget(ui, pid, &resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        ui.set_min_width(220.0);
+        for (k, t) in kinds {
+            if ui.selectable_label(*k == shelf.kind, t).clicked() && *k != shelf.kind {
+                *out = Some(Action::Shelf(ShelfEdit::Set(i, k.clone())));
+            }
+        }
+        ui.separator();
+        if i > 0 && ui.button(tr!("Выше", "Move up")).clicked() {
+            *out = Some(Action::Shelf(ShelfEdit::Move(i, true)));
+        }
+        if i + 1 < n && ui.button(tr!("Ниже", "Move down")).clicked() {
+            *out = Some(Action::Shelf(ShelfEdit::Move(i, false)));
+        }
+        if ui.button(tr!("Убрать полку", "Remove the shelf")).clicked() {
+            *out = Some(Action::Shelf(ShelfEdit::Remove(i)));
+        }
+    });
+}

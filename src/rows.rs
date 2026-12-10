@@ -133,53 +133,61 @@ impl LauncherApp {
         rows
     }
 
-    pub(crate) fn build_rows(&self, map: &HashMap<u32, Row>, net: &NetState) -> Vec<Row> {
+    /// Whether a row belongs to a collection (None - "All games": without "Hidden", family games by
+    /// the setting). The same rules for the shown list and for the library home shelves.
+    pub(crate) fn coll_pred<'a>(&'a self, id: Option<&'a str>, net: &'a NetState) -> Box<dyn Fn(&Row) -> bool + 'a> {
         let colls = net.collections.as_deref().unwrap_or(&[]);
         let hidden: std::collections::HashSet<u32> = colls
             .iter()
             .find(|c| c.id == "hidden")
             .map(|c| c.apps.iter().copied().collect())
             .unwrap_or_default();
-        let selected = self.collection.as_ref().and_then(|id| colls.iter().find(|c| &c.id == id));
-        let filter = self.filter.to_lowercase();
-        let has_update = |r: &Row| r.needs_update || net.updates.as_ref().is_some_and(|u| u.contains(&r.appid));
-        // A smart collection: its rules (the genre is checked below with the store tags).
-        let smart = self.collection.as_deref().and_then(|id| id.strip_prefix(smartcoll::PREFIX)).and_then(|i| i.parse::<usize>().ok()).and_then(|i| self.settings.smart.get(i)).cloned();
-        let smart_rules = smart.clone().map(|mut s| {
+        let selected = id.and_then(|id| colls.iter().find(|c| c.id == id));
+        let has_update = move |r: &Row| r.needs_update || net.updates.as_ref().is_some_and(|u| u.contains(&r.appid));
+        // A smart collection: its rules (the genre is checked separately with the store tags).
+        let smart_rules = id.and_then(|id| id.strip_prefix(smartcoll::PREFIX)).and_then(|i| i.parse::<usize>().ok()).and_then(|i| self.settings.smart.get(i)).cloned().map(|mut s| {
             s.genre = None;
             s
         });
+        let show_family = self.settings.show_family;
+        Box::new(move |r: &Row| match (id, selected) {
+            (Some(FAMILY), _) => r.family,
+            (Some(UNPLAYED), _) => !r.family && r.playtime_min == Some(0) && !hidden.contains(&r.appid),
+            (Some(READY), _) => r.ready && !has_update(r) && !hidden.contains(&r.appid),
+            (Some(UPDATES), _) => r.ready && has_update(r),
+            (Some(id), _) if id.starts_with(smartcoll::PREFIX) => smart_rules.as_ref().is_some_and(|s| s.fits(r, None, has_update(r))) && !hidden.contains(&r.appid),
+            (_, Some(c)) => match &c.filter {
+                // A Steam dynamic collection: by its filters (store tags as loaded so far).
+                Some(f) => {
+                    let tags: Option<Vec<u32>> = net.store.lock().unwrap().apps.get(&r.appid).map(|a| a.tags.iter().map(|t| t.id).collect());
+                    let facts = crate::dynfilter::Facts {
+                        appid: r.appid,
+                        name: &r.name,
+                        installed: r.installed,
+                        played: r.playtime_min.unwrap_or(0) > 0,
+                        tags: tags.as_deref(),
+                    };
+                    f.contains(&facts, &c.added, &c.removed)
+                }
+                None => c.apps.contains(&r.appid),
+            },
+            // A collection that no longer exists: nothing.
+            (Some(_), None) => false,
+            (None, _) => !hidden.contains(&r.appid) && (show_family || !r.family),
+        })
+    }
+
+    pub(crate) fn build_rows(&self, map: &HashMap<u32, Row>, net: &NetState) -> Vec<Row> {
+        let filter = self.filter.to_lowercase();
+        let smart = self.collection.as_deref().and_then(|id| id.strip_prefix(smartcoll::PREFIX)).and_then(|i| i.parse::<usize>().ok()).and_then(|i| self.settings.smart.get(i)).cloned();
+        let in_coll = self.coll_pred(self.collection.as_deref(), net);
         let mut rows: Vec<Row> = map
             .values()
             .cloned()
             .filter(|r| !self.only_installed || r.installed)
             // README screenshots (tour, private): the user's own non-Steam games are not shown.
             .filter(|r| !(custom::is_custom(r.appid) && crate::demo::on()))
-            // Collection: when selected - only its games; "all games" - without "Hidden", as in Steam.
-            // "Family library" - only family games; in "All games" - by the checkbox in settings.
-            .filter(|r| match (self.collection.as_deref(), selected) {
-                (Some(FAMILY), _) => r.family,
-                (Some(UNPLAYED), _) => !r.family && r.playtime_min == Some(0) && !hidden.contains(&r.appid),
-                (Some(READY), _) => r.ready && !has_update(r) && !hidden.contains(&r.appid),
-                (Some(UPDATES), _) => r.ready && has_update(r),
-                (Some(id), _) if id.starts_with(smartcoll::PREFIX) => smart_rules.as_ref().is_some_and(|s| s.fits(r, None, has_update(r))) && !hidden.contains(&r.appid),
-                (_, Some(c)) => match &c.filter {
-                    // A Steam dynamic collection: by its filters (store tags as loaded so far).
-                    Some(f) => {
-                        let tags: Option<Vec<u32>> = net.store.lock().unwrap().apps.get(&r.appid).map(|a| a.tags.iter().map(|t| t.id).collect());
-                        let facts = crate::dynfilter::Facts {
-                            appid: r.appid,
-                            name: &r.name,
-                            installed: r.installed,
-                            played: r.playtime_min.unwrap_or(0) > 0,
-                            tags: tags.as_deref(),
-                        };
-                        f.contains(&facts, &c.added, &c.removed)
-                    }
-                    None => c.apps.contains(&r.appid),
-                },
-                _ => !hidden.contains(&r.appid) && (self.settings.show_family || !r.family),
-            })
+            .filter(|r| in_coll(r))
             .filter(|r| r.name.to_lowercase().contains(&filter))
             .collect();
         // Genre: the game's first 8 store tags (like the most prominent tags on the Steam page).
@@ -232,6 +240,91 @@ impl LauncherApp {
         match &self.genre {
             Some(g) => format!("{title} · {g}"),
             None => title,
+        }
+    }
+}
+
+/// Library home shelves, as in Steam: the user adds, changes, removes and moves them.
+/// Kinds: "recent", "next", "most", "installed", "updates", "family" and "coll:<collection id>".
+pub(crate) const SHELF_KINDS: [&str; 6] = ["recent", "next", "most", "installed", "updates", "family"];
+
+impl LauncherApp {
+    /// All shelf kinds that can be chosen now, with their titles (collections included).
+    pub(crate) fn shelf_kinds(&self, net: &NetState) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = SHELF_KINDS.iter().map(|k| (k.to_string(), shelf_title(k, self, net))).collect();
+        for c in net.collections.as_deref().unwrap_or(&[]) {
+            if c.id != "hidden" {
+                out.push((format!("coll:{}", c.id), c.name.clone()));
+            }
+        }
+        for (i, s) in self.settings.smart.iter().enumerate() {
+            out.push((format!("coll:{}{i}", smartcoll::PREFIX), s.name.clone()));
+        }
+        out
+    }
+
+    /// The games of one shelf (at most `limit`), in the order of the shelf.
+    pub(crate) fn shelf_rows(&self, kind: &str, map: &HashMap<u32, Row>, net: &NetState, limit: usize) -> Vec<Row> {
+        let all = self.coll_pred(None, net);
+        let mut r: Vec<Row> = match kind.strip_prefix("coll:") {
+            Some(id) => {
+                let p = self.coll_pred(Some(id), net);
+                map.values().filter(|r| p(r)).cloned().collect()
+            }
+            None => map.values().filter(|r| all(r)).cloned().collect(),
+        };
+        r.retain(|r| !(custom::is_custom(r.appid) && crate::demo::on()));
+        let has_update = |r: &Row| r.needs_update || net.updates.as_ref().is_some_and(|u| u.contains(&r.appid));
+        let name = |r: &Row| r.name.to_lowercase();
+        match kind {
+            "recent" => {
+                r.retain(|r| r.last_played > 0);
+                r.sort_by(|a, b| b.last_played.cmp(&a.last_played));
+            }
+            // Owned games never launched, installed ones first (Steam's "Play Next" idea).
+            "next" => {
+                r.retain(|r| r.playtime_min == Some(0) && !r.family && !custom::is_custom(r.appid));
+                r.sort_by_key(|r| (!r.installed, name(r)));
+            }
+            "most" => {
+                r.retain(|r| r.playtime_min.unwrap_or(0) > 0);
+                r.sort_by(|a, b| b.playtime_min.cmp(&a.playtime_min));
+            }
+            "installed" => {
+                r.retain(|r| r.ready);
+                r.sort_by(|a, b| b.last_played.cmp(&a.last_played).then_with(|| name(a).cmp(&name(b))));
+            }
+            "updates" => {
+                r.retain(|r| r.ready && has_update(r));
+                r.sort_by_key(name);
+            }
+            "family" => {
+                r.retain(|r| r.family);
+                r.sort_by_key(name);
+            }
+            // A collection: recently played first, as Steam sorts a collection shelf by default.
+            _ => r.sort_by(|a, b| b.last_played.cmp(&a.last_played).then_with(|| name(a).cmp(&name(b)))),
+        }
+        r.truncate(limit);
+        r
+    }
+}
+
+/// A shelf's title.
+pub(crate) fn shelf_title(kind: &str, app: &LauncherApp, net: &NetState) -> String {
+    match kind {
+        "recent" => tr!("Недавние игры", "Recent Games").into(),
+        "next" => tr!("Во что сыграть дальше", "Play Next").into(),
+        "most" => tr!("Больше всего часов", "Most Played").into(),
+        "installed" => tr!("Установленные", "Installed").into(),
+        "updates" => tr!("Есть обновление", "Update Available").into(),
+        "family" => tr!("Семейная библиотека", "Family Library").into(),
+        k => {
+            let id = k.strip_prefix("coll:").unwrap_or(k);
+            if let Some(i) = id.strip_prefix(smartcoll::PREFIX).and_then(|i| i.parse::<usize>().ok()) {
+                return app.settings.smart.get(i).map(|s| s.name.clone()).unwrap_or_else(|| tr!("Коллекция", "Collection").into());
+            }
+            net.collections.as_deref().and_then(|c| c.iter().find(|c| c.id == id)).map(|c| c.name.clone()).unwrap_or_else(|| tr!("Коллекция", "Collection").into())
         }
     }
 }

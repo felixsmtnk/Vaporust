@@ -1307,7 +1307,6 @@ Price history	Історія цін
 Price history comes from IsThereAnyDeal. It needs your own free key: sign in on isthereanydeal.com, open "My Apps", create an app and copy its API key.	Історія цін береться з IsThereAnyDeal. Потрібен свій безкоштовний ключ: увійдіть на isthereanydeal.com, відкрийте «My Apps», створіть застосунок і скопіюйте API key.
 Price over 30 days	Ціна за 30 днів
 Price per item (with fees):	Ціна за штуку (з комісією):
-Price region. By default - the region of your Steam wallet.	Регіон цін. За замовчуванням - регіон вашого гаманця Steam.
 Privacy Settings	Налаштування приватності
 Privacy settings saved.	Налаштування приватності збережено.
 Private (only me)	Приховано (лише я)
@@ -2542,3 +2541,17 @@ you receive {}	ви отримаєте {}
 {}: could not unpin: {e}	{}: відкріпити не вдалося: {e}
 {}: version unpinned.	{}: версію відкріплено.
 ﻿appid;Name;Installed;Size, GB;Hours played;Family library;Collections\r\n	﻿appid;Назва;Встановлена;Розмір, ГБ;Годин у грі;Сімейна бібліотека;Колекції\r\n
++ Add shelf	+ Додати полицю
+Family Library	Сімейна бібліотека
+Most Played	Найбільше годин
+Move down	Нижче
+Move up	Вище
+No games here yet.	Тут поки немає ігор.
+Price region	Регіон цін
+Remove the shelf	Прибрати полицю
+Store prices are shown for this region. By default - the region of your Steam wallet.	Ціни в магазині показуються для цього регіону. Типово - регіон вашого гаманця Steam.
+Translations folder	Тека перекладів
+Update Available	Є оновлення
+Your own translation: a <code>.tsv file in this folder (sample: lang/template.tsv on GitHub). It shows in the list after a restart.	Власний переклад: файл <код>.tsv у цій теці (зразок - lang/template.tsv на GitHub). З'явиться у списку після перезапуску.
+as the wallet	як у гаманця
+Off	Вимкнені

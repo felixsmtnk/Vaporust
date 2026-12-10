@@ -143,10 +143,6 @@ pub fn set_code(code: &str) {
     CUR.store(i, Ordering::Relaxed);
 }
 
-pub fn code() -> &'static str {
-    &cur().code
-}
-
 /// Language of Steam texts (the l= and language parameters).
 pub fn steam() -> &'static str {
     cur().steam
@@ -266,6 +262,7 @@ fn fill(en_tpl: &str, tr_tpl: &str, en_out: &str) -> Option<String> {
 }
 
 /// Whether a translated template uses exactly the placeholders of the English one (for the checks).
+#[cfg(test)]
 pub fn same_placeholders(en_tpl: &str, tr_tpl: &str) -> bool {
     let ph = |t: &str| -> Option<Vec<String>> {
         let mut v: Vec<String> = pieces(t)?.into_iter().filter_map(|p| if let Piece::Ph(s) = p { Some(s) } else { None }).collect();
@@ -297,10 +294,6 @@ pub fn windows_lang() -> &'static str {
         0x19 | 0x22 | 0x23 | 0x3f => "ru",
         _ => "en",
     }
-}
-
-pub fn windows_is_russian() -> bool {
-    windows_lang() != "en"
 }
 
 fn windows_primary() -> u16 {

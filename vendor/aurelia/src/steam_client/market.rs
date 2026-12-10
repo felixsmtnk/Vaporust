@@ -221,6 +221,13 @@ pub async fn my_listings_via(web: &WebSession) -> Result<MyMarketState> {
 
 /// Fetch the account's Steam Wallet balance over an existing web session.
 pub async fn wallet_via(web: &WebSession) -> Result<WalletBalance> {
+    // vaporust: the new market page (December 2026) no longer has `g_rgWalletInfo`; the own
+    // inventory page still has it, with the price rules (and is 8 times smaller). The market page
+    // stays as the fallback.
+    let url = format!("https://steamcommunity.com/profiles/{}/inventory/", web.steam_id());
+    if let Ok(w) = web.get_text(&url).await.and_then(|b| parse_wallet(&b)) {
+        return Ok(w);
+    }
     let body = web.get_text("https://steamcommunity.com/market/").await?;
     parse_wallet(&body)
 }

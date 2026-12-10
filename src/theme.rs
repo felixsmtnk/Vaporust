@@ -376,18 +376,6 @@ pub fn caps_title(ui: &mut egui::Ui, text: &str, count: Option<usize>) -> egui::
     ui.add(egui::Label::new(job).selectable(false))
 }
 
-/// A shelf header of the library home ("Recent Games"): normal case, a thin line to the right.
-pub fn shelf_title(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let resp = ui.add(egui::Label::new(egui::RichText::new(text).font(semibold(15.0)).color(SECTION)).selectable(false));
-    let y = resp.rect.center().y + 1.0;
-    let x0 = resp.rect.right() + 10.0;
-    let x1 = ui.max_rect().right();
-    if x1 > x0 {
-        ui.painter().line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(103, 112, 123, 70)));
-    }
-    resp
-}
-
 /// The Steam on/off switch (settings).
 pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let size = egui::vec2(34.0, 18.0);

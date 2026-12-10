@@ -51,6 +51,7 @@
 ( smart )	( умная )
 (empty)\n	(пусто)\n
 (it is these hours now)	(сейчас эти часы)
++ Add shelf	+ Добавить полку
 , leftovers: {}	, остатки: {}
 , {fam} more in the family library	, еще {fam} в семейной библиотеке
 , {} installed	, установлено {}
@@ -619,6 +620,7 @@ FRIEND IS PLAYING	ДРУГ ИГРАЕТ
 FRIEND ONLINE	ДРУГ В СЕТИ
 Failed: {e}	Не получилось: {e}
 Failed: {}	Не получилось: {}
+Family Library	Семейная библиотека
 Family invitation sent (Steam asks to confirm by email).	Приглашение в семью отправлено (Steam попросит подтвердить по почте).
 Family library	Семейная библиотека
 Family library (owner: {n})	Семейная библиотека (владелец: {n})
@@ -1017,6 +1019,7 @@ Mods enabled: {} of {}	Включено модов: {} из {}
 Mods: {}, you are subscribed to {}	Модов: {}, из них вы подписаны на {}
 More	Еще
 More...	Еще...
+Most Played	Больше всего часов
 Most common first	Сначала частые
 Most helpful in 3 months	Полезные за 3 месяца
 Most helpful in 6 months	Полезные за полгода
@@ -1027,7 +1030,9 @@ Most helpful this year	Полезные за год
 Most hours	Больше всего часов
 Most played	Больше всего игроков
 Move	Перенести
+Move down	Ниже
 Move to:	Перенести в:
+Move up	Выше
 Move: Steam has a single library folder, nowhere to move.	Перенос: у Steam одна папка библиотеки, переносить некуда.
 Moving cancelled (the original files are in place).	Перенос отменен (исходные файлы на месте).
 Moving files	Перенос файлов
@@ -1088,6 +1093,7 @@ No comparison	Без сравнения
 No connection to Steam	Нет связи со Steam
 No connection to Steam: {e:#}	Нет связи со Steam: {e:#}
 No events.	Событий нет.
+No games here yet.	Здесь пока нет игр.
 No games in the last two weeks.	За две недели игр не было.
 No games to make a pack for.	Нет игр, для которых можно создать набор.
 No games yet	Игр пока нет
@@ -1175,6 +1181,7 @@ ON DISK	НА ДИСКЕ
 OPEN AT STARTUP	ПРИ ЗАПУСКЕ ОТКРЫВАТЬ
 OR WITH A QR CODE	ИЛИ ПО QR-КОДУ
 Oct	окт
+Off	Выключены
 Offer made: confirm it in the Steam Mobile app.	Предложение создано: подтвердите его в мобильном приложении Steam.
 Offline	Не в сети
 Offline mode: games from the saved list, launched through Steam without network.\n{}	Автономный режим: игры из сохраненного списка, запуск через Steam без сети.\n{}
@@ -1308,7 +1315,7 @@ Price history	История цен
 Price history comes from IsThereAnyDeal. It needs your own free key: sign in on isthereanydeal.com, open "My Apps", create an app and copy its API key.	История цен берется с IsThereAnyDeal. Нужен свой бесплатный ключ: войдите на isthereanydeal.com, откройте «My Apps», создайте приложение и скопируйте API key.
 Price over 30 days	Цена за 30 дней
 Price per item (with fees):	Цена за штуку (с комиссией):
-Price region. By default - the region of your Steam wallet.	Регион цен. По умолчанию - регион вашего кошелька Steam.
+Price region	Регион цен
 Privacy Settings	Настройки приватности
 Privacy settings saved.	Настройки приватности сохранены.
 Private (only me)	Скрыто (только я)
@@ -1398,6 +1405,7 @@ Remove from the list (the login to this account will be forgotten)	Убрать 
 Remove from the queue (the downloaded files stay on disk)	Убрать из очереди (скачанное останется на диске)
 Remove from this list	Убрать из этого списка
 Remove from wishlist	Убрать из списка желаемого
+Remove the shelf	Убрать полку
 Removed from favorites.	Убрано из избранного.
 Removed from the cart.	Убрано из корзины.
 Rename	Переименовать
@@ -1722,6 +1730,7 @@ Storage	Хранилище
 Store	Магазин
 Store Page	Страница в магазине
 Store page	Страница в магазине
+Store prices are shown for this region. By default - the region of your Steam wallet.	Цены в магазине показываются для этого региона. По умолчанию - регион вашего кошелька Steam.
 Subscribe	Подписаться
 Subscribe (Steam downloads the mod when the game starts)	Подписаться (Steam скачает мод при запуске игры)
 Subscribe to all ({})	Подписаться на все ({})
@@ -1933,6 +1942,7 @@ Trading, gifts, market	Торговля, подарки, площадка
 Trailer	Трейлер
 Trailer: {}	Трейлер: {}
 Trailers	Трейлеры
+Translations folder	Папка переводов
 Try again	Еще раз
 Turkey ($)	Турция ($)
 Turkey - Istanbul	Турция - Стамбул
@@ -1976,6 +1986,7 @@ Unsubscribe	Отписаться
 Up	Выше
 Up Next ({n})	Далее ({n})
 Update	Обновить
+Update Available	Есть обновление
 Update available	Есть обновление
 Update cancelled.	Обновление отменено.
 Update failed: {e}	Обновление не удалось: {e}
@@ -2155,6 +2166,7 @@ Your own cover, background, logo and icon for the game	Своя обложка, 
 Your own free IsThereAnyDeal key: game pages then show the Steam price history. The key stays on this PC and is sent only to isthereanydeal.com.	Свой бесплатный ключ IsThereAnyDeal: на странице игры появится история цен в Steam. Ключ хранится только на этом ПК и уходит только на isthereanydeal.com.
 Your own note for the game (only you see it)	Своя заметка к игре (видна только вам)
 Your own review of the game (or edit the one you wrote)	Свой обзор игры (или изменить уже написанный)
+Your own translation: a <code>.tsv file in this folder (sample: lang/template.tsv on GitHub). It shows in the list after a restart.	Свой перевод: файл <код>.tsv в этой папке (образец - lang/template.tsv на GitHub). Появится в списке после перезапуска.
 Your points: {}	У вас очков: {}
 Your reply	Ваш ответ
 Your screenshots of this game: on the PC and in the Steam cloud	Ваши скриншоты этой игры: на ПК и в облаке Steam
@@ -2185,6 +2197,7 @@ answer {s}	ответ {s}
 any	неважно
 as Steam picks	как решит Steam
 as in Steam	как в Steam
+as the wallet	как у кошелька
 at {}	по {}
 away	отошел
 backup: {e}	копия: {e}

@@ -5,6 +5,20 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## 🔧 Ready, comes in the next version
+
+- Library home shelves as in Steam: add a shelf ("+ Add shelf"), change what it shows (click its title),
+  move it up or down, remove it. Kinds: Recent Games, Play Next, Most Played, Installed, Update Available,
+  Family Library and any collection (smart ones too).
+- Chat: emoticons, stickers and room effects in the picker showed as empty tiles again - fixed.
+- Steam wallet: the new Steam market page no longer has the wallet data, so the balance showed "no data"
+  and selling had no price rules. The wallet is now read from the own inventory page.
+- Workshop mod page: tags in a row instead of one word per line, the large picture keeps its proportions,
+  the first thumbnail is no longer empty.
+- Store: the game page and the store home keep a readable width in a wide or maximized window; the price
+  region moved from the store bar to "Settings -> Store".
+- Settings: the "Experimental features" and "Notifications" switches say "Off" when off.
+
 ## ✅ 0.10.0-alpha: Aurelia 0.5.7, more of the Steam client, Ukrainian
 
 **Aurelia 0.5.7 and Steam changes**

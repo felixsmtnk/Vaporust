@@ -518,6 +518,15 @@ pub fn page_screenshots(html: &str) -> Vec<String> {
 }
 
 /// Mod page inside the program ("back" - in the Workshop header).
+/// The large preview of a mod page: reduced by Steam in its own proportions (no letterbox bars).
+fn preview_big(url: &str) -> String {
+    if url.contains("steamusercontent.com") && !url.contains('?') {
+        format!("{url}?imw=800&imh=450&ima=fit&impolicy=Letterbox&letterbox=false")
+    } else {
+        url.to_string()
+    }
+}
+
 pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &mut Vec<Cmd>) {
     let Some(id) = w.item else { return };
     let d = match ws.details.get(&id) {
@@ -546,28 +555,37 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
     ui.horizontal_top(|ui| {
         // On the left - a large image and a row of small ones, as in the Steam Workshop.
         // As in Steam: large images on the left (60% of the width), the subscription and info next to them on the right.
-        let big_w = (ui.available_width() * 0.6).clamp(240.0, 640.0);
+        let total = ui.available_width();
+        let big_w = (total * 0.6).clamp(240.0, 640.0);
+        // The right column gets a fixed width: without it, wrapped rows (tags) shrank to one letter.
+        let right_w = (total - big_w - 18.0).max(200.0);
         ui.vertical(|ui| {
             let big = egui::vec2(big_w, big_w * 9.0 / 16.0);
             ui.set_width(big.x);
             let cur = w.preview.min(d.previews.len().saturating_sub(1));
-            match d.previews.get(cur) {
-                Some(u) => {
-                    ui.add(egui::Image::new(crate::richtext::ugc_small(u, 800)).fit_to_exact_size(big).rounding(4.0));
-                }
-                None => {
-                    ui.allocate_exact_size(big, egui::Sense::hover());
+            // A dark frame with the picture in its own proportions (Steam previews are not all 16:9).
+            let (frame, _) = ui.allocate_exact_size(big, egui::Sense::hover());
+            ui.painter().rect_filled(frame, 4.0, egui::Color32::from_rgb(14, 20, 27));
+            if let Some(u) = d.previews.get(cur) {
+                let img = egui::Image::new(preview_big(u)).rounding(4.0);
+                match img.load_for_size(ui.ctx(), big) {
+                    Ok(egui::load::TexturePoll::Ready { texture }) => {
+                        let s = texture.size;
+                        let k = (big.x / s.x).min(big.y / s.y);
+                        img.paint_at(ui, egui::Rect::from_center_size(frame.center(), s * k));
+                    }
+                    Ok(_) => {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                    }
+                    Err(_) => {}
                 }
             }
             if d.previews.len() > 1 {
                 ui.horizontal_wrapped(|ui| {
                     for (i, u) in d.previews.iter().enumerate().take(12) {
-                        let r = ui.add(
-                            egui::Image::new(crate::richtext::ugc_small(u, 160))
-                                .fit_to_exact_size(egui::vec2(80.0, 45.0))
-                                .rounding(3.0)
-                                .sense(egui::Sense::click()),
-                        );
+                        let (rect, r) = ui.allocate_exact_size(egui::vec2(80.0, 45.0), egui::Sense::click());
+                        ui.painter().rect_filled(rect, 3.0, egui::Color32::from_rgb(14, 20, 27));
+                        egui::Image::new(crate::richtext::ugc_small(u, 160)).rounding(3.0).paint_at(ui, rect);
                         if i == cur {
                             ui.painter().rect_stroke(r.rect, 3.0, egui::Stroke::new(2.0_f32, crate::theme::ACCENT()));
                         }
@@ -580,6 +598,8 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
         });
         // On the right - the subscription and info.
         ui.vertical(|ui| {
+            ui.set_width(right_w);
+            ui.set_max_width(right_w);
             // Star rating, as in the Steam Workshop.
             let votes_all = d.votes_up + d.votes_down;
             if votes_all > 0 {

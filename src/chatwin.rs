@@ -798,7 +798,7 @@ impl ChatWin {
                             self.icons_retried = true;
                             for name in &list {
                                 let url = crate::effects::icon_url(name);
-                                if ui.ctx().try_load_image(&url, Default::default()).is_err() {
+                                if ui.ctx().try_load_texture(&url, Default::default(), Default::default()).is_err() {
                                     ui.ctx().forget_image(&url);
                                 }
                             }
@@ -960,7 +960,7 @@ fn picker_tile(ui: &mut egui::Ui, url: String, size: f32, tip: &str) -> egui::Re
     let fill = if resp.hovered() { egui::Color32::from_rgb(58, 68, 82) } else { crate::theme::CARD() };
     ui.painter().rect_filled(r, 5.0, fill);
     // The chat window redraws only on input: while the picture is still loading, look again soon.
-    if matches!(ui.ctx().try_load_image(&url, Default::default()), Ok(egui::load::ImagePoll::Pending { .. })) {
+    if matches!(ui.ctx().try_load_texture(&url, Default::default(), Default::default()), Ok(egui::load::TexturePoll::Pending { .. })) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
     }
     egui::Image::new(url).fit_to_exact_size(egui::vec2(size, size)).paint_at(ui, egui::Rect::from_center_size(r.center(), egui::vec2(size, size)));

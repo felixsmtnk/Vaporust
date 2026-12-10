@@ -317,7 +317,7 @@ impl LauncherApp {
                         }
                     });
                     row(ui, tr!("Экспериментальные функции", "Experimental features"), |ui| {
-                        check(ui, &mut self.settings.experimental, tr!("Включены", "On"));
+                        { let on = self.settings.experimental; check(ui, &mut self.settings.experimental, if on { tr!("Включены", "On") } else { tr!("Выключены", "Off") }) };
                     });
                     note(
                         ui,
@@ -1109,7 +1109,7 @@ impl LauncherApp {
             // ---------- Notifications ----------
             card(ui, tr!("Уведомления", "Notifications"), |ui| {
                 row(ui, tr!("Уведомления", "Notifications"), |ui| {
-                    check(ui, &mut self.settings.notify_on, tr!("Включены", "On"));
+                    { let on = self.settings.notify_on; check(ui, &mut self.settings.notify_on, if on { tr!("Включены", "On") } else { tr!("Выключены", "Off") }) };
                     ui.add_enabled(self.settings.notify_on, egui::Checkbox::new(&mut self.settings.notify_sound, tr!("Со звуком", "With sound")));
                     if ui.small_button(tr!("Проверить", "Test")).on_hover_text(tr!("Показать пробное уведомление", "Show a test notification")).clicked() {
                         crate::popup::push(crate::popup::Kind::Info, "Vaporust", tr!("Так будут выглядеть уведомления.", "This is how notifications will look."));
@@ -1170,6 +1170,29 @@ impl LauncherApp {
 
             // ---------- Store ----------
             card(ui, tr!("Магазин", "Store"), |ui| {
+                row(ui, tr!("Регион цен", "Price region"), |ui| {
+                    let current = net.store.lock().unwrap().country.clone();
+                    let mut picked = None;
+                    let label = crate::store::COUNTRIES()
+                        .iter()
+                        .find(|(c, _)| *c == current)
+                        .map(|(_, n)| n.to_string())
+                        .unwrap_or_else(|| if current.is_empty() { tr!("как у кошелька", "as the wallet").into() } else { current.clone() });
+                    egui::ComboBox::from_id_salt("settings_country").selected_text(label).width(220.0).show_ui(ui, |ui| {
+                        for &(cc, name) in crate::store::COUNTRIES().iter() {
+                            if ui.selectable_label(current == cc, name).clicked() && current != cc {
+                                picked = Some(cc.to_string());
+                            }
+                        }
+                    });
+                    if let Some(cc) = picked {
+                        self.settings.store_country = Some(cc.clone());
+                        let _ = self.tx.send(Cmd::Store(crate::store::StoreCmd::Country(cc)));
+                        // Prices of the shown lists are asked again in the new region.
+                        self.store_win = None;
+                    }
+                });
+                note(ui, tr!("Цены в магазине показываются для этого региона. По умолчанию - регион вашего кошелька Steam.", "Store prices are shown for this region. By default - the region of your Steam wallet."));
                 row(ui, tr!("Контент 18+", "Mature content"), |ui| {
                     let mut ask = !self.settings.mature_ok;
                     if check(ui, &mut ask, tr!("Спрашивать перед открытием страницы", "Ask before opening the page")).changed() {

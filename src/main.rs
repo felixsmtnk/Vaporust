@@ -1674,26 +1674,21 @@ impl eframe::App for LauncherApp {
                         if self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none() {
                             self.whats_new_shelf(ui, &net);
                         }
-                        // The "Recent games" shelf - on "All games" without a search, as in Steam.
-                        let recent: Vec<Row> = if self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none() {
-                            let mut r: Vec<Row> = rows.iter().filter(|r| r.last_played > 0).cloned().collect();
-                            r.sort_by(|a, b| b.last_played.cmp(&a.last_played));
-                            r.truncate(12);
-                            r
+                        // The home shelves - on "All games" without a search or genre, as in Steam.
+                        let home = self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none();
+                        let (shelves, kinds) = if home {
+                            let map = self.row_map(&net);
+                            let shelves: Vec<libview::Shelf> = self
+                                .settings
+                                .shelves
+                                .iter()
+                                .map(|k| libview::Shelf { kind: k.clone(), title: rows::shelf_title(k, self, &net), rows: self.shelf_rows(k, &map, &net, 16) })
+                                .collect();
+                            (shelves, self.shelf_kinds(&net))
                         } else {
-                            Vec::new()
+                            (Vec::new(), Vec::new())
                         };
-                        // "Play Next": owned games never launched, installed ones first (as the Steam shelf of
-                        // games you own but have not played).
-                        let next: Vec<Row> = if self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none() {
-                            let mut r: Vec<Row> = rows.iter().filter(|r| r.playtime_min == Some(0) && !r.family && !custom::is_custom(r.appid)).cloned().collect();
-                            r.sort_by_key(|r| (!r.installed, r.name.to_lowercase()));
-                            r.truncate(12);
-                            r
-                        } else {
-                            Vec::new()
-                        };
-                        libview::grid(ui, &rows, &vc, &self.covers, &recent, &next)
+                        libview::grid(ui, &rows, &vc, &self.covers, &shelves, &kinds)
                     }
                 };
                 let action = side_action.take().or(action);
@@ -1767,6 +1762,23 @@ impl eframe::App for LauncherApp {
                     Some(libview::Action::Shortcut(appid, name)) => self.make_shortcut(appid, &name),
                     Some(libview::Action::Art(appid, name)) => self.art_edit = Some((appid, name)),
                     Some(libview::Action::Uninstall(appid, name)) => self.ask_uninstall(appid, name),
+                    Some(libview::Action::Shelf(edit)) => {
+                        let s = &mut self.settings.shelves;
+                        match edit {
+                            libview::ShelfEdit::Add(k) => s.push(k),
+                            libview::ShelfEdit::Set(i, k) if i < s.len() => s[i] = k,
+                            libview::ShelfEdit::Remove(i) if i < s.len() => {
+                                s.remove(i);
+                            }
+                            libview::ShelfEdit::Move(i, up) if i < s.len() => {
+                                let j = if up { i.checked_sub(1) } else { Some(i + 1).filter(|j| *j < s.len()) };
+                                if let Some(j) = j {
+                                    s.swap(i, j);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     Some(libview::Action::Collection { id, appid, add }) => {
                         let _ = self.tx.send(Cmd::Coll(colls::CollCmd::Toggle { id, appid, add }));
                     }

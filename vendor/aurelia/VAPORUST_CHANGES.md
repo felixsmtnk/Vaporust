@@ -68,6 +68,8 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
   - `InventoryItem.market_fee_app`, `can_grind`, `is_booster`, `context_id` (the game of a Steam item and
     its "Turn into Gems" / "Open booster" actions) and `inventory_of` (anyone's public inventory, for a
     trade offer).
+  - `wallet_via` reads the wallet from the own inventory page first: the new market page (December 2026)
+    has no `g_rgWalletInfo`; the market page stays as the fallback.
 - `src/web/web_session.rs`:
   - `post_form` (a form POST with the web session cookies) and `put_bytes` (a file PUT to the upload server);
   - `post_raw` (POST of a ready body - JSON, multipart - with headers) and `get_raw` (GET with headers,

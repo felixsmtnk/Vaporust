@@ -141,6 +141,8 @@ pub struct Settings {
     pub random_button: bool,
     /// The "What's new" shelf (news of own games) on the library home.
     pub whats_new: bool,
+    /// Library home shelves in their order (rows.rs SHELF_KINDS or "coll:<id>"), editable as in Steam.
+    pub shelves: Vec<String>,
     /// Normal Windows window frame instead of our own.
     pub system_frame: bool,
     /// The GPU has already been checked for the window frame (Intel -> normal Windows frame).
@@ -297,6 +299,7 @@ impl Default for Settings {
             scripts: Default::default(),
             random_button: true,
             whats_new: true,
+            shelves: vec!["recent".into(), "next".into()],
             system_frame: false,
             frame_checked: false,
             remember_window: true,

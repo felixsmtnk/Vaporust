@@ -168,7 +168,8 @@ impl LauncherApp {
         let game = self
             .games
             .iter()
-            .find(|g| g.ready && g.appid == 550)
+            .find(|g| g.ready && Some(g.appid) == std::env::var("VAPORUST_TOUR_APP").ok().and_then(|v| v.parse().ok()))
+            .or_else(|| self.games.iter().find(|g| g.ready && g.appid == 550))
             .or_else(|| self.games.iter().find(|g| g.ready))
             .map(|g| (g.appid, g.name.clone()));
         let store_tab = |app: &mut LauncherApp, tab: Tab| {
