@@ -5,7 +5,7 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
-## 🔧 Ready, comes in the next version
+## ✅ 0.10.1-alpha: editable library shelves, chat pictures, wallet
 
 - Library home shelves as in Steam: add a shelf ("+ Add shelf"), change what it shows (click its title),
   move it up or down, remove it. Kinds: Recent Games, Play Next, Most Played, Installed, Update Available,
