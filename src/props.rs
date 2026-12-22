@@ -816,7 +816,7 @@ impl LauncherApp {
                                                 name: name.clone(),
                                                 library: lib.to_path_buf(),
                                                 // DLC follows the language of its game.
-                                                language: None,
+                                                language: Some(crate::local::read_acf(&crate::local::appmanifest_path(&game)).files_language().to_string()),
                                             });
                                         }
                                     }

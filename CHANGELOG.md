@@ -5,6 +5,13 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## 🔧 Ready, comes in the next version
+
+- Version rollback and installing a DLC keep the language of the game: files in the language of the Steam client
+  could be added to an English game.
+- New logins are named "Vaporust on <PC name>" on the phone's approval prompt and in Steam's list of devices.
+  Old ones keep their name until the next login.
+
 ## ✅ 0.11.0-alpha: Aurelia 0.7.1, one look for the whole interface
 
 **Aurelia 0.7.1** (was 0.5.7): login, downloads, cloud saves and the inventory use the new library version.

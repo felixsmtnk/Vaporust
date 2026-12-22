@@ -587,6 +587,8 @@ pub fn spawn_worker(st: Shared, ctx: egui::Context) -> UnboundedSender<Cmd> {
                     return;
                 }
             };
+            // How Steam names this login on the phone's approval prompt and in the list of devices.
+            client.set_device_name(&aurelia::steam_client::default_device_name().replacen(aurelia::steam_client::FALLBACK_DEVICE_NAME, "Vaporust", 1));
             // Commands run in order. The exception is QR login: it waits up to 5 minutes, and all that time
             // other commands are accepted. A password login, a new QR or "Cancel" interrupt
             // the wait right away, other commands run afterwards.
@@ -1197,8 +1199,11 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 if let Ok(mut s) = state.write() {
                     s.abort_signal = abort.clone();
                 }
+                // The rollback keeps the language the game has.
+                let acf = library.join("steamapps").join(format!("appmanifest_{appid}.acf"));
                 let opts = InstallOptions {
                     library_override: Some(library.to_string_lossy().into_owned()),
+                    language: Some(crate::local::read_acf(&acf).files_language().to_string()),
                     manifest_overrides: Some(overrides),
                     ..Default::default()
                 };

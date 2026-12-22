@@ -386,6 +386,12 @@ impl AcfInfo {
         if self.mounted_language.is_empty() { "english" } else { &self.mounted_language }
     }
 
+    /// Language to ask for when more files are added to an installed game (a rollback, a DLC). Without
+    /// it Aurelia takes the language of the Steam client and adds, say, Russian files to an English game.
+    pub fn files_language(&self) -> &str {
+        [&self.mounted_language, &self.user_language].into_iter().find(|l| !l.is_empty()).map_or("english", |l| l)
+    }
+
     /// Another language was chosen and is not installed yet.
     pub fn language_pending(&self) -> bool {
         !self.user_language.is_empty() && !self.user_language.eq_ignore_ascii_case(self.installed_language())
@@ -2625,5 +2631,20 @@ mod full_form_tests {
         let p = super::full_form(&short.join("vaporust-no-such").join("x"));
         let s = p.to_string_lossy().to_lowercase();
         assert!(s.starts_with(r"c:\program files (x86)\vaporust-no-such\x"), "{s}");
+    }
+}
+
+#[cfg(test)]
+mod files_language_tests {
+    use super::AcfInfo;
+
+    #[test]
+    fn language_of_the_installed_files() {
+        let acf = |user: &str, mounted: &str| AcfInfo { user_language: user.into(), mounted_language: mounted.into(), ..Default::default() };
+        // Steam writes nothing for a plain English install.
+        assert_eq!(acf("", "").files_language(), "english");
+        assert_eq!(acf("russian", "").files_language(), "russian");
+        // Another language is chosen but its files are not here yet: the old one is on the disk.
+        assert_eq!(acf("russian", "french").files_language(), "french");
     }
 }
