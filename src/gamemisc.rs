@@ -71,6 +71,14 @@ pub fn watch_requests(ctx: &egui::Context) {
     });
 }
 
+/// A game chosen in the tray menu (0 - none): started without opening the window.
+static FROM_TRAY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn run_from_tray(appid: u32) {
+    FROM_TRAY.store(appid, std::sync::atomic::Ordering::Relaxed);
+    run_event(true);
+}
+
 /// One name per data folder: a portable copy has its own run_request.txt, so it must not hand a
 /// shortcut request to a normal copy that reads another folder (and the other way round).
 fn instance_tag() -> String {
@@ -106,6 +114,24 @@ pub fn mark_running() {
 }
 
 impl LauncherApp {
+    /// The tray menu: the last played games, and the start of one chosen there.
+    pub(crate) fn tray_recent_tick(&mut self, ctx: &egui::Context, net: &crate::net::NetState) {
+        let asked = FROM_TRAY.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if asked != 0 {
+            self.start(asked, ctx);
+        }
+        let key = self.row_map_key();
+        if self.tray_recent_key == Some(key) {
+            return;
+        }
+        self.tray_recent_key = Some(key);
+        let hidden: Vec<u32> = net.collections.as_deref().and_then(|l| l.iter().find(|c| c.id == "hidden")).map(|c| c.apps.clone()).unwrap_or_default();
+        let map = self.row_map(net);
+        let mut last: Vec<_> = map.values().filter(|r| r.ready && r.last_played > 0 && !hidden.contains(&r.appid)).collect();
+        last.sort_by_key(|r| (std::cmp::Reverse(r.last_played), r.appid));
+        crate::tray::set_recent(last.iter().take(5).map(|r| (r.appid, r.name.clone())).collect());
+    }
+
     /// Once per second: there is a request to launch a game (from a shortcut) - show the window and launch.
     pub(crate) fn run_request_tick(&mut self, ctx: &egui::Context) {
         let due = self.run_check.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(300));

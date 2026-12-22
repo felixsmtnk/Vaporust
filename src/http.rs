@@ -93,7 +93,7 @@ fn public_ip(ip: IpAddr) -> bool {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
             let shared = a == 100 && (64..128).contains(&b); // carrier NAT
-            !(v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_broadcast() || v4.is_multicast() || a == 0 || shared)
+            !(v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_multicast() || a == 0 || a >= 240 || shared)
         }
         IpAddr::V6(v6) => {
             // An IPv4 address written as IPv6 (::ffff:127.0.0.1, ::127.0.0.1) is checked as IPv4.
@@ -103,8 +103,13 @@ fn public_ip(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4() {
                 return public_ip(IpAddr::V4(v4));
             }
-            let s = v6.segments()[0];
-            !((s & 0xfe00) == 0xfc00 || (s & 0xffc0) == 0xfe80)
+            let s = v6.segments();
+            // NAT64: the IPv4 address is in the last 32 bits.
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let [.., a, b, c, d] = v6.octets();
+                return public_ip(IpAddr::from([a, b, c, d]));
+            }
+            !((s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80)
         }
     }
 }
@@ -279,11 +284,11 @@ mod tests {
         for u in [
             "http://localhost/", "http://127.0.0.1/", "http://192.168.1.1/", "http://10.0.0.5/", "http://router/", "http://[::1]/", "http://nas.local/",
             "http://169.254.1.1/", "http://localhost./", "http://[::ffff:127.0.0.1]/", "http://[::127.0.0.1]/", "http://100.64.0.1/", "http://224.0.0.1/", "http://[ff02::1]/",
-            "http://0.0.0.0/", "http://2130706433/",
+            "http://0.0.0.0/", "http://2130706433/", "http://240.0.0.1/", "http://255.255.255.255/", "http://[64:ff9b::192.168.1.1]/", "http://[64:ff9b::7f00:1]/",
         ] {
             assert!(!public_host(&url::Url::parse(u).unwrap()), "{u}");
         }
-        for u in ["https://cdn.fastly.steamstatic.com/a.png", "https://8.8.8.8/", "https://100.128.0.1/"] {
+        for u in ["https://cdn.fastly.steamstatic.com/a.png", "https://8.8.8.8/", "https://100.128.0.1/", "https://[64:ff9b::8.8.8.8]/"] {
             assert!(public_host(&url::Url::parse(u).unwrap()), "{u}");
         }
     }

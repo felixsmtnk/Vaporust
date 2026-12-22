@@ -21,8 +21,16 @@ pub struct LaunchSpec {
     pub workdir: String,
 }
 
-/// Pick the Windows entry from Steam's launch table (the main "0" first).
-pub fn pick(options: &[aurelia::steam_client::LaunchOptionInfo]) -> Option<LaunchSpec> {
+/// One way to start a game from Steam's launch table.
+#[derive(Clone, Debug)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    pub spec: LaunchSpec,
+}
+
+/// The Windows entries of Steam's launch table, the best one (the main "0") first.
+pub fn choices(options: &[aurelia::steam_client::LaunchOptionInfo]) -> Vec<Choice> {
     let mine = if cfg!(target_pointer_width = "64") { "64" } else { "32" };
     // Smaller is better: own bitness, unspecified, 32 bit; 64 bit on a 32-bit system is not allowed.
     let arch_rank = |a: &str| match a {
@@ -31,7 +39,7 @@ pub fn pick(options: &[aurelia::steam_client::LaunchOptionInfo]) -> Option<Launc
         "32" => Some(2),
         _ => None,
     };
-    let best = options
+    let mut fit: Vec<_> = options
         .iter()
         .filter(|o| {
             !o.executable.is_empty()
@@ -39,10 +47,25 @@ pub fn pick(options: &[aurelia::steam_client::LaunchOptionInfo]) -> Option<Launc
                 && o.executable.to_lowercase().ends_with(".exe")
         })
         .filter_map(|o| arch_rank(&o.osarch).map(|r| (r, o)))
-        // Normal launch (type default/empty) comes before special modes; Steam's order is kept.
-        .min_by_key(|(r, o)| (*r, !(o.launch_type.is_empty() || o.launch_type == "default")))
-        .map(|(_, o)| o)?;
-    Some(LaunchSpec { exe: best.executable.clone(), args: best.arguments.clone(), workdir: best.working_dir.clone() })
+        .collect();
+    // Normal launch (type default/empty) comes before special modes; Steam's order is kept.
+    fit.sort_by_key(|(r, o)| (*r, !(o.launch_type.is_empty() || o.launch_type == "default")));
+    let mut out: Vec<Choice> = Vec::new();
+    for (_, o) in fit {
+        let spec = LaunchSpec { exe: o.executable.clone(), args: o.arguments.clone(), workdir: o.working_dir.clone() };
+        if out.iter().any(|c| c.spec == spec) {
+            continue;
+        }
+        let command = format!("{} {}", spec.exe, spec.args).trim().to_string();
+        let label = if o.description.trim().is_empty() { command } else { format!("{} ({command})", o.description.trim()) };
+        out.push(Choice { id: o.id.clone(), label, spec });
+    }
+    out
+}
+
+/// The entry chosen in "Properties", otherwise the main one.
+pub fn chosen(choices: &[Choice], id: Option<&String>) -> Option<LaunchSpec> {
+    choices.iter().find(|c| Some(&c.id) == id).or(choices.first()).map(|c| c.spec.clone())
 }
 
 /// Path inside the game folder (Steam writes paths with both \ and /).
@@ -214,6 +237,10 @@ fn own_steamclient(cmd: &mut std::process::Command, appid: u32, dir: &Path, exe:
         .env("SteamEnv", "1")
         .env("SteamAppUser", account)
         .env("SteamUser", account);
+    // For games that look for steamclient64.dll by name.
+    if let Some(path) = crate::steamdll::bare_name_dir().and_then(|d| crate::steamdll::path_with(&d, std::env::var_os("PATH").as_deref())) {
+        cmd.env("PATH", path);
+    }
     crate::steamdll::watchdog(token);
     Ok(finish)
 }
@@ -342,13 +369,13 @@ impl LauncherApp {
     pub(crate) fn direct_tick(&mut self) {
         let done = self.net.lock().unwrap().direct_spec.take();
         let Some((appid, res)) = done else { return };
-        let spec = match res {
-            Ok(Some(s)) => {
+        let spec = match res.ok().and_then(|c| chosen(&c, self.settings.direct_choice.get(&appid))) {
+            Some(s) => {
                 self.settings.direct_specs.insert(appid, s.clone());
                 Some(s)
             }
             // No connection - try the remembered one.
-            _ => self.settings.direct_specs.get(&appid).cloned(),
+            None => self.settings.direct_specs.get(&appid).cloned(),
         };
         match spec {
             Some(s) => self.direct_run(appid, s),
@@ -372,12 +399,17 @@ mod tests {
     #[test]
     fn picks_windows_exe() {
         let v = vec![opt("0", "game.sh", "linux", ""), opt("1", "bin\\win32\\game.exe", "windows", "32"), opt("2", "bin\\win64\\game.exe", "windows", "64")];
-        let s = pick(&v).unwrap();
+        let s = chosen(&choices(&v), None).unwrap();
         let want = if cfg!(target_pointer_width = "64") { "bin\\win64\\game.exe" } else { "bin\\win32\\game.exe" };
         assert_eq!(s.exe, want);
         // Without bitness specified - that one is taken.
-        assert_eq!(pick(&[opt("0", "hl.exe", "", "")]).unwrap().exe, "hl.exe");
-        assert!(pick(&[opt("0", "game.sh", "linux", "")]).is_none());
+        assert_eq!(choices(&[opt("0", "hl.exe", "", "")])[0].spec.exe, "hl.exe");
+        assert!(choices(&[opt("0", "game.sh", "linux", "")]).is_empty());
+        // Another entry can be chosen; one that is gone from the table falls back to the main one.
+        let list = choices(&[opt("0", "a.exe", "", ""), opt("1", "b.exe", "", ""), opt("2", "a.exe", "", "")]);
+        assert_eq!(list.len(), 2, "the same command once");
+        assert_eq!(chosen(&list, Some(&"1".to_string())).unwrap().exe, "b.exe");
+        assert_eq!(chosen(&list, Some(&"9".to_string())).unwrap().exe, "a.exe");
     }
 
     #[test]
@@ -401,7 +433,7 @@ mod live {
             let mut c = aurelia::steam_client::SteamClient::new().unwrap();
             c.restore_session().await.unwrap();
             for g in games.iter().filter(|g| g.ready) {
-                let spec = c.fetch_launch_options(g.appid).await.ok().and_then(|o| super::pick(&o));
+                let spec = c.fetch_launch_options(g.appid).await.ok().and_then(|o| super::choices(&o).into_iter().next().map(|c| c.spec));
                 let exists = spec.as_ref().map(|s| super::join(&g.dir, &s.exe).exists());
                 println!("{} | steam_api: {} | {:?} | exe exists: {:?}", g.name, super::scan_drm(&g.dir).steam_api, spec.map(|s| s.exe), exists);
             }

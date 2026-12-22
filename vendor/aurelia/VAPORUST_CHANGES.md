@@ -52,6 +52,7 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
   - `Friend.nickname` (own nickname for a friend from `CMsgClientPlayerNicknameList`, parsed together
     with the friends list right after login, `apply_nicknames`) and `Friend.rich_status` (the "status"
     text from the game's rich presence); `PERSONA_REQUEST_FLAGS` gains flag 4096 (rich presence).
+  - `JoinInfo.rich`: all rich presence pairs of the friend's game (for games on Vaporust's own steamclient).
   - `Friend.join` / `JoinInfo` (exported): where a friend plays - game server address and query port,
     lobby id and the rich presence "connect" string - for "Join game" and "View server info". The test
     `Friend` in `ident/tests/parse.rs` gets `join: None`.

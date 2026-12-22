@@ -1491,6 +1491,9 @@ async fn package_name(id: u32) -> Result<(String, Option<u32>), String> {
     d["name"].as_str().map(|n| (n.to_string(), app)).ok_or_else(|| tr!("нет данных", "no data").into())
 }
 
+/// When the games of the last loaded own wishlist were added (unix time), for plugins.
+pub static WISH_ADDED: std::sync::LazyLock<Mutex<HashMap<u32, u64>>> = std::sync::LazyLock::new(Default::default);
+
 /// Wishlist in Steam's order: (priority > 0 ascending), then by date added.
 pub async fn wishlist_ranked(c: &SteamClient, me: u64) -> Result<Vec<u32>, String> {
     let v = crate::webapi::get(c, "IWishlistService/GetWishlist/v1", &[("steamid", me.to_string())]).await?;
@@ -1502,6 +1505,7 @@ pub async fn wishlist_ranked(c: &SteamClient, me: u64) -> Result<Vec<u32>, Strin
         .map(|i| (num(&i["priority"]), num(&i["date_added"]), num(&i["appid"]) as u32))
         .collect();
     items.sort_by_key(|(p, d, _)| (*p == 0, *p, *d));
+    *WISH_ADDED.lock().unwrap() = items.iter().map(|(_, d, a)| (*a, *d)).collect();
     Ok(items.into_iter().map(|(_, _, a)| a).collect())
 }
 

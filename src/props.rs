@@ -49,6 +49,8 @@ pub struct PropsWin {
     dg_inputs: std::collections::BTreeMap<u32, String>,
     // Protection check for launching without Steam (runs in a background thread).
     drm: Option<std::sync::Arc<std::sync::Mutex<Option<crate::direct::DrmReport>>>>,
+    /// The launch options were asked for.
+    choices_asked: bool,
     // Which save backup restore is being confirmed.
     restore_confirm: Option<std::path::PathBuf>,
 }
@@ -163,6 +165,7 @@ impl LauncherApp {
             ws_loaded: false,
             dg_inputs: Default::default(),
             drm: None,
+            choices_asked: false,
             restore_confirm: None,
         });
         let _ = self.tx.send(Cmd::LoadProps(appid));
@@ -365,6 +368,37 @@ impl LauncherApp {
                             self.settings.no_steam.insert(appid);
                         } else {
                             self.settings.no_steam.remove(&appid);
+                        }
+                    }
+                    // What to start, when Steam lists several commands (as its own "Launch options" question).
+                    if direct && net.account.is_some() {
+                        if !w.choices_asked {
+                            w.choices_asked = true;
+                            let _ = self.tx.send(Cmd::LaunchChoices(appid));
+                        }
+                        if let Some(Ok(list)) = net.launch_choices.get(&appid).filter(|r| r.as_ref().is_ok_and(|l| l.len() > 1)) {
+                            let mut id = self.settings.direct_choice.get(&appid).filter(|id| list.iter().any(|c| c.id == **id)).cloned().unwrap_or_else(|| list[0].id.clone());
+                            let before = id.clone();
+                            ui.horizontal(|ui| {
+                                ui.label(tr!("Что запускать", "What to start"));
+                                let label = list.iter().find(|c| c.id == id).map(|c| c.label.clone()).unwrap_or_default();
+                                egui::ComboBox::from_id_salt(("launch_choice", appid)).width(340.0).truncate().selected_text(label).show_ui(ui, |ui| {
+                                    for c in list {
+                                        ui.selectable_value(&mut id, c.id.clone(), &c.label);
+                                    }
+                                });
+                            });
+                            if id != before {
+                                if id == list[0].id {
+                                    self.settings.direct_choice.remove(&appid);
+                                } else {
+                                    self.settings.direct_choice.insert(appid, id.clone());
+                                }
+                                // Also for a start without the internet.
+                                if let Some(s) = crate::direct::chosen(list, Some(&id)) {
+                                    self.settings.direct_specs.insert(appid, s);
+                                }
+                            }
                         }
                     }
                     // Protection check: game files (SteamStub, steam_api) and store notes.

@@ -84,6 +84,7 @@
 A - Install	A - Установить
 A - Play	A - Играть
 A / Enter - play    Y / Tab - all games    B / Esc - exit	A / Enter - играть    Y / Tab - все игры    B / Esc - выйти
+A / Enter - press    X / P - next page    B / Esc - back to the games	A / Enter - нажать    X / P - следующая страница    B / Esc - к играм
 A JPG or PNG image up to 1 MB; Steam makes it a 184 x 184 square itself.	Картинка JPG или PNG до 1 МБ; Steam сам сделает ее квадратной 184 x 184.
 A Steam key has only Latin letters, digits and dashes.	В ключе Steam только латинские буквы, цифры и дефисы.
 A Steam sale started	Началась распродажа Steam
@@ -254,6 +255,7 @@ Block...	Заблокировать...
 Block?	Заблокировать?
 Booster pack "{name}" made, it is in the Steam inventory.	Набор карточек «{name}» создан, он в инвентаре Steam.
 Booster pack creator	Создание наборов карточек
+Bought	Куплено
 Bought: "{}". The item will appear in the inventory.	Куплено: «{}». Предмет появится в инвентаре.
 Bring it back - Settings, "Library" section	Вернуть - Настройки, раздел «Библиотека»
 Bring the game back into store recommendations	Вернуть игру в рекомендации магазина
@@ -791,6 +793,7 @@ Home	Главная
 How much space games take on each drive and what is left of removed games	Сколько места занимают игры на каждом диске и что осталось от удаленных игр
 How to freeze	Как замораживать
 How to show the library	Как показывать библиотеку
+How to write a plugin	Как написать плагин
 Hungarian	Венгерский
 INTERFACE SCALE	МАСШТАБ ИНТЕРФЕЙСА
 Icon	Значок
@@ -930,6 +933,8 @@ List	Выставить
 List for {}	Выставить за {}
 Listed for sale: {}	Выставлено на продажу: {}
 Listing "{name}" removed, the item is back in the inventory.	Лот «{name}» снят, предмет вернулся в инвентарь.
+Listing canceled	Лот снят
+Listing created	Лот выставлен
 Listing for sale...	Выставляю на продажу...
 Listings and orders	Лоты и заявки
 Loading news...	Загружаю новости...
@@ -967,6 +972,7 @@ Manage	Управление
 Manage DLC	Управление
 Manage Downloads	Управление загрузками
 Manage downloads	Загрузки
+Manage downloads: pause, reorder, cancel	Управлять загрузками: пауза, порядок, отмена
 Manage on the website	Управление на сайте
 Manage plugins...	Управление плагинами...
 Manage the family on the website	Управление семьей на сайте
@@ -1117,8 +1123,7 @@ None of your friends played in the last two weeks (or they hide their game detai
 Normal Windows	Обычная Windows
 Norwegian	Норвежский
 Not bought: {e}	Не куплено: {e}
-Not cancelled: answer {s}	Не отменена: ответ {s}
-Not cancelled: {e:#}	Не отменена: {e:#}
+Not cancelled: {e}	Не отменена: {e}
 Not changed: launch options, game language and beta, collections, non-Steam games in Steam. Steam must be closed.	Не меняются: параметры запуска, язык и бета игр, коллекции, сторонние игры в Steam. Steam должен быть закрыт.
 Not enough disk space: {} needed, {} free.	Не хватает места на диске: нужно {}, свободно {}.
 Not enough money in the wallet.	В кошельке не хватает денег.
@@ -1135,8 +1140,7 @@ Not marketable	Нельзя продать на площадке
 Not moved: {e}	Не перенесено: {e}
 Not read {}: {e}	Не прочитан {}: {e}
 Not recommended	Не рекомендую
-Not removed: answer {s}	Не снят: ответ {s}
-Not removed: {e:#}	Не снят: {e:#}
+Not removed: {e}	Не снят: {e}
 Not restored {}: {e}	Не восстановлен {}: {e}
 Not restored: could not save a backup of the current saves first ({e}). The game files are untouched.	Не восстановлено: не удалось сначала сохранить копию текущих сохранений ({e}). Файлы игры не тронуты.
 Not sent: {e:#}	Не отправлено: {e:#}
@@ -1472,11 +1476,13 @@ Search the conversation, Esc - close	Поиск в переписке, Esc - з�
 Search the list	Поиск в списке
 Searching...	Ищу...
 Security	Безопасность
+See your achievements	Видеть ваши достижения
 See your downloads	Видеть загрузки
 See your friends and what they play	Видеть друзей и во что они играют
 See your games and playtime	Видеть ваши игры и время в них
+See your inventory and item prices	Видеть ваш инвентарь и цены предметов
 See your profile name and SteamID	Видеть имя профиля и SteamID
-See your wishlist	Видеть список желаемого
+See your wishlist, store pages and prices	Видеть список желаемого, страницы и цены магазина
 Select all	Выделить все
 Selected: {}. Waits for a download through Steam.	Выбрана: {}. Ждет загрузки через Steam.
 Sell at your own price...	Продать по своей цене...
@@ -1544,6 +1550,7 @@ Small mode (table)	Компактный режим (таблица)
 Smaller images, smaller image cache	Картинки мельче, кэш картинок меньше
 Smart collection: games are picked by rules	Умная коллекция: игры подбираются по правилам
 Softly	Мягко
+Sold	Продано
 Sold in 24 hours	Продано за сутки
 Some files stayed in place (used by another program?).	Часть файлов осталась на месте (заняты другой программой?).
 Some items did not load: {e}	Часть предметов не загрузилась: {e}
@@ -1612,6 +1619,7 @@ Steam did not answer, so this may or may not have gone through. Check your marke
 Steam did not answer, try again.	Steam не ответил, попробуйте еще раз.
 Steam did not answer.	Steam не ответил.
 Steam did not close within 30 s, forcing it to quit...	Steam не закрылся за 30 с, завершаю принудительно...
+Steam did not confirm the action	Steam не подтвердил действие
 Steam did not confirm: {}	Steam не подтвердил: {}
 Steam did not create the badge (code {status}).	Steam не создал значок (код {status}).
 Steam did not create the group	Steam не создал группу
@@ -1775,6 +1783,7 @@ The friend has no screenshots shown to you.	У друга нет скриншо�
 The friend has no unlocked achievements (did not play or hides game details).	У друга нет полученных достижений (не играл или скрыл данные об играх).
 The friend has {got} of {}	У друга {got} из {}
 The friends list is not loaded yet.	Список друзей еще не загружен.
+The full-screen library for a controller. Not opened when starting in the tray.	Библиотека на весь экран для геймпада. При запуске в трей не открывается.
 The game already has its own appmanifest in that library.	В той библиотеке у игры уже есть свой appmanifest.
 The game also appears in the real Steam (like "Add a Non-Steam Game" in Steam). Steam must be closed.	Игра появится и в настоящем Steam (как «Добавить стороннюю игру» в Steam). Steam должен быть закрыт.
 The game also appears in the real Steam. If Steam is open, it is added when you close Steam.	Игра появится и в настоящем Steam. Если Steam открыт - добавится, когда вы его закроете.
@@ -1978,6 +1987,7 @@ User unblocked.	Пользователь разблокирован.
 Using {:.0} MB (as in Task Manager), images {:.0} MB of it	Занято {:.0} МБ (как в Диспетчере задач), из них картинки {:.0} МБ
 Vaporust - my games.csv	Vaporust - мои игры.csv
 Vaporust - new messages	Vaporust - новые сообщения
+Vaporust cannot write to the folder {} (only administrators can change it), so the game would download but never show as installed. Choose another library folder or allow writing in the folder's properties.	Vaporust не может записывать в папку {} (ее могут менять только администраторы), поэтому игра скачалась бы, но не появилась установленной. Выберите другую папку библиотеки или разрешите запись в свойствах папки.
 Vaporust closed, steamwebhelper left frozen (it is unfrozen at the next start).	Vaporust закрыт, steamwebhelper оставлен замороженным (разморозится при следующем запуске).
 Vaporust errors (without login and SteamID)	Ошибки Vaporust (без логина и SteamID)
 Vaporust is possible thanks to the work of these people and projects. Thank you!	Vaporust стал возможен благодаря работе этих людей и проектов. Спасибо!
@@ -2047,6 +2057,7 @@ What the family played	Во что играли в семье
 What they played	Во что играли
 What to add to the cart:	Что положить в корзину:
 What to play?	Во что поиграть?
+What to start	Что запускать
 What you liked and what you did not	Что понравилось, что нет
 What's New	Что нового
 What's new	Что нового
@@ -2090,6 +2101,7 @@ Write a review	Написать обзор
 Wrong number.	Неверный номер.
 Wrong price: digits only and up to two decimals, for example 12.50.	Неверная цена: только цифры и до двух знаков после запятой, например 12,50.
 Wrong price: for example 12.50.	Неверная цена: например 12,50.
+X / P - plugins	X / P - плагины
 YOUR POINTS	ВАШИ ОЧКИ
 Yes	Да
 Yes, award	Да, наградить
@@ -2169,7 +2181,6 @@ an old piece in the temporary folder: {e}	старый остаток во вр�
 analysis and implementation of the Steam network protocol	разбор и реализация сетевого протокола Steam
 and {more} more	и еще {more}
 answer {status}	ответ {status}
-answer {s}	ответ {s}
 any	неважно
 appid;Name;Installed;Size, GB;Hours played;Family library;Collections	appid;Название;Установлена;Размер, ГБ;Часов в игре;Семейная библиотека;Коллекции
 as Steam picks	как решит Steam

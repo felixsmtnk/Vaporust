@@ -207,6 +207,64 @@ pub fn free_space(_dir: &Path) -> Option<u64> {
     None
 }
 
+/// Whether this Windows account can write a game into the library: the appmanifest in steamapps and the
+/// files in common. Steam's own service can write into folders that only administrators can change,
+/// Vaporust cannot: the whole game would download and then never show as installed. Creates nothing
+/// that stays; a folder that does not exist yet is judged by the nearest one that does.
+pub fn can_write_library(library: &Path) -> bool {
+    let apps = library.join("steamapps");
+    let near = |d: &Path| d.ancestors().find(|a| a.is_dir()).is_some_and(can_write_in);
+    near(&apps) && near(&apps.join("common"))
+}
+
+/// The same for a window that is drawn every frame: an answer is kept for 30 seconds.
+pub fn can_write_library_cached(library: &Path) -> bool {
+    static SEEN: Mutex<Option<(PathBuf, std::time::Instant, bool)>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap();
+    if let Some((_, _, ok)) = seen.as_ref().filter(|(p, t, _)| p == library && t.elapsed().as_secs() < 30) {
+        return *ok;
+    }
+    let ok = can_write_library(library);
+    *seen = Some((library.to_path_buf(), std::time::Instant::now(), ok));
+    ok
+}
+
+/// What to tell when can_write_library says no.
+pub fn read_only_library(library: &Path) -> String {
+    trf!("Vaporust не может записывать в папку {} (ее могут менять только администраторы), поэтому игра скачалась бы, но не появилась установленной. Выберите другую папку библиотеки или разрешите запись в свойствах папки.", "Vaporust cannot write to the folder {} (only administrators can change it), so the game would download but never show as installed. Choose another library folder or allow writing in the folder's properties.", library.display())
+}
+
+/// Create and remove an empty file.
+fn can_write_in(dir: &Path) -> bool {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let probe = dir.join(format!(".vaporust-write-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    match fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(f) => {
+            drop(f);
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        // Left by a killed run with the same number: it was possible to write then.
+        Err(e) => e.kind() == std::io::ErrorKind::AlreadyExists,
+    }
+}
+
+#[cfg(test)]
+mod writable_tests {
+    #[test]
+    fn library_check_leaves_nothing() {
+        let lib = std::env::temp_dir().join(format!("vaporust_writable_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&lib);
+        std::fs::create_dir_all(&lib).unwrap();
+        assert!(super::can_write_library(&lib));
+        assert_eq!(std::fs::read_dir(&lib).unwrap().count(), 0);
+        std::fs::create_dir_all(lib.join("steamapps").join("common")).unwrap();
+        assert!(super::can_write_library(&lib));
+        assert_eq!(std::fs::read_dir(lib.join("steamapps").join("common")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&lib).unwrap();
+    }
+}
+
 /// How many game files already exist in the library (for resuming an interrupted install).
 pub fn installed_size(library: &Path, appid: u32) -> u64 {
     let acf = library

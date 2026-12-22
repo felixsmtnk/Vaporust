@@ -6,10 +6,12 @@
 //! this switch on, Vaporust points that value at vaporust_steamclient64.dll (vendor/steamclient,
 //! adapted from SteamInRust, MIT), sets `pid` to itself, starts the game with VAPORUST_IPC=<pipe>|<token>
 //! and answers the DLL here over a named pipe, from its own connection to Steam. The DLL path goes
-//! back as soon as the game connected (or after 5 minutes), the rest when the game or Vaporust closes;
-//! a crash is repaired at the next start (repair_registry). Games with anti-cheat never use it.
+//! back 20 seconds after the game connected (a launcher starts the game itself later; 5 minutes if
+//! nothing connected), the rest when the game or Vaporust closes; a crash is repaired at the next
+//! start (repair_registry). Games with anti-cheat never use it.
 //!
-//! Answered: the account, owned apps and DLC, language, friends, stats and achievements (read and
+//! Answered: the account, owned apps and DLC, language, friends (with their game, lobby and rich
+//! presence, also when they change during the game), stats and achievements (read and
 //! store), current players, avatars, global achievement percentages, ISteamHTTP. Playtime: while the
 //! game runs, Vaporust tells Steam "playing <game>" (only when the real Steam is closed, so the two
 //! sessions never both play). Not answered yet: auth tickets, lobbies, P2P, Workshop, leaderboards,
@@ -24,7 +26,8 @@ use aurelia::steam_client::SteamClient;
 use protocol::{Achievement, Reply, Request, Stat, Stats};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 /// A game's request, answered by the network thread (net::Cmd::DllCall).
 pub struct Call {
@@ -38,7 +41,30 @@ struct Slot {
     appid: u32,
     install_dir: PathBuf,
     connected: bool,
+    /// Processes of this launch that loaded our DLL (a launcher and the game it starts).
+    procs: HashMap<u32, Proc>,
+    /// When the last new process connected.
+    last_new: Instant,
 }
+
+/// One process of a launch: friends in the same game it was already told about.
+#[derive(Default)]
+struct Proc {
+    told: HashMap<u64, protocol::Friend>,
+}
+
+/// How long the DLL path stays in the registry after the last process of a launch connected: a game's
+/// launcher connects first, the game itself some seconds later. With two processes the game is there.
+const LOADED_GRACE: Duration = Duration::from_secs(20);
+const NEXT_GRACE: Duration = Duration::from_secs(8);
+
+/// Nothing else of this launch will load the DLL any more.
+fn settled(procs: usize, since_last: Duration) -> bool {
+    since_last >= if procs >= 2 { NEXT_GRACE } else { LOADED_GRACE }
+}
+
+/// The friends list of the signed-in account (for games that wait for changes).
+static ROSTER: Mutex<Option<Arc<RwLock<aurelia::steam_client::Roster>>>> = Mutex::new(None);
 
 struct Server {
     pipe: String,
@@ -57,6 +83,26 @@ pub fn init(tx: tokio::sync::mpsc::UnboundedSender<crate::net::Cmd>) {
 pub fn dll_path() -> Option<PathBuf> {
     let p = std::env::current_exe().ok()?.parent()?.join(DLL_NAME);
     p.is_file().then_some(p)
+}
+
+/// Some games (Monster Hunter Wilds) load `steamclient64.dll` by its bare name instead of the registry
+/// path. For them a copy under that name lies in a folder of its own, first on the game's PATH.
+pub fn bare_name_dir() -> Option<PathBuf> {
+    let dll = std::fs::read(dll_path()?).ok()?;
+    let dir = crate::local::state_dir()?.join("steamclient");
+    let copy = dir.join("steamclient64.dll");
+    if std::fs::read(&copy).ok().as_deref() != Some(&dll[..]) {
+        std::fs::create_dir_all(&dir).ok()?;
+        // A game that runs right now holds the old copy: then this launch goes without.
+        crate::util::write_atomic(&copy, &dll).ok()?;
+    }
+    Some(dir)
+}
+
+/// PATH with `dir` in front of the entries of `old`.
+pub fn path_with(dir: &Path, old: Option<&std::ffi::OsStr>) -> Option<std::ffi::OsString> {
+    let rest = old.map(|o| std::env::split_paths(o).collect::<Vec<_>>()).unwrap_or_default();
+    std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(rest)).ok()
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -97,7 +143,7 @@ pub fn register(appid: u32, install_dir: &Path) -> (String, String) {
         Server { pipe, tokens }
     });
     let token = random_hex();
-    s.tokens.lock().unwrap().insert(token.clone(), Slot { appid, install_dir: install_dir.to_path_buf(), connected: false });
+    s.tokens.lock().unwrap().insert(token.clone(), Slot { appid, install_dir: install_dir.to_path_buf(), connected: false, procs: HashMap::new(), last_new: Instant::now() });
     (format!("{}|{}", s.pipe, token), token)
 }
 
@@ -143,7 +189,6 @@ async fn accept(name: String, tokens: Arc<Mutex<HashMap<String, Slot>>>) {
 }
 
 async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, tokens: Arc<Mutex<HashMap<String, Slot>>>) {
-    use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let (r, mut w) = tokio::io::split(pipe);
     let mut line = String::new();
@@ -155,22 +200,25 @@ async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, token
             let slot = {
                 let mut t = tokens.lock().unwrap();
                 t.get_mut(&env.token).map(|s| {
-                    let first = !s.connected;
                     s.connected = true;
-                    (s.appid, s.install_dir.clone(), first)
+                    // Children come and go: a sane limit for what is remembered.
+                    let new = !s.procs.contains_key(&env.pid) && s.procs.len() < 64;
+                    if new {
+                        s.procs.insert(env.pid, Proc::default());
+                        s.last_new = Instant::now();
+                    }
+                    (s.appid, s.install_dir.clone(), new)
                 })
             };
             match slot {
                 None => Reply::Err { message: "unknown launch".into() },
-                Some((appid, dir, first)) => {
-                    if first {
-                        // The game loaded our DLL: Valve's path goes back to the registry right away.
-                        swap_loaded(&env.token);
+                Some((appid, dir, new)) => {
+                    if new {
+                        // A process loaded our DLL: Valve's path goes back once no other one follows.
+                        tokio::spawn(settle_later(env.token.clone(), tokens.clone()));
                     }
                     if matches!(env.req, Request::Poll) {
-                        // Nothing is pushed to games yet (lobbies, P2P): wait like an idle Steam would.
-                        tokio::time::sleep(Duration::from_secs(20)).await;
-                        Reply::Events { events: Vec::new() }
+                        poll(&env.token, env.pid, &tokens).await
                     } else {
                         let (rtx, rrx) = tokio::sync::oneshot::channel();
                         let sent = TX.lock().unwrap().as_ref().is_some_and(|tx| tx.send(crate::net::Cmd::DllCall(Box::new(Call { appid, install_dir: dir, req: env.req, reply: rtx }))).is_ok());
@@ -192,6 +240,79 @@ async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, token
         out.push('\n');
         let _ = w.write_all(out.as_bytes()).await;
         let _ = w.flush().await;
+    }
+}
+
+async fn settle_later(token: String, tokens: Arc<Mutex<HashMap<String, Slot>>>) {
+    for wait in [NEXT_GRACE, LOADED_GRACE - NEXT_GRACE] {
+        tokio::time::sleep(wait).await;
+        let done = tokens.lock().unwrap().get(&token).is_some_and(|s| settled(s.procs.len(), s.last_new.elapsed()));
+        if done {
+            swap_loaded(&token);
+            return;
+        }
+    }
+}
+
+/// A game waits for news: friends who play the same game and changed (lobby, server, rich presence, left
+/// the game). Answered at once when there are some, otherwise after 20 seconds, as an idle Steam would.
+async fn poll(token: &str, pid: u32, tokens: &Mutex<HashMap<String, Slot>>) -> Reply {
+    for _ in 0..10 {
+        {
+            let mut t = tokens.lock().unwrap();
+            let Some(slot) = t.get_mut(token) else { break };
+            let appid = slot.appid;
+            let roster = ROSTER.lock().unwrap().clone();
+            if let (Some(p), Some(roster)) = (slot.procs.get_mut(&pid), roster) {
+                let changed = roster.read().map(|r| news(&mut p.told, appid, &r)).unwrap_or_default();
+                if !changed.is_empty() {
+                    return Reply::Events { events: changed.into_iter().map(protocol::GameEvent::FriendChanged).collect() };
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    Reply::Events { events: Vec::new() }
+}
+
+/// Friends in this game that changed since the last call, and those who left it.
+fn news(told: &mut HashMap<u64, protocol::Friend>, appid: u32, roster: &aurelia::steam_client::Roster) -> Vec<protocol::Friend> {
+    let mut out = Vec::new();
+    for f in roster.values().filter(|f| is_person(f)) {
+        if f.game_app_id != Some(appid) && !told.contains_key(&f.steam_id) {
+            continue;
+        }
+        let now = friend_info(f);
+        if told.get(&f.steam_id) == Some(&now) {
+            continue;
+        }
+        if now.game == appid {
+            told.insert(now.steam_id, now.clone());
+        } else {
+            told.remove(&now.steam_id);
+        }
+        out.push(now);
+    }
+    out
+}
+
+/// Not a Steam group.
+fn is_person(f: &aurelia::steam_client::Friend) -> bool {
+    (f.steam_id >> 52) & 0xF == 1
+}
+
+fn friend_info(f: &aurelia::steam_client::Friend) -> protocol::Friend {
+    let join = f.join.as_ref();
+    protocol::Friend {
+        steam_id: f.steam_id,
+        name: f.persona_name.clone().unwrap_or_default(),
+        state: f.persona_state.unwrap_or(0),
+        relationship: f.relationship,
+        game: f.game_app_id.unwrap_or(0),
+        lobby: f.game_lobby_id.unwrap_or(0),
+        server_ip: join.map_or(0, |j| j.server_ip),
+        server_port: join.map_or(0, |j| j.server_port),
+        rich: join.map(|j| j.rich.clone()).unwrap_or_default(),
     }
 }
 
@@ -258,22 +379,8 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
             _ => 0,
         };
         let owned: Vec<u32> = n.owned.iter().map(|g| g.app_id).collect();
-        let friends = n
-            .roster
-            .read()
-            .map(|r| {
-                r.values()
-                    .filter(|f| (f.steam_id >> 52) & 0xF == 1)
-                    .map(|f| protocol::Friend {
-                        steam_id: f.steam_id,
-                        name: f.persona_name.clone().unwrap_or_default(),
-                        state: f.persona_state.unwrap_or(0),
-                        relationship: f.relationship,
-                        game: f.game_app_id.unwrap_or(0),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        *ROSTER.lock().unwrap() = Some(n.roster.clone());
+        let friends = n.roster.read().map(|r| r.values().filter(|f| is_person(f)).map(friend_info).collect()).unwrap_or_default();
         (n.account.clone().unwrap_or_default(), persona, level, owned, friends)
     };
     // DLC of this game the account owns (the game asks BIsDlcInstalled / BIsSubscribedApp).
@@ -513,7 +620,7 @@ fn avatar(hash: &str, size: u8) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     let (bytes, _) = crate::http::get(&format!("https://avatars.fastly.steamstatic.com/{hash}{suffix}.jpg"), 2 << 20, &|| true).ok()?;
-    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let img = crate::imgload::decode_limited(&bytes).ok()?.to_rgba8();
     Some((img.width(), img.height(), img.into_raw()))
 }
 
@@ -767,13 +874,14 @@ pub fn repair_registry() {
 /// The 5-minute fallback: a game that never connected must not leave our DLL in the registry.
 pub fn watchdog(token: String) {
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(300));
+        std::thread::sleep(Duration::from_secs(300));
         swap_loaded(&token);
     });
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[test]
     fn schema_like_spacewar() {
         // Text form of the binary schema (the same parser layout): one int stat and one achievement block.
@@ -785,6 +893,49 @@ mod tests {
         assert_eq!(s.achievements.len(), 1);
         let a = &s.achievements[0];
         assert_eq!((a.name.as_str(), a.block, a.bit, a.display_name.as_str(), a.description.as_str()), ("ACH_WIN_ONE_GAME", 2, 0, "Победитель", "Win one game"));
+    }
+
+    #[test]
+    fn dll_path_waits_for_the_game_of_a_launcher() {
+        let s = Duration::from_secs;
+        assert!(!settled(1, s(8)) && settled(1, s(20)));
+        assert!(!settled(2, s(7)) && settled(2, s(8)));
+        let old = std::env::join_paths([r"C:\Windows", r"C:\Windows\System32"]).unwrap();
+        let path = path_with(Path::new(r"D:\V"), Some(&old)).unwrap();
+        assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), [r"D:\V", r"C:\Windows", r"C:\Windows\System32"].map(PathBuf::from));
+    }
+
+    #[test]
+    fn friends_in_the_same_game_are_news() {
+        let mut roster = aurelia::steam_client::Roster::new();
+        let id = 76561198000000000u64;
+        let mut f = aurelia::steam_client::Friend {
+            steam_id: id,
+            relationship: 3,
+            persona_name: None,
+            persona_state: None,
+            game_app_id: None,
+            game_name: None,
+            avatar_hash: None,
+            game_lobby_id: None,
+            nickname: None,
+            rich_status: None,
+            join: None,
+        };
+        roster.insert(id, f.clone());
+        let mut told = HashMap::new();
+        assert!(news(&mut told, 10, &roster).is_empty());
+        f.game_app_id = Some(10);
+        f.game_lobby_id = Some(77);
+        roster.insert(id, f.clone());
+        let n = news(&mut told, 10, &roster);
+        assert_eq!((n.len(), n[0].game, n[0].lobby), (1, 10, 77));
+        assert!(news(&mut told, 10, &roster).is_empty(), "told once");
+        f.game_app_id = None;
+        f.game_lobby_id = None;
+        roster.insert(id, f);
+        assert_eq!(news(&mut told, 10, &roster)[0].game, 0, "left the game");
+        assert!(told.is_empty() && news(&mut told, 10, &roster).is_empty());
     }
 
     #[test]

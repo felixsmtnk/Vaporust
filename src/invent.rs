@@ -115,11 +115,7 @@ pub fn handle(client: &SteamClient, cmd: InvCmd, st: &SharedInv, ctx: &egui::Con
                 st.lock().unwrap().wallet = Some(res);
             }
             InvCmd::Listings => {
-                let url = format!("https://steamcommunity.com/market/mylistings/?norender=1&count=100&l={}", crate::lang::steam());
-                let res = match web.get_text(&url).await {
-                    Ok(body) => parse_my_market(&body),
-                    Err(e) => Err(err(e)),
-                };
+                let res = crate::market::my_market(&web).await;
                 st.lock().unwrap().listings = Some(res);
             }
             InvCmd::Price { appid, name } => {
@@ -238,12 +234,12 @@ pub struct MarketHit {
     pub listings: u64,
 }
 
-fn num(v: Option<&Value>) -> i64 {
+pub(crate) fn num(v: Option<&Value>) -> i64 {
     v.and_then(|x| x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0)
 }
 
 /// Id (string or number in JSON) as a string.
-fn id_str(v: Option<&Value>) -> String {
+pub(crate) fn id_str(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) | None => String::new(),
@@ -251,58 +247,12 @@ fn id_str(v: Option<&Value>) -> String {
     }
 }
 
-fn s(v: Option<&Value>) -> String {
+pub(crate) fn s(v: Option<&Value>) -> String {
     v.and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-fn econ_icon(v: Option<&Value>) -> Option<String> {
+pub(crate) fn econ_icon(v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| format!("{}{s}", aurelia::web::web_session::ECON_IMAGE_BASE))
-}
-
-/// Response of /market/mylistings/?norender=1.
-pub fn parse_my_market(body: &str) -> Result<MyMarket, String> {
-    let v: Value = serde_json::from_str(body).map_err(|_| tr!("Steam прислал непонятный ответ", "Steam sent an unclear answer").to_string())?;
-    if v.get("success").and_then(Value::as_bool) == Some(false) {
-        return Err(tr!("Steam отклонил запрос (попробуйте позже)", "Steam rejected the request (try later)").into());
-    }
-    let lot = |x: &Value| -> Option<Lot> {
-        let a = x.get("asset")?;
-        let price = num(x.get("price"));
-        let cur = num(x.get("currencyid")) as u32;
-        Some(Lot {
-            id: id_str(x.get("listingid")),
-            appid: num(a.get("appid")) as u32,
-            // market_name - with wear/quality, as on the market.
-            name: Some(s(a.get("market_name"))).filter(|n| !n.is_empty()).unwrap_or_else(|| s(a.get("name"))),
-            hash_name: s(a.get("market_hash_name")),
-            icon: econ_icon(a.get("icon_url")),
-            receive: price,
-            pay: price + num(x.get("fee")),
-            // Listing currency code: 2000 + Steam currency.
-            currency: if cur > 2000 { cur - 2000 } else { cur },
-        })
-    };
-    let arr = |k: &str| v.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
-    let orders = arr("buy_orders")
-        .iter()
-        .map(|o| {
-            let d = o.get("description");
-            Order {
-                id: id_str(o.get("buy_orderid")),
-                appid: num(o.get("appid")) as u32,
-                name: d.map(|d| s(d.get("name"))).filter(|n| !n.is_empty()).unwrap_or_else(|| s(o.get("hash_name"))),
-                hash_name: s(o.get("hash_name")),
-                icon: econ_icon(d.and_then(|d| d.get("icon_url"))),
-                price: num(o.get("price")),
-                quantity: num(o.get("quantity_remaining")).max(num(o.get("quantity"))) as u64,
-            }
-        })
-        .collect();
-    Ok(MyMarket {
-        lots: arr("listings").iter().filter_map(lot).collect(),
-        to_confirm: arr("listings_to_confirm").len(),
-        orders,
-    })
 }
 
 /// The market search request of Steam's new market page: `/market/actions?q=Search&qp=[{...}]`
@@ -428,7 +378,7 @@ mod tests {
             for (name, url) in [
                 ("inv_page.html", format!("https://steamcommunity.com/profiles/{id}/inventory/?l=russian")),
                 ("market.html", "https://steamcommunity.com/market/".to_string()),
-                ("mylistings.json", "https://steamcommunity.com/market/mylistings/?norender=1&count=100".to_string()),
+
             ] {
                 match web.get_text(&url).await {
                     Ok(t) => std::fs::write(dir.join(name), t).unwrap(),
@@ -471,10 +421,7 @@ mod tests {
         for a in &apps {
             println!("app {} {} {:?}", a.appid, a.name, a.contexts);
         }
-        let m = parse_my_market(&std::fs::read_to_string(dir.join("mylistings.json")).unwrap()).unwrap();
-        for l in &m.lots {
-            println!("lot {} | {} | pay {} receive {}", l.appid, l.name, money(l.pay, l.currency), money(l.receive, l.currency));
-        }
+
         let (total, hits) = parse_search(&std::fs::read_to_string(dir.join("search.json")).unwrap()).unwrap();
         println!("search total {total}");
         for h in &hits {

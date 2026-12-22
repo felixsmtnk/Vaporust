@@ -125,17 +125,30 @@ async fn base_price(appid: u32, cc: &str) -> Result<Option<(u64, String)>, Strin
     Ok(p["initial"].as_u64().zip(p["currency"].as_str().map(str::to_string)))
 }
 
-/// Units of each currency per US dollar (a free public service, no key; only currency codes are sent).
+/// Units of each currency per US dollar (free public services, no key; nothing about the user is sent).
+/// The second one is asked only when the first does not answer; it does not know RUB, UAH and KZT.
 async fn usd_rates() -> Result<HashMap<String, f64>, String> {
-    let v: serde_json::Value = http()?
-        .get("https://open.er-api.com/v6/latest/USD")
-        .send()
-        .await
-        .map_err(|e| format!("{e:#}"))?
-        .json()
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    Ok(v["rates"].as_object().map(|m| m.iter().filter_map(|(k, r)| r.as_f64().map(|r| (k.clone(), r))).collect()).unwrap_or_default())
+    let mut first = None;
+    for url in ["https://open.er-api.com/v6/latest/USD", "https://allratestoday.com/api/open/latest/USD"] {
+        match rates_from(url).await {
+            Ok(r) => return Ok(r),
+            Err(e) => first = first.or(Some(e)),
+        }
+    }
+    Err(first.unwrap_or_default())
+}
+
+async fn rates_from(url: &str) -> Result<HashMap<String, f64>, String> {
+    let r = http()?.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|e| format!("{e:#}"))?;
+    parse_rates(&r.json().await.map_err(|e| format!("{e:#}"))?)
+}
+
+fn parse_rates(v: &serde_json::Value) -> Result<HashMap<String, f64>, String> {
+    let rates: HashMap<String, f64> = v["rates"].as_object().map(|m| m.iter().filter_map(|(k, r)| r.as_f64().filter(|r| *r > 0.0).map(|r| (k.clone(), r))).collect()).unwrap_or_default();
+    if rates.is_empty() {
+        return Err(tr!("нет курса валюты", "no exchange rate").into());
+    }
+    Ok(rates)
 }
 
 pub async fn gift_check(appid: u32, my_cc: &str, friend: u64) -> Result<GiftCheck, String> {
@@ -284,6 +297,15 @@ pub fn parse_time(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both sources of rates answer with "rates"; zeros and text are not rates.
+    #[test]
+    fn exchange_rates() {
+        let r = parse_rates(&serde_json::json!({ "result": "success", "rates": { "EUR": 0.9, "UAH": 42, "BAD": 0, "TXT": "1" } })).unwrap();
+        assert_eq!((r.len(), r["EUR"], r["UAH"]), (2, 0.9, 42.0));
+        assert!(parse_rates(&serde_json::json!({ "error": "limit" })).is_err());
+        assert!(parse_rates(&serde_json::json!({ "rates": {} })).is_err());
+    }
 
     #[test]
     fn suggestions() {

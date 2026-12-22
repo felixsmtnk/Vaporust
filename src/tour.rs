@@ -89,7 +89,10 @@ const STEPS: &[(&str, f64)] = &[
     ("settings_9", 2.0),
     ("theme_oled", 3.0),
     ("theme_classic", 3.0),
+    ("plugin_backlog", 4.0),
+    ("plugin_widget-gallery", 4.0),
     ("bigpicture", 4.0),
+    ("bigpicture_plugin", 4.0),
 ];
 
 impl LauncherApp {
@@ -345,10 +348,17 @@ impl LauncherApp {
                 crate::theme::set_palette(&name[6..], "");
                 crate::theme::apply(ctx);
             }
-            "bigpicture" => {
+            // A plugin's page, if that plugin is installed and turned on.
+            s if s.starts_with("plugin_") => {
+                self.plugin_host.page = Some(s[7..].to_string());
+                self.close_extras(View::Plugin);
+                self.view = View::Plugin;
+            }
+            "bigpicture" | "bigpicture_plugin" => {
                 crate::theme::set_palette("steam", "");
                 crate::theme::apply(ctx);
                 self.bp.on = true;
+                self.bp.plugin = (name == "bigpicture_plugin").then(|| self.plugin_big_pages().last().map(|p| p.0.clone())).flatten();
             }
             _ => {}
         }

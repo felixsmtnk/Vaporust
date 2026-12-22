@@ -202,6 +202,15 @@ pub fn html_unescape(s: &str) -> String {
     out
 }
 
+/// Read a file the user chose, at most `max` bytes: Ok(None) - it is larger (a video dropped into the
+/// chat must not be read into memory whole just to be refused).
+pub fn read_limited(path: &std::path::Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    std::fs::File::open(path)?.take(max + 1).read_to_end(&mut data)?;
+    Ok((data.len() as u64 <= max).then_some(data))
+}
+
 /// Write a file via a temporary neighbor and rename: a crash or a power cut never leaves
 /// a half-written file (Steam would stop seeing the game, settings would be lost).
 /// The temporary name is unique (process number + counter, created only new), so two writers
@@ -239,6 +248,16 @@ fn write_atomic_with(path: &std::path::Path, fill: impl FnOnce(&mut std::fs::Fil
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn large_files_are_refused() {
+        let p = std::env::temp_dir().join(format!("vaporust_read_limited_{}", std::process::id()));
+        std::fs::write(&p, [7u8; 100]).unwrap();
+        assert_eq!(super::read_limited(&p, 100).unwrap().map(|d| d.len()), Some(100));
+        assert!(super::read_limited(&p, 99).unwrap().is_none());
+        std::fs::remove_file(&p).unwrap();
+        assert!(super::read_limited(&p, 99).is_err());
+    }
+
     use super::*;
 
     #[test]

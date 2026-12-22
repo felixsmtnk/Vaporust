@@ -60,6 +60,7 @@ pub fn imp(kind: &str, name: &str) -> Option<Fp> {
         ("ISteamUtils", "GetIPCountry") => f!(ut_country),
         ("ISteamUtils", "GetCurrentBatteryPower") => f!(ut_battery),
         ("ISteamUtils", "GetAppID") => f!(ut_app_id),
+        ("ISteamUtils", "CheckFileSignature") => f!(ut_check_file_signature),
         ("ISteamUtils", "IsAPICallCompleted") => f!(ut_call_completed),
         ("ISteamUtils", "GetAPICallFailureReason") => f!(ut_call_failure),
         ("ISteamUtils", "GetAPICallResult") => f!(ut_call_result),
@@ -80,6 +81,7 @@ pub fn imp(kind: &str, name: &str) -> Option<Fp> {
         ("ISteamApps", "GetAppOwner") => f!(ret::u_steam_id),
         ("ISteamApps", "GetLaunchQueryParam") => f!(empty_str),
         ("ISteamApps", "GetAppBuildId") => f!(a_build_id),
+        ("ISteamApps", "GetFileDetails") => f!(a_file_details),
         ("ISteamApps", "SetDlcContext") => f!(yes),
 
         // ISteamFriends
@@ -461,6 +463,18 @@ extern "C" fn ut_call_failure(_t: This, call: u64) -> i32 {
 extern "C" fn ut_call_result(_t: This, call: u64, buf: *mut u8, size: i32, expected: i32, failed: *mut bool) -> bool {
     call_result(call, buf, size, expected, failed)
 }
+/// ECheckFileSignature values.
+const CHECK_FILE_SIGNATURE_VALID: i32 = 1;
+const CHECK_FILE_SIGNATURE_NOT_FOUND: i32 = 2;
+/// CheckFileSignature_t: ECheckFileSignature. Source games wait on this call
+/// synchronously before loading their modules, so it must always complete.
+extern "C" fn ut_check_file_signature(_t: This, name: *const c_char) -> u64 {
+    let path = unsafe { text(name) };
+    let result = if std::path::Path::new(&path).is_file() { CHECK_FILE_SIGNATURE_VALID } else { CHECK_FILE_SIGNATURE_NOT_FOUND };
+    let mut b = Bytes::new(4);
+    b.i32(0, result);
+    lock().call_now(cb::CHECK_FILE_SIGNATURE_RESULT, b.0)
+}
 extern "C" fn ut_ui_language(_t: This) -> *const c_char {
     let mut g = lock();
     let l = g.session.as_ref().map(|s| s.ui_language.clone()).unwrap_or_else(|| "english".into());
@@ -535,6 +549,22 @@ extern "C" fn a_installed(_t: This, app: u32) -> bool {
 extern "C" fn a_build_id(_t: This) -> i32 {
     with_session(|s| s.build_id as i32).unwrap_or(0)
 }
+/// FileDetailsResult_t: result, original size, SHA-1, flags. Vaporust
+/// does not know Steam's manifest hash, so an existing file is reported with
+/// its size and a zero hash rather than leaving the caller waiting forever.
+extern "C" fn a_file_details(_t: This, name: *const c_char) -> u64 {
+    let path = unsafe { text(name) };
+    let mut b = Bytes::new(40);
+    match std::fs::metadata(&path) {
+        Ok(m) if m.is_file() => {
+            b.i32(0, state::RESULT_OK).u64(8, m.len());
+        }
+        _ => {
+            b.i32(0, state::RESULT_FILE_NOT_FOUND);
+        }
+    }
+    lock().call_now(cb::FILE_DETAILS_RESULT, b.0)
+}
 
 // ---------------------------------------------------------- ISteamFriends
 
@@ -586,17 +616,46 @@ extern "C" fn fr_name(_t: This, id: u64) -> *const c_char {
     lock().intern(&name)
 }
 extern "C" fn fr_game_played(_t: This, id: u64, out: *mut u8) -> bool {
-    let game = with_session(|s| if id == s.steam_id { s.app_id } else { s.friends.iter().find(|f| f.steam_id == id).map(|f| f.game).unwrap_or(0) }).unwrap_or(0);
+    let (game, lobby, ip, port) = with_session(|s| {
+        if id == s.steam_id {
+            (s.app_id, 0, 0, 0)
+        } else {
+            s.friends.iter().find(|f| f.steam_id == id).map(|f| (f.game, f.lobby, f.server_ip, f.server_port)).unwrap_or_default()
+        }
+    })
+    .unwrap_or_default();
     if game == 0 {
         return false;
     }
+    crate::log!("friend {id} plays {game}: lobby {lobby}, server {ip:#x}:{port}");
     if !out.is_null() {
-        // FriendGameInfo_t: CGameID, IP, game port, query port, lobby.
-        let mut b = Bytes::new(24);
-        b.u64(0, game as u64);
-        unsafe { std::ptr::copy_nonoverlapping(b.0.as_ptr(), out, 24) };
+        unsafe { std::ptr::copy_nonoverlapping(friend_game_info(game, ip, port, lobby).as_ptr(), out, 24) };
     }
     true
+}
+
+/// FriendGameInfo_t: CGameID, IP, game port, query port, lobby.
+fn friend_game_info(game: u32, ip: u32, port: u16, lobby: u64) -> Vec<u8> {
+    let mut b = Bytes::new(24);
+    // Game port and query port side by side (Steam reports one port).
+    b.u64(0, game as u64).u32(8, ip).u32(12, port as u32 | (port as u32) << 16).u64(16, lobby);
+    b.0
+}
+
+/// A friend's game, lobby or rich presence changed: keep it and tell the
+/// game (PersonaStateChange_t: game played, game server, rich presence).
+pub(crate) fn friend_changed(friend: crate::protocol::Friend) {
+    let mut g = lock();
+    let id = friend.steam_id;
+    if let Some(s) = g.session.as_mut() {
+        match s.friends.iter_mut().find(|f| f.steam_id == id) {
+            Some(f) => *f = friend,
+            None => s.friends.push(friend),
+        }
+    }
+    let mut b = Bytes::new(16);
+    b.u64(0, id).u32(8, 0x10 | 0x20 | 0x4000);
+    g.post(cb::PERSONA_STATE_CHANGE, b.0);
 }
 extern "C" fn fr_level(_t: This, id: u64) -> i32 {
     with_session(|s| if id == s.steam_id { s.level as i32 } else { 0 }).unwrap_or(0)
@@ -664,17 +723,27 @@ extern "C" fn fr_clear_rich_presence(_t: This) {
 extern "C" fn fr_rich_presence(_t: This, id: u64, key: *const c_char) -> *const c_char {
     let k = unsafe { text(key) };
     let mut g = lock();
-    let v = if id == g.me() { g.rich.iter().find(|(kk, _)| kk.eq_ignore_ascii_case(&k)).map(|(_, v)| v.clone()).unwrap_or_default() } else { String::new() };
+    let v = rich_of(&g, id).iter().find(|(kk, _)| kk.eq_ignore_ascii_case(&k)).map(|(_, v)| v.clone()).unwrap_or_default();
+    if id != g.me() {
+        crate::log!("friend {id} rich presence {k:?} = {v:?}");
+    }
     g.intern(&v)
 }
 extern "C" fn fr_rich_presence_count(_t: This, id: u64) -> i32 {
     let g = lock();
-    if id == g.me() { g.rich.len() as i32 } else { 0 }
+    rich_of(&g, id).len() as i32
 }
 extern "C" fn fr_rich_presence_key(_t: This, id: u64, i: i32) -> *const c_char {
     let mut g = lock();
-    let k = if id == g.me() { g.rich.get(i as usize).map(|(k, _)| k.clone()).unwrap_or_default() } else { String::new() };
+    let k = rich_of(&g, id).get(i.max(0) as usize).map(|(k, _)| k.clone()).unwrap_or_default();
     g.intern(&k)
+}
+/// Our own rich presence, or a friend's as Steam last sent it.
+fn rich_of(g: &Global, id: u64) -> Vec<(String, String)> {
+    if id == g.me() {
+        return g.rich.clone();
+    }
+    g.session.as_ref().and_then(|s| s.friends.iter().find(|f| f.steam_id == id)).map(|f| f.rich.clone()).unwrap_or_default()
 }
 
 /// Rich presence goes up in the background, newest state last.
@@ -1270,6 +1339,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn friend_game_info_carries_the_lobby() {
+        let b = friend_game_info(526870, 0x0A00_0001, 7777, 109775242473528898);
+        assert_eq!(b.len(), 24);
+        assert_eq!(u64::from_le_bytes(b[0..8].try_into().unwrap()), 526870);
+        assert_eq!(u32::from_le_bytes(b[8..12].try_into().unwrap()), 0x0A00_0001);
+        assert_eq!(u16::from_le_bytes(b[12..14].try_into().unwrap()), 7777);
+        assert_eq!(u16::from_le_bytes(b[14..16].try_into().unwrap()), 7777);
+        assert_eq!(u64::from_le_bytes(b[16..24].try_into().unwrap()), 109775242473528898);
+    }
+
+    #[test]
     fn friend_flags() {
         assert!(flag_match(3, 0x04));
         assert!(!flag_match(3, 0x08));
@@ -1289,5 +1369,44 @@ mod tests {
         assert_eq!(a.len(), 152);
         assert_eq!(&a[9..16], b"ACH_WIN");
         assert_eq!(stats_stored(480, 1).len(), 16);
+    }
+
+    #[test]
+    fn file_signature_and_details_calls_complete() {
+        let dir = std::env::temp_dir().join(format!("sir-file-checks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("client.dll");
+        std::fs::write(&file, b"12345").unwrap();
+        let found = std::ffi::CString::new(file.to_string_lossy().into_owned()).unwrap();
+        let missing = std::ffi::CString::new(dir.join("missing.dll").to_string_lossy().into_owned()).unwrap();
+        let none = std::ptr::null_mut();
+
+        let call = ut_check_file_signature(none, found.as_ptr());
+        let call_missing = ut_check_file_signature(none, missing.as_ptr());
+        let details = a_file_details(none, found.as_ptr());
+        let details_missing = a_file_details(none, missing.as_ptr());
+        {
+            let g = lock();
+            let c = g.calls.get(&call).expect("valid signature call completed");
+            assert_eq!(c.callback, cb::CHECK_FILE_SIGNATURE_RESULT);
+            assert_eq!(i32::from_le_bytes(c.data[..4].try_into().unwrap()), CHECK_FILE_SIGNATURE_VALID);
+            let c = g.calls.get(&call_missing).expect("missing file call completed");
+            assert_eq!(i32::from_le_bytes(c.data[..4].try_into().unwrap()), CHECK_FILE_SIGNATURE_NOT_FOUND);
+            let c = g.calls.get(&details).expect("file details call completed");
+            // 8-byte packing on Windows, 4-byte packing on macOS/Linux.
+            let (size, offset) = if cfg!(windows) { (40, 8) } else { (36, 4) };
+            assert_eq!((c.callback, c.data.len()), (cb::FILE_DETAILS_RESULT, size));
+            assert_eq!(i32::from_le_bytes(c.data[..4].try_into().unwrap()), state::RESULT_OK);
+            assert_eq!(u64::from_le_bytes(c.data[offset..offset + 8].try_into().unwrap()), 5);
+            let c = g.calls.get(&details_missing).expect("missing file details call completed");
+            assert_eq!(i32::from_le_bytes(c.data[..4].try_into().unwrap()), state::RESULT_FILE_NOT_FOUND);
+        }
+        {
+            let mut g = lock();
+            for id in [call, call_missing, details, details_missing] {
+                g.calls.remove(&id);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

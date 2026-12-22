@@ -165,6 +165,7 @@ impl LauncherApp {
         let Some((appid, name)) = self.install_ask.clone() else { return };
         let mut close = crate::theme::esc(ctx); // Esc - cancel
         let mut go = false;
+        let mut writable = true;
         let lib = self.libraries.get(self.lib_idx).cloned();
         egui::Window::new(tr!("Установка игры", "Install game"))
             .collapsible(false)
@@ -177,6 +178,10 @@ impl LauncherApp {
                 if let Some(l) = &lib {
                     let free = local::free_space(l).map(crate::net::fmt_bytes).unwrap_or_default();
                     ui.weak(format!("{}{}", l.display(), if free.is_empty() { String::new() } else { trf!(" (свободно {free})", " ({free} free)") }));
+                }
+                writable = lib.as_ref().is_none_or(|l| local::can_write_library_cached(l));
+                if let Some(l) = lib.as_ref().filter(|_| !writable) {
+                    ui.colored_label(crate::theme::WARN, local::read_only_library(l));
                 }
                 if net.install.as_ref().is_some_and(|i| i.active()) {
                     ui.weak(tr!("Сейчас качается другая игра - эта встанет в очередь.", "Another game is downloading now - this one will be queued."));
@@ -217,7 +222,7 @@ impl LauncherApp {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new(tr!("Установить", "Install")).color(egui::Color32::WHITE)).fill(crate::theme::ACCENT())).clicked() {
+                    if ui.add_enabled(writable, egui::Button::new(egui::RichText::new(tr!("Установить", "Install")).color(egui::Color32::WHITE)).fill(crate::theme::ACCENT())).clicked() {
                         go = true;
                     }
                     if ui.button(tr!("Отмена", "Cancel")).clicked() {

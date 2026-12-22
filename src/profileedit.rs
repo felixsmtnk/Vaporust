@@ -146,10 +146,9 @@ pub async fn save_privacy(c: &SteamClient, p: &Privacy) -> Result<(), String> {
 /// Upload a new avatar (jpg/png, like "Upload avatar" on the site).
 pub async fn upload_avatar(c: &SteamClient, path: &std::path::Path) -> Result<(), String> {
     let me = c.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if bytes.len() > 1024 * 1024 {
-        return Err(tr!("Файл больше 1 МБ: Steam такой аватар не примет.", "The file is over 1 MB: Steam does not accept such an avatar.").into());
-    }
+    let bytes = crate::util::read_limited(path, 1 << 20)
+        .map_err(|e| e.to_string())?
+        .ok_or(tr!("Файл больше 1 МБ: Steam такой аватар не примет.", "The file is over 1 MB: Steam does not accept such an avatar."))?;
     let web = crate::webapi::web_session(c).await?;
     let boundary = format!("----vaporust{}", chrono::Utc::now().timestamp_millis());
     let mut body = Vec::new();

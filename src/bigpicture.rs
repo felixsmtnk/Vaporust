@@ -14,6 +14,9 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct BigPicture {
     pub on: bool,
+    /// The open plugin page (its plugin's id) and key presses for egui made from controller buttons.
+    pub plugin: Option<String>,
+    keys: Vec<egui::Key>,
     sel: usize,
     all: bool,
     /// Buttons held in the last poll and when a held direction last repeated.
@@ -31,7 +34,19 @@ const LEFT: u16 = 0x0004;
 const RIGHT: u16 = 0x0008;
 const A: u16 = 0x1000;
 const B: u16 = 0x2000;
+const X: u16 = 0x4000;
 const Y: u16 = 0x8000;
+
+impl BigPicture {
+    /// On a plugin page the controller works as the keyboard: egui moves the focus itself.
+    pub fn inject(&mut self, raw: &mut egui::RawInput) {
+        for key in self.keys.drain(..) {
+            for pressed in [true, false] {
+                raw.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+        }
+    }
+}
 
 /// Buttons pressed on the first connected controller (the left stick counts as the D-pad).
 #[cfg(windows)]
@@ -69,6 +84,7 @@ fn pad() -> u16 {
 impl LauncherApp {
     pub(crate) fn big_picture_toggle(&mut self, ctx: &egui::Context, on: bool) {
         self.bp.on = on;
+        self.bp.plugin = None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
     }
 
@@ -89,10 +105,14 @@ impl LauncherApp {
         let asking = self.install_asked();
         let now = ctx.input(|i| i.time);
         // Input: controller and keyboard, a held direction repeats every 0.18 s.
-        let buttons = pad();
-        let pressed = buttons & !self.bp.held;
-        let held_dir = buttons & (UP | DOWN | LEFT | RIGHT);
+        // Only while the window is in front: in a game the same buttons must not start or close anything
+        // here. What is held when the window comes back does not count as pressed.
+        let front = ctx.input(|i| i.focused);
+        let buttons = if front { pad() } else { u16::MAX };
+        let (pressed, held_dir) = if front { (buttons & !self.bp.held, buttons & (UP | DOWN | LEFT | RIGHT)) } else { (0, 0) };
         let mut dir = pressed & (UP | DOWN | LEFT | RIGHT);
+        // The controller is polled while Big Picture is open.
+        ctx.request_repaint_after(std::time::Duration::from_millis(if front { 50 } else { 500 }));
         if held_dir != 0 && pressed & held_dir == 0 && now >= self.bp.repeat_at {
             dir = held_dir;
         }
@@ -100,6 +120,18 @@ impl LauncherApp {
             self.bp.repeat_at = now + if pressed & held_dir != 0 { 0.4 } else { 0.18 };
         }
         self.bp.held = buttons;
+        // X / P: the pages of plugins made for Big Picture, one after another.
+        let pages = self.plugin_big_pages();
+        if !asking && !pages.is_empty() && (pressed & X != 0 || !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::P))) {
+            let at = self.bp.plugin.as_ref().and_then(|id| pages.iter().position(|p| p.0 == *id));
+            self.bp.plugin = pages.get(at.map_or(0, |i| i + 1)).map(|p| p.0.clone());
+        }
+        if let Some(id) = self.bp.plugin.clone().filter(|id| pages.iter().any(|p| p.0 == *id)) {
+            if !asking {
+                self.big_plugin(ctx, net, &id, dir, pressed);
+                return;
+            }
+        }
         let key = |k| ctx.input(|i| i.key_pressed(k));
         if key(egui::Key::ArrowLeft) {
             dir |= LEFT;
@@ -122,8 +154,6 @@ impl LauncherApp {
             }
             (dir, play, back, toggle_all) = (0, false, false, false);
         }
-        // The controller is polled while Big Picture is open.
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
 
         let screen = ctx.screen_rect();
         // Whole columns over the full width: the covers grow or shrink a little to fit.
@@ -160,16 +190,8 @@ impl LauncherApp {
             }
         }
 
-        // Hints at the bottom, as Steam's Big Picture: on their own strip, not over the covers.
-        egui::TopBottomPanel::bottom("bp_hints").show_separator_line(false).frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(40.0, 12.0))).show(ctx, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(tr!("A / Enter - играть    Y / Tab - все игры    B / Esc - выйти", "A / Enter - play    Y / Tab - all games    B / Esc - exit"))
-                        .size(16.0)
-                        .color(theme::TEXT2),
-                );
-            });
-        });
+        let hint = tr!("A / Enter - играть    Y / Tab - все игры    B / Esc - выйти", "A / Enter - play    Y / Tab - all games    B / Esc - exit");
+        hints(ctx, &if pages.is_empty() { hint.to_string() } else { format!("{}    {hint}", tr!("X / P - плагины", "X / P - plugins")) });
         egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin { left: 40.0, right: 40.0, top: 24.0, bottom: 0.0 })).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("VAPORUST").font(theme::semibold(28.0)).color(egui::Color32::WHITE));
@@ -247,4 +269,43 @@ impl LauncherApp {
         });
 
     }
+
+    /// A plugin's page: arrows move the focus, A presses, B goes back to the games.
+    fn big_plugin(&mut self, ctx: &egui::Context, net: &NetState, id: &str, dir: u16, pressed: u16) {
+        if pressed & B != 0 || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.bp.plugin = None;
+            return;
+        }
+        // Arrows move the focus only when something has it: the first press takes the first widget.
+        let nothing = ctx.memory(|m| m.focused()).is_none();
+        for (button, key) in [(UP, egui::Key::ArrowUp), (DOWN, egui::Key::ArrowDown), (LEFT, egui::Key::ArrowLeft), (RIGHT, egui::Key::ArrowRight)] {
+            if dir & button != 0 {
+                self.bp.keys.push(if nothing { egui::Key::Tab } else { key });
+                break;
+            }
+            if nothing && ctx.input(|i| i.key_pressed(key)) {
+                self.bp.keys.push(egui::Key::Tab);
+                break;
+            }
+        }
+        if pressed & A != 0 {
+            self.bp.keys.push(egui::Key::Enter);
+        }
+        hints(ctx, tr!("A / Enter - нажать    X / P - следующая страница    B / Esc - к играм", "A / Enter - press    X / P - next page    B / Esc - back to the games"));
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(40.0, 24.0))).show(ctx, |ui| {
+            for font in ui.style_mut().text_styles.values_mut() {
+                font.size *= 1.3;
+            }
+            self.plugin_page(ui, net, id, plugins::View::BigPicture);
+        });
+    }
+}
+
+/// Hints at the bottom, as Steam's Big Picture: on their own strip, not over the covers.
+fn hints(ctx: &egui::Context, text: &str) {
+    egui::TopBottomPanel::bottom("bp_hints").show_separator_line(false).frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(40.0, 12.0))).show(ctx, |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(text).size(16.0).color(theme::TEXT2));
+        });
+    });
 }

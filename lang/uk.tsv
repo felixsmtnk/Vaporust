@@ -81,6 +81,7 @@
 A - Install	A - Встановити
 A - Play	A - Грати
 A / Enter - play    Y / Tab - all games    B / Esc - exit	A / Enter - грати    Y / Tab - усі ігри    B / Esc - вийти
+A / Enter - press    X / P - next page    B / Esc - back to the games	A / Enter - натиснути    X / P - наступна сторінка    B / Esc - до ігор
 A JPG or PNG image up to 1 MB; Steam makes it a 184 x 184 square itself.	Зображення JPG або PNG до 1 МБ; Steam сам зробить його квадратним 184 x 184.
 A Steam key has only Latin letters, digits and dashes.	У ключі Steam лише латинські літери, цифри та дефіси.
 A Steam sale started	Почався розпродаж Steam
@@ -251,6 +252,7 @@ Block...	Заблокувати...
 Block?	Заблокувати?
 Booster pack "{name}" made, it is in the Steam inventory.	Набір карток «{name}» створено, він в інвентарі Steam.
 Booster pack creator	Створення наборів карток
+Bought	Куплено
 Bought: "{}". The item will appear in the inventory.	Куплено: «{}». Предмет з'явиться в інвентарі.
 Bring it back - Settings, "Library" section	Повернути - Налаштування, розділ «Бібліотека»
 Bring the game back into store recommendations	Повернути гру до рекомендацій магазину
@@ -788,6 +790,7 @@ Home	Головна
 How much space games take on each drive and what is left of removed games	Скільки місця займають ігри на кожному диску і що залишилося від видалених ігор
 How to freeze	Як заморожувати
 How to show the library	Як показувати бібліотеку
+How to write a plugin	Як написати плагін
 Hungarian	Угорська
 INTERFACE SCALE	МАСШТАБ ІНТЕРФЕЙСУ
 Icon	Значок
@@ -927,6 +930,8 @@ List	Список
 List for {}	Виставити за {}
 Listed for sale: {}	Виставлено на продаж: {}
 Listing "{name}" removed, the item is back in the inventory.	Лот «{name}» знято, предмет повернувся до інвентарю.
+Listing canceled	Лот скасовано
+Listing created	Лот створено
 Listing for sale...	Виставляю на продаж...
 Listings and orders	Лоти і заявки
 Loading news...	Завантажую новини...
@@ -964,6 +969,7 @@ Manage	Керування
 Manage DLC	Керування
 Manage Downloads	Керування завантаженнями
 Manage downloads	Завантаження
+Manage downloads: pause, reorder, cancel	Керувати завантаженнями: пауза, порядок, скасування
 Manage on the website	Керування на сайті
 Manage plugins...	Керування плагінами...
 Manage the family on the website	Керування сім'єю на сайті
@@ -1114,8 +1120,7 @@ None of your friends played in the last two weeks (or they hide their game detai
 Normal Windows	Звичайна Windows
 Norwegian	Норвезька
 Not bought: {e}	Не придбано: {e}
-Not cancelled: answer {s}	Не скасовано: відповідь {s}
-Not cancelled: {e:#}	Не скасовано: {e:#}
+Not cancelled: {e}	Не скасовано: {e}
 Not changed: launch options, game language and beta, collections, non-Steam games in Steam. Steam must be closed.	Не змінюються: параметри запуску, мова і бета ігор, колекції, сторонні ігри в Steam. Steam має бути закритим.
 Not enough disk space: {} needed, {} free.	Не вистачає місця на диску: потрібно {}, вільно {}.
 Not enough money in the wallet.	У гаманці не вистачає грошей.
@@ -1132,8 +1137,7 @@ Not marketable	Не можна продати на майданчику
 Not moved: {e}	Не перенесено: {e}
 Not read {}: {e}	Не прочитано {}: {e}
 Not recommended	Не рекомендую
-Not removed: answer {s}	Не знято: відповідь {s}
-Not removed: {e:#}	Не знято: {e:#}
+Not removed: {e}	Не знято: {e}
 Not restored {}: {e}	Не відновлено {}: {e}
 Not restored: could not save a backup of the current saves first ({e}). The game files are untouched.	Не відновлено: не вдалося спочатку зберегти копію поточних збережень ({e}). Файли гри не зачеплено.
 Not sent: {e:#}	Не надіслано: {e:#}
@@ -1469,11 +1473,13 @@ Search the conversation, Esc - close	Пошук у листуванні, Esc - �
 Search the list	Пошук у списку
 Searching...	Шукаю...
 Security	Безпека
+See your achievements	Бачити ваші досягнення
 See your downloads	Бачити завантаження
 See your friends and what they play	Бачити друзів і в що вони грають
 See your games and playtime	Бачити ваші ігри та час у них
+See your inventory and item prices	Бачити ваш інвентар і ціни предметів
 See your profile name and SteamID	Бачити ім'я профілю і SteamID
-See your wishlist	Бачити список бажаного
+See your wishlist, store pages and prices	Бачити список бажаного, сторінки та ціни крамниці
 Select all	Виділити все
 Selected: {}. Waits for a download through Steam.	Обрано: {}. Чекає завантаження через Steam.
 Sell at your own price...	Продати за своєю ціною...
@@ -1541,6 +1547,7 @@ Small mode (table)	Компактний режим (таблиця)
 Smaller images, smaller image cache	Зображення дрібніші, кеш зображень менший
 Smart collection: games are picked by rules	Розумна колекція: ігри підбираються за правилами
 Softly	М'яко
+Sold	Продано
 Sold in 24 hours	Продано за добу
 Some files stayed in place (used by another program?).	Частина файлів залишилася на місці (зайняті іншою програмою?).
 Some items did not load: {e}	Частина предметів не завантажилася: {e}
@@ -1609,6 +1616,7 @@ Steam did not answer, so this may or may not have gone through. Check your marke
 Steam did not answer, try again.	Steam не відповів, спробуйте ще раз.
 Steam did not answer.	Steam не відповів.
 Steam did not close within 30 s, forcing it to quit...	Steam не закрився за 30 с, завершую примусово...
+Steam did not confirm the action	Steam не підтвердив дію
 Steam did not confirm: {}	Steam не підтвердив: {}
 Steam did not create the badge (code {status}).	Steam не створив значок (код {status}).
 Steam did not create the group	Steam не створив групу
@@ -1772,6 +1780,7 @@ The friend has no screenshots shown to you.	У друга немає скрин�
 The friend has no unlocked achievements (did not play or hides game details).	У друга немає отриманих досягнень (не грав або приховав дані про ігри).
 The friend has {got} of {}	У друга {got} з {}
 The friends list is not loaded yet.	Список друзів ще не завантажено.
+The full-screen library for a controller. Not opened when starting in the tray.	Бібліотека на весь екран для геймпада. Під час запуску в трей не відкривається.
 The game already has its own appmanifest in that library.	У тій бібліотеці в гри вже є свій appmanifest.
 The game also appears in the real Steam (like "Add a Non-Steam Game" in Steam). Steam must be closed.	Гра з'явиться і в справжньому Steam (як «Додати сторонню гру» в Steam). Steam має бути закритим.
 The game also appears in the real Steam. If Steam is open, it is added when you close Steam.	Гра з'явиться і в справжньому Steam. Якщо Steam відкритий - додасться, коли ви його закриєте.
@@ -1975,6 +1984,7 @@ User unblocked.	Користувача розблоковано.
 Using {:.0} MB (as in Task Manager), images {:.0} MB of it	Зайнято {:.0} МБ (як у Диспетчері завдань), з них зображення {:.0} МБ
 Vaporust - my games.csv	Vaporust - мої ігри.csv
 Vaporust - new messages	Vaporust - нові повідомлення
+Vaporust cannot write to the folder {} (only administrators can change it), so the game would download but never show as installed. Choose another library folder or allow writing in the folder's properties.	Vaporust не може записувати в папку {} (її можуть змінювати лише адміністратори), тому гра завантажилася б, але не з'явилася встановленою. Виберіть іншу папку бібліотеки або дозвольте запис у властивостях папки.
 Vaporust closed, steamwebhelper left frozen (it is unfrozen at the next start).	Vaporust закрито, steamwebhelper залишено замороженим (розморозиться під час наступного запуску).
 Vaporust errors (without login and SteamID)	Помилки Vaporust (без логіна і SteamID)
 Vaporust is possible thanks to the work of these people and projects. Thank you!	Vaporust став можливим завдяки роботі цих людей і проєктів. Дякуємо!
@@ -2044,6 +2054,7 @@ What the family played	У що грали в сім'ї
 What they played	У що грали
 What to add to the cart:	Що покласти в кошик:
 What to play?	У що пограти?
+What to start	Що запускати
 What you liked and what you did not	Що сподобалося, що ні
 What's New	Що нового
 What's new	Що нового
@@ -2087,6 +2098,7 @@ Write a review	Написати огляд
 Wrong number.	Невірний номер.
 Wrong price: digits only and up to two decimals, for example 12.50.	Невірна ціна: лише цифри і до двох знаків після коми, наприклад 12,50.
 Wrong price: for example 12.50.	Невірна ціна: наприклад 12,50.
+X / P - plugins	X / P - плагіни
 YOUR POINTS	ВАШІ ОЧКИ
 Yes	Так
 Yes, award	Так, нагородити
@@ -2168,7 +2180,6 @@ an old piece in the temporary folder: {e}	старий залишок у тим�
 analysis and implementation of the Steam network protocol	розбір і реалізація мережевого протоколу Steam
 and {more} more	і ще {more}
 answer {status}	відповідь {status}
-answer {s}	відповідь {s}
 any	неважливо
 appid;Name;Installed;Size, GB;Hours played;Family library;Collections	appid;Назва;Встановлена;Розмір, ГБ;Годин у грі;Сімейна бібліотека;Колекції
 as Steam picks	як вирішить Steam

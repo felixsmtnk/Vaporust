@@ -202,12 +202,12 @@ impl LauncherApp {
         let in_coll = self.coll_pred(self.collection.as_deref(), net);
         let mut rows: Vec<Row> = map
             .values()
-            .cloned()
             .filter(|r| !self.only_installed || r.installed)
             // README screenshots (tour, private): the user's own non-Steam games are not shown.
             .filter(|r| !(custom::is_custom(r.appid) && crate::demo::on()))
             .filter(|r| in_coll(r))
-            .filter(|r| r.name.to_lowercase().contains(&filter))
+            .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(&filter))
+            .cloned()
             .collect();
         if let Some(g) = &self.genre {
             rows.retain(|r| top_tags(net, r.appid).is_some_and(|t| t.contains(g)));

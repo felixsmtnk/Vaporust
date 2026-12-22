@@ -139,7 +139,7 @@ After that Vaporust updates itself: "A new version is available" appears at the 
 - **No telemetry.** By itself Vaporust talks only to Steam servers and to GitHub (update check, can be
   turned off in the settings). Other addresses only when you use the feature that needs them: an image
   from another site in chat (after "Show"), IsThereAnyDeal price history (only with your own key),
-  `open.er-api.com` exchange rates (when you check whether a gift fits a friend's region), the game server
+  `open.er-api.com` or `allratestoday.com` exchange rates (when you check whether a gift fits a friend's region), the game server
   itself ("View server info"), and the sites a plugin lists and you allow. Your login is never sent there.
 - **Revoking access:** "Log out" in the "Vaporust" menu deletes the saved login; all logins at
   once - on the [Steam devices page](https://store.steampowered.com/account/authorizeddevices).

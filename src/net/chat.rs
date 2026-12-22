@@ -70,10 +70,9 @@ pub(crate) async fn reload_history(client: &SteamClient, friend: u64, st: &Share
 /// PNG/JPEG/GIF/WebP are sent as is, others (BMP and the like) are re-encoded to PNG.
 pub(crate) fn prepare_image(path: &std::path::Path) -> Result<(Vec<u8>, &'static str, u32, u32), String> {
     use image::ImageFormat;
-    let bytes = std::fs::read(path).map_err(|e| trf!("Не удалось прочитать файл: {e}", "Could not read the file: {e}"))?;
-    if bytes.len() > 20 * 1024 * 1024 {
-        return Err(tr!("Файл больше 20 МБ - Steam такой не примет.", "The file is over 20 MB - Steam does not accept it.").into());
-    }
+    let bytes = crate::util::read_limited(path, 20 << 20)
+        .map_err(|e| trf!("Не удалось прочитать файл: {e}", "Could not read the file: {e}"))?
+        .ok_or(tr!("Файл больше 20 МБ - Steam такой не примет.", "The file is over 20 MB - Steam does not accept it."))?;
     let format = image::guess_format(&bytes).map_err(|_| tr!("Это не картинка (или формат не поддерживается).", "This is not an image (or the format is not supported).").to_string())?;
     let reader = image::ImageReader::with_format(std::io::Cursor::new(&bytes), format);
     let (w, h) = reader
@@ -85,7 +84,7 @@ pub(crate) fn prepare_image(path: &std::path::Path) -> Result<(Vec<u8>, &'static
         ImageFormat::Gif => "gif",
         ImageFormat::WebP => "webp",
         _ => {
-            let img = image::load_from_memory(&bytes).map_err(|e| trf!("Не удалось прочитать картинку: {e}", "Could not read the image: {e}"))?;
+            let img = crate::imgload::decode_limited(&bytes).map_err(|e| trf!("Не удалось прочитать картинку: {e}", "Could not read the image: {e}"))?;
             let mut out = std::io::Cursor::new(Vec::new());
             img.write_to(&mut out, ImageFormat::Png)
                 .map_err(|e| trf!("Не удалось перекодировать картинку: {e}", "Could not re-encode the image: {e}"))?;

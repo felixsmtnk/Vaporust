@@ -28,12 +28,52 @@ pub struct InventoryItem {
     pub kind: String,
     pub name_color: Option<String>,
     pub icon: String,
+    pub icon_large: Option<String>,
     pub tradable: bool,
     pub marketable: bool,
     pub market_hash_name: String,
+    /// Description lines and their color.
+    pub description: Vec<(String, Option<String>)>,
     /// (category, tag, color)
     pub tags: Vec<(String, String, Option<String>)>,
     pub context_id: u64,
+    pub trade_hold_days: u32,
+    pub market_hold_days: u32,
+    pub commodity: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Achievement {
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    pub icon_gray: String,
+    pub hidden: bool,
+    pub unlocked: bool,
+    /// Unix seconds, 0 if locked.
+    pub unlock_time: u64,
+    /// Share of players who have it, 0..100.
+    pub global_percent: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DownloadPhase {
+    #[default]
+    Queued,
+    Preparing,
+    Checking,
+    Downloading,
+    Finishing,
+    Verifying,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DownloadStatus {
+    pub app_id: AppId,
+    pub phase: DownloadPhase,
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,6 +129,24 @@ pub struct TradeAsset {
 }
 
 pub mod art {
+    use super::AppId;
+    const APPS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
+
+    pub fn header(id: AppId) -> String {
+        format!("{APPS}/{id}/header.jpg")
+    }
+    pub fn capsule(id: AppId) -> String {
+        format!("{APPS}/{id}/library_600x900.jpg")
+    }
+    pub fn hero(id: AppId) -> String {
+        format!("{APPS}/{id}/library_hero.jpg")
+    }
+    pub fn logo(id: AppId) -> String {
+        format!("{APPS}/{id}/logo.png")
+    }
+    pub fn icon(id: AppId, hash: &str) -> String {
+        format!("https://shared.akamai.steamstatic.com/community_assets/images/apps/{id}/{hash}.jpg")
+    }
     /// Inventory item image, at most `size` x `size`.
     pub fn econ(icon: &str, size: u32) -> String {
         if icon.starts_with("https://") {

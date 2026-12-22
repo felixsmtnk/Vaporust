@@ -232,6 +232,10 @@ pub enum Cmd {
     CloudSync { appid: u32, remote: PathBuf, dir: PathBuf, direction: u8, take: Option<bool> },
     /// Game launch table for launching without Steam.
     DirectSpec(u32),
+    /// How many achievements of these games are unlocked (for plugins).
+    AchProgress(Vec<u32>),
+    /// The same table only for the choice in "Properties".
+    LaunchChoices(u32),
     /// Aurelia settings: download speed limit (kbit/s, 0 - none) and proxy.
     AureliaConfig { limit_kbit: u64, proxy: Option<String>, region: u32 },
     /// Add an already downloaded game (files in library/steamapps/common/<folder>) and verify the files.
@@ -476,7 +480,11 @@ pub struct NetState {
     /// A rollback finished successfully - the main window pins this game.
     pub pin_after: Option<u32>,
     /// Launch table for launching without Steam: (appid, Ok(Some) - found, Ok(None) - no Windows entry).
-    pub direct_spec: Option<(u32, Result<Option<crate::direct::LaunchSpec>, String>)>,
+    pub direct_spec: Option<(u32, Result<Vec<crate::direct::Choice>, String>)>,
+    /// Achievements by game for plugins: (unlocked, total).
+    pub ach_progress: HashMap<u32, (u32, u32)>,
+    /// Launch options of games for the choice in "Properties".
+    pub launch_choices: HashMap<u32, Result<Vec<crate::direct::Choice>, String>>,
     /// Games that need an update (None - not checked yet).
     pub updates: Option<std::collections::HashSet<u32>>,
     /// SteamID64 of the logged-in account.
@@ -1011,6 +1019,9 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let (st2, ctx2) = (st.clone(), ctx.clone());
             start_op(appid, trf!("Обновление: {name}", "Update: {name}"), tr!("обновлена.", "updated."), st, ctx, move |abort| async move {
                 let original = std::fs::read_to_string(&acf).map_err(|e| trf!("Не удалось прочитать файл игры: {e}", "Could not read the game file: {e}"))?;
+                if let Some(lib) = acf.parent().and_then(|p| p.parent()).filter(|l| !crate::local::can_write_library(l)) {
+                    return Err(crate::local::read_only_library(lib));
+                }
                 let state = Arc::new(RwLock::new(DownloadState::default()));
                 if let Ok(mut s) = state.write() {
                     s.abort_signal = abort.clone();
@@ -1052,6 +1063,9 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let c = client.clone();
             let (st2, ctx2) = (st.clone(), ctx.clone());
             start_op(appid, trf!("Перенос: {name}", "Moving: {name}"), tr!("перенесена.", "moved."), st, ctx, move |abort| async move {
+                if !crate::local::can_write_library(&dest) {
+                    return Err(crate::local::read_only_library(&dest));
+                }
                 let plan = c
                     .plan_move(appid, dest, None)
                     .await
@@ -1094,6 +1108,9 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let c = client.clone();
             let (st2, ctx2) = (st.clone(), ctx.clone());
             start_op(appid, trf!("Добавление: {name}", "Adding: {name}"), tr!("добавлена и проверена.", "added and verified."), st, ctx, move |abort| async move {
+                if !crate::local::can_write_library(&library) {
+                    return Err(crate::local::read_only_library(&library));
+                }
                 let plan = c
                     .plan_import(appid, library, DepotPlatform::Windows)
                     .await
@@ -1131,8 +1148,32 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         Cmd::DirectSpec(appid) => {
             let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             tokio::spawn(async move {
-                let r = c.fetch_launch_options(appid).await.map(|o| crate::direct::pick(&o)).map_err(es);
+                let r = c.fetch_launch_options(appid).await.map(|o| crate::direct::choices(&o)).map_err(es);
                 upd(&st, &ctx, |s| s.direct_spec = Some((appid, r)));
+            });
+        }
+        Cmd::AchProgress(apps) => {
+            let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let Some(me) = c.my_steam_id() else { return };
+                let mut ask = vec![("steamid".to_string(), me.to_string())];
+                ask.extend(apps.iter().enumerate().map(|(i, a)| (format!("appids[{i}]"), a.to_string())));
+                let ask: Vec<(&str, String)> = ask.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+                // A failure is in the log (webapi); the plugin just sees no numbers.
+                let Ok(v) = crate::webapi::get(&c, "IPlayerService/GetAchievementsProgress/v1", &ask).await else { return };
+                let num = |x: &serde_json::Value| x.as_u64().unwrap_or(0) as u32;
+                let found: Vec<(u32, (u32, u32))> =
+                    v["achievement_progress"].as_array().into_iter().flatten().map(|p| (num(&p["appid"]), (num(&p["unlocked"]), num(&p["total"])))).collect();
+                upd(&st, &ctx, |s| s.ach_progress.extend(found));
+            });
+        }
+        Cmd::LaunchChoices(appid) => {
+            let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = c.fetch_launch_options(appid).await.map(|o| crate::direct::choices(&o)).map_err(es);
+                upd(&st, &ctx, |s| {
+                    s.launch_choices.insert(appid, r);
+                });
             });
         }
         Cmd::CloudSync { appid, remote, dir, direction, take } => {

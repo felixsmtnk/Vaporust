@@ -1,7 +1,6 @@
 //! Vaporust: adapted from SteamInRust crates/steamclient (MIT, see THIRD_PARTY.md). Changes: the
-//! environment variables are VAPORUST_IPC / VAPORUST_STEAMCLIENT_LOG, the in-game overlay is only built
-//! with the "overlay" feature (and starts only with VAPORUST_STEAMCLIENT_OVERLAY set). Vaporust answers
-//! the pipe in src/steamdll.rs.
+//! environment variables are VAPORUST_IPC / VAPORUST_STEAMCLIENT_LOG, the in-game overlay (Direct3D
+//! hooks) is left out. Vaporust answers the pipe in src/steamdll.rs.
 //!
 //! A stand-in for Valve's `steamclient64.dll`.
 //!
@@ -11,12 +10,12 @@
 //! uses C++ interfaces (ISteamUser, ISteamUserStats…) plus a few plain
 //! exports for callbacks (`Steam_BGetCallback`, `Steam_GetAPICallResult`…).
 //!
-//! SteamInRust points that registry value at this DLL for games it starts
-//! (games without anti-cheat only) and gives them `STEAMINRUST_IPC`, the pipe
+//! Vaporust points that registry value at this DLL for games it starts
+//! (games without anti-cheat only) and gives them `VAPORUST_IPC`, the pipe
 //! and token to reach the app. This DLL answers the game from what the app
 //! sends over that pipe.
 //!
-//! Loaded into any other process (no `STEAMINRUST_IPC`, e.g. a game the
+//! Loaded into any other process (no `VAPORUST_IPC`, e.g. a game the
 //! official Steam client started while the registry pointed here), it
 //! loads Valve's real steamclient from the Steam folder and forwards every
 //! export to it, so such games (and their anti-cheat) talk to real Steam.
@@ -41,8 +40,6 @@ mod inventory;
 mod ipc;
 mod jingle;
 mod lobby;
-#[cfg(feature = "overlay")]
-pub mod overlay;
 mod p2p;
 mod pack;
 mod pseudotcp;
@@ -67,7 +64,9 @@ pub mod logfile {
         let Some(path) = std::env::var_os(crate::protocol::ENV_LOG) else { return };
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-            let _ = writeln!(f, "[{t} pid {}] {args}", std::process::id());
+            // One write: two processes of a game share the file.
+            let line = format!("[{t} pid {}] {args}\n", std::process::id());
+            let _ = f.write_all(line.as_bytes());
         }
     }
 }
@@ -152,13 +151,7 @@ fn create_interface(version: usize, err: usize) -> usize {
     }
     if !p.is_null() {
         // Load the session now so GetAppID and friends are right from the start.
-        let _ready = state::ensure_session();
-        // Vaporust: the Shift+Tab overlay inside the game (see overlay/) talks to SteamInRust's
-        // app; Vaporust does not answer it yet, so it starts only when asked for testing.
-        #[cfg(feature = "overlay")]
-        if _ready && std::env::var_os("VAPORUST_STEAMCLIENT_OVERLAY").is_some() {
-            overlay::start();
-        }
+        state::ensure_session();
     }
     p as usize
 }

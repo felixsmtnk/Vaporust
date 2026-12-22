@@ -178,6 +178,16 @@ fn graph(ui: &mut egui::Ui, height: f32) {
 }
 
 impl LauncherApp {
+    /// Pause this running download: it goes first in the queue, paused. Only a download: a language
+    /// switch, a rollback or a check would come back as a plain install of the latest version.
+    pub(crate) fn pause_download(&mut self, appid: u32, net: &NetState) {
+        if let Some(inst) = net.install.as_ref().filter(|i| i.active() && i.appid == appid && i.download) {
+            inst.abort.store(true, Ordering::Relaxed);
+            self.settings.downloads.retain(|q| q.appid != appid);
+            self.settings.downloads.insert(0, settings::QueueItem { appid, name: inst.name.clone(), paused: true });
+        }
+    }
+
     /// "Downloads" button label: downloading - with percent, a queue - with the game count.
     pub(crate) fn downloads_label(&self, net: &NetState) -> String {
         if let Some(i) = net.install.as_ref().filter(|i| i.result.is_none()) {
@@ -534,15 +544,10 @@ impl LauncherApp {
         for a in acts {
             match a {
                 Act::Stop(pause) => {
-                    if let Some(inst) = net.install.as_ref().filter(|i| i.result.is_none()) {
+                    if let Some(inst) = net.install.as_ref().filter(|i| i.active()) {
                         inst.abort.store(true, Ordering::Relaxed);
-                        // Only a download goes back to the queue: a language switch, a rollback or a check would
-                        // come back from the queue as a plain install of the latest version.
-                        if pause && inst.download {
-                            self.settings.downloads.retain(|q| q.appid != inst.appid);
-                            self.settings
-                                .downloads
-                                .insert(0, settings::QueueItem { appid: inst.appid, name: inst.name.clone(), paused: true });
+                        if pause {
+                            self.pause_download(inst.appid, net);
                         }
                     }
                 }

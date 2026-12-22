@@ -92,6 +92,8 @@ pub struct JoinInfo {
     pub query_port: u16,
     pub lobby: u64,
     pub connect: String,
+    /// All rich presence pairs of the friend's game.
+    pub rich: Vec<(String, String)>,
 }
 
 impl Friend {
@@ -272,6 +274,7 @@ pub fn apply_persona_state(roster: &mut Roster, msg: &CMsgClientPersonaState) {
                     .find(|kv| kv.key().eq_ignore_ascii_case("connect"))
                     .map(|kv| kv.value().trim().to_string())
                     .unwrap_or_default();
+                j.rich = fr.rich_presence.iter().map(|kv| (kv.key().to_string(), kv.value().to_string())).collect();
             }
         }
         if let Some(hex) = super::avatars::avatar_hex(fr.avatar_hash()) {

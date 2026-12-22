@@ -12,6 +12,18 @@ enum TrayCmd {
     Download(Option<(String, f32)>),
     /// The interface language or the program icon changed: menu texts and pictures again.
     Refresh,
+    /// The last played games for the menu.
+    Recent(Vec<(u32, String)>),
+}
+
+/// The last played games at the top of the tray menu (a click starts the game).
+pub fn set_recent(games: Vec<(u32, String)>) {
+    static LAST: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap();
+    if *last != games && SENDER.get().is_some() {
+        *last = games.clone();
+        send(TrayCmd::Recent(games));
+    }
 }
 
 /// Menu texts and the icon again (after a language or icon change).
@@ -229,6 +241,10 @@ pub fn start() {
         let tray_close = CheckMenuItem::new(tr!("Крестик сворачивает в трей", "Close button minimizes to the tray"), true, close_to_tray(), None);
         let quit = MenuItem::new(tr!("Выход", "Exit"), true, None);
         let menu = Menu::new();
+        // The menu lives in the icon; this handle adds the last played games to it.
+        let games_menu = menu.clone();
+        let mut games: Vec<MenuItem> = Vec::new();
+        let games_end = PredefinedMenuItem::separator();
         let _ = menu.append_items(&[
             &open,
             &PredefinedMenuItem::separator(),
@@ -248,7 +264,9 @@ pub fn start() {
         let Ok(tray) = builder.build() else { return };
 
         MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-            if e.id == open_id {
+            if let Some(appid) = e.id.0.strip_prefix("play-").and_then(|a| a.parse().ok()) {
+                crate::gamemisc::run_from_tray(appid);
+            } else if e.id == open_id {
                 show_main();
             } else if e.id == close_id {
                 // Windows toggles the menu checkbox itself; here only the setting.
@@ -283,6 +301,23 @@ pub fn start() {
                         match cmd {
                             TrayCmd::Unread(on) => is_unread = on,
                             TrayCmd::Download(d) => download = d,
+                            TrayCmd::Recent(list) => {
+                                if !games.is_empty() {
+                                    let _ = games_menu.remove(&games_end);
+                                }
+                                for g in games.drain(..) {
+                                    let _ = games_menu.remove(&g);
+                                }
+                                for (i, (appid, name)) in list.iter().enumerate() {
+                                    // "&" in a menu text means "underline the next letter".
+                                    let g = MenuItem::with_id(format!("play-{appid}"), crate::util::excerpt(name, 48).replace('&', "&&"), true, None);
+                                    let _ = games_menu.insert(&g, i);
+                                    games.push(g);
+                                }
+                                if !games.is_empty() {
+                                    let _ = games_menu.insert(&games_end, games.len());
+                                }
+                            }
                             TrayCmd::Refresh => {
                                 open.set_text(tr!("Открыть Vaporust", "Open Vaporust"));
                                 tray_close.set_text(tr!("Крестик сворачивает в трей", "Close button minimizes to the tray"));

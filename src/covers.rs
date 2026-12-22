@@ -179,7 +179,7 @@ fn load(ctx: &egui::Context, steam_dir: Option<&Path>, kind: Kind, appid: u32) -
     }
     if kind == Kind::Icon {
         let Some(bytes) = steam_dir.and_then(|d| local_icon(d, appid)) else { return Cover::Missing };
-        let Ok(img) = image::load_from_memory(&bytes) else { return Cover::Missing };
+        let Ok(img) = crate::imgload::decode_limited(&bytes) else { return Cover::Missing };
         let small = image::imageops::resize(&img.to_rgba8(), 32, 32, image::imageops::FilterType::Triangle);
         let color = egui::ColorImage::from_rgba_unmultiplied([32, 32], small.as_raw());
         return Cover::Ready(ctx.load_texture(format!("icon{appid}"), color, egui::TextureOptions::LINEAR));
@@ -196,7 +196,7 @@ fn load(ctx: &egui::Context, steam_dir: Option<&Path>, kind: Kind, appid: u32) -
 
 /// Decode and scale a picture for its place (cover, background, logo, icon).
 fn decode(ctx: &egui::Context, kind: Kind, appid: u32, bytes: &[u8]) -> Option<Cover> {
-    let img = image::load_from_memory(bytes).ok()?;
+    let img = crate::imgload::decode_limited(bytes).ok()?;
     if kind == Kind::Icon {
         let small = image::imageops::resize(&img.to_rgba8(), 32, 32, image::imageops::FilterType::Triangle);
         let color = egui::ColorImage::from_rgba_unmultiplied([32, 32], small.as_raw());

@@ -237,6 +237,27 @@ fn wallet(st: &SharedInv) -> (u32, String) {
     }
 }
 
+/// Own listings and orders again after a change. A failure keeps what is shown.
+async fn reload_market(web: &aurelia::web::web_session::WebSession, st: &SharedInv) {
+    if let Ok(m) = crate::market::my_market(web).await {
+        st.lock().unwrap().listings = Some(Ok(m));
+    }
+}
+
+/// Steam's answer to accepting a trade: does it wait for the phone. An error may come with status 200
+/// too, and only a JSON object with a trade in it (or a request to confirm) means "accepted".
+fn trade_accepted(status: u16, body: &str) -> Result<bool, String> {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    if let Some(e) = v["strError"].as_str() {
+        return Err(e.to_string());
+    }
+    let phone = v["needs_mobile_confirmation"].as_bool() == Some(true) || v["needs_email_confirmation"].as_bool() == Some(true);
+    if status < 400 && (phone || v.get("tradeid").is_some()) {
+        return Ok(phone);
+    }
+    Err(trf!("ответ {status}", "answer {status}"))
+}
+
 pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::Context) {
     let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
     let item = match &cmd {
@@ -325,37 +346,21 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                 if let Ok(items) = aurelia::steam_client::inventory_via_lang(&web, appid, cx, crate::lang::steam()).await {
                     st.lock().unwrap().items.insert((appid, cx), Ok(items));
                 }
-                if let Ok(body) = web.get_text(&format!("https://steamcommunity.com/market/mylistings/?norender=1&count=100&l={}", crate::lang::steam())).await {
-                    st.lock().unwrap().listings = Some(crate::invent::parse_my_market(&body));
-                }
+                reload_market(&web, &st).await;
             }
             MarketCmd::RemoveListing { id, name } => {
-                let fields = [("sessionid", web.sessionid().to_string())];
-                let r = web
-                    .post_form_text(&format!("https://steamcommunity.com/market/removelisting/{id}"), &fields, "https://steamcommunity.com/market/")
-                    .await;
-                set_msg(match r {
-                    Ok((s, _)) if s < 400 => trf!("Лот «{name}» снят, предмет вернулся в инвентарь.", "Listing \"{name}\" removed, the item is back in the inventory."),
-                    Ok((s, _)) => trf!("Не снят: ответ {s}", "Not removed: answer {s}"),
-                    Err(e) => trf!("Не снят: {e:#}", "Not removed: {e:#}"),
+                set_msg(match crate::market::cancel_listing(&web, &id).await {
+                    Ok(()) => trf!("Лот «{name}» снят, предмет вернулся в инвентарь.", "Listing \"{name}\" removed, the item is back in the inventory."),
+                    Err(e) => trf!("Не снят: {e}", "Not removed: {e}"),
                 });
-                if let Ok(body) = web.get_text(&format!("https://steamcommunity.com/market/mylistings/?norender=1&count=100&l={}", crate::lang::steam())).await {
-                    st.lock().unwrap().listings = Some(crate::invent::parse_my_market(&body));
-                }
+                reload_market(&web, &st).await;
             }
             MarketCmd::CancelOrder { id, name } => {
-                let fields = [("sessionid", web.sessionid().to_string()), ("buy_orderid", id)];
-                let r = web.post_form_text("https://steamcommunity.com/market/cancelbuyorder/", &fields, "https://steamcommunity.com/market/").await;
-                set_msg(match r {
-                    Ok((_, b)) if serde_json::from_str::<Value>(&b).map(|v| num(&v["success"]) == 1).unwrap_or(false) => {
-                        trf!("Заявка на «{name}» отменена, деньги вернулись в кошелек.", "Buy order for \"{name}\" cancelled, the money is back in the wallet.")
-                    }
-                    Ok((s, _)) => trf!("Не отменена: ответ {s}", "Not cancelled: answer {s}"),
-                    Err(e) => trf!("Не отменена: {e:#}", "Not cancelled: {e:#}"),
+                set_msg(match crate::market::cancel_order(&web, &id).await {
+                    Ok(()) => trf!("Заявка на «{name}» отменена, деньги вернулись в кошелек.", "Buy order for \"{name}\" cancelled, the money is back in the wallet."),
+                    Err(e) => trf!("Не отменена: {e}", "Not cancelled: {e}"),
                 });
-                if let Ok(body) = web.get_text(&format!("https://steamcommunity.com/market/mylistings/?norender=1&count=100&l={}", crate::lang::steam())).await {
-                    st.lock().unwrap().listings = Some(crate::invent::parse_my_market(&body));
-                }
+                reload_market(&web, &st).await;
             }
             MarketCmd::Econ(e) => {
                 use crate::economy::EconCmd as E;
@@ -395,9 +400,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                     st.lock().unwrap().trade.offers = Some(fresh);
                 }
                 if reload_listings {
-                    if let Ok(body) = web.get_text(&format!("https://steamcommunity.com/market/mylistings/?norender=1&count=100&l={}", crate::lang::steam())).await {
-                        st.lock().unwrap().listings = Some(crate::invent::parse_my_market(&body));
-                    }
+                    reload_market(&web, &st).await;
                 }
             }
             MarketCmd::Offers => {
@@ -405,13 +408,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                 st.lock().unwrap().trade.offers = Some(r);
             }
             MarketCmd::MyHistory { start } => {
-                let url = format!("https://steamcommunity.com/market/myhistory/render/?query=&start={start}&count=50&l={}", crate::lang::steam());
-                let r = web
-                    .get_text(&url)
-                    .await
-                    .map_err(|e| format!("{e:#}"))
-                    .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).map_err(|e| e.to_string()))
-                    .map(|v| (parse_history_rows(v["results_html"].as_str().unwrap_or("")), v["total_count"].as_u64().unwrap_or(0) as u32));
+                let r = crate::market::history(&web, start).await;
                 let mut s = st.lock().unwrap();
                 s.trade.my_history = Some(match (r, s.trade.my_history.take()) {
                     (Ok((more, total)), Some(Ok((mut old, _)))) if start > 0 => {
@@ -444,18 +441,11 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                             )
                             .await
                         {
-                            Ok((s, b)) if s < 400 => {
-                                let v: Value = serde_json::from_str(&b).unwrap_or(Value::Null);
-                                if v["needs_mobile_confirmation"].as_bool() == Some(true) {
-                                    Ok(tr!("Обмен принят: подтвердите его в мобильном приложении Steam.", "Trade accepted: confirm it in the Steam mobile app.").to_string())
-                                } else {
-                                    Ok(tr!("Обмен принят.", "Trade accepted.").to_string())
-                                }
-                            }
-                            Ok((s, b)) => Err(serde_json::from_str::<Value>(&b)
-                                .ok()
-                                .and_then(|v| v["strError"].as_str().map(String::from))
-                                .unwrap_or_else(|| trf!("ответ {s}", "answer {s}"))),
+                            Ok((s, b)) => match trade_accepted(s, &b) {
+                                Ok(true) => Ok(tr!("Обмен принят: подтвердите его в мобильном приложении Steam.", "Trade accepted: confirm it in the Steam mobile app.").to_string()),
+                                Ok(false) => Ok(tr!("Обмен принят.", "Trade accepted.").to_string()),
+                                Err(e) => Err(e),
+                            },
                             Err(e) => Err(format!("{e:#}")),
                         }
                     }
@@ -532,6 +522,16 @@ pub async fn load_offers(c: &SteamClient) -> Result<Vec<Offer>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepting_a_trade() {
+        assert_eq!(trade_accepted(200, r#"{"tradeid":"123"}"#), Ok(false));
+        assert_eq!(trade_accepted(200, r#"{"needs_mobile_confirmation":true,"email_domain":"x"}"#), Ok(true));
+        assert_eq!(trade_accepted(200, r#"{"strError":"Too late"}"#), Err("Too late".into()));
+        assert!(trade_accepted(200, "<html>login</html>").is_err());
+        assert!(trade_accepted(200, "null").is_err());
+        assert!(trade_accepted(500, r#"{"tradeid":"123"}"#).is_err());
+    }
 
     #[test]
     fn fee_math() {
@@ -724,70 +724,4 @@ pub struct HistoryRow {
     /// "Listing created", "Listing canceled", the buyer or seller...
     pub who: String,
     pub icon: String,
-}
-
-pub fn parse_history_rows(html: &str) -> Vec<HistoryRow> {
-    let between = crate::util::between;
-    let text = |s: &str| crate::store::plain_text(s).split_whitespace().collect::<Vec<_>>().join(" ");
-    html.split("class=\"market_listing_row")
-        .skip(1)
-        .map(|row| {
-            let dates: Vec<String> = row.split("market_listing_listed_date").skip(1).filter_map(|d| between(d, ">", "</div>")).map(text).collect();
-            HistoryRow {
-                sign: between(row, "market_listing_gainorloss\">", "</div>").map(text).unwrap_or_default(),
-                name: between(row, "market_listing_item_name\"", "</span>").and_then(|s| s.split_once('>')).map(|(_, n)| text(n)).unwrap_or_default(),
-                game: between(row, "market_listing_game_name\">", "</span>").map(text).unwrap_or_default(),
-                price: between(row, "market_listing_price\">", "</span>").map(text).unwrap_or_default(),
-                acted: dates.first().cloned().unwrap_or_default(),
-                listed: dates.get(1).cloned().unwrap_or_default(),
-                who: between(row, "market_listing_whoactedwith", "</div>").and_then(|s| s.split_once('>')).map(|(_, n)| text(n)).unwrap_or_default(),
-                icon: between(row, "<img ", ">").and_then(|i| between(i, "src=\"", "\"")).unwrap_or_default().to_string(),
-            }
-        })
-        .filter(|r| !r.name.is_empty())
-        .collect()
-}
-
-#[cfg(test)]
-mod history_rows_tests {
-    #[test]
-    fn rows() {
-        let html = r#"<div class="market_listing_row market_recent_listing_row" id="history_row_1">
-            <div class="market_listing_left_cell market_listing_gainorloss">
-                -
-            </div><img id="history_row_1_image" src="https://x/icon/62fx62f" class="market_listing_item_img">
-            <div class="market_listing_right_cell market_listing_their_price"><span class="market_table_value"><span class="market_listing_price">12,00₴</span></span></div>
-            <div class="market_listing_right_cell market_listing_whoactedwith"><div class="market_listing_whoactedwith_name_block">Buyer:<br/>Someone</div></div>
-            <div class="market_listing_right_cell market_listing_listed_date can_combine">20 Nov</div>
-            <div class="market_listing_right_cell market_listing_listed_date can_combine">18 Nov</div>
-            <span id="history_row_1_name" class="market_listing_item_name" style="color: #D2D2D2;">Mann Co. Supply Crate Key</span>
-            <span class="market_listing_game_name">Team Fortress 2</span></div>"#;
-        let r = super::parse_history_rows(html);
-        assert_eq!(r.len(), 1);
-        assert_eq!((r[0].sign.as_str(), r[0].name.as_str(), r[0].game.as_str()), ("-", "Mann Co. Supply Crate Key", "Team Fortress 2"));
-        assert_eq!((r[0].price.as_str(), r[0].acted.as_str(), r[0].listed.as_str()), ("12,00₴", "20 Nov", "18 Nov"));
-        assert!(r[0].who.contains("Someone"));
-    }
-}
-
-#[cfg(test)]
-mod history_live {
-    /// Live (read only): own market history - how many rows parse.
-    #[test]
-    #[ignore]
-    fn my_history_live() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
-            c.restore_session().await.unwrap();
-            let web = crate::webapi::web_session(&c).await.unwrap();
-            let b = web.get_text("https://steamcommunity.com/market/myhistory/render/?query=&start=0&count=10&l=english").await.unwrap();
-            let v: serde_json::Value = serde_json::from_str(&b).unwrap();
-            let rows = super::parse_history_rows(v["results_html"].as_str().unwrap_or(""));
-            println!("total {} parsed {}", v["total_count"], rows.len());
-            for r in rows.iter().take(3) {
-                println!("{:?} | {} | {} | {} / {}", r.sign, r.name, r.price, r.acted, r.listed);
-            }
-        });
-    }
 }

@@ -379,14 +379,14 @@ impl ImageLoader for SmallLoader {
                 }
                 // A GIF without "#frame" in the URL is shown still: take the first frame (Workshop
                 // previews can be 4 MB GIFs). Animation (URL "...gif#N") is handled by egui_extras.
-                let Ok(format) = image::guess_format(&bytes) else { return Err(LoadError::NotSupported) };
-                // The chat (sticker animation, anim.rs) will need the bytes again - it downloads them itself.
-                let big = bytes.len() > 200_000;
-                let _ = format;
+                if image::guess_format(&bytes).is_err() {
+                    return Err(LoadError::NotSupported);
+                }
                 self.cache.lock().insert(uri.to_string(), Entry::Pending);
                 let max = max_from(uri).map_or(max_side(), |m| m.min(max_side()));
-                // Do not keep a large source just for a thumbnail either.
-                let big = big || max_from(uri).is_some();
+                // A large source is not kept, also when it is only for a thumbnail. The chat (sticker
+                // animation, anim.rs) needs the bytes again - it downloads them itself.
+                let big = bytes.len() > 200_000 || max_from(uri).is_some();
                 self.jobs.lock().push_back(Job { uri: uri.to_string(), bytes, big, max });
                 let _ = self.wake.send(());
                 Ok(ImagePoll::Pending { size: None })

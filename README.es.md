@@ -148,7 +148,7 @@ Después, Vaporust se actualiza solo: arriba aparece "Vaporust X está disponibl
 - **Sin telemetría.** Por sí mismo, Vaporust solo habla con los servidores de Steam y con GitHub
   (comprobación de actualizaciones, se puede desactivar en los ajustes). Con otras direcciones, solo cuando
   usas la función que las necesita: una imagen de otro sitio en el chat (tras pulsar "Mostrar"), el historial
-  de precios de IsThereAnyDeal (solo con tu propia clave), los tipos de cambio de `open.er-api.com` (al
+  de precios de IsThereAnyDeal (solo con tu propia clave), los tipos de cambio de `open.er-api.com` o `allratestoday.com` (al
   comprobar si un regalo sirve para la región de un amigo), el propio servidor de juego y los sitios que
   indica un complemento y que tú permites. Tu inicio de sesión nunca se envía allí.
 - **Revocar el acceso:** "Cerrar sesión" en el menú "Vaporust" borra el inicio de sesión guardado;

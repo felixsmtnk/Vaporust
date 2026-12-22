@@ -529,6 +529,9 @@ pub fn parse_opened_booster(v: &Value) -> Result<Vec<Card>, String> {
 /// Pending gifts on the inventory page: blocks `pending_gift_<id>` with `DoAcceptGift` and
 /// `ShowDeclineGiftOptions` buttons.
 pub fn parse_gifts(html: &str) -> Vec<Gift> {
+    fn clean(s: &str) -> String {
+        crate::util::html_unescape(&crate::store::plain_text(s)).split_whitespace().collect::<Vec<_>>().join(" ")
+    }
     fn call_args<'a>(s: &'a str, name: &str) -> Vec<Vec<&'a str>> {
         s.match_indices(name)
             .filter_map(|(i, _)| {
@@ -544,39 +547,72 @@ pub fn parse_gifts(html: &str) -> Vec<Gift> {
             let Some(open) = block[at..].find('>') else { continue };
             let start = at + open + 1;
             let end = block[start..].find("</").map_or(block.len(), |e| start + e);
-            let text = crate::util::html_unescape(&crate::store::plain_text(&block[start..end])).split_whitespace().collect::<Vec<_>>().join(" ");
+            let text = clean(&block[start..end]);
             if !text.is_empty() {
                 return text;
             }
         }
         String::new()
     }
-    let mut out: Vec<Gift> = Vec::new();
+    /// The first heading (the gift's name when no class says so).
+    fn first_heading(block: &str) -> String {
+        for tag in ["<h1", "<h2", "<h3"] {
+            let Some(at) = block.find(tag) else { continue };
+            let Some(open) = block[at..].find('>') else { continue };
+            let start = at + open + 1;
+            let Some(end) = block[start..].find("</h") else { continue };
+            let text = clean(&block[start..start + end]);
+            if !text.is_empty() {
+                return text;
+            }
+        }
+        String::new()
+    }
+    /// SteamID and text of a profile link (the sender, when the decline button does not say).
+    fn profile_link(block: &str) -> Option<(u64, String)> {
+        let at = block.find("/profiles/")?;
+        let digits: String = block[at + 10..].chars().take_while(char::is_ascii_digit).collect();
+        let id = digits.parse().ok().filter(|id| *id > 76561197960265728)?;
+        let start = at + block[at..].find('>')? + 1;
+        let end = start + block[start..].find("</a")?;
+        Some((id, clean(&block[start..end])))
+    }
+    // A gift is spread over several elements whose ids start with pending_gift_<id> (the gift, its parts,
+    // its dialogs): they are read together.
+    let mut blocks: Vec<(String, String)> = Vec::new();
     for part in html.split("id=\"pending_gift_").skip(1) {
         let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
-        let Ok(id) = digits.parse::<u64>() else { continue };
-        if out.iter().any(|g| g.id == id) {
+        if digits.parse::<u64>().is_err() {
             continue;
         }
-        let block = part.replace("&#39;", "'").replace("&quot;", "\"");
-        let of_this = |args: &Vec<&str>| args.first().is_some_and(|a| *a == digits);
-        let sender = call_args(&block, "ShowDeclineGiftOptions").iter().find(|a| of_this(a)).and_then(|a| a.get(1)?.parse().ok()).unwrap_or(0);
-        let accepts = call_args(&block, "DoAcceptGift");
+        let text = part.replace("&#39;", "'").replace("&quot;", "\"");
+        match blocks.iter_mut().find(|(d, _)| *d == digits) {
+            Some((_, all)) => all.push_str(&text),
+            None => blocks.push((digits, text)),
+        }
+    }
+    let mut out: Vec<Gift> = Vec::new();
+    for (digits, block) in &blocks {
+        let Ok(id) = digits.parse::<u64>() else { continue };
+        let of_this = |args: &Vec<&str>| args.first().is_some_and(|a| *a == digits.as_str());
+        let link = profile_link(block);
+        let sender = call_args(block, "ShowDeclineGiftOptions").iter().find(|a| of_this(a)).and_then(|a| a.get(1)?.parse().ok()).or(link.as_ref().map(|l| l.0)).unwrap_or(0);
+        let accepts = call_args(block, "DoAcceptGift");
         let accept = |wanted: [&str; 2]| accepts.iter().any(|a| of_this(a) && a.get(1).is_some_and(|x| wanted.contains(x)));
-        let image = block.find("<img").and_then(|i| {
-            let tag = &block[i..];
-            let s = tag.find("src=\"")? + 5;
-            Some(tag[s..s + tag[s..].find('"')?].to_string())
-        });
+        // "Accept gift" that opens Steam's choice (library or inventory): both are offered.
+        let offered = !accepts.iter().any(of_this) && call_args(block, "ShowAcceptGiftOptions").iter().any(of_this);
+        let image = block.find("<img").and_then(|i| crate::util::between(&block[i..], "src=\"", "\""));
+        let name = text_of(block, &["gift_name", "pending_gift_title", "gift_title", "giftname", "pending_gift_name"]);
+        let sender_name = text_of(block, &["gift_sender", "persona", "sender_name"]);
         out.push(Gift {
             id,
-            name: text_of(&block, &["gift_name", "pending_gift_title", "gift_title", "giftname"]),
+            name: if name.is_empty() { first_heading(block) } else { name },
             sender,
-            sender_name: text_of(&block, &["gift_sender", "persona", "sender_name"]),
-            message: text_of(&block, &["gift_message", "gift_note", "giftmessage"]),
-            image: image.filter(|s| s.starts_with("https://")).unwrap_or_default(),
-            can_add_to_library: accept(["true", "1"]),
-            can_keep_in_inventory: accept(["false", "0"]),
+            sender_name: if sender_name.is_empty() { link.map(|l| l.1).unwrap_or_default() } else { sender_name },
+            message: text_of(block, &["gift_message", "gift_note", "giftmessage"]),
+            image: image.filter(|s| s.starts_with("https://")).unwrap_or_default().to_string(),
+            can_add_to_library: offered || accept(["true", "1"]),
+            can_keep_in_inventory: offered || accept(["false", "0"]),
         });
     }
     out
@@ -625,10 +661,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
     let inv_url = format!("{}/inventory/", profile(web));
     match cmd {
         EconCmd::BillingInfo => {
-            let r = match web.get_text(&format!("{COMMUNITY}/market/userbillinginfo")).await {
-                Ok(b) => serde_json::from_str::<Value>(&b).map_err(|e| e.to_string()).and_then(|v| parse_purchase_info(&v)),
-                Err(e) => Err(format!("{e:#}")),
-            };
+            let r = crate::market::query(web, "QueryUserBillingInfo", &[]).await.and_then(|v| parse_purchase_info(&v));
             st.lock().unwrap().trade.econ.info = Some(r);
             None
         }
@@ -889,6 +922,14 @@ mod tests {
         assert_eq!(g.len(), 1);
         assert_eq!((g[0].id, g[0].sender, g[0].name.as_str()), (123, 76561198000000000, "Portal 2"));
         assert!(g[0].can_add_to_library && !g[0].can_keep_in_inventory);
+        // One gift spread over several elements: an empty wrapper, a heading, a profile link, one "accept" button.
+        let split = r#"<div id="pending_gift_333"></div><div id="pending_gift_333_l"><img src="https://cdn/h.jpg"></div>
+            <div id="pending_gift_333_r"><h2>Hollow Knight</h2><a href="https://steamcommunity.com/profiles/76561198000000000">Ann</a>
+            <div onclick="ShowAcceptGiftOptions( '333' );"></div></div>"#;
+        let g = parse_gifts(split);
+        assert_eq!(g.len(), 1);
+        assert_eq!((g[0].name.as_str(), g[0].sender, g[0].sender_name.as_str(), g[0].image.as_str()), ("Hollow Knight", 76561198000000000, "Ann", "https://cdn/h.jpg"));
+        assert!(g[0].can_add_to_library && g[0].can_keep_in_inventory);
         assert_eq!(parse_trade_url("https://steamcommunity.com/tradeoffer/new/?partner=39734272&token=Ab-c_9"), Some((76561198000000000, "Ab-c_9".into())));
         assert_eq!(parse_trade_url("https://evil.example/tradeoffer/new/?partner=1"), None);
         let j = offer_json(&[Asset { appid: 753, ctx: 6, assetid: "5".into(), amount: 1 }], &[]);

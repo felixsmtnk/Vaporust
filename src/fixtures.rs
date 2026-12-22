@@ -304,7 +304,7 @@ mod tests {
             let _ = crate::refund::parse(junk);
             let _ = crate::profileedit::parse(junk);
             let _ = crate::keys::parse(junk);
-            let _ = crate::invent::parse_my_market(junk);
+            assert!(crate::market::answer(200, junk).and_then(|v| crate::market::items(&v).map(|r| r.0.is_empty())).unwrap_or(true));
             let _ = crate::invent::parse_app_contexts(junk);
             let _ = crate::trade::parse_spread(junk);
             let _ = crate::trade::parse_spread_page(junk);

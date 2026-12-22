@@ -51,6 +51,7 @@ Vaporust использует ее как библиотеку и внес пе�
   - `Friend.nickname` (свой ник для друга из `CMsgClientPlayerNicknameList`, разбирается вместе со
     списком друзей сразу после входа, `apply_nicknames`) и `Friend.rich_status` (текст "status" из
     rich presence игры); `PERSONA_REQUEST_FLAGS` дополнен флагом 4096 (rich presence).
+  - `JoinInfo.rich`: все пары rich presence игры друга (для игр на своем steamclient Vaporust).
   - `Friend.join` / `JoinInfo` (экспортируется): где играет друг - адрес игрового сервера и порт
     запросов, номер лобби и строка "connect" из rich presence - для «Присоединиться к игре» и «Сведения
     о сервере». В тестовом `Friend` в `ident/tests/parse.rs` добавлено `join: None`.

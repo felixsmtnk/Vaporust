@@ -1030,6 +1030,7 @@ impl LauncherApp {
                 row(ui, tr!("При запуске открывать", "Open at startup"), |ui| {
                     ui.radio_value(&mut self.settings.start_view, 0, tr!("Библиотеку", "Library"));
                     ui.radio_value(&mut self.settings.start_view, 1, tr!("Магазин", "Store"));
+                    ui.radio_value(&mut self.settings.start_view, 2, "Big Picture").on_hover_text(tr!("Библиотека на весь экран для геймпада. При запуске в трей не открывается.", "The full-screen library for a controller. Not opened when starting in the tray."));
                 });
                 row(ui, tr!("Масштаб интерфейса", "Interface scale"), |ui| {
                     for (v, label) in SCALES.iter().copied().zip(["75%", "90%", "100%", "110%", "125%", "150%", "200%"]) {
@@ -1520,6 +1521,7 @@ impl LauncherApp {
         self.edit_ui = Default::default();
         self.cart_ui = Default::default();
         self.activity_ui = Default::default();
+        self.plugin_host.data = Default::default();
         self.stats_ui = Default::default();
         self.community_ui = Default::default();
         self.groups_ui = Default::default();

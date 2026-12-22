@@ -148,7 +148,7 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                     if let Ok((more, _)) = res {
                         let _ = t;
                         *p = page;
-                        list.extend(more.into_iter().filter(|m| !list.iter().any(|u| u.steamid == m.steamid)).collect::<Vec<_>>());
+                        list.extend(more.into_iter().filter(|m| !list.iter().any(|u| u.steamid == m.steamid)).collect::<Vec<_>>()); // collected first: the filter reads the same list
                     }
                 }
             }

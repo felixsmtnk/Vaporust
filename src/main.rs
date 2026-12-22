@@ -56,6 +56,7 @@ mod invent;
 mod invwin;
 mod exp;
 mod lite;
+mod market;
 mod loginui;
 mod restore;
 mod logo;
@@ -80,7 +81,9 @@ mod settings;
 mod settingsui;
 mod shotcomments;
 mod shots;
+mod plugindata;
 mod pluginhost;
+mod pluginui;
 mod popup;
 mod keys;
 mod social;
@@ -438,6 +441,8 @@ struct LauncherApp {
     settings: settings::Settings,
     /// When games were last launched (from Steam's localconfig.vdf).
     last_played: HashMap<u32, u64>,
+    /// For which library state the tray menu shows its last played games (tray_recent_tick).
+    tray_recent_key: Option<u64>,
 
     // Installation
     libraries: Vec<std::path::PathBuf>,
@@ -680,6 +685,7 @@ impl LauncherApp {
             inv_win: None,
             settings: saved,
             last_played: HashMap::new(),
+            tray_recent_key: None,
         };
         // A previous run was closed or crashed during a game: unfreeze the steamwebhelper it froze.
         local::thaw_leftovers();
@@ -1235,6 +1241,7 @@ impl eframe::App for LauncherApp {
     /// Screenshot tour: the real mouse over the window must not leave hover effects and tooltips.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         editmenu::inject(raw);
+        self.bp.inject(raw);
         if self.tour.is_some() {
             // The mouse "leaves" only when it moved. An event on every frame made egui repaint without a
             // pause, and with the chat window open the main one never got its turn (the tour hung).
@@ -1250,6 +1257,7 @@ impl eframe::App for LauncherApp {
     /// steamclient changed in the registry is put back.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         steamdll::restore_all();
+        self.plugin_host.stop_all();
         // "Freeze and exit" leaves steamwebhelper frozen on purpose: the next start unfreezes it.
         if !local::KEEP_FROZEN.load(Ordering::Relaxed) {
             local::thaw_leftovers();
@@ -1781,11 +1789,7 @@ impl eframe::App for LauncherApp {
                     Some(libview::Action::Import(appid, name)) => self.import_game(appid, name),
                     Some(libview::Action::Stop(appid)) => self.stop_running(appid, false),
                     Some(libview::Action::Pause(appid)) => {
-                        if let Some(inst) = net.install.as_ref().filter(|i| i.result.is_none() && i.appid == appid && i.download) {
-                            inst.abort.store(true, Ordering::Relaxed);
-                            self.settings.downloads.retain(|q| q.appid != appid);
-                            self.settings.downloads.insert(0, settings::QueueItem { appid, name: inst.name.clone(), paused: true });
-                        }
+                        self.pause_download(appid, &net);
                     }
                     Some(libview::Action::Note(appid, name)) => {
                         let text = self.settings.game_notes.get(&appid).cloned().unwrap_or_default();
@@ -1866,7 +1870,11 @@ impl eframe::App for LauncherApp {
             if self.settings.start_view == 1 && !self.settings.local_mode && !self.settings.games_only {
                 self.open_store(None, false);
             }
+            if self.settings.start_view == 2 && !autostart::started_in_tray() && self.settings.wizard_done && self.tour.is_none() {
+                self.big_picture_toggle(ctx, true);
+            }
         }
+        self.tray_recent_tick(ctx, &net);
         // The screenshot tour only looks: it does not save settings, so it must not start downloads.
         if std::env::var_os("VAPORUST_TOUR").is_none() {
             self.run_queue(&net);

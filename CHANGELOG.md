@@ -12,6 +12,31 @@ What went into each released version, newest first. Plans for the future are in
 - New logins are named "Vaporust on <PC name>" on the phone's approval prompt and in Steam's list of devices.
   Old ones keep their name until the next login.
 
+**From SteamInRust 0.23**
+- Community Market: own listings, buy orders, history and purchases use Steam's new addresses (the old ones
+  stopped answering).
+- Plugins (experimental): the new plugin API. Achievements, inventory and item prices, store pages and search,
+  managing downloads, timers, cards, tabs, charts and other page elements, plugin pages in Big Picture (X / P).
+  Trades are not given to plugins.
+- Own steamclient (experimental): games see which friends play the same game, their lobby and status, also when
+  it changes during the game; games started by a launcher work. Lobbies, joining through the game and tickets
+  are still not supported.
+- Before an install Vaporust checks that it can write to the library folder: such a game used to download
+  completely and then not show as installed.
+- The tray menu has the last five games.
+- Vaporust can open straight in Big Picture (Settings -> Window).
+- Starting without Steam: a choice of what to start when the game has several commands (Properties -> General).
+- A second source of exchange rates when the first does not answer.
+
+**Fixed**
+- Big Picture no longer listens to the controller while another window or a game is in front: a button pressed in
+  the game could close Big Picture or start something in it.
+- "Trade accepted" is no longer shown when Steam answered with an error.
+- A huge file dropped into the chat (a video) is refused at once: it used to be read into memory whole first.
+- What a plugin saves in the moment it is turned off is no longer lost.
+- Web requests also refuse local addresses written through NAT64 and reserved ones.
+- About 4000 lines of never used code (another program's in-game overlay) are removed.
+
 ## ✅ 0.11.0-alpha: Aurelia 0.7.1, one look for the whole interface
 
 **Aurelia 0.7.1** (was 0.5.7): login, downloads, cloud saves and the inventory use the new library version.

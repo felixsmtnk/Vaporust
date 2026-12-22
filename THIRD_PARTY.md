@@ -10,17 +10,17 @@ list of changes ([VAPORUST_CHANGES.md](vendor/aurelia/VAPORUST_CHANGES.md)).
 
 ## SteamInRust
 
-https://github.com/madonchik123/SteamInRust
+https://github.com/madonchik123/SteamInRust (followed up to version 0.23.0)
 
 Copied with small changes (each folder keeps the MIT license text below as `LICENSE`):
 - [vendor/steamclient](vendor/steamclient) - the steamclient DLL for games started without Steam
-  (`crates/steamclient`; environment variables renamed to `VAPORUST_*`, the in-game overlay off by default).
+  (`crates/steamclient`; environment variables renamed to `VAPORUST_*`, the in-game overlay left out).
 - [vendor/video](vendor/video) - the trailer player (`crates/video` without the macOS decoder and the widget).
 - [vendor/plugins](vendor/plugins) - the plugin host and the example plugins (`crates/plugins`; its
   `model` crate replaced by a small local module, the trade-helper example left out).
 - [vendor/sirvdf](vendor/sirvdf) - the KeyValues parser (`crates/vdf`).
 
-Adapted in: `src/storeextra.rs` (search suggestions, gift region check, IsThereAnyDeal price history,
+Adapted in: `src/market.rs` (requests of Steam's new market page), `src/storeextra.rs` (search suggestions, gift region check, IsThereAnyDeal price history,
 bundles and packages, curators), `src/economy.rs` (market buying, buy orders, gems, booster packs,
 pending gifts, new trade offers), `src/support.rs` (Steam Support requests), `src/steamdll.rs` (the app
 side of the steamclient pipe), `src/friendinvite.rs` (Quick Invite links, people search),

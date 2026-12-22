@@ -132,6 +132,8 @@ pub struct Settings {
     pub sched_limit_kb: u64,
     /// Remembered launch tables for games without Steam (so they also start without internet).
     pub direct_specs: std::collections::BTreeMap<u32, crate::direct::LaunchSpec>,
+    /// The launch option chosen for a game without Steam (its number in Steam's table; none - the main one).
+    pub direct_choice: std::collections::BTreeMap<u32, String>,
     /// Game download speed limit, KB/s (0 - unlimited).
     pub download_limit_kb: u64,
     /// Proxy for Aurelia requests (http://host:port or socks5://...), empty - no proxy.
@@ -198,7 +200,7 @@ pub struct Settings {
     pub game_notes: std::collections::BTreeMap<u32, String>,
     /// Own artwork for games: appid -> [cover, background, logo, icon] files (None - Steam's own).
     pub custom_art: std::collections::BTreeMap<u32, [Option<String>; 4]>,
-    /// Startup section: 0 - Library, 1 - Store.
+    /// Startup section: 0 - Library, 1 - Store, 2 - Big Picture.
     pub start_view: u8,
     /// Collapsed friend groups: 0 in game, 1 online, 2 offline.
     pub friend_groups_closed: std::collections::BTreeSet<u8>,
@@ -297,6 +299,7 @@ impl Default for Settings {
             sched_limit_on: false,
             sched_limit_kb: 0,
             direct_specs: Default::default(),
+            direct_choice: Default::default(),
             download_limit_kb: 0,
             proxy: String::new(),
             scripts: Default::default(),

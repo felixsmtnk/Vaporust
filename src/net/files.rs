@@ -16,6 +16,10 @@ pub(crate) async fn run_install(
     st: &Shared,
     ctx: &egui::Context,
 ) -> Result<(), String> {
+    // Before downloading gigabytes: can the result be written at all?
+    if !crate::local::can_write_library(&library) {
+        return Err(crate::local::read_only_library(&library));
+    }
     // If the download was hidden from Steam (pause/cancel) - put the appmanifest back.
     crate::local::unstash_manifest(&library, appid);
     set_install(st, ctx, |i| i.stage = tr!("Узнаю размер игры...", "Checking the game size...").into());
