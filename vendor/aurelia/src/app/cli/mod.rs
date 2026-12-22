@@ -83,6 +83,17 @@ pub(crate) enum Command {
         /// than a plain listing; off by default.
         #[arg(short = 'u', long)]
         check_updates: bool,
+        /// List every app on the account's licences instead of
+        /// `GetOwnedGames`: never-played free games, DLC, tools and demos
+        /// included. Names and types come from one batched PICS request.
+        /// Needs an online session.
+        #[arg(long, visible_alias = "licence")]
+        license: bool,
+        /// Filter by the Type column: `;`-separated, case-insensitive. Plain
+        /// names keep only those types, `-Name` drops them, e.g.
+        /// `"-DLC;-Delisted"` or `"Removed;Delisted"`.
+        #[arg(long, value_name = "TYPES", allow_hyphen_values = true)]
+        filter: Option<String>,
     },
     /// Show detailed information about a game.
     Info {
@@ -217,6 +228,11 @@ pub(crate) enum Command {
     /// List the Steam library folders games can be installed into (one per
     /// drive/location). Use `--json` for tooling.
     Libraries,
+    /// Check what Aurelia needs: Steam servers, login, web endpoints,
+    /// libraries, proxy, language and region, the daemon and the Steam-Wine
+    /// runner. `-v` shows every detail; `--json` prints the checks as an
+    /// array. Exits 1 when a network check fails.
+    Doctor,
     /// List installed games with an update available, or update one by app id.
     Update {
         /// Game to update. Omit to list every installed game that needs an update.
@@ -231,7 +247,8 @@ pub(crate) enum Command {
     /// Launch a game and wait for it to exit.
     Play {
         app_id: u32,
-        /// Force a specific Proton/Wine runner (Linux only; implies Windows target).
+        /// Force a specific Proton/Wine runner for Windows builds (implies Windows target).
+        /// On macOS this takes a Wine build and implies `--steam-mode none`.
         #[arg(short, long)]
         proton: Option<String>,
         /// Run the Windows executable directly with no Proton/Wine layer.
@@ -287,6 +304,12 @@ pub(crate) enum Command {
         /// Overrides the configured Steam-Wine policy.
         #[arg(short = 'm', long)]
         steam_mode: Option<SteamModeArg>,
+        /// Stand-in Steam install, this launch.
+        #[arg(long, value_name = "host|in-wine|auto")]
+        steam_install: Option<StandInInstallArg>,
+        /// Launch even without a Steam ticket.
+        #[arg(long)]
+        no_ticket_check: bool,
         /// Start this entry from `aurelia launch-options`, by its id, instead of
         /// the default one.
         #[arg(long, value_name = "ID")]
@@ -312,10 +335,14 @@ pub(crate) enum Command {
         /// Replay again even if nothing changed since the last run.
         #[arg(short, long)]
         force: bool,
+        /// Stop the replay running for this game. A `play` waiting for it then
+        /// starts the game, like Steam's "Skip".
+        #[arg(short = 'k', long, conflicts_with = "force")]
+        skip: bool,
     },
     /// List the ways an installed game can be launched: each installed build
-    /// (native Linux, native macOS or Windows) and, for Windows, each available Steam
-    /// mode, with the `play` flags selecting it and which one plain `play` would pick.
+    /// (native Linux, native macOS or Windows) in each available Steam mode, with the
+    /// `play` flags selecting it and which one plain `play` would pick.
     LaunchTargets {
         app_id: u32,
         /// Compute the default as for `play --steam`.
@@ -557,6 +584,55 @@ pub(crate) enum Command {
     },
     /// Show your Steam Wallet balance.
     Wallet,
+    /// Join a friend's game or lobby.
+    #[command(long_about = "Join a friend's game, like Steam's \"Join Game\".\n\n\
+        Uses the friend's lobby, or the `connect` string from their rich presence; \
+        `--lobby` and `--connect` (from an invite) override that. If the game runs \
+        with Aurelia's stand-in steamclient.so, it gets the join request directly; \
+        otherwise Aurelia starts it with `+connect_lobby <id>` or the connect string.")]
+    Join {
+        /// Friend name or SteamID.
+        friend: String,
+        /// Connect string from an invite.
+        #[arg(long, conflicts_with = "lobby")]
+        connect: Option<String>,
+        /// Lobby SteamID to join.
+        #[arg(long)]
+        lobby: Option<u64>,
+        /// Game to join; default friend's.
+        #[arg(long, value_name = "APPID")]
+        app: Option<u32>,
+        /// Only signal a running game.
+        #[arg(long)]
+        no_launch: bool,
+    },
+    /// Approve in-game purchases without the overlay.
+    #[command(
+        long_about = "Approve in-game purchases without the Steam overlay.\n\n\
+        When a game started with the stand-in steamclient.so asks to buy something, \
+        Steam sends a purchase prompt that normally shows in the overlay. The daemon \
+        opens Steam's web checkout for it instead (or logs the link). Approve the \
+        purchase there, then tell the game with `aurelia microtxn approve <order>`; \
+        `deny` cancels it in the game. Steam completes the purchase only if it was \
+        approved on the checkout page. Needs the session daemon."
+    )]
+    Microtxn {
+        #[command(subcommand)]
+        command: MicrotxnCommand,
+    },
+    /// Show a stand-in game's overlay requests in a launcher.
+    #[command(
+        long_about = "Show a stand-in game's overlay requests in a launcher.\n\n\
+        Games started with the stand-in steamclient.so have no Steam overlay. This command \
+        prints what such a game asks for as JSON lines (overlay dialogs, text input for \
+        controllers, achievements, timeline events, purchases) and reads the launcher's \
+        answers as JSON lines from stdin. It runs until stdin closes. Needs the session daemon."
+    )]
+    Overlay {
+        /// Game to serve.
+        #[arg(value_name = "APPID")]
+        app_id: u32,
+    },
     /// Steam Community Market: prices, search, and your listings.
     Market {
         #[command(subcommand)]
@@ -574,6 +650,9 @@ pub(crate) enum Command {
         /// Override the socket/pipe path (also settable via `AURELIA_DAEMON_SOCKET`).
         #[arg(short = 's', long)]
         socket: Option<String>,
+        /// Exit with PID; overrides idle timeout.
+        #[arg(long, value_name = "PID", value_parser = clap::value_parser!(u32).range(1..))]
+        owner_pid: Option<u32>,
         #[command(subcommand)]
         command: Option<DaemonCommand>,
     },
@@ -640,4 +719,9 @@ pub(crate) struct LoginArgs {
     /// Re-establish the daemon session (daemon required).
     #[arg(short = 'r', long, conflicts_with_all = ["username", "password", "guard", "qr", "code", "openid", "web_token", "health"])]
     pub(crate) reconnect: bool,
+    /// Name Steam shows for this sign-in, on the
+    /// approval prompt and in the device list
+    /// (default "Aurelia on <hostname>").
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["openid", "web_token", "health", "reconnect"])]
+    pub(crate) device_name: Option<String>,
 }

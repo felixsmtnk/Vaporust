@@ -508,7 +508,7 @@ extern "C" fn a_dlc_count(_t: This) -> i32 {
     with_session(|s| s.dlc.len() as i32).unwrap_or(0)
 }
 extern "C" fn a_dlc_data(_t: This, i: i32, app: *mut u32, available: *mut bool, name: *mut c_char, len: i32) -> bool {
-    let Some(Some((id, n))) = with_session(|s| s.dlc.get(i.max(0) as usize).cloned()) else { return false };
+    let Some(Some((id, n))) = with_session(|s| s.dlc.get(i as usize).cloned()) else { return false };
     put(app, id);
     put(available, true);
     copy_out(&n, name, len.max(0) as usize);
@@ -565,7 +565,7 @@ extern "C" fn fr_count(_t: This, flags: i32) -> i32 {
     friends_matching(&lock(), flags).len() as i32
 }
 extern "C" fn fr_by_index(_t: This, ret: *mut u64, i: i32, flags: i32) -> *mut u64 {
-    let id = friends_matching(&lock(), flags).get(i.max(0) as usize).copied().unwrap_or(0);
+    let id = friends_matching(&lock(), flags).get(i as usize).copied().unwrap_or(0);
     put(ret, id);
     ret
 }
@@ -673,7 +673,7 @@ extern "C" fn fr_rich_presence_count(_t: This, id: u64) -> i32 {
 }
 extern "C" fn fr_rich_presence_key(_t: This, id: u64, i: i32) -> *const c_char {
     let mut g = lock();
-    let k = if id == g.me() { g.rich.get(i.max(0) as usize).map(|(k, _)| k.clone()).unwrap_or_default() } else { String::new() };
+    let k = if id == g.me() { g.rich.get(i as usize).map(|(k, _)| k.clone()).unwrap_or_default() } else { String::new() };
     g.intern(&k)
 }
 
@@ -890,7 +890,7 @@ fn store_stats() -> bool {
                     let mut unlocked = Vec::new();
                     for a in g.stats.achs.iter_mut() {
                         let Some((_, v)) = changes.iter().find(|(id, _)| *id == a.def.block) else { continue };
-                        let on = (v >> a.def.bit) & 1 == 1;
+                        let on = v.checked_shr(a.def.bit).unwrap_or(0) & 1 == 1;
                         if on && !a.stored {
                             unlocked.push(a.def.name.clone());
                         }
@@ -1070,8 +1070,17 @@ fn write_file(path: &std::path::Path, data: &[u8]) -> bool {
         let _ = std::fs::create_dir_all(dir);
     }
     // Write next to it, then swap in, so a crash never leaves half a save.
-    let tmp = path.with_extension("steaminrust-tmp");
-    std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, path)).is_ok()
+    // Vaporust: a name of its own for every write (slot1.dat and slot1.meta shared one), and nothing
+    // left behind on failure - Steam would upload it as a save.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!("{name}.{}-{n}.steaminrust-tmp", std::process::id()));
+    let ok = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, path)).is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    ok
 }
 
 pub(crate) fn slice<'a>(p: *const u8, len: usize) -> &'a [u8] {
@@ -1213,7 +1222,7 @@ extern "C" fn rs_name_and_size(_t: This, i: i32, size: *mut i32) -> *const c_cha
         rs_count(_t);
     }
     let mut g = lock();
-    let Some((name, s)) = g.files.get(i.max(0) as usize).map(|(n, s)| (n.to_string_lossy().into_owned(), *s)) else {
+    let Some((name, s)) = g.files.get(i as usize).map(|(n, s)| (n.to_string_lossy().into_owned(), *s)) else {
         put(size, 0);
         return c"".as_ptr();
     };

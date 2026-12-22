@@ -59,19 +59,18 @@ impl LauncherApp {
                     ui.set_width(card_w - 2.0 * sz(28.0, 16.0));
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(tr!("Вход в Steam", "Sign in to Steam")).size(sz(24.0, 20.0)).strong().color(egui::Color32::WHITE));
-                        // Interface language before login: both names in their own language.
+                        // Interface language before login: every name in its own language.
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            let en = crate::lang::en();
-                            for (code, label, on) in [("en", "English", en), ("ru", "Русский", !en)] {
-                                let fill = if on { theme::CARD() } else { egui::Color32::TRANSPARENT };
-                                let color = if on { egui::Color32::WHITE } else { theme::WEAK };
-                                let b = egui::Button::new(egui::RichText::new(label).size(12.0).color(color)).fill(fill).rounding(3.0);
-                                if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
-                                    self.settings.language = code.into();
-                                    crate::lang::set_en(code == "en");
+                            let langs = crate::lang::all();
+                            let cur = langs.iter().find(|l| l.code == crate::lang::code());
+                            egui::ComboBox::from_id_salt("login_lang").width(110.0).selected_text(cur.map_or("", |l| &l.name)).show_ui(ui, |ui| {
+                                for l in langs {
+                                    if ui.selectable_label(l.code == crate::lang::code(), &l.name).clicked() {
+                                        self.settings.language = l.code.clone();
+                                        crate::lang::set_code(&l.code);
+                                    }
                                 }
-                            }
+                            });
                         });
                     });
                     ui.label(
@@ -138,7 +137,7 @@ impl LauncherApp {
         let can = (!net.busy || waiting_qr) && !self.login_user.trim().is_empty() && !self.login_pass.is_empty();
         let enter = (pass.lost_focus() || code.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let w = ui.available_width();
-        let b = egui::Button::new(egui::RichText::new(tr!("Войти", "Sign in")).size(15.0).strong().color(egui::Color32::WHITE))
+        let b = egui::Button::new(egui::RichText::new(tr!("Войти", "Sign in")).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE))
             .fill(theme::ACCENT())
             .rounding(4.0)
             .min_size(egui::vec2(w, sz(38.0, 32.0)));

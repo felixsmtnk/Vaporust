@@ -21,10 +21,9 @@ pub const ECON_IMAGE_BASE: &str = "https://community.cloudflare.steamstatic.com/
 pub struct WebSession {
     http: reqwest::Client,
     steam_id: u64,
+    sessionid: String,
     /// `Cookie:` header; gains server cookies.
     cookie: std::sync::Arc<std::sync::Mutex<crate::core::secret::Secret>>,
-    /// vaporust: the `sessionid` CSRF token, kept for the form posts of write actions.
-    sessionid: String,
 }
 
 impl WebSession {
@@ -35,9 +34,7 @@ impl WebSession {
         let http = reqwest::Client::builder()
             .user_agent("aurelia")
             .timeout(std::time::Duration::from_secs(20))
-            // Don't follow redirects: an unauthenticated request bounces to the login
-            // page, so a 30x is a definitive "session rejected" signal rather than a
-            // confusing redirect loop or a login-page body parsed as data.
+            // `get_text` follows safe redirects itself.
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("failed to build HTTP client")?;
@@ -56,8 +53,8 @@ impl WebSession {
         Ok(Self {
             http,
             steam_id,
-            cookie: std::sync::Arc::new(std::sync::Mutex::new(cookie.into())),
             sessionid,
+            cookie: std::sync::Arc::new(std::sync::Mutex::new(cookie.into())),
         })
     }
 
@@ -73,7 +70,7 @@ impl WebSession {
 
     /// vaporust: authenticated POST of an `application/x-www-form-urlencoded` body
     /// (built by hand: reqwest's `form` feature is off). Returns status and body text.
-    pub async fn post_form(
+    pub async fn post_form_text(
         &self,
         url: &str,
         fields: &[(&str, String)],
@@ -107,6 +104,7 @@ impl WebSession {
             .send()
             .await
             .with_context(|| format!("POST {url} failed"))?;
+        note_rejected(&resp);
         let status = resp.status().as_u16();
         Ok((status, resp.text().await.unwrap_or_default()))
     }
@@ -132,6 +130,7 @@ impl WebSession {
             req = req.header(*k, *v);
         }
         let resp = req.send().await.with_context(|| format!("POST {url} failed"))?;
+        note_rejected(&resp);
         let status = resp.status().as_u16();
         Ok((status, resp.text().await.unwrap_or_default()))
     }
@@ -144,6 +143,7 @@ impl WebSession {
             req = req.header(*k, *v);
         }
         let resp = req.send().await.with_context(|| format!("GET {url} failed"))?;
+        note_rejected(&resp);
         let status = resp.status().as_u16();
         Ok((status, resp.text().await.unwrap_or_default()))
     }
@@ -168,23 +168,46 @@ impl WebSession {
             // Retry once with new cookies.
             resp = self.send_get(url).await?;
         }
-        // vaporust: follow ordinary same-site redirects (e.g. /profiles/<id>/ -> /id/<custom url>/),
-        // otherwise profiles with a custom URL come back as an error. Login and other sites stay errors.
-        for _ in 0..4 {
-            let Some(loc) = redirect_location(&resp) else { break };
-            if loc.contains("/login") || loc.contains("eligibilitycheck") {
+        for _ in 0..MAX_REDIRECTS {
+            let Some(next) =
+                redirect_location(&resp).and_then(|l| same_host_target(resp.url(), &l))
+            else {
                 break;
-            }
-            // A relative address is resolved against the page it came from (a store page stays on the
-            // store), and only the same https site is followed.
-            let base = resp.url().clone();
-            let Ok(next) = base.join(&loc) else { break };
-            if next.scheme() != "https" || next.host_str() != base.host_str() || !matches!(next.host_str(), Some("steamcommunity.com" | "store.steampowered.com")) {
-                break;
-            }
-            resp = self.send_get(next.as_str()).await?;
+            };
+            resp = self.send_get(&next).await?;
         }
         read_checked(resp).await
+    }
+
+    /// Form POST; true when Steam accepted.
+    ///
+    /// Never retried: it may write.
+    pub async fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<bool> {
+        let cookie = self.cookie_header();
+        // Url encodes the form for us.
+        let mut encoded = reqwest::Url::parse("https://form.invalid")?;
+        encoded
+            .query_pairs_mut()
+            .extend_pairs(form)
+            // Steam matches it with the cookie.
+            .append_pair("sessionid", &self.sessionid);
+        let resp = self
+            .http
+            .post(url)
+            .header(reqwest::header::COOKIE, cookie.expose())
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(encoded.query().unwrap_or_default().to_string())
+            .send()
+            .await
+            .context("Steam community request failed")?;
+        note_rejected(&resp);
+        if redirect_location(&resp).is_some_and(|l| l.contains("/login")) {
+            bail!("the Steam web session was rejected");
+        }
+        Ok(resp.status().is_success())
     }
 
     /// GET with the current cookies.
@@ -207,10 +230,12 @@ impl WebSession {
     async fn pass_eligibility_check(&self, check_url: &str) -> Result<()> {
         tracing::debug!("following Steam market eligibility check");
         let resp = self.send_get(check_url).await?;
+        note_rejected(&resp);
         if redirect_location(&resp).is_some_and(|l| l.contains("/login")) {
             bail!(
-                "the Steam web session was rejected (redirected to login). Run \
-                 `aurelia login --reconnect`."
+                // vaporust: no command-line hints in a program with windows.
+                "the Steam web session was rejected (redirected to login). Try again, \
+                 or sign in again."
             );
         }
         let set: Vec<(String, String)> = resp
@@ -227,6 +252,21 @@ impl WebSession {
         let merged = merge_cookies(guard.expose(), &set);
         *guard = merged.into();
         Ok(())
+    }
+}
+
+/// vaporust: Steam did not accept the web login of a request.
+static REJECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// vaporust: true once after a rejected web login: the caller drops its cached token.
+pub fn take_rejected() -> bool {
+    REJECTED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn note_rejected(resp: &reqwest::Response) {
+    let login = redirect_location(resp).is_some_and(|l| l.contains("/login"));
+    if login || matches!(resp.status().as_u16(), 401 | 403) {
+        REJECTED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -263,6 +303,20 @@ fn eligibility_target(base: &reqwest::Url, location: &str) -> Option<Result<Stri
         return Some(Err(ineligible_error()));
     }
     Some(Ok(url.to_string()))
+}
+
+/// Redirect hops `get_text` follows.
+const MAX_REDIRECTS: usize = 5;
+
+/// Same-host https target, not login.
+fn same_host_target(base: &reqwest::Url, location: &str) -> Option<String> {
+    if location.contains("eligibilitycheck") {
+        return None;
+    }
+    let url = base.join(location).ok()?;
+    let login = url.path().split('/').nth(1) == Some("login");
+    (url.scheme() == "https" && url.host_str() == base.host_str() && !login)
+        .then(|| url.to_string())
 }
 
 /// Typed "market not available" error.
@@ -316,6 +370,7 @@ fn merge_cookies(existing: &str, new: &[(String, String)]) -> String {
 
 /// Map HTTP status to an error or the body text.
 async fn read_checked(resp: reqwest::Response) -> Result<String> {
+    note_rejected(&resp);
     let status = resp.status();
     if status.as_u16() == 429 {
         return Err(TypedError::new(
@@ -329,8 +384,7 @@ async fn read_checked(resp: reqwest::Response) -> Result<String> {
         return Err(TypedError::new(
             ErrorKind::AuthRequired,
             format!(
-                "the Steam web session was rejected (HTTP {}). Run `aurelia login --reconnect`, \
-                 or `aurelia login` if you are not signed in.",
+                "the Steam web session was rejected (HTTP {}). Try again, or sign in again.",
                 status.as_u16()
             ),
         )
@@ -349,8 +403,9 @@ async fn read_checked(resp: reqwest::Response) -> Result<String> {
         }
         if location.contains("/login") {
             bail!(
-                "the Steam web session was rejected (redirected to login). Run \
-                 `aurelia login --reconnect`."
+                // vaporust: no command-line hints in a program with windows.
+                "the Steam web session was rejected (redirected to login). Try again, \
+                 or sign in again."
             );
         }
         bail!(

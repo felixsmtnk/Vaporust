@@ -134,13 +134,14 @@ impl SteamClient {
         }
     }
 
-    pub(crate) async fn get_content_servers(&self, cell_id: u32) -> Result<Vec<ContentHost>> {
-        // vaporust: download region chosen by the user (0 - as assigned by the Steam server).
-        let cell_id = match CELL_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
-            0 => cell_id,
-            c => c,
-        };
+    /// Content servers for the configured region.
+    pub(crate) async fn get_content_servers(&self) -> Result<Vec<ContentHost>> {
         let connection = self.require_connection()?;
+        let automatic = connection.cell_id();
+        let cell_id = crate::core::config::load_launcher_config()
+            .await
+            .map_or(automatic, |c| c.download_cell(automatic));
+        tracing::debug!("Asking for content servers of cell {cell_id}");
         let mut request = CContentServerDirectory_GetServersForSteamPipe_Request::new();
         request.set_cell_id(cell_id);
         request.set_max_servers(20);
@@ -415,5 +416,3 @@ impl SteamClient {
     }
 }
 
-/// vaporust: download region number (cell id) set by the user; 0 - automatic.
-pub static CELL_OVERRIDE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

@@ -368,7 +368,7 @@ pub async fn post_comment(client: &SteamClient, id: u64, text: &str) -> Result<(
         ("feature2", "-1".to_string()),
     ];
     let (status, body) = web
-        .post_form(
+        .post_form_text(
             &format!("https://steamcommunity.com/comment/Profile/post/{id}/-1/"),
             &fields,
             &format!("https://steamcommunity.com/profiles/{id}/"),
@@ -457,8 +457,8 @@ mod tests {
             let me = c.my_steam_id().unwrap();
             let x = load(&c, me).await.unwrap();
             for u in [&x.animated_avatar, &x.frame, &x.background].into_iter().flatten() {
-                let r = ehttp::fetch_blocking(&ehttp::Request::get(u));
-                println!("{u} -> {:?}", r.map(|r| (r.status, r.content_type().map(str::to_owned), r.bytes.len())));
+                let r = crate::http::get(u, 20 << 20, &|| true);
+                println!("{u} -> {:?}", r.map(|(b, mime)| (mime, b.len())));
             }
             println!(
                 "level {:?}, frame {}, animated avatar {}, background {}, groups {}, comments {} of {}, with text {}, with author {}",
@@ -540,7 +540,7 @@ pub async fn delete_comment(client: &SteamClient, owner: u64, gid: &str) -> Resu
         ("feature2", "-1".to_string()),
     ];
     let (status, body) = web
-        .post_form(
+        .post_form_text(
             &format!("https://steamcommunity.com/comment/Profile/delete/{owner}/-1/"),
             &fields,
             &format!("https://steamcommunity.com/profiles/{owner}/"),
@@ -684,7 +684,9 @@ pub fn parse_page(html: &str) -> PageInfo {
     while let Some(i) = html[pos..].find("class=\"award_icon") {
         let at = pos + i;
         let tag_start = html[..at].rfind("<img").unwrap_or(at);
-        if let Some(src) = attr(&html[tag_start..at + 40], "src") {
+        // The address may stand before the class or after it: the whole tag is looked at.
+        let tag_end = html[at..].find('>').map_or(html.len(), |e| at + e);
+        if let Some(src) = attr(&html[tag_start..tag_end], "src") {
             if !p.awards.contains(&src) && p.awards.len() < 6 {
                 p.awards.push(src);
             }
@@ -695,7 +697,8 @@ pub fn parse_page(html: &str) -> PageInfo {
     while let Some(i) = html[pos..].find("class=\"badge_icon") {
         let at = pos + i;
         let tag_start = html[..at].rfind("<img").unwrap_or(at);
-        if let Some(src) = attr(&html[tag_start..at], "src") {
+        let tag_end = html[at..].find('>').map_or(html.len(), |e| at + e);
+        if let Some(src) = attr(&html[tag_start..tag_end], "src") {
             if !p.badges.contains(&src) && p.badges.len() < 6 {
                 p.badges.push(src);
             }

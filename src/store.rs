@@ -126,8 +126,39 @@ pub struct Review {
     pub products: String,
 }
 
+impl StoreState {
+    /// true once for each thing: time to ask for it.
+    pub fn first_ask(&self, what: impl Into<String>) -> bool {
+        self.asked.borrow_mut().insert(what.into())
+    }
+
+    /// The language or the price region changed: texts and prices are loaded anew.
+    pub fn forget_texts(&mut self) {
+        self.asked.borrow_mut().clear();
+        self.apps.clear();
+        self.requested.clear();
+        self.extras.clear();
+        self.charts.clear();
+        self.curators.clear();
+        self.review_full.clear();
+        self.price_hist.clear();
+        self.gift.clear();
+        self.offers.clear();
+        self.curator_info.clear();
+        self.curator_picks.clear();
+        self.top_curators = None;
+        self.suggest = None;
+        self.deals = None;
+        self.events = None;
+        CACHE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 pub struct StoreState {
+    /// What pages already asked for ("curator 5", "offer 232"...): lives and dies with the answers, so
+    /// after a change of region, language or account everything is asked again.
+    asked: std::cell::RefCell<HashSet<String>>,
     /// Price country; empty - not determined yet.
     pub country: String,
     /// Game details by appid (for the current country).
@@ -333,7 +364,7 @@ async fn load_details(client: &SteamClient, ids: Vec<u32>, st: &SharedStore, ctx
 
 pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui::Context) {
     let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-    tokio::spawn(async move {
+    crate::net::spawn_session(async move {
         match cmd {
             StoreCmd::Search(term) => {
                 {
@@ -635,9 +666,15 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 }
             }
             StoreCmd::Suggest(term) => {
+                // Typing goes on: a slow answer for an earlier text must not replace a newer one.
+                static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 let cc = country(&c, &st).await;
                 if let Ok(list) = crate::storeextra::suggest(&term, &cc).await {
-                    st.lock().unwrap().suggest = Some((term, list));
+                    let mut s = st.lock().unwrap();
+                    if LAST.load(std::sync::atomic::Ordering::Relaxed) == n {
+                        s.suggest = Some((term, list));
+                    }
                 }
             }
             StoreCmd::PriceHistory { appid, key } => {
@@ -685,10 +722,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             StoreCmd::Country(cc) => {
                 let mut s = st.lock().unwrap();
                 s.country = cc;
-                s.apps.clear();
-                s.requested.clear();
-                s.deals = None;
-                s.events = None;
+                s.forget_texts();
             }
         }
         ctx.request_repaint();
@@ -940,28 +974,28 @@ pub fn REVIEW_SORTS() -> [(&'static str, &'static str); 8] {
 
 /// Review languages: (Steam code, name).
 #[allow(non_snake_case)]
-pub fn REVIEW_LANGS() -> [(&'static str, &'static str); 13] {
+pub fn REVIEW_LANGS() -> Vec<(&'static str, &'static str)> {
+    let mut all = vec![
+        ("all", tr!("На всех языках", "All languages")),
+        ("english", tr!("Английский", "English")),
+        ("russian", tr!("Русский", "Russian")),
+        ("ukrainian", tr!("Украинский", "Ukrainian")),
+        ("german", tr!("Немецкий", "German")),
+        ("french", tr!("Французский", "French")),
+        ("spanish", tr!("Испанский", "Spanish")),
+        ("polish", tr!("Польский", "Polish")),
+        ("brazilian", tr!("Португальский (Бразилия)", "Portuguese (Brazil)")),
+        ("turkish", tr!("Турецкий", "Turkish")),
+        ("schinese", tr!("Китайский", "Chinese")),
+        ("japanese", tr!("Японский", "Japanese")),
+        ("koreana", tr!("Корейский", "Korean")),
+    ];
     // The first entry (the default) is the interface language.
-    let (first, third) = if crate::lang::en() {
-        (("english", "English"), ("russian", "Russian"))
-    } else {
-        (("russian", "На русском"), ("english", "Английский"))
-    };
-    [
-    first,
-    ("all", tr!("На всех языках", "All languages")),
-    third,
-    ("ukrainian", tr!("Украинский", "Ukrainian")),
-    ("german", tr!("Немецкий", "German")),
-    ("french", tr!("Французский", "French")),
-    ("spanish", tr!("Испанский", "Spanish")),
-    ("polish", tr!("Польский", "Polish")),
-    ("brazilian", tr!("Португальский (Бразилия)", "Portuguese (Brazil)")),
-    ("turkish", tr!("Турецкий", "Turkish")),
-    ("schinese", tr!("Китайский", "Chinese")),
-    ("japanese", tr!("Японский", "Japanese")),
-    ("koreana", tr!("Корейский", "Korean")),
-]
+    if let Some(i) = all.iter().position(|l| l.0 == crate::lang::steam()) {
+        let own = all.remove(i);
+        all.insert(0, own);
+    }
+    all
 }
 
 /// Reviews page from the Steam community (the way the site loads it on scroll): 10 reviews each.
@@ -1036,7 +1070,7 @@ pub async fn vote_review(client: &SteamClient, id: u64, kind: u8) -> Result<(), 
         (format!("https://steamcommunity.com/userreviews/rate/{id}"), vec![("rateup", if kind == 0 { "true" } else { "false" }.to_string())])
     };
     fields.push(("sessionid", web.sessionid().to_string()));
-    let (status, body) = web.post_form(&url, &fields, "https://steamcommunity.com/").await.map_err(err)?;
+    let (status, body) = web.post_form_text(&url, &fields, "https://steamcommunity.com/").await.map_err(err)?;
     let ok = status == 200
         && serde_json::from_str::<serde_json::Value>(&body).ok().and_then(|v| v.get("success")?.as_i64()) == Some(1);
     if ok {
@@ -1384,7 +1418,7 @@ async fn ignore(c: &SteamClient, appid: u32, on: bool) -> Result<(), String> {
         ("snr", "1_5_9__403".to_string()),
     ];
     match web
-        .post_form(
+        .post_form_text(
             "https://store.steampowered.com/recommended/ignorerecommendation/",
             &fields,
             &format!("https://store.steampowered.com/app/{appid}/"),

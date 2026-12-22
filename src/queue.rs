@@ -16,8 +16,10 @@ impl LauncherApp {
             .filter(|lib| !is_staging(lib))
     }
 
-    pub(crate) fn install(&mut self, appid: u32, name: String) {
+    /// false - not started (the reason is in install_note).
+    pub(crate) fn install(&mut self, appid: u32, name: String) -> bool {
         self.install_note.clear();
+        self.install_before = self.net.lock().unwrap().install.as_ref().map(|i| i.abort.clone());
         let steam_open = local::steam_running();
         // Started in the temporary library (while Steam was open) - continue there.
         if let Some(real) = self.settings.staged.get(&appid).cloned() {
@@ -28,8 +30,7 @@ impl LauncherApp {
             let staging = local::staging_dir(std::path::Path::new(&real));
             let _ = std::fs::create_dir_all(staging.join("steamapps").join("common"));
             let language = self.settings.install_lang.get(&appid).cloned();
-            let _ = self.tx.send(Cmd::Install { appid, name, library: staging, language });
-            return;
+            return self.tx.send(Cmd::Install { appid, name, library: staging, language }).is_ok();
         }
         // Steam is open: an unfinished game in the real library must not be touched (Steam could
         // start downloading it itself), and a new one goes to the temporary library Steam does not see.
@@ -45,14 +46,14 @@ impl LauncherApp {
                     }
                     Err(e) => {
                         self.install_note = trf!("Не удалось продолжить при открытом Steam: {e}. Закройте Steam.", "Could not continue with Steam open: {e}. Close Steam.");
-                        return;
+                        return false;
                     }
                 }
             }
         }
         if steam_open && (!self.settings.download_with_steam || partial_real) {
             self.install_note = tr!("Сначала закройте Steam (и игру, если она запущена), потом нажмите «Установить» еще раз.", "Close Steam first (and the game if it is running), then press \"Install\" again.").into();
-            return;
+            return false;
         }
         // An unfinished game is resumed in the same library where it lies.
         let library = self
@@ -63,7 +64,7 @@ impl LauncherApp {
             .or_else(|| self.libraries.get(self.lib_idx).cloned());
         let Some(library) = library else {
             self.install_note = tr!("Не найдена папка библиотеки Steam.", "Steam library folder not found.").into();
-            return;
+            return false;
         };
         // While the game is unfinished it is "ours": when paused, its appmanifest is hidden from Steam.
         if !self.settings.holding.contains(&appid) {
@@ -87,12 +88,7 @@ impl LauncherApp {
             library
         };
         let language = self.settings.install_lang.get(&appid).cloned();
-        let _ = self.tx.send(Cmd::Install {
-            appid,
-            name,
-            library,
-            language,
-        });
+        self.tx.send(Cmd::Install { appid, name, library, language }).is_ok()
     }
 
     /// Hide unfinished Vaporust downloads from Steam (paused, cancelled, interrupted),
@@ -161,8 +157,10 @@ impl LauncherApp {
             );
         }
         if !busy && !waiting && !self.settings.queue_paused && allowed {
-            self.install(appid, name);
             self.queue_started = Some(std::time::Instant::now());
+            if !self.install(appid, name.clone()) {
+                self.not_started(self.settings.downloads.len(), appid, name);
+            }
         } else {
             self.settings.downloads.push(settings::QueueItem { appid, name, paused: false });
         }
@@ -174,6 +172,12 @@ impl LauncherApp {
         let Some(cur) = self.settings.current_download.clone() else { return };
         let Some(inst) = net.install.as_ref().filter(|i| i.appid == cur.appid) else { return };
         let Some(res) = &inst.result else { return };
+        // Pause, then "Resume": until the network thread takes the new command, the shared state still
+        // holds the result of the previous attempt. Taken for the new one, it made the download forgotten:
+        // a game finished in the temporary folder was never moved to the library.
+        if self.install_before.as_ref().is_some_and(|b| Arc::ptr_eq(b, &inst.abort)) {
+            return;
+        }
         self.settings.current_download = None;
         let user_stop = inst.abort.load(Ordering::Relaxed);
         if let (Err(e), false) = (res, user_stop) {
@@ -242,15 +246,28 @@ impl LauncherApp {
                 return;
             }
         }
-        let q = self.settings.downloads.remove(next.unwrap());
-        self.install(q.appid, q.name);
         self.queue_started = Some(std::time::Instant::now());
+        // Steam may have been opened a moment ago: asked again right before the start.
+        self.steam_check = None;
+        let at = next.unwrap();
+        let q = self.settings.downloads.remove(at);
+        if !self.install(q.appid, q.name.clone()) {
+            self.not_started(at, q.appid, q.name);
+        }
+    }
+
+    /// `install` refused: the game stays in the queue, paused, and the reason is shown.
+    fn not_started(&mut self, at: usize, appid: u32, name: String) {
+        let note = std::mem::take(&mut self.install_note);
+        popup::push(popup::Kind::Game(appid), tr!("Загрузка", "Download"), format!("{name}: {note}"));
+        let at = at.min(self.settings.downloads.len());
+        self.settings.downloads.insert(at, settings::QueueItem { appid, name, paused: true });
     }
 
     /// "Already downloaded...": pick the game folder in steamapps\common and add it to Steam.
     pub(crate) fn import_game(&mut self, appid: u32, name: String) {
         if self.steam_running() {
-            *self.launch_status.lock().unwrap() = tr!("Закройте Steam, чтобы добавить игру (кнопка «Закрыть Steam» внизу).", "Close Steam to add the game (the \"Close Steam\" button at the bottom).").into();
+            *self.launch_status.lock().unwrap() = tr!("Закройте Steam, чтобы добавить игру (меню «Vaporust» - «Закрыть Steam»).", "Close Steam to add the game (\"Vaporust\" menu - \"Close Steam\").").into();
             return;
         }
         let Some(dir) = rfd::FileDialog::new()

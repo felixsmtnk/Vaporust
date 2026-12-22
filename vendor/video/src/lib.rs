@@ -705,6 +705,7 @@ const MAX_RANGE_CONCURRENCY: usize = 6;
 /// One request (optionally a byte range), retried. Returns the body and the
 /// full size when the server answered with a range.
 async fn fetch(http: &reqwest::Client, sh: &Shared, url: &str, range: Option<(u64, u64)>) -> Result<(Vec<u8>, Option<u64>), String> {
+    // Dropping the future (a seek, another quality) stops the request.
     let mut last = String::new();
     // A live segment is only useful for a moment: don't keep retrying it.
     let tries = if sh.lock().live { 2 } else { 4u32 };
@@ -768,29 +769,43 @@ async fn fetch(http: &reqwest::Client, sh: &Shared, url: &str, range: Option<(u6
 async fn get(http: reqwest::Client, sh: Arc<Shared>, url: String) -> Result<Vec<u8>, String> {
     let started = Instant::now();
     let (mut body, total) = fetch(&http, &sh, &url, Some((0, PART - 1))).await?;
-    if let Some(total) = total.filter(|t| *t > PART) {
+    // The server may give less than was asked: the rest starts where the first part really ended.
+    let got = body.len() as u64;
+    if got == 0 && total.is_some_and(|t| t > 0) {
+        return Err("empty answer".into());
+    }
+    if let Some(total) = total.filter(|t| *t > got) {
         if total > MAX_MEDIA_BYTES as u64 {
             return Err("Content-Range total exceeds 256 MiB limit".into());
         }
         let sem = Arc::new(tokio::sync::Semaphore::new(MAX_RANGE_CONCURRENCY));
-        let mut parts = Vec::new();
-        let mut a = PART;
+        // A JoinSet stops its tasks when it is dropped: after a seek or an error the other parts are
+        // not downloaded in the background for nothing.
+        let mut parts = tokio::task::JoinSet::new();
+        let mut a = got;
+        let mut count = 0usize;
         while a < total {
             let b = (a + PART).min(total) - 1;
-            let (h, s, u, sem) = (http.clone(), sh.clone(), url.clone(), sem.clone());
-            parts.push(tokio::spawn(async move {
+            let (h, s, u, sem, n) = (http.clone(), sh.clone(), url.clone(), sem.clone(), count);
+            parts.spawn(async move {
                 let _permit = sem.acquire_owned().await.map_err(|e| e.to_string())?;
-                fetch(&h, &s, &u, Some((a, b))).await.map(|r| r.0)
-            }));
+                let part = fetch(&h, &s, &u, Some((a, b))).await?.0;
+                if part.len() as u64 != b - a + 1 {
+                    return Err("incomplete part".to_string());
+                }
+                Ok((n, part))
+            });
             a = b + 1;
+            count += 1;
         }
-        body.reserve((total as usize).saturating_sub(body.len()).min(MAX_MEDIA_BYTES));
-        for p in parts {
-            let chunk = p.await.map_err(|e| e.to_string())??;
-            if body.len().saturating_add(chunk.len()) > MAX_MEDIA_BYTES {
-                return Err("video response exceeds 256 MiB limit".into());
-            }
-            body.extend(chunk);
+        let mut done: Vec<Vec<u8>> = vec![Vec::new(); count];
+        while let Some(r) = parts.join_next().await {
+            let (n, part) = r.map_err(|e| e.to_string())??;
+            done[n] = part;
+        }
+        body.reserve((total as usize).saturating_sub(body.len()));
+        for part in done {
+            body.extend(part);
         }
     }
     tracing::debug!("video: {} bytes in {:?}: {url}", body.len(), started.elapsed());
@@ -1335,7 +1350,8 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let srv = std::thread::spawn(move || {
-            for _ in 0..3 {
+            // Vaporust: two requests - the first answer already holds the whole file, nothing more is asked.
+            for _ in 0..2 {
                 let (mut sock, _) = listener.accept().unwrap();
                 let mut req = [0u8; 2048];
                 let n = sock.read(&mut req).unwrap_or(0);
@@ -1345,14 +1361,10 @@ mod tests {
                     let hdr = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/300000000\r\nContent-Length: 4\r\nConnection: close\r\n\r\n";
                     let _ = sock.write_all(hdr.as_bytes());
                     let _ = sock.write_all(b"abcd");
-                } else if req_s.to_ascii_lowercase().contains("range: bytes=0-") {
+                } else {
                     let hdr = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-499999/450000\r\nContent-Length: 500000\r\nConnection: close\r\n\r\n";
                     let _ = sock.write_all(hdr.as_bytes());
                     let _ = sock.write_all(&vec![b'a'; 500_000]);
-                } else {
-                    let hdr = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 393216-449999/450000\r\nContent-Length: 56784\r\nConnection: close\r\n\r\n";
-                    let _ = sock.write_all(hdr.as_bytes());
-                    let _ = sock.write_all(&vec![b'b'; 56_784]);
                 }
             }
         });
@@ -1360,10 +1372,32 @@ mod tests {
         let http = reqwest::Client::new();
         let sh = test_shared();
         let r1 = get(http.clone(), sh.clone(), format!("http://{addr}/underflow")).await;
-        assert!(r1.is_ok(), "unexpected error on short Content-Range total: {r1:?}");
+        assert_eq!(r1.map(|b| b.len()), Ok(500_000), "short Content-Range total");
 
         let r2 = get(http, sh, format!("http://{addr}/huge")).await;
         assert!(r2.is_err(), "Content-Range total > 256 MiB must be rejected");
+        srv.join().unwrap();
+    }
+
+    /// Vaporust: the first answer is shorter than asked - the rest is asked from where it really ended.
+    #[tokio::test]
+    async fn short_first_part_is_continued() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            for (range, answer) in [("bytes=0-", "0-9/15"), ("bytes=10-14", "10-14/15")] {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut req = [0u8; 2048];
+                let n = sock.read(&mut req).unwrap_or(0);
+                assert!(String::from_utf8_lossy(&req[..n]).to_ascii_lowercase().contains(range), "{range}");
+                let body: &[u8] = if range == "bytes=0-" { b"aaaaaaaaaa" } else { b"bbbbb" };
+                let hdr = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {answer}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = sock.write_all(hdr.as_bytes());
+                let _ = sock.write_all(body);
+            }
+        });
+        let r = get(reqwest::Client::new(), test_shared(), format!("http://{addr}/v")).await;
+        assert_eq!(r.as_deref(), Ok(b"aaaaaaaaaabbbbb".as_slice()));
         srv.join().unwrap();
     }
 }

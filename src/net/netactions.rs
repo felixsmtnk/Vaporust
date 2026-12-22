@@ -24,6 +24,7 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             let r = crate::profileedit::save(client, &e).await;
             let fresh = crate::profileedit::load(client).await;
             upd(st, ctx, |s| {
+                s.profile_edit_ok = r.is_ok();
                 s.profile_edit_msg = Some(msg(r, tr!("Профиль сохранен.", "Profile saved.")));
                 s.profile_edit = Some(fresh);
             });
@@ -32,6 +33,7 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             let r = crate::profileedit::save_privacy(client, &p).await;
             let fresh = crate::profileedit::load(client).await;
             upd(st, ctx, |s| {
+                s.profile_edit_ok = r.is_ok();
                 s.profile_edit_msg = Some(msg(r, tr!("Настройки приватности сохранены.", "Privacy settings saved.")));
                 s.profile_edit = Some(fresh);
             });
@@ -41,6 +43,7 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             let r = crate::profileedit::upload_avatar(client, &p).await;
             let fresh = crate::profileedit::load(client).await;
             upd(st, ctx, |s| {
+                s.profile_edit_ok = r.is_ok();
                 s.profile_edit_msg = Some(msg(r, tr!("Аватар обновлен (в списках друзей появится не сразу).", "Avatar updated (friend lists show it with a delay).")));
                 s.profile_edit = Some(fresh);
             });
@@ -76,10 +79,7 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
                 }
             });
         }
-        Cmd::InviteToChatGroup { group, friend } => {
-            let r = a::invite_to_chat_group(client, group, friend).await;
-            upd(st, ctx, |s| s.action_msg = Some(msg(r, tr!("Приглашение отправлено.", "Invitation sent."))));
-        }
+
         Cmd::ReviewLoad(appid) => {
             let r = a::review_load(client, appid).await;
             upd(st, ctx, |s| {

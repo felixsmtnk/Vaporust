@@ -243,9 +243,7 @@ pub(crate) async fn load_dlc(c: &SteamClient, appid: u32) -> Result<Vec<DlcRow>,
 pub fn merge_after_update(acf: &std::path::Path, original: &str, ok: bool) -> Result<(), String> {
     let updated = crate::local::installed_depots(acf);
     let build = crate::local::acf_buildid(acf);
-    let tmp = acf.with_extension("acf.tmp");
-    std::fs::write(&tmp, original)
-        .and_then(|_| std::fs::rename(&tmp, acf))
+    crate::util::write_atomic(acf, original.as_bytes())
         .map_err(|e| trf!("Не удалось вернуть файл игры: {e}", "Could not restore the game file: {e}"))?;
     if ok {
         crate::local::write_depot_versions(acf, &updated, build.as_deref(), 4)?;
@@ -321,10 +319,10 @@ pub async fn switch_language(
         }
     }
 
+    let original = std::fs::read_to_string(acf).map_err(|e| trf!("Не удалось прочитать файл игры: {e}", "Could not read the game file: {e}"))?;
     let mut text = std::fs::read_to_string(acf).map_err(|e| trf!("Не удалось прочитать файл игры: {e}", "Could not read the game file: {e}"))?;
     let restore = |t: &str| -> Result<(), String> {
-        let tmp = acf.with_extension("acf.tmp");
-        std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, acf)).map_err(|e| trf!("Не удалось вернуть файл игры: {e}", "Could not restore the game file: {e}"))
+        crate::util::write_atomic(acf, t.as_bytes()).map_err(|e| trf!("Не удалось вернуть файл игры: {e}", "Could not restore the game file: {e}"))
     };
 
     // 1. Remove the old language and verify files.
@@ -337,10 +335,18 @@ pub async fn switch_language(
         local::edit_depot_lists(acf, &local::DepotEdit { remove_installed: edit.remove_installed.clone(), ..Default::default() })?;
         text = std::fs::read_to_string(acf).map_err(|e| trf!("Не удалось прочитать файл игры: {e}", "Could not read the game file: {e}"))?;
         set_install(st, ctx, |i| i.stage = tr!("Проверка файлов (после смены языка)", "Verifying files (after the language change)").into());
-        let rx = c.verify_game(appid, new_state()).await.map_err(|e| trf!("Не удалось начать проверку: {e:#}", "Could not start the verification: {e:#}"))?;
-        let res = drain_progress(rx, abort, tr!("Смена языка отменена.", "Language change cancelled."), st, ctx).await;
+        let res = match c.verify_game(appid, new_state()).await {
+            Ok(rx) => drain_progress(rx, abort, tr!("Смена языка отменена.", "Language change cancelled."), st, ctx).await,
+            Err(e) => Err(trf!("Не удалось начать проверку: {e:#}", "Could not start the verification: {e:#}")),
+        };
+        if let Err(e) = res {
+            // Some files are gone or not checked yet. The old record with the new language chosen means
+            // "update needed": the next try (or Steam) removes the old language and checks everything again.
+            restore(&original)?;
+            local::set_user_config(acf, "language", lang)?;
+            return Err(e);
+        }
         restore(&text)?;
-        res?;
     }
 
     // 2. Download own new-language depots.
@@ -481,7 +487,7 @@ pub(crate) async fn shared_remove_list(
     for &other in others {
         let acf = manifest_of(&steamapps, other);
         for (d, m) in crate::local::installed_depots(&acf) {
-            keep.extend(files(other, d, m).await?.into_iter().map(|f| f.to_lowercase()));
+            keep.extend(files(other, d, m).await?.iter().map(|f| file_key(f)));
         }
         for (d, owner) in crate::local::shared_depots(&acf) {
             if owner == appid {
@@ -489,7 +495,7 @@ pub(crate) async fn shared_remove_list(
             }
             let owner_acf = manifest_of(&steamapps, owner);
             if let Some(m) = crate::local::installed_depots(&owner_acf).get(&d) {
-                keep.extend(files(owner, d, *m).await?.into_iter().map(|f| f.to_lowercase()));
+                keep.extend(files(owner, d, *m).await?.iter().map(|f| file_key(f)));
             }
         }
     }
@@ -497,7 +503,7 @@ pub(crate) async fn shared_remove_list(
     let mut remove = Vec::new();
     for (d, m) in installed.iter().filter(|(d, _)| !protected.contains(d)) {
         for f in files(appid, *d, *m).await? {
-            if !keep.contains(&f.to_lowercase()) {
+            if !keep.contains(&file_key(&f)) {
                 remove.push(f);
             }
         }
@@ -513,12 +519,17 @@ pub(crate) fn remove_listed(
     remove: &[String],
 ) -> Result<usize, String> {
     let mut n = 0;
+    let mut failed = None;
     let mut dirs = std::collections::BTreeSet::new();
     for f in remove {
         let Some(rel) = safe_rel(f) else { continue };
         let p = game_dir.join(rel);
-        if p.is_file() && std::fs::remove_file(&p).is_ok() {
-            n += 1;
+        if p.is_file() {
+            // A file in use: the record of the game stays, so the uninstall can be repeated.
+            match std::fs::remove_file(&p) {
+                Ok(()) => n += 1,
+                Err(e) => failed = Some(trf!("не удалось удалить {}: {e}", "could not delete {}: {e}", p.display())),
+            }
         }
         // Folders that held deleted files are candidates for removal if they became empty.
         let mut parent = p.parent();
@@ -535,6 +546,9 @@ pub(crate) fn remove_listed(
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     for d in dirs {
         let _ = std::fs::remove_dir(&d);
+    }
+    if let Some(e) = failed {
+        return Err(e);
     }
     let _ = std::fs::remove_dir_all(steamapps.join("downloading").join(appid.to_string()));
     for f in [

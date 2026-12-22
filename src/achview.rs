@@ -10,14 +10,9 @@ impl LauncherApp {
         };
         let mut open = true;
         let mut ask_friend: Option<u64> = None;
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(egui::RichText::new(tr!("< К игре", "< Back to game")).size(12.5).color(theme::TEXT2)).frame(false)).clicked() {
-                open = false;
-            }
-            ui.label(egui::RichText::new(trf!("Достижения: {name}", "Achievements: {name}")).font(theme::semibold(20.0)).color(egui::Color32::WHITE));
-        });
-        ui.separator();
+        if theme::page_head(ui, Some(tr!("< К игре", "< Back to game")), &trf!("Достижения: {name}", "Achievements: {name}"), |_| {}) {
+            open = false;
+        }
         let st = &mut self.ach_state;
         egui::Frame::none()
             .show(ui, |ui| match net.achievements.get(&appid) {
@@ -35,7 +30,7 @@ impl LauncherApp {
                     let pct = done as f32 / list.len().max(1) as f32;
                     ui.label(egui::RichText::new(trf!("Получено {done} из {} ({:.0}%)", "You've unlocked {done} of {} ({:.0}%)", list.len(), pct * 100.0)).size(13.0).color(theme::TEXT));
                     let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(520.0), 6.0), egui::Sense::hover());
-                    ui.painter().rect_filled(bar, 3.0, egui::Color32::from_rgb(14, 20, 27));
+                    ui.painter().rect_filled(bar, 3.0, crate::theme::TRACK);
                     let mut fill = bar;
                     fill.set_width(bar.width() * pct);
                     ui.painter().rect_filled(fill, 3.0, theme::ACCENT());
@@ -146,7 +141,7 @@ impl LauncherApp {
                                             let c = if a.unlocked { theme::TEXT } else { theme::TEXT2 };
                                             ui.add(egui::Label::new(egui::RichText::new(&a.name).font(theme::semibold(14.0)).color(c)).truncate());
                                             if a.global_percent > 0.0 && a.global_percent < 10.0 {
-                                                ui.label(egui::RichText::new(tr!("редкое", "rare")).size(11.0).color(egui::Color32::from_rgb(230, 190, 80)));
+                                                ui.label(egui::RichText::new(tr!("редкое", "rare")).size(11.0).color(crate::theme::WARN));
                                             }
                                         });
                                         let desc = if a.hidden && !a.unlocked && a.description.is_empty() { tr!("Скрытое достижение", "Hidden achievement").to_string() } else { a.description.clone() };
@@ -172,7 +167,7 @@ impl LauncherApp {
                                         }
                                         ui.label(egui::RichText::new(trf!("{:.1}% игроков", "{:.1}% of players", a.global_percent)).size(11.5).color(theme::DIM));
                                         let (bar, _) = ui.allocate_exact_size(egui::vec2(right_w - 20.0, 4.0), egui::Sense::hover());
-                                        ui.painter().rect_filled(bar, 2.0, egui::Color32::from_rgb(14, 20, 27));
+                                        ui.painter().rect_filled(bar, 2.0, crate::theme::TRACK);
                                         let mut f = bar;
                                         f.set_width(bar.width() * (a.global_percent / 100.0).clamp(0.0, 1.0));
                                         ui.painter().rect_filled(f, 2.0, theme::BUTTON_HOVER());

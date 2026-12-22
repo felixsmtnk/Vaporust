@@ -644,7 +644,7 @@ extern "C" fn index_of(_t: This, handle: u64) -> i32 {
 /// EXboxOrigin → EInputActionOrigin (A, B, X, Y, LB, RB, Menu, View, LT pull/click, RT…).
 extern "C" fn from_xbox_origin(_t: This, _handle: u64, x: i32) -> i32 {
     const MAP: [i32; 33] = [114, 115, 116, 117, 118, 119, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 0, 0, 0, 0, 0];
-    MAP.get(x.max(0) as usize).copied().unwrap_or(0)
+    MAP.get(x as usize).copied().unwrap_or(0)
 }
 
 extern "C" fn translate_origin(_t: This, _kind: i32, o: i32) -> i32 {

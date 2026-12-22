@@ -66,7 +66,7 @@ pub async fn activate(client: &SteamClient, key: &str) -> KeyResult {
     };
     let fields = [("product_key", key.clone()), ("sessionid", web.sessionid().to_string())];
     match web
-        .post_form(
+        .post_form_text(
             "https://store.steampowered.com/account/ajaxregisterkey/",
             &fields,
             "https://store.steampowered.com/account/registerkey",
@@ -134,7 +134,7 @@ impl LauncherApp {
     /// "Activate a key" window (Account -> Activate a key).
     pub(crate) fn key_window(&mut self, ctx: &egui::Context, net: &NetState) {
         let Some(mut input) = self.key_input.take() else { return };
-        let mut open = !crate::theme::esc(ctx); // Esc - cancel
+        let mut open = true;
         let mut send = None;
         let mut refresh = false;
         ctx.show_viewport_immediate(
@@ -145,7 +145,7 @@ impl LauncherApp {
                 // The same look as the sign-in page: a title, blue captions, a dark field and a big blue button.
                 let frame = egui::Frame::none().fill(crate::theme::SIDEBAR()).inner_margin(egui::Margin::symmetric(24.0, 18.0));
                 egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-                    ui.label(egui::RichText::new(tr!("Активировать продукт", "Activate a product")).font(crate::theme::semibold(22.0)).color(egui::Color32::WHITE).color(egui::Color32::WHITE));
+                    ui.label(egui::RichText::new(tr!("Активировать продукт", "Activate a product")).font(crate::theme::semibold(22.0)).color(egui::Color32::WHITE));
                     ui.label(
                         egui::RichText::new(tr!(
                             "Ключ добавит игру или дополнение в вашу библиотеку Steam. Подойдет ключ с коробки, из магазина или бандла.",
@@ -170,7 +170,7 @@ impl LauncherApp {
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let ok = !net.key_busy && valid && net.account.is_some();
                     let w = ui.available_width();
-                    let b = egui::Button::new(egui::RichText::new(tr!("Активировать", "Activate")).size(15.0).strong().color(egui::Color32::WHITE))
+                    let b = egui::Button::new(egui::RichText::new(tr!("Активировать", "Activate")).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE))
                         .fill(crate::theme::ACCENT())
                         .rounding(4.0)
                         .min_size(egui::vec2(w, 36.0));
@@ -180,7 +180,7 @@ impl LauncherApp {
                     ui.add_space(6.0);
                     if !input.trim().is_empty() && !valid {
                         ui.colored_label(
-                            egui::Color32::from_rgb(230, 170, 90),
+                            crate::theme::WARN,
                             tr!("В ключе Steam только латинские буквы, цифры и дефисы.", "A Steam key has only Latin letters, digits and dashes."),
                         );
                     }
@@ -196,23 +196,25 @@ impl LauncherApp {
                     match &net.key_result {
                         Some(KeyResult::Ok(items)) => {
                             let what = if items.is_empty() { tr!("продукт", "product").to_string() } else { items.join(", ") };
-                            ui.colored_label(egui::Color32::from_rgb(110, 200, 110), trf!("Готово: на аккаунт добавлено {what}.", "Done: {what} added to the account."));
+                            ui.colored_label(crate::theme::GOOD, trf!("Готово: на аккаунт добавлено {what}.", "Done: {what} added to the account."));
                             refresh = true;
                         }
                         Some(KeyResult::Err(e)) => {
-                            ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+                            ui.colored_label(crate::theme::ERROR, e);
                         }
                         None => {}
                     }
                     ui.add_space(6.0);
                     ui.weak(tr!("Ключ проверяет сам Steam. После нескольких неверных ключей подряд Steam на час запрещает попытки.", "Steam checks the key itself. After several invalid keys in a row Steam blocks attempts for an hour."));
                 });
-                if ctx.input(|i| i.viewport().close_requested()) {
+                // Esc of this window, not of the main one.
+                if ctx.input(|i| i.viewport().close_requested()) || crate::theme::esc(ctx) {
                     open = false;
                 }
             },
         );
         if let Some(k) = send {
+            self.key_refreshed = false;
             let _ = self.tx.send(Cmd::ActivateKey(k));
         }
         // A new game on the account - refresh the library once.

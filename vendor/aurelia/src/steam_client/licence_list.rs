@@ -26,6 +26,8 @@ pub(crate) struct Licence {
     pub change_number: i32,
     /// Lender's account id, if borrowed.
     pub lender: Option<u32>,
+    /// Unix seconds; 0 if unknown.
+    pub time_created: u32,
 }
 
 /// Owned apps, own and borrowed.
@@ -34,6 +36,8 @@ pub struct OwnedApps {
     pub own: HashSet<u32>,
     /// Borrowed apps per lender.
     pub borrowed: HashMap<u32, HashSet<u32>>,
+    /// Earliest licence time per app and lender (`None`: own).
+    pub time_created: HashMap<(u32, Option<u32>), u32>,
 }
 
 impl OwnedApps {
@@ -50,6 +54,11 @@ impl OwnedApps {
                 .any(|apps| apps.contains(&base) && apps.contains(&dlc))
     }
 
+    /// Earliest own purchase of `app`.
+    pub fn purchased(&self, app: u32) -> Option<u32> {
+        self.time_created.get(&(app, None)).copied()
+    }
+
     /// Group package apps by licence source.
     pub(crate) fn from_packages(
         licences: &[Licence],
@@ -63,6 +72,15 @@ impl OwnedApps {
             match l.lender {
                 None => owned.own.extend(apps),
                 Some(lender) => owned.borrowed.entry(lender).or_default().extend(apps),
+            }
+            if l.time_created != 0 {
+                for &app in apps {
+                    let t = owned
+                        .time_created
+                        .entry((app, l.lender))
+                        .or_insert(l.time_created);
+                    *t = (*t).min(l.time_created);
+                }
             }
         }
         owned
@@ -96,6 +114,7 @@ pub(crate) fn active_licences(msg: &CMsgClientLicenseList) -> Vec<Licence> {
             access_token: l.access_token(),
             change_number: l.change_number(),
             lender: (l.flags() & BORROWED_LICENCE_FLAG != 0).then(|| l.owner_id()),
+            time_created: l.time_created(),
         })
         .collect()
 }
@@ -318,3 +337,144 @@ pub(super) type LicenceStream = std::pin::Pin<
             + 'static,
     >,
 >;
+
+/// Apps per PICS request.
+const PICS_APP_BATCH: usize = 1000;
+
+/// One app the licence list grants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LicensedApp {
+    pub app_id: u32,
+    pub name: Option<String>,
+    pub app_type: Option<String>,
+    /// Lender's SteamID64, if borrowed.
+    pub lender_steamid: Option<u64>,
+    /// Earliest licence time, Unix seconds.
+    pub time_created: Option<u32>,
+}
+
+/// Flatten owned apps, own first; no names yet.
+pub(crate) fn licensed_app_ids(apps: &OwnedApps) -> Vec<LicensedApp> {
+    let app = |app_id: u32, lender: Option<u32>| LicensedApp {
+        app_id,
+        name: None,
+        app_type: None,
+        lender_steamid: lender.map(|l| u64::from(l) + STEAM_ID64_BASE),
+        time_created: apps.time_created.get(&(app_id, lender)).copied(),
+    };
+    let mut out: Vec<LicensedApp> = apps.own.iter().map(|&id| app(id, None)).collect();
+    let mut lenders: Vec<_> = apps.borrowed.iter().collect();
+    lenders.sort_by_key(|(lender, _)| **lender);
+    for (&lender, ids) in lenders {
+        for &id in ids {
+            if !apps.own.contains(&id) {
+                out.push(app(id, Some(lender)));
+            }
+        }
+    }
+    out.sort_by_key(|a| a.app_id);
+    out.dedup_by_key(|a| a.app_id);
+    out
+}
+
+/// Individual-account SteamID64 base.
+const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
+
+/// Name and type from a PICS buffer.
+pub(crate) fn app_common(buffer: &[u8]) -> (Option<String>, Option<String>) {
+    let Ok(vdf) = find_vdf_in_pics(buffer) else {
+        return (None, None);
+    };
+    let section = pics_app_section(vdf.value());
+    let get = |key: &str| {
+        section
+            .get_str(&["common", key])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    };
+    (get("name"), get("type"))
+}
+
+/// PICS buffer per app, batched, with access tokens.
+pub(super) async fn app_buffers(
+    connection: &Connection,
+    app_ids: &[u32],
+) -> Result<HashMap<u32, Vec<u8>>> {
+    let mut out = HashMap::new();
+    let mut gated = Vec::new();
+    for chunk in app_ids.chunks(PICS_APP_BATCH) {
+        let asked: Vec<(u32, Option<u64>)> = chunk.iter().map(|&id| (id, None)).collect();
+        for (id, missing, buffer) in pics_apps(connection, &asked).await? {
+            if missing {
+                gated.push(id);
+            } else {
+                out.insert(id, buffer);
+            }
+        }
+    }
+    for chunk in gated.chunks(PICS_APP_BATCH) {
+        let mut request = CMsgClientPICSAccessTokenRequest::new();
+        request.appids.extend_from_slice(chunk);
+        let response: CMsgClientPICSAccessTokenResponse = connection
+            .job(request)
+            .await
+            .context("failed requesting PICS access tokens")?;
+        let asked: Vec<(u32, Option<u64>)> = response
+            .app_access_tokens
+            .iter()
+            .map(|t| (t.appid(), Some(t.access_token())))
+            .collect();
+        if asked.is_empty() {
+            continue;
+        }
+        for (id, _, buffer) in pics_apps(connection, &asked).await? {
+            out.insert(id, buffer);
+        }
+    }
+    tracing::debug!(apps = out.len(), gated = gated.len(), "PICS apps resolved");
+    Ok(out)
+}
+
+/// One PICS app request: id, missing-token, buffer.
+async fn pics_apps(
+    connection: &Connection,
+    apps: &[(u32, Option<u64>)],
+) -> Result<Vec<(u32, bool, Vec<u8>)>> {
+    let mut request = CMsgClientPICSProductInfoRequest::new();
+    for &(appid, access_token) in apps {
+        request
+            .apps
+            .push(cmsg_client_picsproduct_info_request::AppInfo {
+                appid: Some(appid),
+                access_token,
+                ..Default::default()
+            });
+    }
+    let mut out = Vec::new();
+    let mut parts = std::pin::pin!(connection.job_multi::<_, PicsReplyPart>(request));
+    while let Some(part) = parts.next().await {
+        let part = part.context("failed requesting PICS app info")?;
+        for app in &part.0.apps {
+            out.push((app.appid(), app.missing_token(), app.buffer().to_vec()));
+        }
+    }
+    Ok(out)
+}
+
+/// Every app the licence list grants.
+pub(super) async fn licensed_apps(connection: &Connection) -> Result<Vec<LicensedApp>> {
+    let apps = owned_apps(connection)
+        .await?
+        .context("Steam sent no licence list for this session")?;
+    let mut licensed = licensed_app_ids(&apps);
+    let just_ids: Vec<u32> = licensed.iter().map(|a| a.app_id).collect();
+    let mut buffers = app_buffers(connection, &just_ids).await?;
+    for a in &mut licensed {
+        (a.name, a.app_type) = buffers
+            .remove(&a.app_id)
+            .map(|b| app_common(&b))
+            .unwrap_or_default();
+    }
+    Ok(licensed)
+}

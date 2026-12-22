@@ -12,11 +12,11 @@ pub fn endpoint() -> String {
 
 /// Endpoint suffix for non-default config.
 fn config_dir_tag() -> Option<String> {
-    let dir = std::env::var_os("AURELIA_CONFIG_DIR").filter(|v| !v.is_empty())?;
-    let default = aurelia::core::config::home_dir()
+    let dir = aurelia::core::config::config_dir().ok()?;
+    let default = aurelia::core::config::home_config_dir()
         .ok()
-        .map(|h| canonical(&h.join(".config").join("Aurelia")));
-    config_tag_for(&canonical(std::path::Path::new(&dir)), default.as_deref())
+        .map(|d| canonical(&d));
+    config_tag_for(&canonical(&dir), default.as_deref())
 }
 
 /// Canonical path, else the input.
@@ -195,6 +195,12 @@ mod imp {
         }
     }
 
+    /// Peer process id, if known.
+    pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
+        let pid = stream.peer_cred().ok()?.pid()?;
+        u32::try_from(pid).ok()
+    }
+
     pub async fn connect() -> std::io::Result<UnixStream> {
         if !location_trusted() {
             return Err(std::io::Error::new(
@@ -272,6 +278,11 @@ mod imp {
         }
     }
 
+    /// Peer process id, if known.
+    pub fn peer_pid(_stream: &NamedPipeServer) -> Option<u32> {
+        None
+    }
+
     pub async fn connect() -> std::io::Result<NamedPipeClient> {
         let name = endpoint();
         loop {
@@ -287,7 +298,7 @@ mod imp {
     }
 }
 
-pub use imp::{Listener, connect};
+pub use imp::{Listener, connect, peer_pid};
 
 #[cfg(test)]
 mod tests;

@@ -3,15 +3,44 @@
 
 use std::mem::ManuallyDrop;
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::core::{GUID, Result};
 
+/// COM + Media Foundation of one thread, released when dropped (so it must outlive the decoders).
+pub struct Session {
+    com: bool,
+    mf: bool,
+}
+
 /// Initialize COM + Media Foundation for the calling thread.
-pub fn init_thread() -> Result<()> {
+pub fn init_thread() -> Result<Session> {
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)
+        let mut s = Session { com: CoInitializeEx(None, COINIT_MULTITHREADED).is_ok(), mf: false };
+        MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)?;
+        s.mf = true;
+        Ok(s)
     }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        unsafe {
+            if self.mf {
+                let _ = MFShutdown();
+            }
+            if self.com {
+                CoUninitialize();
+            }
+        }
+    }
+}
+
+/// How many times a sample is offered to a decoder that keeps refusing it: a broken stream or driver
+/// must not hang the thread.
+const PUSH_TRIES: usize = 32;
+
+fn stuck() -> windows::core::Error {
+    windows::core::Error::new(MF_E_NOTACCEPTING, "the decoder accepts no more data")
 }
 
 const HNS: f64 = 10_000_000.0;
@@ -198,13 +227,14 @@ impl H264 {
     /// Feed one access unit (Annex B); decoded pictures go to `out`.
     pub fn decode(&mut self, au: &[u8], pts: f64, dur: f64, out: &mut Vec<Picture>) -> Result<()> {
         let s = sample(au, pts, dur)?;
-        loop {
+        for _ in 0..PUSH_TRIES {
             if self.m.push(&s)? {
-                break;
+                return self.pull_all(out);
             }
             self.pull_all(out)?;
         }
-        self.pull_all(out)
+        self.m.flush();
+        Err(stuck())
     }
 
     /// Get the pictures still inside the decoder (end of stream).
@@ -295,13 +325,14 @@ impl Aac {
     /// Decode one AAC frame; interleaved samples go to `out` as (pts, samples).
     pub fn decode(&mut self, frame: &[u8], pts: f64, dur: f64, out: &mut Vec<(f64, Vec<f32>)>) -> Result<()> {
         let s = sample(frame, pts, dur)?;
-        loop {
+        for _ in 0..PUSH_TRIES {
             if self.m.push(&s)? {
-                break;
+                return self.pull_all(out);
             }
             self.pull_all(out)?;
         }
-        self.pull_all(out)
+        self.m.flush();
+        Err(stuck())
     }
 
     pub fn flush(&mut self) {

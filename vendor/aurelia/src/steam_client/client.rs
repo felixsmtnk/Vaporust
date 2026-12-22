@@ -66,6 +66,7 @@ impl SteamClient {
             confirmation_hook: None,
             restore_error: None,
             steam_files: Default::default(),
+            device_name: default_device_name(),
         })
     }
 
@@ -85,12 +86,27 @@ impl SteamClient {
             confirmation_hook: None,
             restore_error: None,
             steam_files: Default::default(),
+            device_name: default_device_name(),
         }
     }
 
     /// Report the confirmation methods Steam allows during later password logins.
     pub fn set_confirmation_hook(&mut self, hook: ConfirmationHook) {
         self.confirmation_hook = Some(hook);
+    }
+
+    /// Device name Steam shows for sign-ins.
+    ///
+    /// Blank names keep the default.
+    pub fn set_device_name(&mut self, name: &str) {
+        if let Some(name) = sanitize_device_name(name) {
+            self.device_name = name;
+        }
+    }
+
+    /// Name the next login sends.
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -146,6 +162,14 @@ impl SteamClient {
             .map(|connection| u64::from(connection.steam_id()))
     }
 
+    /// Download region Steam assigned at login.
+    pub fn cell_id(&self) -> Option<u32> {
+        self.connection
+            .as_ref()
+            .map(|connection| connection.cell_id())
+            .filter(|&cell| cell != 0)
+    }
+
     /// Revoke a refresh token at Steam.
     pub async fn revoke_refresh_token(&mut self, token: &str) -> Result<()> {
         use steam_vent_proto::steammessages_auth_steamclient::{
@@ -186,12 +210,47 @@ impl SteamClient {
         app_ticket(self.require_connection()?, appid).await
     }
 
+    /// Ownership ticket; cache when offline.
+    pub async fn ownership_ticket(&self, appid: u32) -> Result<Vec<u8>> {
+        use super::ticket_cache::{TicketCache, TicketSource, now_rtime};
+        let source = if let Some(steam_id) = self.steam_id() {
+            TicketSource::Online {
+                steam_id,
+                fetched: self.get_app_ticket(appid).await,
+            }
+        } else if self.is_offline() {
+            TicketSource::Offline {
+                steam_id: load_session().await?.steam_id,
+            }
+        } else {
+            bail!("not logged in; no ownership ticket for app {appid}");
+        };
+        tokio::task::spawn_blocking(move || {
+            TicketCache::open()?.resolve(source, appid, now_rtime())
+        })
+        .await
+        .context("ticket cache task failed")?
+    }
+
     /// Request an encrypted app ticket.
     pub async fn request_encrypted_app_ticket(&self, appid: u32) -> Result<EncryptedTicketOutcome> {
+        self.request_encrypted_app_ticket_with_data(appid, &[])
+            .await
+    }
+
+    /// Encrypted ticket carrying game data.
+    pub async fn request_encrypted_app_ticket_with_data(
+        &self,
+        appid: u32,
+        userdata: &[u8],
+    ) -> Result<EncryptedTicketOutcome> {
         let connection = self.require_connection()?;
 
         let mut request = CMsgClientRequestEncryptedAppTicket::new();
         request.set_app_id(appid);
+        if !userdata.is_empty() {
+            request.set_userdata(userdata.to_vec());
+        }
 
         let response: steam_vent_proto::steammessages_clientserver::CMsgClientRequestEncryptedAppTicketResponse =
             connection
@@ -425,9 +484,11 @@ impl SteamClient {
 
         let guard_path = crate::core::config::guard_data_path()?;
         let hook = self.confirmation_hook.clone();
+        let client_info = ClientInfo::new(self.device_name.clone());
         // One login, three guard handlers.
         async fn login_with<H: AuthConfirmationHandler + Send>(
             guard_path: &std::path::Path,
+            client_info: &ClientInfo,
             server_list: &ServerList,
             account_name: &str,
             password: &str,
@@ -443,7 +504,7 @@ impl SteamClient {
                     inner: handler,
                     hook,
                 },
-                &ClientInfo::default(),
+                client_info,
                 super::logon_id(),
             )
             .await
@@ -464,6 +525,7 @@ impl SteamClient {
 
             login_with(
                 &guard_path,
+                &client_info,
                 &server_list,
                 &account_name,
                 password.expose(),
@@ -482,6 +544,7 @@ impl SteamClient {
             );
             let login = login_with(
                 &guard_path,
+                &client_info,
                 &server_list,
                 &account_name,
                 password.expose(),
@@ -492,6 +555,7 @@ impl SteamClient {
         } else {
             login_with(
                 &guard_path,
+                &client_info,
                 &server_list,
                 &account_name,
                 password.expose(),
@@ -577,7 +641,7 @@ impl SteamClient {
             }
 
             let mut begin = CAuthentication_BeginAuthSessionViaQR_Request::new();
-            begin.set_device_friendly_name("Aurelia CLI".to_string());
+            begin.set_device_friendly_name(self.device_name.clone());
             begin.set_platform_type(EAuthTokenPlatformType::k_EAuthTokenPlatformType_SteamClient);
             begin.set_website_id("Client".to_string());
 

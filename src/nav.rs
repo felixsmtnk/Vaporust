@@ -311,46 +311,45 @@ impl LauncherApp {
         let v = self.view;
         let tab = self.store_win.as_ref().map(|w| w.tab());
         let in_store = v == View::Store && !self.store_detached;
-        let t = |ru: &str, en: &str| -> String { if crate::lang::en() { en.to_string() } else { ru.to_string() } };
         match s {
             Section::Store => vec![
-                (t("Главная", "Home"), Go::StoreTab(Tab::Home), in_store && matches!(tab, Some(Tab::Home) | Some(Tab::Search))),
-                (t("Скидки", "Specials"), Go::StoreTab(Tab::Deals), in_store && matches!(tab, Some(Tab::Deals) | Some(Tab::Events))),
-                (t("Чарты", "Charts"), Go::StoreTab(Tab::Charts), in_store && tab == Some(Tab::Charts)),
-                (t("Рекомендации", "Recommendations"), Go::StoreTab(Tab::Discovery), in_store && tab == Some(Tab::Discovery)),
-                (t("Список желаемого", "Wishlist"), Go::StoreTab(Tab::Wishlist), in_store && tab == Some(Tab::Wishlist)),
-                (t("Новости", "News"), Go::News, v == View::News),
-                (t("Магазин очков", "Points Shop"), Go::Points, v == View::Points),
-                (t("Корзина", "Cart"), Go::Cart, v == View::Cart),
+                (tr!("Главная", "Home").to_string(), Go::StoreTab(Tab::Home), in_store && matches!(tab, Some(Tab::Home) | Some(Tab::Search))),
+                (tr!("Скидки", "Specials").to_string(), Go::StoreTab(Tab::Deals), in_store && matches!(tab, Some(Tab::Deals) | Some(Tab::Events))),
+                (tr!("Чарты", "Charts").to_string(), Go::StoreTab(Tab::Charts), in_store && tab == Some(Tab::Charts)),
+                (tr!("Рекомендации", "Recommendations").to_string(), Go::StoreTab(Tab::Discovery), in_store && tab == Some(Tab::Discovery)),
+                (tr!("Список желаемого", "Wishlist").to_string(), Go::StoreTab(Tab::Wishlist), in_store && tab == Some(Tab::Wishlist)),
+                (tr!("Новости", "News").to_string(), Go::News, v == View::News),
+                (tr!("Магазин очков", "Points Shop").to_string(), Go::Points, v == View::Points),
+                (tr!("Корзина", "Cart").to_string(), Go::Cart, v == View::Cart),
             ],
             Section::Library => vec![
-                (t("Главная", "Home"), Go::LibHome, v == View::Library && self.lib_page.is_none() && !self.collections_page),
-                (t("Коллекции", "Collections"), Go::Collections, v == View::Library && self.collections_page),
-                (t("Загрузки", "Downloads"), Go::Downloads, v == View::Downloads),
-                (t("Скриншоты", "Screenshots"), Go::Screenshots, v == View::Screenshots),
-                (t("Статистика", "Statistics"), Go::Stats, v == View::Stats),
-                (t("Хранилище", "Storage"), Go::Storage, v == View::Storage),
-                (t("Саундтреки", "Soundtracks"), Go::Music, v == View::Music),
+                (tr!("Главная", "Home").to_string(), Go::LibHome, v == View::Library && self.lib_page.is_none() && !self.collections_page),
+                (tr!("Коллекции", "Collections").to_string(), Go::Collections, v == View::Library && self.collections_page),
+                (tr!("Загрузки", "Downloads").to_string(), Go::Downloads, v == View::Downloads),
+                (tr!("Скриншоты", "Screenshots").to_string(), Go::Screenshots, v == View::Screenshots),
+                (tr!("Статистика", "Statistics").to_string(), Go::Stats, v == View::Stats),
+                (tr!("Хранилище", "Storage").to_string(), Go::Storage, v == View::Storage),
+                (tr!("Саундтреки", "Soundtracks").to_string(), Go::Music, v == View::Music),
             ],
             Section::Community => {
                 let mut l = vec![
-                    (t("Активность друзей", "Friends activity"), Go::Activity, v == View::Activity),
-                    (t("Групповые чаты", "Group chats"), Go::Groups, v == View::Groups),
+                    (tr!("Активность друзей", "Friends activity").to_string(), Go::Activity, v == View::Activity),
+                    (tr!("Групповые чаты", "Group chats").to_string(), Go::Groups, v == View::Groups),
                 ];
                 if let Some((_, name)) = &self.community_ui.appid {
-                    l.push((format!("{}: {name}", t("Обсуждения", "Discussions")), Go::Discussions, v == View::Community));
+                    l.push((format!("{}: {name}", tr!("Обсуждения", "Discussions")), Go::Discussions, v == View::Community));
                 }
                 if let Some((_, name)) = self.ws_open.as_ref().filter(|_| !self.ws_detached) {
-                    l.push((format!("{}: {name}", t("Мастерская", "Workshop")), Go::Workshop, v == View::Workshop));
+                    l.push((format!("{}: {name}", tr!("Мастерская", "Workshop")), Go::Workshop, v == View::Workshop));
                 }
                 l
             }
             Section::Profile => vec![
-                (t("Профиль", "Profile"), Go::Profile, v == View::Profile && self.social_ui.profile == net.my_id),
-                (t("Друзья", "Friends"), Go::Friends, v == View::Friends),
-                (t("Инвентарь", "Inventory"), Go::Inventory, v == View::Inventory),
-                (t("Значки и карточки", "Badges"), Go::Badges, v == View::Badges),
-                (t("Семья Steam", "Steam Family"), Go::Family, v == View::Family),
+                (tr!("Профиль", "Profile").to_string(), Go::Profile, v == View::Profile && self.social_ui.profile == net.my_id),
+                (tr!("Друзья", "Friends").to_string(), Go::Friends, v == View::Friends),
+                (tr!("Инвентарь", "Inventory").to_string(), Go::Inventory, v == View::Inventory),
+                (tr!("Значки и карточки", "Badges").to_string(), Go::Badges, v == View::Badges),
+                (tr!("Семья Steam", "Steam Family").to_string(), Go::Family, v == View::Family),
             ],
         }
     }
@@ -678,7 +677,7 @@ impl LauncherApp {
         });
         menu_title(ui, tr!("Справка", "Help"), |ui| {
             if ui.button(tr!("Vaporust на GitHub", "Vaporust on GitHub")).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/felixsmtnk/Vaporust"));
+                crate::util::open_url(ui.ctx(), "https://github.com/felixsmtnk/Vaporust");
                 ui.close_menu();
             }
             if ui.button(tr!("Поддержка Steam", "Steam Support")).clicked() {

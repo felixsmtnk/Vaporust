@@ -8,13 +8,15 @@ use crate::core::acf;
 /// Apps per artwork request.
 const STORE_ART_BATCH: usize = 250;
 
-pub(crate) fn owned_games_request(steamid: u64) -> CPlayer_GetOwnedGames_Request {
+pub(crate) fn owned_games_request(steamid: u64, appinfo: bool) -> CPlayer_GetOwnedGames_Request {
     CPlayer_GetOwnedGames_Request {
         steamid: Some(steamid),
-        include_appinfo: Some(true),
+        include_appinfo: Some(appinfo),
         include_played_free_games: Some(true),
         // Claimed but never played free games.
         include_free_sub: Some(true),
+        // Steam defaults this to true.
+        skip_unvetted_apps: Some(false),
         ..Default::default()
     }
 }
@@ -23,7 +25,8 @@ impl SteamClient {
     pub async fn fetch_owned_games(&mut self) -> Result<Vec<OwnedGame>> {
         let connection = self.require_connection()?;
 
-        let request = owned_games_request(u64::from(connection.steam_id()));
+        let steam_id = u64::from(connection.steam_id());
+        let request = owned_games_request(steam_id, true);
 
         tracing::debug!("Calling Player.GetOwnedGames ...");
         let response: CPlayer_GetOwnedGames_Response = connection
@@ -35,7 +38,7 @@ impl SteamClient {
             response.games.len()
         );
 
-        let owned: Vec<OwnedGame> = response
+        let mut owned: Vec<OwnedGame> = response
             .games
             .iter()
             .map(|game| OwnedGame {
@@ -46,13 +49,51 @@ impl SteamClient {
                     game.name().to_string()
                 },
                 playtime_forever_minutes: game.playtime_forever() as u32,
+                last_played: Some(game.rtime_last_played()).filter(|&t| t != 0),
                 local_manifest_ids: HashMap::new(),
                 update_available: false,
             })
             .collect();
 
+        // Appinfo pass drops some apps.
+        tracing::debug!("Calling Player.GetOwnedGames without appinfo ...");
+        match connection
+            .service_method::<CPlayer_GetOwnedGames_Request>(owned_games_request(steam_id, false))
+            .await
+        {
+            Ok(bare) => {
+                let mut known: HashSet<u32> = owned.iter().map(|g| g.app_id).collect();
+                for game in bare.games {
+                    let app_id = game.appid() as u32;
+                    if known.insert(app_id) {
+                        owned.push(OwnedGame {
+                            app_id,
+                            name: format!("App {app_id}"),
+                            playtime_forever_minutes: game.playtime_forever() as u32,
+                            last_played: Some(game.rtime_last_played()).filter(|&t| t != 0),
+                            local_manifest_ids: HashMap::new(),
+                            update_available: false,
+                        });
+                    }
+                }
+            }
+            Err(e) => tracing::warn!("appinfo-less GetOwnedGames failed: {e:#}"),
+        }
+
         save_library_cache(&owned, self.steam_id()).await.ok();
         Ok(owned)
+    }
+
+    /// Every app the licence list grants.
+    pub async fn fetch_licensed_apps(&self) -> Result<Vec<super::licence_list::LicensedApp>> {
+        let connection = self.require_connection()?;
+        super::licence_list::licensed_apps(connection).await
+    }
+
+    /// PICS app buffer per app, batched, with access tokens.
+    pub async fn fetch_app_info_buffers(&self, app_ids: &[u32]) -> Result<HashMap<u32, Vec<u8>>> {
+        let connection = self.require_connection()?;
+        super::licence_list::app_buffers(connection, app_ids).await
     }
 
     /// Fetch games available to this account through Steam Family Sharing that the
@@ -107,6 +148,7 @@ impl SteamClient {
                         app.name().to_string()
                     },
                     owner_steamid: app.owner_steamids.first().copied(),
+                    last_played: Some(app.rt_last_played()).filter(|&t| t != 0),
                 }
             })
             .collect();
@@ -254,6 +296,23 @@ impl SteamClient {
             out.push_str(&format!("[{key}]\n{:#?}\n", section.get(key)));
         }
         Ok(out)
+    }
+
+    /// Store category ids from PICS.
+    pub async fn fetch_category_ids(&self, appid: u32) -> Result<Option<Vec<u32>>> {
+        let buffer = self
+            .pics_buffer(appid, "failed requesting appinfo for store categories")
+            .await?;
+        Ok(category_ids_from_pics(&buffer))
+    }
+
+    /// The app's Cloud quota, if set.
+    pub async fn fetch_cloud_quota(&self, appid: u32) -> Result<Option<CloudQuota>> {
+        let buffer = self
+            .pics_buffer(appid, "failed requesting appinfo for the Cloud quota")
+            .await?;
+        let vdf = find_vdf_in_pics(&buffer).context("failed to parse product info VDF")?;
+        Ok(cloud_quota_from_section(pics_app_section(vdf.value())))
     }
 
     /// Fetch the app's PICS UFS config.
@@ -420,6 +479,15 @@ impl SteamClient {
         &mut self,
         app: &LibraryGame,
     ) -> Result<(Vec<LaunchInfo>, Option<DepotPlatform>)> {
+        let (options, installed, _) = self.get_product_info_and_categories(app).await?;
+        Ok((options, installed))
+    }
+
+    /// Launch entries plus store category ids.
+    pub async fn get_product_info_and_categories(
+        &mut self,
+        app: &LibraryGame,
+    ) -> Result<(Vec<LaunchInfo>, Option<DepotPlatform>, Option<Vec<u32>>)> {
         let appid = app.app_id;
         let buffer = match self
             .pics_buffer(
@@ -450,7 +518,9 @@ impl SteamClient {
             }
             Err(err) => return Err(err),
         };
-        self.product_info_from_buffer(app, &buffer, DepotPlatform::host())
+        let (options, installed) =
+            self.product_info_from_buffer(app, &buffer, DepotPlatform::host())?;
+        Ok((options, installed, category_ids_from_pics(&buffer)))
     }
 
     pub(super) fn product_info_from_buffer(
@@ -472,10 +542,16 @@ impl SteamClient {
 
     fn installed_depot_platform(&self, app: &LibraryGame, buffer: &[u8]) -> Option<DepotPlatform> {
         let (installed, ..) = self.local_manifest_info(app).ok()?;
-        let vdf = find_vdf_in_pics(buffer).ok()?;
-        let rows = pics_depots_value(&vdf)?.as_obj()?;
-        pics::installed_depot_platform(rows, app.app_id, &installed)
+        pics::installed_platform_in(buffer, app.app_id, &installed)
     }
+}
+
+/// Category ids; `None` when unparseable.
+pub(crate) fn category_ids_from_pics(buffer: &[u8]) -> Option<Vec<u32>> {
+    let vdf = find_vdf_in_pics(buffer).ok()?;
+    let section = pics_app_section(vdf.value());
+    section.get_obj(&["common"])?;
+    Some(store_meta_from_section(section).category_ids)
 }
 
 /// Storefront-ish fields PICS carries.

@@ -151,15 +151,13 @@ impl LauncherApp {
             self.family_ui.asked = true;
             let _ = self.tx.send(Cmd::Family);
         }
-        ui.horizontal(|ui| {
-            crate::theme::page_title(ui, tr!("Семья Steam", "Steam Family"));
-            ui.add_space(8.0);
+        crate::theme::page_head(ui, None, tr!("Семья Steam", "Steam Family"), |ui| {
             if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
                 let _ = self.tx.send(Cmd::Family);
             }
             ui.add_space(8.0);
             if crate::theme::text_link(ui, tr!("Управление семьей на сайте", "Manage the family on the website")).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab("https://store.steampowered.com/account/familymanagement"));
+                crate::util::open_url(ui.ctx(), "https://store.steampowered.com/account/familymanagement");
             }
         });
         let fam = match &net.family_group {
@@ -202,7 +200,7 @@ impl LauncherApp {
                         .map(|h| format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"))
                         .or_else(|| net.profiles.get(&m.steamid).and_then(|p| p.as_ref().ok()).and_then(|p| p.avatar_url.clone()));
                     ui.allocate_ui(egui::vec2(190.0, 180.0), |ui| {
-                    egui::Frame::none().fill(egui::Color32::from_rgb(32, 38, 46)).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                    egui::Frame::none().fill(crate::theme::CARD()).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
                         ui.set_width(170.0);
                         ui.vertical_centered(|ui| {
                             let (ar, resp) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::click());
@@ -260,10 +258,10 @@ impl LauncherApp {
                     .or_else(|| net.app_names.get(&p.appid).cloned())
                     .unwrap_or_else(|| trf!("Игра {}", "Game {}", p.appid));
                 let who = self.member_name(p.steamid, net);
-                egui::Frame::none().fill(egui::Color32::from_rgb(32, 38, 46)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+                egui::Frame::none().fill(crate::theme::CARD()).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.add(egui::Image::new(format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/capsule_184x69.jpg", p.appid)).fit_to_exact_size(egui::vec2(96.0, 36.0)));
+                        crate::theme::game_tile(ui, egui::vec2(96.0, 36.0), &format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/capsule_184x69.jpg", p.appid), "");
                         ui.add_space(4.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;

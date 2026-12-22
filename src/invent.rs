@@ -59,7 +59,7 @@ const STEAM_APP: u32 = 753;
 
 pub fn handle(client: &SteamClient, cmd: InvCmd, st: &SharedInv, ctx: &egui::Context) {
     let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-    tokio::spawn(async move {
+    crate::net::spawn_session(async move {
         let web = match crate::webapi::web_session(&c).await {
             Ok(w) => w,
             Err(e) => {

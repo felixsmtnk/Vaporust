@@ -9,6 +9,36 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Large byte blocks as base64 text: as a JSON list of numbers they would be 3-4 times larger.
+mod b64 {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(v))
+    }
+
+    pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Vec<u8>, D::Error> {
+        STANDARD.decode(String::deserialize(d)?).map_err(D::Error::custom)
+    }
+}
+
+/// The same for a request body with its content type.
+mod b64_body {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Body(String, #[serde(with = "super::b64")] Vec<u8>);
+
+    pub fn serialize<S: Serializer>(v: &Option<(String, Vec<u8>)>, s: S) -> Result<S::Ok, S::Error> {
+        v.as_ref().map(|(t, b)| Body(t.clone(), b.clone())).serialize(s)
+    }
+
+    pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Option<(String, Vec<u8>)>, D::Error> {
+        Ok(Option::<Body>::deserialize(d)?.map(|b| (b.0, b.1)))
+    }
+}
+
 /// Environment variable with `<pipe name>|<token>`, set only for games
 /// SteamInRust starts with its own steamclient.
 pub const ENV_IPC: &str = "VAPORUST_IPC";
@@ -81,7 +111,7 @@ pub enum Request {
     /// A player's avatar as RGBA. `size`: 0 small (32), 1 medium (64), 2 large (184).
     Avatar { steam_id: u64, size: u8 },
     /// An HTTP request for ISteamHTTP. `method`: EHTTPMethod (1 GET, 2 HEAD, 3 POST, 4 PUT, 5 DELETE…).
-    Http { method: i32, url: String, headers: Vec<(String, String)>, params: Vec<(String, String)>, body: Option<(String, Vec<u8>)>, timeout_ms: u32 },
+    Http { method: i32, url: String, headers: Vec<(String, String)>, params: Vec<(String, String)>, #[serde(with = "b64_body")] body: Option<(String, Vec<u8>)>, timeout_ms: u32 },
     /// A Workshop query (ISteamUGC): answered with [`Reply::UgcResults`].
     UgcQuery(Box<UgcQuery>),
     /// The player's subscribed Workshop items for this game.
@@ -404,8 +434,8 @@ pub enum Reply {
     LbEntries { total: i32, entries: Vec<LbEntry> },
     LbUploaded { ok: bool, changed: bool, rank_new: i32, rank_prev: i32 },
     Percentages { list: Vec<(String, f32)> },
-    Image { width: u32, height: u32, rgba: Vec<u8> },
-    HttpDone { status: i32, headers: Vec<(String, String)>, body: Vec<u8>, timed_out: bool },
+    Image { width: u32, height: u32, #[serde(with = "b64")] rgba: Vec<u8> },
+    HttpDone { status: i32, headers: Vec<(String, String)>, #[serde(with = "b64")] body: Vec<u8>, timed_out: bool },
     /// A signed `CMsgSteamDatagramCertificate` (serialized) for our key.
     NetworkingCert { cert: Vec<u8>, ca_key_id: u64, ca_signature: Vec<u8> },
     /// A game server's sign-in: EResult (1 = OK), its Steam ID and public IP.

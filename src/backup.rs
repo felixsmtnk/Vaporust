@@ -8,17 +8,15 @@ use std::path::{Path, PathBuf};
 
 const MANIFEST: &str = "vaporust_backup.txt";
 
-/// Folder with backups of all games.
+/// Folder with backups of all games. The name follows the interface language, but a folder that already
+/// exists stays the only one.
 pub fn root() -> PathBuf {
-    crate::util::documents().join("Vaporust").join("Сохранения")
+    let dir = crate::util::documents().join("Vaporust");
+    let names = if crate::lang::code() == "ru" { ["Сохранения", "Saves"] } else { ["Saves", "Сохранения"] };
+    names.iter().map(|n| dir.join(n)).find(|d| d.is_dir()).unwrap_or_else(|| dir.join(names[0]))
 }
 
-/// Game folder name without characters forbidden in Windows.
-fn safe(name: &str) -> String {
-    let s: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
-    let s = s.trim().trim_end_matches('.').to_string();
-    if s.is_empty() { "game".into() } else { s }
-}
+use crate::util::safe_filename as safe;
 
 pub fn game_dir(game: &str) -> PathBuf {
     root().join(safe(game))
@@ -54,9 +52,12 @@ pub fn backup_to(dir: &Path, files: &[PathBuf]) -> Result<(PathBuf, usize), Stri
         let mut manifest = String::new();
         for (i, f) in files.iter().enumerate() {
             let name = format!("{i}_{}", f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
-            let data = fs::read(f).map_err(|e| trf!("Не прочитан {}: {e}", "Not read {}: {e}", f.display()))?;
-            z.start_file(format!("files/{name}"), opts).map_err(|e| e.to_string())?;
-            z.write_all(&data).map_err(|e| e.to_string())?;
+            // Copied in pieces: a save can be hundreds of megabytes.
+            let not_read = |e: std::io::Error| trf!("Не прочитан {}: {e}", "Not read {}: {e}", f.display());
+            let mut data = fs::File::open(f).map_err(not_read)?;
+            let big = data.metadata().map_err(not_read)?.len() >= u32::MAX as u64;
+            z.start_file(format!("files/{name}"), opts.large_file(big)).map_err(|e| e.to_string())?;
+            std::io::copy(&mut data, &mut z).map_err(not_read)?;
             manifest.push_str(&format!("{name}\t{}\n", f.display()));
         }
         z.start_file(MANIFEST, opts).map_err(|e| e.to_string())?;

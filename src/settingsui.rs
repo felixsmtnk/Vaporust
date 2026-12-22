@@ -84,16 +84,7 @@ fn rule(ui: &mut egui::Ui) {
 
 /// An on/off setting: the Steam switch and its caption (a click on the caption switches too).
 fn check(ui: &mut egui::Ui, on: &mut bool, text: impl Into<egui::WidgetText>) -> egui::Response {
-    ui.horizontal(|ui| {
-        let mut r = crate::theme::toggle(ui, on);
-        let l = ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
-        if l.clicked() {
-            *on = !*on;
-            r.mark_changed();
-        }
-        r
-    })
-    .inner
+    crate::theme::switch(ui, true, on, text)
 }
 
 /// Explanation under a row, indented by the names column width.
@@ -114,36 +105,25 @@ fn note(ui: &mut egui::Ui, text: &str) {
 /// The last "Measure" result in "Performance".
 static STEAM_MEM: std::sync::Mutex<Option<crate::local::SteamMem>> = std::sync::Mutex::new(None);
 
-/// Download regions were requested (once per session and again after a language change: city names).
-static REGIONS_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl LauncherApp {
     /// The interface language changed: Steam texts loaded in the old language (game descriptions,
-    /// achievements, region names, effect captions) are dropped and load again in the new one.
+    /// achievements, effect captions) are dropped and load again in the new one.
     pub(crate) fn language_tick(&mut self) {
-        let en = crate::lang::en();
-        if self.lang_seen.replace(en).is_none_or(|old| old == en) {
+        let code = crate::lang::code();
+        if self.lang_seen.replace(code).is_none_or(|old| old == code) {
             return;
         }
-        REGIONS_ASKED.store(false, std::sync::atomic::Ordering::Relaxed);
+        crate::tray::refresh();
         self.page_loaded = None;
         self.genre_asked = false;
         let mut n = self.net.lock().unwrap();
         n.achievements = Default::default();
         n.friend_achievements = Default::default();
-        n.download_regions = None;
         n.message.clear();
         let store = n.store.clone();
         drop(n);
-        let mut s = store.lock().unwrap();
-        s.apps.clear();
-        s.requested.clear();
-        s.extras.clear();
-        s.charts.clear();
-        s.curators.clear();
-        s.review_full.clear();
-        drop(s);
-        crate::store::CACHE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        store.lock().unwrap().forget_texts();
         if let Some(w) = self.store_win.as_mut() {
             w.forget_asked();
         }
@@ -208,7 +188,7 @@ impl LauncherApp {
         // With the schedule taken into account: in its hours a separate speed may apply.
         let kb = crate::schedule::effective_limit_kb(&self.settings);
         self.sent_limit = Some(kb);
-        let _ = self.tx.send(Cmd::AureliaConfig { limit_kbit: kb * 8, proxy });
+        let _ = self.tx.send(Cmd::AureliaConfig { limit_kbit: kb * 8, proxy, region: self.settings.download_cell });
     }
 
     pub(crate) fn settings_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
@@ -254,6 +234,8 @@ impl LauncherApp {
                 }
                 let profile = net.profiles.get(&me).and_then(|p| p.as_ref().ok());
                 card(ui, tr!("Аккаунт", "Account"), |ui| {
+                    // Demo mode (screenshots): made-up numbers.
+                    let shown = if crate::demo::on() { crate::social::STEAMID64_BASE + 12345678 } else { me };
                     row(ui, tr!("Логин", "Login"), |ui| {
                         ui.label(&login);
                     });
@@ -263,9 +245,9 @@ impl LauncherApp {
                         });
                     }
                     row(ui, "SteamID", |ui| {
-                        ui.label(me.to_string());
+                        ui.label(shown.to_string());
                         if ui.small_button(tr!("Копировать", "Copy")).clicked() {
-                            ui.ctx().copy_text(me.to_string());
+                            ui.ctx().copy_text(shown.to_string());
                         }
                     });
                     match net.session_secure {
@@ -274,12 +256,12 @@ impl LauncherApp {
                                 .on_hover_text(tr!("Ключ шифрования хранится в диспетчере учетных данных Windows и доступен только вашему пользователю Windows.", "The encryption key is kept in the Windows Credential Manager and is available only to your Windows user."));
                         }),
                         Some(false) => row(ui, tr!("Сохраненный вход", "Saved login"), |ui| {
-                            ui.colored_label(egui::Color32::from_rgb(230, 170, 60), tr!("не зашифрован", "not encrypted"))
+                            ui.colored_label(crate::theme::WARN, tr!("не зашифрован", "not encrypted"))
                                 .on_hover_text(tr!("Хранилище ключей Windows недоступно, поэтому файл входа лежит открытым текстом. Не передавайте папку данных Vaporust другим людям.", "The Windows key storage is unavailable, so the login file is stored as plain text. Do not give the Vaporust data folder to other people."));
                         }),
                         None => {}
                     }
-                    let code = me.saturating_sub(crate::social::STEAMID64_BASE);
+                    let code = shown.saturating_sub(crate::social::STEAMID64_BASE);
                     row(ui, tr!("Код друга", "Friend code"), |ui| {
                         ui.label(code.to_string());
                         if ui.small_button(tr!("Копировать", "Copy")).clicked() {
@@ -293,7 +275,7 @@ impl LauncherApp {
                     }
                     if profile.is_some_and(|p| p.is_limited) {
                         row(ui, tr!("Ограничения", "Limitations"), |ui| {
-                            ui.colored_label(egui::Color32::from_rgb(230, 170, 60), tr!("ограниченный аккаунт", "limited account"))
+                            ui.colored_label(crate::theme::WARN, tr!("ограниченный аккаунт", "limited account"))
                                 .on_hover_text(tr!("Steam ограничивает аккаунты, на которых потрачено меньше 5 $: нельзя добавлять друзей, торговать и т.п.", "Steam limits accounts that spent less than $5: you cannot add friends, trade and so on."));
                         });
                     }
@@ -307,7 +289,7 @@ impl LauncherApp {
                     let wallet = net.inv.lock().unwrap().wallet.clone();
                     row(ui, tr!("Кошелек Steam", "Steam wallet"), |ui| match &wallet {
                         Some(Ok(w)) => {
-                            ui.label(crate::invent::money(w.balance_cents, w.currency));
+                            ui.label(if crate::demo::on() { "-".into() } else { crate::invent::money(w.balance_cents, w.currency) });
                         }
                         Some(Err(e)) => {
                             ui.weak(tr!("не удалось узнать", "could not find out")).on_hover_text(e);
@@ -388,7 +370,7 @@ impl LauncherApp {
                             }
                         }
                         if ui.small_button(tr!("Управление на сайте", "Manage on the website")).on_hover_text(tr!("Выйти на устройстве - на сайте Steam", "Log out on a device - on the Steam website")).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab("https://store.steampowered.com/account/authorizeddevices"));
+                            crate::util::open_url(ui.ctx(), "https://store.steampowered.com/account/authorizeddevices");
                         }
                     });
                     if self.sessions_open {
@@ -419,7 +401,7 @@ impl LauncherApp {
                             self.open_profile(me, net);
                         }
                         if ui.button(tr!("Аккаунт на сайте Steam", "Account on the Steam website")).on_hover_text(tr!("Почта, пароль, Steam Guard, история покупок", "Email, password, Steam Guard, purchase history")).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab("https://store.steampowered.com/account/"));
+                            crate::util::open_url(ui.ctx(), "https://store.steampowered.com/account/");
                         }
                         if ui.button(tr!("Обновить", "Refresh")).clicked() {
                             self.account_asked = false;
@@ -431,7 +413,7 @@ impl LauncherApp {
                 // Licenses and purchase history - like "Account details" in Steam (view only).
                 card(ui, tr!("Аккаунт", "Account"), |ui| {
                     ui.add_space(6.0);
-                    ui.label(egui::RichText::new(tr!("Покупки", "Purchases")).size(15.0).strong());
+                    ui.label(egui::RichText::new(tr!("Покупки", "Purchases")).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
                     let lic = egui::CollapsingHeader::new(match &net.licenses {
                         Some(l) => trf!("Мои лицензии ({})", "My licenses ({})", l.len()),
                         None => tr!("Мои лицензии", "My licenses").to_string(),
@@ -443,7 +425,7 @@ impl LauncherApp {
                                 crate::spin::spinner(ui);
                             }
                             Some(list) => {
-                                ui.add(egui::TextEdit::singleline(&mut self.lic_filter).hint_text(tr!("поиск", "search")).desired_width(260.0));
+                                crate::theme::search_field(ui, &mut self.lic_filter, tr!("поиск", "search"), 260.0);
                                 let f = self.lic_filter.to_lowercase();
                                 egui::ScrollArea::vertical().id_salt("lic_scroll").max_height(320.0).show(ui, |ui| {
                                     egui::Grid::new("lic_grid").num_columns(3).spacing([14.0, 3.0]).striped(true).show(ui, |ui| {
@@ -504,10 +486,10 @@ impl LauncherApp {
             // ---------- Library ----------
             card(ui, tr!("Библиотека", "Library"), |ui| {
                 row(ui, tr!("Вид", "View"), |ui| {
-                    ui.selectable_value(&mut self.settings.view, settings::View::Grid, tr!("Плитка", "Grid"));
-                    ui.selectable_value(&mut self.settings.view, settings::View::List, tr!("Список", "List"));
+                    crate::theme::tab_value(ui, &mut self.settings.view, settings::View::Grid, tr!("Плитка", "Grid"));
+                    crate::theme::tab_value(ui, &mut self.settings.view, settings::View::List, tr!("Таблица", "Table"));
                 });
-                note(ui, tr!("Плитка - обложки игр, список - компактные строки.", "Grid - game covers, list - compact rows."));
+                note(ui, tr!("Плитка - обложки игр, таблица - компактные строки.", "Grid - game covers, table - compact rows."));
 
                 row(ui, tr!("Сторонние игры", "Non-Steam games"), |ui| {
                     check(ui, &mut self.settings.custom_to_steam, tr!("Добавлять и в Steam", "Add to Steam too"));
@@ -527,7 +509,7 @@ impl LauncherApp {
                         let free = local::free_space(p)
                             .map(|f| trf!("  (свободно {})", "  ({} free)", net::fmt_bytes(f)))
                             .unwrap_or_default();
-                        format!("{}{free}", crate::local::pretty_path(p))
+                        format!("{}{free}", p.display())
                     };
                     let current = self.libraries.get(self.lib_idx).map(label).unwrap_or_default();
                     egui::ComboBox::from_id_salt("settings_library").selected_text(current).show_ui(ui, |ui| {
@@ -569,41 +551,33 @@ impl LauncherApp {
 
             // ---------- Downloads ----------
             card(ui, tr!("Загрузки", "Downloads"), |ui| {
-                // Download region: the Steam server "cell" number (cell id). Steam keeps its choice in
-                // config.vdf (CellIDServerOverride) - it can be taken from there.
-                let steam_cell = self.steam.as_ref().and_then(|s| crate::local::steam_cell_override(&s.dir));
-                // List of cities with Steam servers - once per session (querying the Steam server directory).
-                if !REGIONS_ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    let _ = self.tx.send(Cmd::DownloadRegions);
-                }
-                let regions: Vec<(u32, String)> = net.download_regions.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default();
+                // Download region: Steam's own list (a "cell" number and a city). The choice made in Steam
+                // is offered first.
+                let cur = self.settings.download_cell;
                 row(ui, tr!("Регион загрузки", "Download region"), |ui| {
-                    let cur = self.settings.download_cell;
+                    use aurelia::core::regions::{by_id, REGIONS};
                     let label = |c: u32| -> String {
-                        if c == 0 {
-                            tr!("Автоматически", "Automatic").into()
-                        } else if let Some((_, n)) = regions.iter().find(|(id, _)| *id == c) {
-                            n.clone()
-                        } else if Some(c) == steam_cell {
-                            trf!("Как в Steam (№{c})", "As in Steam (No. {c})")
-                        } else {
-                            trf!("Регион №{c}", "Region No. {c}")
+                        match by_id(c) {
+                            Some(r) => r.name(),
+                            None if c == 0 => tr!("Автоматически", "Automatic").into(),
+                            None => trf!("Регион №{c}", "Region No. {c}"),
                         }
                     };
                     egui::ComboBox::from_id_salt("download_region").width(260.0).selected_text(label(cur)).show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.settings.download_cell, 0, tr!("Автоматически", "Automatic"));
-                        if let Some(c) = steam_cell {
-                            ui.selectable_value(&mut self.settings.download_cell, c, trf!("Как в Steam (№{c})", "As in Steam (No. {c})"));
+                        // Read from Steam's config.vdf only while the list is open.
+                        if let Some(c) = self.steam.as_ref().and_then(|s| crate::local::steam_cell_override(&s.dir)) {
+                            ui.selectable_value(&mut self.settings.download_cell, c, trf!("Как в Steam ({})", "As in Steam ({})", label(c)));
                         }
                         ui.separator();
-                        if regions.is_empty() {
-                            ui.weak(tr!("Загружаю список регионов...", "Loading the region list..."));
-                        }
-                        for (id, name) in &regions {
-                            ui.selectable_value(&mut self.settings.download_cell, *id, name);
+                        for r in REGIONS {
+                            ui.selectable_value(&mut self.settings.download_cell, r.id, r.name());
                         }
                     });
                 });
+                if self.settings.download_cell != cur {
+                    self.send_aurelia_config();
+                }
                 note(ui, tr!("С каких серверов Steam скачивать игры. «Как в Steam» - регион, выбранный в настройках Steam. Если загрузка медленная, выберите ближайший город.", "Which Steam servers to download games from. \"As in Steam\" - the region chosen in Steam settings. If downloads are slow, choose the nearest city."));
                 let mut apply = false;
                 row(ui, tr!("Ограничить скорость до", "Limit speed to"), |ui| {
@@ -714,7 +688,7 @@ impl LauncherApp {
                             ui.add_space(label_w(ui) + ui.spacing().item_spacing.x);
                             ui.label(format!("{name}:"));
                             for l in libs {
-                                if ui.small_button(crate::local::pretty_path(&l)).on_hover_text(tr!("Открыть папку", "Open folder")).clicked() {
+                                if ui.small_button(l.display().to_string()).on_hover_text(tr!("Открыть папку", "Open folder")).clicked() {
                                     local::open_folder(&l.join("steamapps"));
                                 }
                             }
@@ -772,7 +746,7 @@ impl LauncherApp {
                         ),
                     );
                     if self.settings.own_steamclient && crate::steamdll::dll_path().is_none() {
-                        ui.colored_label(egui::Color32::from_rgb(230, 190, 90), trf!("Нет файла {} рядом с vaporust.exe.", "No {} next to vaporust.exe.", crate::steamdll::DLL_NAME));
+                        ui.colored_label(crate::theme::WARN, trf!("Нет файла {} рядом с vaporust.exe.", "No {} next to vaporust.exe.", crate::steamdll::DLL_NAME));
                     }
                 }
                 row(ui, tr!("Обновление игр", "Game updates"), |ui| {
@@ -787,10 +761,8 @@ impl LauncherApp {
                 );
 
                 row(ui, tr!("Экономия памяти", "Memory saving"), |ui| {
-                    ui.add_enabled(
-                        !self.launching.load(std::sync::atomic::Ordering::Relaxed),
-                        egui::Checkbox::new(&mut self.freeze_webhelper, tr!("Замораживать steamwebhelper", "Freeze steamwebhelper")),
-                    );
+                    let idle = !self.launching.load(std::sync::atomic::Ordering::Relaxed);
+                    crate::theme::switch(ui, idle, &mut self.freeze_webhelper, tr!("Замораживать steamwebhelper", "Freeze steamwebhelper"));
                 });
                 if self.freeze_webhelper {
                     row(ui, tr!("Как замораживать", "How to freeze"), |ui| {
@@ -1004,8 +976,8 @@ impl LauncherApp {
                         check(ui, &mut self.settings.chat_docked, tr!("В том же окне, рядом со списком друзей (как в Steam)", "In the same window, beside the friends list (as in Steam)"));
                     });
                 }
+                let mut changed = false;
                 row(ui, tr!("Тема", "Theme"), |ui| {
-                    let mut changed = false;
                     let cur = if self.settings.theme.is_empty() { "steam".to_string() } else { self.settings.theme.clone() };
                     for (id, name) in crate::theme::THEMES() {
                         if ui.radio(cur == id, name).clicked() {
@@ -1013,8 +985,8 @@ impl LauncherApp {
                             changed = true;
                         }
                     }
-                    ui.add_space(10.0);
-                    ui.label(tr!("Акцент:", "Accent:"));
+                });
+                row(ui, tr!("Акцент", "Accent"), |ui| {
                     for (id, c) in crate::theme::ACCENTS {
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
                         let col = egui::Color32::from_rgb(c[0], c[1], c[2]);
@@ -1028,17 +1000,18 @@ impl LauncherApp {
                             changed = true;
                         }
                     }
-                    if changed {
-                        crate::theme::set_palette(&self.settings.theme, &self.settings.accent);
-                        crate::theme::apply(ui.ctx());
-                    }
                 });
+                if changed {
+                    crate::theme::set_palette(&self.settings.theme, &self.settings.accent);
+                    crate::theme::apply(ui.ctx());
+                }
                 row(ui, tr!("Значок программы", "Program icon"), |ui| {
                     let names = crate::icons::style_names();
                     for (i, name) in names.iter().enumerate() {
                         if ui.radio(self.settings.app_icon == i as u8, *name).clicked() && self.settings.app_icon != i as u8 {
                             self.settings.app_icon = i as u8;
                             crate::icons::set_style(i as u8);
+                            crate::tray::refresh();
                             let hwnd = crate::notify::main_hwnd();
                             if hwnd != 0 {
                                 crate::icons::set_taskbar_icon(hwnd);
@@ -1093,7 +1066,7 @@ impl LauncherApp {
                             Ok(()) => self.autostart_on = Some(on),
                             Err(e) => {
                                 self.autostart_on = None;
-                                ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+                                ui.colored_label(crate::theme::ERROR, e);
                             }
                         }
                     }
@@ -1112,7 +1085,7 @@ impl LauncherApp {
                     egui::ComboBox::from_id_salt("settings_lang").selected_text(current).show_ui(ui, |ui| {
                         if ui.selectable_label(self.settings.language.is_empty(), auto).clicked() {
                             self.settings.language.clear();
-                            crate::lang::set_code(&crate::lang::resolve(""));
+                            crate::lang::set_code(crate::lang::resolve(""));
                         }
                         for l in langs {
                             if ui.selectable_label(self.settings.language == l.code, &l.name).clicked() {
@@ -1141,7 +1114,8 @@ impl LauncherApp {
             card(ui, tr!("Уведомления", "Notifications"), |ui| {
                 row(ui, tr!("Уведомления", "Notifications"), |ui| {
                     { let on = self.settings.notify_on; check(ui, &mut self.settings.notify_on, if on { tr!("Включены", "On") } else { tr!("Выключены", "Off") }) };
-                    ui.add_enabled(self.settings.notify_on, egui::Checkbox::new(&mut self.settings.notify_sound, tr!("Со звуком", "With sound")));
+                    let notify_on = self.settings.notify_on;
+                    crate::theme::switch(ui, notify_on, &mut self.settings.notify_sound, tr!("Со звуком", "With sound"));
                     if ui.small_button(tr!("Проверить", "Test")).on_hover_text(tr!("Показать пробное уведомление", "Show a test notification")).clicked() {
                         crate::popup::push(crate::popup::Kind::Info, "Vaporust", tr!("Так будут выглядеть уведомления.", "This is how notifications will look."));
                     }
@@ -1166,6 +1140,8 @@ impl LauncherApp {
                     });
                     row(ui, tr!("Загрузки", "Downloads"), |ui| {
                         check(ui, &mut s.notify_download, tr!("Игра скачана", "Game downloaded"));
+                    });
+                    row(ui, "Steam", |ui| {
                         check(ui, &mut s.notify_steam, tr!("Уведомления Steam (подарки, предметы, обмены)", "Steam notifications (gifts, items, trades)"));
                     });
                 });
@@ -1233,7 +1209,7 @@ impl LauncherApp {
                 row(ui, tr!("История цен", "Price history"), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.settings.itad_key).hint_text(tr!("ключ IsThereAnyDeal", "IsThereAnyDeal key")).password(true).desired_width(260.0));
                     if crate::theme::text_link(ui, tr!("Получить ключ", "Get a key")).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab("https://isthereanydeal.com/apps/my/"));
+                        crate::util::open_url(ui.ctx(), "https://isthereanydeal.com/apps/my/");
                     }
                 });
                 note(
@@ -1254,7 +1230,7 @@ impl LauncherApp {
             // (The price region is chosen in the store itself.)
             card(ui, tr!("О программе", "About"), |ui| {
                 row(ui, tr!("Версия", "Version"), |ui| {
-                    ui.label(format!("Vaporust {}{}", env!("CARGO_PKG_VERSION"), tr!(" (альфа)", " (alpha)")));
+                    ui.label(concat!("Vaporust ", env!("CARGO_PKG_VERSION")));
                     ui.label(if cfg!(target_pointer_width = "64") { tr!("64 бит", "64-bit") } else { tr!("32 бит", "32-bit") });
                     ui.hyperlink_to("GitHub", GITHUB);
                 });
@@ -1265,7 +1241,32 @@ impl LauncherApp {
                     } else if crate::portable::enabled() {
                         ui.weak(tr!("Переносная версия (portable.txt): не устанавливается.", "Portable copy (portable.txt): not installed."));
                     } else {
-                        if ui
+                        thread_local! {
+                            static JOB: std::cell::RefCell<Option<crate::util::Later<Result<std::path::PathBuf, String>>>> = const { std::cell::RefCell::new(None) };
+                        }
+                        let running = JOB.with(|j| j.borrow().is_some());
+                        let done = JOB.with(|j| {
+                            let r = j.borrow().as_ref().and_then(|j| j.get().cloned());
+                            if r.is_some() {
+                                *j.borrow_mut() = None;
+                            }
+                            r
+                        });
+                        match done {
+                            Some(Ok(exe)) => {
+                                // Start the installed copy (it waits until this one has saved its settings).
+                                if crate::http::command(&exe).arg("--wait-pid").arg(std::process::id().to_string()).env_remove("AURELIA_CONFIG_DIR").spawn().is_ok() {
+                                    crate::portable::RESTARTING.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    crate::tray::request_exit();
+                                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            }
+                            Some(Err(e)) => crate::popup::push(crate::popup::Kind::Info, tr!("Установка", "Installation"), e),
+                            None => {}
+                        }
+                        if running {
+                            crate::spin::spinner(ui);
+                        } else if ui
                             .button(if crate::install::installed_exe().is_some() { tr!("Переустановить эту версию", "Reinstall this version") } else { tr!("Установить в систему", "Install") })
                             .on_hover_text(tr!(
                                 "В %LOCALAPPDATA%\\Programs\\Vaporust, ярлык в меню «Пуск», удаление через «Параметры -> Приложения». Без прав администратора.",
@@ -1273,17 +1274,8 @@ impl LauncherApp {
                             ))
                             .clicked()
                         {
-                            match crate::install::install() {
-                                Ok(exe) => {
-                                    // Start the installed copy (it waits until this one has saved its settings).
-                                    if std::process::Command::new(&exe).arg("--wait-pid").arg(std::process::id().to_string()).env_remove("AURELIA_CONFIG_DIR").spawn().is_ok() {
-                                        crate::portable::RESTARTING.store(true, std::sync::atomic::Ordering::Relaxed);
-                                        crate::tray::request_exit();
-                                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                                    }
-                                }
-                                Err(e) => crate::popup::push(crate::popup::Kind::Info, tr!("Установка", "Installation"), e),
-                            }
+                            // Copying and the shortcut take seconds: not on the window's thread.
+                            JOB.with(|j| *j.borrow_mut() = Some(crate::util::Later::new(ui.ctx(), crate::install::install)));
                         }
                         ui.weak(tr!("Сейчас Vaporust запущен из папки архива.", "Vaporust now runs from the archive folder."));
                     }
@@ -1342,7 +1334,7 @@ impl LauncherApp {
                             if !p.exists() {
                                 crate::errlog::write(tr!("журнал", "log"), tr!("журнал создан", "log created"));
                             }
-                            let _ = std::process::Command::new(crate::util::system_exe("notepad.exe")).arg(&p).spawn();
+                            let _ = crate::http::command(crate::util::system_exe("notepad.exe")).arg(&p).spawn();
                         }
                     }
                     if ui
@@ -1380,14 +1372,14 @@ impl LauncherApp {
                             if cfg!(target_pointer_width = "64") { tr!("64 бит", "64-bit") } else { tr!("32 бит", "32-bit") }
                         );
                         let url = format!("{GITHUB}/issues/new?title={title}&body={body}").replace(' ', "%20");
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        crate::util::open_url(ui.ctx(), url);
                     }
                 });
                 self.restore_row(ui, net);
                 ui.add_space(4.0);
                 ui.weak(tr!("Неофициальный проект, не связан с Valve. Лицензия GPL-3.0-or-later. Основан на Aurelia (Drackrath).", "An unofficial project, not affiliated with Valve. License GPL-3.0-or-later. Based on Aurelia (Drackrath)."));
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(tr!("Благодарности", "Credits")).size(16.0).strong());
+                ui.label(egui::RichText::new(tr!("Благодарности", "Credits")).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
                 ui.weak(tr!("Vaporust стал возможен благодаря работе этих людей и проектов. Спасибо!", "Vaporust is possible thanks to the work of these people and projects. Thank you!"));
                 ui.add_space(4.0);
                 let thanks: [(&str, &str, &str); 10] = [
@@ -1465,11 +1457,20 @@ fn limit_field(ui: &mut egui::Ui, buf: &mut Option<String>, value: &mut u64) -> 
     if parsed.is_none() {
         ui.colored_label(egui::Color32::from_rgb(240, 120, 100), tr!("введите число, например 2 или 0.5", "enter a number, for example 2 or 0.5"));
     } else if *value == 0 {
-        ui.weak(tr!("сейчас без ограничения", "no limit now"));
+        state_label(ui, tr!("сейчас без ограничения", "no limit now").to_string());
     } else {
-        ui.weak(trf!("сейчас до {} МБ/с", "now up to {} MB/s", fmt_mb(*value)));
+        state_label(ui, trf!("сейчас до {} МБ/с", "now up to {} MB/s", fmt_mb(*value)));
     }
     applied
+}
+
+/// A short state after a control: in a full row it goes to the next line whole, not word by word.
+fn state_label(ui: &mut egui::Ui, text: String) {
+    let w = ui.painter().layout_no_wrap(text.clone(), egui::TextStyle::Body.resolve(ui.style()), crate::theme::WEAK).size().x;
+    if w > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
+    ui.weak(text);
 }
 
 /// Choosing an hour "01:00". Returns true on change.
@@ -1496,6 +1497,7 @@ impl LauncherApp {
             // Logged out: the next login (even into the same account) must load everything again.
             if self.account_seen.is_some() {
                 self.account_seen = Some(0);
+                self.support = Default::default();
                 crate::nav::reset_wallet_asked();
             }
             return;
@@ -1523,6 +1525,8 @@ impl LauncherApp {
         self.groups_ui = Default::default();
         self.social_ui = Default::default();
         self.shots_win = None;
+        crate::shots::forget_dialogs();
+        self.support = Default::default();
         self.storage_win = None;
         self.store_win = None;
         self.inv_win = None;

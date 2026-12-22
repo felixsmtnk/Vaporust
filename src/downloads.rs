@@ -86,15 +86,8 @@ fn sample(net: &NetState, queue: &[settings::QueueItem]) {
     // Result of a file operation (uninstall, verify, move) - also as a popup notification:
     // a downloaded game is announced by notices.rs.
     if !i.download {
-        // The operation name contains the action kind ("Удаление: игра"): only the game goes into the notification.
-        // Both languages: the interface language may have changed while the operation ran.
-        let name = [
-            "Смена языка: ", "Language change: ", "Обновление: ", "Update: ", "Проверка файлов: ", "Verifying files: ",
-            "Перенос: ", "Moving: ", "Добавление: ", "Adding: ", "Откат версии: ", "Version rollback: ", "Удаление: ", "Uninstalling: ",
-        ]
-            .iter()
-            .find_map(|p| i.name.strip_prefix(p))
-            .unwrap_or(&i.name);
+        // The operation name starts with the action ("Удаление: игра"): only the game goes into the notification.
+        let name = i.name.split_once(": ").map_or(i.name.as_str(), |x| x.1);
         let body = match &result {
             Ok(t) => trf!("«{name}» {t}", "\"{name}\" {t}"),
             Err(e) => trf!("«{name}»: {e}", "\"{name}\": {e}"),
@@ -118,7 +111,7 @@ fn sample(net: &NetState, queue: &[settings::QueueItem]) {
 fn section(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(16.0);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(text).font(theme::semibold(16.0)).color(theme::TEXT));
+        theme::caps_title(ui, text, None);
         add(ui);
         let r = ui.available_rect_before_wrap();
         let y = r.center().y;
@@ -229,15 +222,13 @@ impl LauncherApp {
         let mut acts: Vec<Act> = Vec::new();
         let active_id = net.install.as_ref().filter(|i| i.result.is_none()).map(|i| i.appid);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(6.0);
-            crate::theme::page_title(ui, tr!("Загрузки", "Downloads"));
-            ui.add_space(8.0);
+            crate::theme::page_head(ui, None, tr!("Загрузки", "Downloads"), |_| {});
             if !self.install_note.is_empty() {
-                ui.colored_label(egui::Color32::from_rgb(230, 170, 60), &self.install_note);
+                ui.colored_label(crate::theme::WARN, &self.install_note);
             }
             if !schedule::may_download(&self.settings) {
                 ui.colored_label(
-                    egui::Color32::from_rgb(230, 170, 60),
+                    crate::theme::WARN,
                     trf!(
                         "Сейчас загрузки ждут расписания (с {}). Расписание - в «Настройки» -> «Загрузки».", "Downloads are waiting for the schedule (from {}). The schedule is in \"Settings\" -> \"Downloads\".",
                         schedule::hh(self.settings.sched_from)
@@ -266,7 +257,7 @@ impl LauncherApp {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width((ui.available_width() - 162.0).max(120.0));
-                            graph(ui, 70.0);
+                            graph(ui, 112.0);
                         });
                         ui.add_space(12.0);
                         ui.vertical(|ui| {
@@ -285,7 +276,7 @@ impl LauncherApp {
                 let frac = if inst.total > 0 { (inst.done as f32 / inst.total as f32).clamp(0.0, 1.0) } else { 0.0 };
                 ui.horizontal(|ui| {
                     if !crate::custom::is_custom(inst.appid) {
-                        ui.add(egui::Image::new(header_url(inst.appid)).fit_to_exact_size(egui::vec2(230.0, 107.0)).rounding(3.0));
+                        theme::game_tile(ui, egui::vec2(230.0, 107.0), &header_url(inst.appid), &inst.name);
                     }
                     ui.add_space(6.0);
                     ui.vertical(|ui| {
@@ -347,7 +338,8 @@ impl LauncherApp {
                 bg.context_menu(|ui| {
                     menu_common(ui, id, &name, true, &mut acts);
                     ui.separator();
-                    if ui.button(tr!("Пауза", "Pause")).clicked() {
+                    // Checking, moving and uninstalling cannot be paused.
+                    if inst.download && ui.button(tr!("Пауза", "Pause")).clicked() {
                         acts.push(Act::Stop(true));
                         ui.close_menu();
                     }
@@ -496,9 +488,9 @@ impl LauncherApp {
                     let (text, color) = match &d.result {
                         Ok(t) => (
                             trf!("{} в {}: {}", "{} at {}: {}", if d.install { tr!("Загрузка завершена", "Download complete") } else { tr!("Готово", "Done") }, d.when, t),
-                            egui::Color32::from_rgb(110, 200, 110),
+                            crate::theme::GOOD,
                         ),
-                        Err(e) => (trf!("Ошибка в {}: {e}", "Error at {}: {e}", d.when), egui::Color32::from_rgb(230, 110, 110)),
+                        Err(e) => (trf!("Ошибка в {}: {e}", "Error at {}: {e}", d.when), crate::theme::ERROR),
                     };
                     let can_play = d.result.is_ok() && d.install && installed.contains(&d.appid);
                     let on_disk = installed.contains(&d.appid);
@@ -629,7 +621,7 @@ fn menu_common(ui: &mut egui::Ui, appid: u32, name: &str, on_disk: bool, acts: &
 /// How much of an unfinished game is downloaded (folder size; recomputed at most every 10 s).
 /// Counted in a background thread: walking a large game folder on a hard disk took long enough
 /// to freeze the window. Until the first count is ready - 0.
-fn partial_size(g: &local::Game) -> u64 {
+pub fn partial_size(g: &local::Game) -> u64 {
     // appid -> (size, when counted, counting now)
     static CACHE: Mutex<Vec<(u32, u64, Option<std::time::Instant>, bool)>> = Mutex::new(Vec::new());
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -685,7 +677,7 @@ fn row(
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             if !crate::custom::is_custom(appid) {
-                ui.add(egui::Image::new(header_url(appid)).fit_to_exact_size(egui::vec2(120.0, 56.0)).rounding(2.0));
+                theme::game_tile(ui, egui::vec2(120.0, 56.0), &header_url(appid), name);
             }
             ui.vertical(|ui| {
                 ui.set_max_width((ui.available_width() - 230.0).max(120.0));

@@ -84,8 +84,7 @@ fn signed_out(body: &str) -> bool {
 
 pub async fn load_tickets(client: &aurelia::steam_client::SteamClient) -> Result<Vec<Ticket>, String> {
     let web = crate::webapi::web_session(client).await?;
-    let lang = crate::lang::steam();
-    let body = web.get_text(&format!("https://help.steampowered.com/{}/wizard/HelpRequests", if lang == "russian" { "ru" } else { "en" })).await.map_err(|e| format!("{e:#}"))?;
+    let body = web.get_text(&format!("https://help.steampowered.com/{}/wizard/HelpRequests", crate::lang::site())).await.map_err(|e| format!("{e:#}"))?;
     if signed_out(&body) {
         return Err(tr!("Поддержка Steam не приняла вход Vaporust. Откройте обращения в браузере.", "Steam Support did not accept the Vaporust sign-in. Open the requests in the browser.").into());
     }
@@ -124,19 +123,18 @@ fn topics() -> [(&'static str, &'static str); 6] {
 
 impl LauncherApp {
     pub(crate) fn support_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        let lang = if crate::lang::en() { "en" } else { "ru" };
+        let lang = crate::lang::site();
         if !self.support.asked && net.account.is_some() {
             self.support.asked = true;
             let _ = self.tx.send(Cmd::SupportTickets);
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            crate::theme::page_title(ui, tr!("Поддержка Steam", "Steam Support"));
-            ui.add_space(6.0);
+            crate::theme::page_head(ui, None, tr!("Поддержка Steam", "Steam Support"), |_| {});
             crate::theme::caps_title(ui, tr!("Нужна помощь?", "Need help?"), None);
             ui.horizontal_wrapped(|ui| {
                 for (title, path) in topics() {
                     if ui.button(title).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://help.steampowered.com/{lang}/{path}")));
+                        crate::util::open_url(ui.ctx(), format!("https://help.steampowered.com/{lang}/{path}"));
                     }
                 }
             });
@@ -151,10 +149,14 @@ impl LauncherApp {
             ui.horizontal(|ui| {
                 crate::theme::caps_title(ui, tr!("Мои обращения", "My requests"), None);
                 if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
+                    self.net.lock().unwrap().support_messages.clear();
                     let _ = self.tx.send(Cmd::SupportTickets);
+                    if let Some(u) = &self.support.open {
+                        let _ = self.tx.send(Cmd::SupportMessages(u.clone()));
+                    }
                 }
                 if crate::theme::text_link(ui, tr!("В браузере", "In the browser")).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://help.steampowered.com/{lang}/wizard/HelpRequests")));
+                    crate::util::open_url(ui.ctx(), format!("https://help.steampowered.com/{lang}/wizard/HelpRequests"));
                 }
             });
             match &net.support_tickets {
@@ -213,7 +215,7 @@ impl LauncherApp {
                                             ui.add_space(6.0);
                                         }
                                         if ui.button(tr!("Ответить на сайте Steam", "Reply on the Steam website")).clicked() {
-                                            ui.ctx().open_url(egui::OpenUrl::new_tab(t.url.clone()));
+                                            crate::util::open_url(ui.ctx(), t.url.clone());
                                         }
                                     }
                                 }

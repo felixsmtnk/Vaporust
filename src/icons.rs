@@ -3,6 +3,7 @@
 use eframe::egui;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     /// Main window: "play" button.
     Launcher,
@@ -46,8 +47,23 @@ fn style() -> crate::logo::Style {
     }
 }
 
+/// The icon of a window. Windows ask for it on every frame, so it is drawn once (per chosen look): a new
+/// picture each time cost milliseconds and was sent to Windows again and again.
 pub fn icon(kind: Kind) -> Arc<egui::IconData> {
-    icon_sized(kind, 64)
+    type Drawn = (Kind, u8, Arc<egui::IconData>);
+    static DRAWN: std::sync::Mutex<Vec<Drawn>> = std::sync::Mutex::new(Vec::new());
+    // The tray icon follows the Windows theme and is not asked for on every frame.
+    if matches!(kind, Kind::Tray | Kind::TrayUnread) {
+        return icon_sized(kind, 64);
+    }
+    let look = style_id();
+    let mut drawn = DRAWN.lock().unwrap();
+    if let Some((_, _, i)) = drawn.iter().find(|(k, l, _)| *k == kind && *l == look) {
+        return i.clone();
+    }
+    let i = icon_sized(kind, 64);
+    drawn.push((kind, look, i.clone()));
+    i
 }
 
 /// The same icon at any size (drawn in a 64x64 field and scaled).
@@ -599,7 +615,7 @@ pub fn set_taskbar_icon(hwnd: isize) {
         GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON,
         SM_CYICON, SM_CYSMICON, WM_SETICON,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::CreateIcon;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIcon, DestroyIcon};
     unsafe {
         let module = GetModuleHandleW(std::ptr::null());
         // Icon resource #1 (see build.rs).
@@ -621,6 +637,12 @@ pub fn set_taskbar_icon(hwnd: isize) {
             };
             if !icon.is_null() {
                 SendMessageW(hwnd as _, WM_SETICON, kind as usize, icon as isize);
+                // Ours from the previous look is free now (the first one belongs to the window library).
+                static MINE: std::sync::Mutex<[isize; 2]> = std::sync::Mutex::new([0; 2]);
+                let old = std::mem::replace(&mut MINE.lock().unwrap()[(kind != ICON_BIG) as usize], icon as isize);
+                if old != 0 {
+                    DestroyIcon(old as _);
+                }
             }
         }
     }

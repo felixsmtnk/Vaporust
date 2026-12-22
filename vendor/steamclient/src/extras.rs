@@ -163,7 +163,7 @@ extern "C" fn lb_download_users(_t: This, lb: u64, users: *const u64, n: i32) ->
 }
 /// LeaderboardEntry_t: user, global rank, score, detail count, UGC handle.
 extern "C" fn lb_entry(_t: This, set: u64, index: i32, out: *mut u8, details: *mut i32, max: i32) -> bool {
-    let Some(e) = x().entry_sets.get(&set).and_then(|s| s.get(index.max(0) as usize).cloned()) else { return false };
+    let Some(e) = x().entry_sets.get(&set).and_then(|s| s.get(index as usize).cloned()) else { return false };
     if !out.is_null() {
         let mut b = Bytes::new(32);
         b.u64(0, e.steam_id).i32(8, e.rank).i32(12, e.score).i32(16, e.details.len() as i32).u64(24, e.ugc);
@@ -226,7 +226,7 @@ extern "C" fn achieved_percent(_t: This, name: *const c_char, out: *mut f32) -> 
 }
 
 fn nth_achieved(i: i32, name: *mut c_char, len: u32, pct: *mut f32, achieved: *mut bool) -> i32 {
-    let Some((n, p)) = x().percentages.get(i.max(0) as usize).cloned() else { return -1 };
+    let Some((n, p)) = x().percentages.get(i as usize).cloned() else { return -1 };
     copy_out(&n, name, len as usize);
     put(pct, p);
     let mine = {

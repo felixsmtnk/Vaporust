@@ -105,7 +105,7 @@ fn segment(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
 }
 
 fn title(ui: &mut egui::Ui, text: &str, sub: &str) {
-    ui.label(egui::RichText::new(text).font(crate::theme::semibold(22.0)).color(egui::Color32::WHITE).color(egui::Color32::WHITE));
+    ui.label(egui::RichText::new(text).font(crate::theme::semibold(22.0)).color(egui::Color32::WHITE));
     if !sub.is_empty() {
         ui.label(egui::RichText::new(sub).color(theme::WEAK));
     }
@@ -176,7 +176,7 @@ impl LauncherApp {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let last = step + 1 >= STEPS;
                             let text = if last { tr!("Готово", "Done") } else { tr!("Далее", "Next") };
-                            let b = egui::Button::new(egui::RichText::new(text).size(15.0).strong().color(egui::Color32::WHITE))
+                            let b = egui::Button::new(egui::RichText::new(text).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE))
                                 .fill(theme::ACCENT())
                                 .rounding(4.0)
                                 .min_size(egui::vec2(140.0, 36.0));
@@ -218,7 +218,7 @@ impl LauncherApp {
             );
         });
         let e = r.response.rect;
-        ui.painter().rect_filled(egui::Rect::from_min_max(e.min, egui::pos2(e.min.x + 3.0, e.max.y)), 2.0, egui::Color32::from_rgb(230, 170, 60));
+        ui.painter().rect_filled(egui::Rect::from_min_max(e.min, egui::pos2(e.min.x + 3.0, e.max.y)), 2.0, crate::theme::WARN);
         ui.add_space(14.0);
         ui.label(
             egui::RichText::new(tr!(

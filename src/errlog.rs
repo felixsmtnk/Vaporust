@@ -13,19 +13,38 @@ pub fn path() -> Option<PathBuf> {
     base.map(|d| d.join("vaporust.log"))
 }
 
-/// Remove long numbers (SteamID and so on) and the user folder path from the text.
-/// Remove login keys: values of access_token=, refresh_token=, sessionid= and the JWT keys themselves
-/// (eyJ...). Such text could end up in an error together with the request URL.
+/// Remove login keys: values of access_token=, sessionid=, key= and the like, the login and password
+/// inside an address (a proxy) and the JWT keys themselves (eyJ...). Such text could end up in an error
+/// together with the request URL.
 fn hide_keys(s: &str) -> String {
+    let hidden = tr!("<скрыт>", "<hidden>");
     let mut out = s.to_string();
-    for key in ["access_token=", "refresh_token=", "sessionid=", "steamLoginSecure="] {
+    // "key=" also covers api_key=, itad_key=...; "token=" covers access_token= and refresh_token=.
+    for key in ["token=", "sessionid=", "steamloginsecure=", "key=", "password=", "authorization: "] {
         let mut from = 0;
-        while let Some(p) = out[from..].find(key) {
+        while let Some(p) = out[from..].to_ascii_lowercase().find(key) {
             let start = from + p + key.len();
-            let end = out[start..].find(|c: char| c == '&' || c == '"' || c == ';' || c.is_whitespace()).map(|e| start + e).unwrap_or(out.len());
-            out.replace_range(start..end, tr!("<скрыт>", "<hidden>"));
-            from = start + tr!("<скрыт>", "<hidden>").len();
+            let end = out[start..].find(|c: char| matches!(c, '&' | '"' | ';' | ')' | '\'') || c.is_whitespace()).map(|e| start + e).unwrap_or(out.len());
+            if end > start && !out[start..].starts_with(hidden) {
+                out.replace_range(start..end, hidden);
+                from = start + hidden.len();
+            } else {
+                from = start;
+            }
         }
+    }
+    // scheme://login:password@host
+    let mut from = 0;
+    while let Some(p) = out[from..].find("://") {
+        let start = from + p + 3;
+        let end = out[start..].find(|c: char| matches!(c, '/' | '"' | ')' | '\'' | '?') || c.is_whitespace()).map(|e| start + e).unwrap_or(out.len());
+        from = match out[start..end].rfind('@') {
+            Some(at) => {
+                out.replace_range(start..start + at, hidden);
+                start + hidden.len()
+            }
+            None => start,
+        };
     }
     // JWT: "eyJ" + a long string of letters, digits, "-", "_", ".".
     let mut res = String::with_capacity(out.len());
@@ -45,6 +64,7 @@ fn hide_keys(s: &str) -> String {
     res
 }
 
+/// Remove keys, long numbers (SteamID and so on) and the user folder path from the text.
 fn scrub(s: &str) -> String {
     let s = &hide_keys(s);
     let mut out = String::new();
@@ -135,7 +155,12 @@ fn windows_version() -> String {
         use winreg::enums::HKEY_LOCAL_MACHINE;
         if let Ok(k) = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") {
             let get = |n: &str| k.get_value::<String, _>(n).unwrap_or_default();
-            return trf!("{} {}, сборка {}", "{} {}, build {}", get("ProductName"), get("DisplayVersion"), get("CurrentBuild"));
+            // Windows 11 still calls itself "Windows 10" here: only the build number tells.
+            let (mut name, build) = (get("ProductName"), get("CurrentBuild"));
+            if build.parse::<u32>().is_ok_and(|b| b >= 22000) {
+                name = name.replace("Windows 10", "Windows 11");
+            }
+            return trf!("{} {}, сборка {}", "{} {}, build {}", name, get("DisplayVersion"), build);
         }
     }
     tr!("неизвестно", "unknown").into()
@@ -153,7 +178,7 @@ pub fn diagnostics(extra: &[(&str, String)]) -> String {
     ));
     s.push_str(&format!("Windows: {}\n", windows_version()));
     for (k, v) in extra {
-        s.push_str(&format!("{k}: {v}\n"));
+        s.push_str(&format!("{k}: {}\n", scrub(v)));
     }
     s.push_str(tr!("\nПоследние записи журнала:\n", "\nLast log entries:\n"));
     let lines: Vec<String> = path()
@@ -179,6 +204,8 @@ mod diag_tests {
         assert!(!k.contains("eyJhbGci") && k.contains("access_token=<скрыт>") && k.contains("&x=1"), "{k}");
         assert!(super::scrub("токен eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI3NjU2MTE5 конец").contains("<ключ> конец"));
         assert!(s.contains("<id>") && !s.contains("76561198000000000") && s.contains("730"), "{s}");
+        let p = super::scrub("https://api.isthereanydeal.com/x?key=abc123&id=5, proxy socks5://ivan:secret@10.0.0.1:1080/ failed, API_KEY=zzz");
+        assert!(!p.contains("abc123") && !p.contains("ivan") && !p.contains("secret") && !p.contains("zzz") && p.contains("&id=5") && p.contains("@10.0.0.1:1080/"), "{p}");
         let d = super::diagnostics(&[("Окно", "960x630".into())]);
         assert!(d.contains("Vaporust") && d.contains("Окно: 960x630"), "{d}");
         if let Ok(u) = std::env::var("USERNAME") {

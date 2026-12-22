@@ -143,7 +143,7 @@ pub async fn load_topic(client: &SteamClient, url: &str) -> Result<TopicView, St
             ("include_raw", "true".to_string()),
         ];
         let r = web
-            .post_form(&format!("https://steamcommunity.com/comment/ForumTopic/render/{}/{}/", v.owner, v.forum), &fields, url)
+            .post_form_text(&format!("https://steamcommunity.com/comment/ForumTopic/render/{}/{}/", v.owner, v.forum), &fields, url)
             .await;
         if let Ok((200, t)) = r {
             if let Ok(j) = serde_json::from_str::<serde_json::Value>(&t) {
@@ -169,7 +169,7 @@ pub async fn reply(client: &SteamClient, t: &TopicView, msg: &str) -> Result<(),
         ("include_raw", "true".to_string()),
     ];
     let (status, body) = web
-        .post_form(&format!("https://steamcommunity.com/comment/ForumTopic/post/{}/{}/", t.owner, t.forum), &fields, &t.url)
+        .post_form_text(&format!("https://steamcommunity.com/comment/ForumTopic/post/{}/{}/", t.owner, t.forum), &fields, &t.url)
         .await
         .map_err(|e| format!("{e:#}"))?;
     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
@@ -190,7 +190,7 @@ pub async fn load_guides(client: &SteamClient, appid: u32, search: &str) -> Resu
         ("return_short_description", "true".to_string()),
         ("return_vote_data", "true".to_string()),
         ("return_previews", "true".to_string()),
-        ("language", if crate::lang::en() { "0" } else { "8" }.to_string()), // 0 English, 8 Russian
+        ("language", crate::lang::steam_number().to_string()),
     ];
     if search.trim().is_empty() {
         p.push(("query_type", "0".to_string()));
@@ -298,9 +298,12 @@ impl LauncherApp {
         let mut open_topic: Option<String> = None;
         let mut new_topic = false;
         let mut back = false;
-        ui.horizontal(|ui| {
-            crate::theme::page_title(ui, &trf!("Сообщество: {name}", "Community: {name}"));
-            ui.separator();
+        crate::theme::page_head(ui, None, &trf!("Сообщество: {name}", "Community: {name}"), |ui| {
+            if crate::exp::button(ui, tr!("Новая тема...", "New topic...")).on_hover_text(tr!("Создать тему в «Общем обсуждении» игры", "Create a topic in the game's \"General Discussions\"")).clicked() {
+                new_topic = true;
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
             if crate::theme::tab(ui, st.tab == 0, tr!("Обсуждения", "Discussions")).clicked() {
                 st.tab = 0;
                 back = true;
@@ -313,9 +316,6 @@ impl LauncherApp {
             }
             if crate::theme::tab(ui, st.tab == 3, tr!("Иллюстрации", "Artwork")).clicked() {
                 st.tab = 3;
-            }
-            if crate::exp::button(ui, tr!("Новая тема...", "New topic...")).on_hover_text(tr!("Создать тему в «Общем обсуждении» игры", "Create a topic in the game's \"General Discussions\"")).clicked() {
-                new_topic = true;
             }
         });
         if let Some(m) = &net.comm_msg {
@@ -358,14 +358,14 @@ impl LauncherApp {
                 }
             }
             if let Some(u) = open_url {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+                crate::util::open_url(ui.ctx(), u);
             }
             return;
         }
         // Open topic.
         if st.tab == 0 {
             if let Some(t) = &net.comm_topic {
-                if ui.add(egui::Button::new(egui::RichText::new(tr!("< К списку тем", "< Back to topics")).size(12.5).color(theme::TEXT2)).frame(false)).clicked() {
+                if crate::theme::text_link(ui, tr!("< К списку тем", "< Back to topics")).clicked() {
                     back = true;
                 }
                 match t {
@@ -438,7 +438,7 @@ impl LauncherApp {
                     self.net.lock().unwrap().comm_topic = None;
                 }
                 if let Some(u) = open_url {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+                    crate::util::open_url(ui.ctx(), u);
                 }
                 return;
             }
@@ -470,7 +470,7 @@ impl LauncherApp {
                                         ui.set_width((ui.available_width() - 150.0).max(120.0));
                                         ui.horizontal(|ui| {
                                             if t.sticky {
-                                                ui.label(egui::RichText::new(tr!("Закреплено", "Pinned")).size(11.0).color(egui::Color32::from_rgb(230, 190, 80)));
+                                                ui.label(egui::RichText::new(tr!("Закреплено", "Pinned")).size(11.0).color(crate::theme::WARN));
                                             }
                                             if t.locked {
                                                 ui.label(egui::RichText::new(tr!("Закрыта", "Locked")).size(11.0).color(theme::DIM));
@@ -511,7 +511,7 @@ impl LauncherApp {
             // Open guide - in full, inside the program.
             let mut back = false;
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(egui::RichText::new(tr!("< К руководствам", "< Back to guides")).size(12.5).color(theme::TEXT2)).frame(false)).clicked() {
+                if crate::theme::text_link(ui, tr!("< К руководствам", "< Back to guides")).clicked() {
                     back = true;
                 }
                 if let Ok(g) = g {
@@ -556,7 +556,7 @@ impl LauncherApp {
             }
         } else {
             ui.horizontal(|ui| {
-                let edit = ui.add(egui::TextEdit::singleline(&mut st.search).hint_text(tr!("Поиск руководств", "Search guides")).desired_width(260.0));
+                let edit = crate::theme::search_field(ui, &mut st.search, tr!("Поиск руководств", "Search guides"), 260.0);
                 if (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button(tr!("Найти", "Find")).clicked() {
                     st.asked = None;
                 }
@@ -574,7 +574,7 @@ impl LauncherApp {
                                         open_guide = Some(g.id);
                                     }
                                     if !g.desc.is_empty() {
-                                        ui.add(egui::Label::new(egui::RichText::new(g.desc.chars().take(220).collect::<String>()).weak()).wrap());
+                                        ui.add(egui::Label::new(egui::RichText::new(crate::util::excerpt(&g.desc, 220)).weak()).wrap());
                                     }
                                     ui.weak(trf!("оценок: {}, просмотров: {}", "ratings: {}, views: {}", g.votes_up, crate::store::group_digits(g.views)));
                                 });
@@ -604,7 +604,7 @@ impl LauncherApp {
             self.open_topic(appid, name.clone());
         }
         if let Some(u) = open_url {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+            crate::util::open_url(ui.ctx(), u);
         }
     }
 }

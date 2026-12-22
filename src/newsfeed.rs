@@ -105,7 +105,8 @@ fn excerpt(contents: &str) -> String {
 /// Tab state.
 #[derive(Default)]
 pub struct NewsUi {
-    pub asked: bool,
+    /// What the feed was asked for: own games known, the language. Asked again when it changes.
+    asked: Option<(bool, &'static str)>,
     /// Filter by game (None - all).
     pub game: Option<u32>,
     pub only_installed: bool,
@@ -132,17 +133,19 @@ impl LauncherApp {
         v
     }
 
-    pub(crate) fn news_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        if !self.news_ui.asked && (!net.owned.is_empty() || !self.games.is_empty()) {
-            self.news_ui.asked = true;
+    fn ask_news(&mut self, net: &NetState) {
+        let want = Some((!net.owned.is_empty(), crate::lang::steam()));
+        if self.news_ui.asked != want && (!net.owned.is_empty() || !self.games.is_empty()) {
+            self.news_ui.asked = want;
             let _ = self.tx.send(Cmd::NewsFeed(self.news_games(net)));
         }
+    }
+
+    pub(crate) fn news_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        self.ask_news(net);
         let installed: HashSet<u32> = self.games.iter().map(|g| g.appid).collect();
         let mut open_game = None;
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            crate::theme::page_title(ui, tr!("Новости", "News"));
-            ui.add_space(8.0);
+        crate::theme::page_head(ui, None, tr!("Новости", "News"), |ui| {
             if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
                 let _ = self.tx.send(Cmd::NewsFeed(self.news_games(net)));
             }
@@ -182,7 +185,7 @@ impl LauncherApp {
                     ui.selectable_value(&mut st.game, Some(*id), name);
                 }
             });
-            ui.checkbox(&mut st.only_installed, tr!("Только установленные", "Installed only"));
+            crate::theme::switch(ui, true, &mut st.only_installed, tr!("Только установленные", "Installed only"));
         });
         ui.add_space(6.0);
         // Open news item - in full.
@@ -194,7 +197,7 @@ impl LauncherApp {
                 }
                 ui.add_space(12.0);
                 if crate::theme::text_link(ui, tr!("Открыть в браузере", "Open in browser")).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(&n.url));
+                    crate::util::open_url(ui.ctx(), &n.url);
                 }
             });
             ui.add_space(8.0);
@@ -211,7 +214,7 @@ impl LauncherApp {
                     match b {
                         crate::store::Block::Heading(t) => {
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new(t).size(16.0).strong());
+                            ui.label(egui::RichText::new(t).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
                         }
                         crate::store::Block::Para(t) => {
                             ui.add(egui::Label::new(t).wrap());
@@ -251,10 +254,9 @@ impl LauncherApp {
                     // A news card as in Steam News: the game capsule, the game, the date, the title, an excerpt.
                     crate::theme::block(ui, |ui| {
                         ui.horizontal_top(|ui| {
-                            let cap = egui::Image::new(format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/capsule_184x69.jpg", n.appid))
-                                .fit_to_exact_size(egui::vec2(184.0, 69.0))
-                                .sense(egui::Sense::click());
-                            if ui.add(cap).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Страница игры в библиотеке", "Game page in the library")).clicked() {
+                            let (r, cap) = ui.allocate_exact_size(egui::vec2(184.0, 69.0), egui::Sense::click());
+                            crate::theme::game_pic(ui, r, &format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/capsule_184x69.jpg", n.appid), &n.game);
+                            if cap.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Страница игры в библиотеке", "Game page in the library")).clicked() {
                                 open_game = Some(n.appid);
                             }
                             ui.add_space(6.0);
@@ -271,7 +273,7 @@ impl LauncherApp {
                                     open = Some((n.appid, n.date, n.title.clone()));
                                 }
                                 if !n.excerpt.is_empty() {
-                                    let t: String = n.excerpt.chars().take(260).collect();
+                                    let t = crate::util::excerpt(&n.excerpt, 260);
                                     ui.add(egui::Label::new(egui::RichText::new(t).size(12.5).color(crate::theme::WEAK)).wrap());
                                 }
                                 if crate::theme::text_link(ui, tr!("Читать далее", "Read more")).clicked() {
@@ -317,10 +319,7 @@ impl LauncherApp {
         if !self.settings.whats_new || crate::lite::on() {
             return;
         }
-        if !self.news_ui.asked && (!net.owned.is_empty() || !self.games.is_empty()) {
-            self.news_ui.asked = true;
-            let _ = self.tx.send(Cmd::NewsFeed(self.news_games(net)));
-        }
+        self.ask_news(net);
         let items: Vec<FeedItem> = match &net.news_feed {
             Some(Ok(v)) => v.iter().take(4).cloned().collect(),
             _ => return,
@@ -329,7 +328,7 @@ impl LauncherApp {
             return;
         }
         ui.horizontal(|ui| {
-            ui.add(egui::Label::new(egui::RichText::new(tr!("Что нового", "What's New")).font(crate::theme::semibold(15.0)).color(crate::theme::SECTION)).selectable(false));
+            crate::theme::caps_title(ui, tr!("Что нового", "What's New"), None);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button(tr!("Скрыть", "Hide")).on_hover_text(tr!("Вернуть - Настройки, раздел «Библиотека»", "Bring it back - Settings, \"Library\" section")).clicked() {
                     self.settings.whats_new = false;
@@ -354,12 +353,7 @@ impl LauncherApp {
                 let bg = if resp.hovered() { egui::Color32::from_rgb(52, 66, 86) } else { crate::theme::CARD() };
                 ui.painter().rect_filled(rect, 3.0, bg);
                 let img = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 12.5), egui::vec2(104.0, 39.0));
-                egui::Image::new(format!(
-                    "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/capsule_231x87.jpg",
-                    it.appid
-                ))
-                .rounding(2.0)
-                .paint_at(ui, img);
+                crate::theme::game_pic(ui, img, &format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/capsule_231x87.jpg", it.appid), &it.game);
                 let text = egui::Rect::from_min_max(egui::pos2(img.right() + 8.0, rect.top() + 4.0), rect.max - egui::vec2(6.0, 4.0));
                 let mut c = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::top_down(egui::Align::Min)));
                 use chrono::TimeZone;

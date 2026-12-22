@@ -210,9 +210,7 @@ pub fn write(localconfig: &Path, appid: u32, value: &str) -> Result<(), String> 
     if !backup.exists() {
         fs::copy(localconfig, &backup).map_err(|e| trf!("Не удалось сделать резервную копию: {e}", "Could not make a backup: {e}"))?;
     }
-    let tmp = localconfig.with_extension("vdf.vaporust.tmp");
-    fs::write(&tmp, out.join("\n")).map_err(|e| trf!("Не удалось записать настройки: {e}", "Could not write the settings: {e}"))?;
-    fs::rename(&tmp, localconfig).map_err(|e| trf!("Не удалось записать настройки: {e}", "Could not write the settings: {e}"))?;
+    crate::util::write_atomic(localconfig, out.join("\n").as_bytes()).map_err(|e| trf!("Не удалось записать настройки: {e}", "Could not write the settings: {e}"))?;
 
     // Check: read it back.
     let back = read(localconfig, appid)?;

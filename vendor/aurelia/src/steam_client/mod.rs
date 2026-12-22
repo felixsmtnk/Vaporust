@@ -8,7 +8,8 @@ use crate::core::models::{
     ManifestSelection, OwnedGame, QrEvent, SessionState, SteamGuardReq,
 };
 use crate::library::cloud_sync::{
-    CloudClient, CloudPathResolver, UfsConfig, UfsRootOverride, UfsSaveSpec, default_cloud_root,
+    CloudClient, CloudPathResolver, SyncDirection, SyncOutcome, UfsConfig, UfsRootOverride,
+    UfsSaveSpec, default_cloud_root,
 };
 use crate::library::depot_browser::ManifestFileEntry;
 use crate::web::cm_list::get_cm_endpoints;
@@ -66,12 +67,18 @@ use steam_vent_proto::steammessages_storebrowse_steamclient::{
 use tokio::io::{AsyncWriteExt, duplex, sink};
 use tokio::sync::mpsc::Receiver;
 
+pub mod account_info;
 mod achievements;
+pub mod clans;
 pub mod connection;
+pub mod coplay;
 mod dlc;
 mod download;
+pub mod game_server;
+pub mod inventory;
 pub mod licence_list;
 pub mod pics;
+#[cfg(windows)]
 mod registry;
 mod store_mapping;
 mod types;
@@ -83,10 +90,11 @@ use connection::*;
 use dlc::*;
 use download::*;
 use pics::*;
-#[cfg_attr(not(target_os = "windows"), allow(unused_imports))]
+#[cfg(windows)]
 use registry::*;
 pub use store_mapping::*;
 pub use types::*;
+pub use ufs::CloudQuota;
 use ufs::*;
 
 #[derive(Clone)]
@@ -103,11 +111,42 @@ pub struct SteamClient {
     restore_error: Option<Arc<anyhow::Error>>,
     /// Whether this client may stop Steam for its changes, and whether it did.
     steam_files: steam_files::SteamFileAccess,
+    /// Name Steam shows for sign-ins.
+    device_name: String,
 }
 
 // SteamClient methods are implemented across these submodules.
 mod anticheat;
+pub mod auth_ticket;
+pub mod avatars;
+pub use auth_ticket::{AuthSessionTicket, TicketAuthEvent, TicketKind};
+pub mod binary_kv;
+pub mod family_lock;
+pub mod game_calls;
+pub mod gc_relay;
+pub mod global_stats;
 mod linux_runtime;
+pub mod lobbies;
+pub mod microtxn;
+pub mod networking_cert;
+pub mod p2p_signaling;
+pub mod peer_ticket;
+pub mod persona_events;
+pub mod playing;
+pub mod remote_storage;
+pub mod rich_presence;
+pub mod screenshots;
+pub mod sdr_config;
+pub mod server_browser;
+pub mod server_favorites;
+pub mod server_time;
+pub mod stats_store;
+pub mod steamworks_info;
+pub mod ticket_cache;
+pub mod ticket_check;
+pub mod user_stats;
+pub mod workshop_publish;
+pub mod workshop_ugc;
 
 mod chat;
 
@@ -117,10 +156,12 @@ mod vaporust_media; // vaporust: screenshots in the Steam cloud
 pub use vaporust_media::CloudScreenshot; // vaporust
 mod vaporust_store; // vaporust: store discovery queue
 mod vaporust_groups; // vaporust: group chats
-pub use vaporust_groups::{ChatChannel, ChatGroup, GroupMessage}; // vaporust
+pub use vaporust_groups::{ChatChannel, ChatGroup, GroupEvent, GroupMessage}; // vaporust
 mod vaporust_props; // vaporust: data for the "Game properties" window
 
 mod client;
+mod device_name;
+pub use device_name::{FALLBACK_DEVICE_NAME, default_device_name, sanitize_device_name};
 
 pub use client::{CodeReader, ConfirmationHook};
 
@@ -133,12 +174,12 @@ mod market;
 use install::DepotJob;
 pub use install::InstallOptions;
 pub use install::set_download_limit_now; // vaporust
-pub use content::CELL_OVERRIDE; // vaporust
 
 mod content;
 
 mod depots;
 
+mod depot_build;
 mod depot_files;
 
 pub(crate) use content::ContentHost;
@@ -149,17 +190,28 @@ mod platform_switch;
 
 mod stage;
 
+mod in_place;
+pub use stage::{
+    FoundStage, drop_stage_if_steam_installed, drop_stage_if_unneeded, find_stages, steam_records,
+};
+
 mod launch;
 
 mod library;
+#[cfg(test)]
+pub(crate) use library::category_ids_from_pics;
 
 mod manage;
 
+mod steam_required;
+
+pub use steam_required::steam_wanted_reason;
+
 pub use launch::{
-    LaunchFlags, LaunchTargetChoice, PinnedBuild, build_not_installed, check_launch_option_target,
-    find_launch_option, forced_steam_reason, hide_uninstalled_launch_options,
-    launch_executable_installed, launch_targets, pinned_build_state, require_windows_build,
-    select_launch_entry,
+    CloudSyncFn, LaunchFlags, LaunchTargetChoice, PinnedBuild, TargetCallback, build_not_installed,
+    check_launch_option_target, find_launch_option, forced_steam_reason,
+    hide_uninstalled_launch_options, launch_executable_installed, launch_targets,
+    pinned_build_state, require_windows_build, select_launch_entry,
 };
 
 mod cloudconfig;
@@ -200,7 +252,9 @@ pub mod ident;
 
 mod profile;
 
-pub use profile::UserProfile;
+pub use profile::{
+    EquippedItem, ProfileCustomization, ProfileItems, Showcase, ShowcaseSlot, UserProfile,
+};
 
 mod categories;
 
@@ -286,7 +340,7 @@ impl SteamClient {
         self.connection.as_ref().ok_or_else(|| {
             crate::core::error::TypedError::new(
                 crate::core::error::ErrorKind::AuthRequired,
-                "not logged in — run `aurelia login` first",
+                "not signed in to Steam",
             )
             .into()
         })

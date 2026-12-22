@@ -7,34 +7,49 @@ use windows::Win32::Media::Audio::*;
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-use windows::core::Result;
+use windows::core::{Error, HRESULT, Result};
 
 pub struct Output {
     client: IAudioClient,
     render: IAudioRenderClient,
     clock: IAudioClock,
     volume: IAudioStreamVolume,
-    event: HANDLE,
+    event: Event,
     buffer: u32,
     freq: u64,
 
     pub channels: u16,
 }
 
+/// A Windows event that closes itself, also when a later setup step fails.
+struct Event(HANDLE);
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 // The COM objects are created on, and only used from, the audio thread.
 
 impl Output {
     pub fn new(rate: u32, channels: u16) -> Result<Self> {
+        let block = channels.checked_mul(4).filter(|b| *b > 0);
+        let Some((block, bytes)) = block.and_then(|b| Some((b, rate.checked_mul(b as u32)?))) else {
+            return Err(Error::new(HRESULT(-2147024809i32), "invalid audio format"));
+        };
         unsafe {
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
-            let block = 4 * channels;
+
             let fmt = WAVEFORMATEX {
                 wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
                 nChannels: channels,
                 nSamplesPerSec: rate,
-                nAvgBytesPerSec: rate * block as u32,
+                nAvgBytesPerSec: bytes,
                 nBlockAlign: block,
                 wBitsPerSample: 32,
                 cbSize: 0,
@@ -42,8 +57,8 @@ impl Output {
             let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
             // 100 ms buffer.
             client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, &fmt, None)?;
-            let event = CreateEventW(None, false, false, None)?;
-            client.SetEventHandle(event)?;
+            let event = Event(CreateEventW(None, false, false, None)?);
+            client.SetEventHandle(event.0)?;
             let render: IAudioRenderClient = client.GetService()?;
             let clock: IAudioClock = client.GetService()?;
             let volume: IAudioStreamVolume = client.GetService()?;
@@ -107,7 +122,7 @@ impl Output {
     /// Wait until the device wants more data (or the timeout passes).
     pub fn wait(&self, ms: u32) {
         unsafe {
-            WaitForSingleObject(self.event, ms);
+            WaitForSingleObject(self.event.0, ms);
         }
     }
 }
@@ -116,7 +131,6 @@ impl Drop for Output {
     fn drop(&mut self) {
         unsafe {
             let _ = self.client.Stop();
-            let _ = CloseHandle(self.event);
         }
     }
 }

@@ -5,6 +5,46 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## ✅ 0.11.0-alpha: Aurelia 0.7.1, one look for the whole interface
+
+**Aurelia 0.7.1** (was 0.5.7): login, downloads, cloud saves and the inventory use the new library version.
+
+**One look for the whole interface**
+- Every page has the same header: a "back" link, the title, actions on the right, tabs in their own row. A long
+  title no longer pushes tabs and buttons off the edge.
+- The same switches, search fields, links and section titles everywhere.
+- Readable text on selected items (it was blue on blue) and on the open section of the store bar.
+- Game page: last played, hours and achievements on one line; news are cut between words.
+- Store: the Cart, News and Points Shop have the same bar as the other pages, with the search and "Curators";
+  the buttons are under the game's screenshots, with no empty space.
+- Settings: the "Library" section is no longer cut on the right; the accent color has its own row.
+- Big Picture: covers take the full width, the hint at the bottom does not cover them.
+- A plate with the name instead of a red error sign for games without a picture.
+- Group chat: "joined the chat", "left the chat", "invited" instead of empty messages.
+
+**Fixed**
+- The inventory says when some items did not load (before, they were simply missing).
+- Workshop: the tags of a mod no longer break into one letter per line.
+- Properties: beta descriptions and the "Open" button no longer run past the edge of the window.
+- Less load while the chat, friends and Properties windows are open: the window icon is no longer drawn on every frame.
+- A chat opened right after login no longer stays without the friend's name.
+- The "Screenshots" page could close the program while the folders were being read.
+- The Vaporust updater and installer now replace `vaporust_steamclient64.dll` too.
+- A SOCKS5 proxy works for pictures and updates; the proxy from the settings is not passed to games and Steam.
+- Downloads: "Pause" and "Resume" right after it no longer lose a game downloaded to the temporary folder; a
+  game does not start while it is downloading.
+- A game installed in two libraries: the copy shown is the one uninstalled, with a warning.
+- "Freeze and exit": closing Steam no longer races with the freeze, the program also closes from the tray.
+- Shelves: "Family library" is not empty, smart collections respect genres.
+- Store: a game opens from a bundle's page; answers for the previous region, language or account are not shown;
+  no endless loading.
+- Market: the hint about confirming on the phone appears, sums are checked against the balance and the tax.
+- Plugins: pictures only from Steam's servers and allowed sites, data is there from the start, a changed plugin
+  asks for permission again.
+- Own steamclient (experimental): less memory, the registry is put back even after a crash.
+- Ukrainian and Spanish: menus, links and Steam pages in their own language, a language change updates everything.
+- The window does not freeze while folder sizes are counted, soundtracks searched or stickers unpacked.
+
 ## ✅ 0.10.2-alpha: Spanish interface, "Freeze and exit"
 
 - **Spanish interface** (Español): the whole program is translated; on a Spanish Windows it is picked by

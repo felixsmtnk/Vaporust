@@ -30,6 +30,10 @@ pub fn install(ctx: &egui::Context) {
                 _ => continue,
             },
         };
+        // Segoe UI leaves more room above the letters than below: on buttons and plates the text sat a
+        // point or two too low.
+        let y_offset_factor = if name.starts_with("segoe_ui") || name == "segoe_semibold" { -0.09 } else { 0.0 };
+        let data = data.tweak(egui::FontTweak { y_offset_factor, ..Default::default() });
         fonts.font_data.insert(name.to_string(), data);
         added.push(name.to_string());
     }

@@ -127,10 +127,17 @@ fn work_area() -> Option<egui::Rect> {
 impl LauncherApp {
     /// Draw notifications (a separate frameless window in the screen corner).
     pub(crate) fn popups_ui(&mut self, ctx: &egui::Context) {
-        let n = {
+        let (n, people) = {
             let mut q = QUEUE.lock().unwrap();
             q.retain(|p| p.shown.elapsed() < LIFE);
-            q.len()
+            let people: Vec<u64> = q
+                .iter()
+                .filter_map(|p| match p.kind {
+                    Kind::Message(id) | Kind::FriendGame(id) | Kind::FriendOnline(id) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            (q.len(), people)
         };
         if n == 0 {
             return;
@@ -140,9 +147,9 @@ impl LauncherApp {
         let avatars: std::collections::HashMap<u64, String> = {
             let roster = self.net.lock().unwrap().roster.clone();
             let roster = roster.read().unwrap();
-            roster
-                .values()
-                .filter_map(|f| f.avatar_hash.as_ref().map(|h| (f.steam_id, format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"))))
+            people
+                .iter()
+                .filter_map(|id| roster.get(id)?.avatar_hash.as_ref().map(|h| (*id, format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"))))
                 .collect()
         };
         let ppp = ctx.pixels_per_point();
@@ -449,9 +456,12 @@ impl LauncherApp {
                 Kind::Sale(0) => self.open_wishlist(),
                 Kind::Sale(appid) => self.open_store(Some(appid), false),
                 Kind::Download(appid) | Kind::Game(appid) => {
+                    self.close_extras(crate::View::Library);
                     self.view = crate::View::Library;
                     self.lib_page = Some(appid);
-                    let _ = self.tx.send(crate::net::Cmd::Store(crate::store::StoreCmd::Page(appid)));
+                    if !crate::custom::is_custom(appid) {
+                        let _ = self.tx.send(crate::net::Cmd::Store(crate::store::StoreCmd::Page(appid)));
+                    }
                 }
                 Kind::Info => {}
             }
@@ -464,7 +474,7 @@ pub fn status_color(state: Option<u32>, in_game: bool) -> Option<egui::Color32> 
     Some(match (state.unwrap_or(0), in_game) {
         (_, true) => crate::theme::IN_GAME,
         (0, _) => return None,
-        (2, _) => egui::Color32::from_rgb(220, 120, 110),
+        (2, _) => crate::theme::ERROR,
         (3 | 4, _) => egui::Color32::from_rgb(110, 140, 170),
         _ => crate::theme::ONLINE,
     })
@@ -474,6 +484,9 @@ pub fn status_color(state: Option<u32>, in_game: bool) -> Option<egui::Color32> 
 /// (checking the stack position above the taskbar).
 pub fn test_from_env() {
     let n: usize = std::env::var("VAPORUST_TEST_POPUPS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    if n == 0 {
+        return;
+    }
     // One per second - the way real messages arrive.
     std::thread::spawn(move || {
         for i in 0..n {

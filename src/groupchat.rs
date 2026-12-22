@@ -108,7 +108,7 @@ impl LauncherApp {
                         }
                         // Group without a name: as in Steam - member names.
                         let title = if g.name.is_empty() {
-                            let me = net.my_id.map(|m| (m - crate::social::STEAMID64_BASE) as u32);
+                            let me = net.my_id.map(|m| m.saturating_sub(crate::social::STEAMID64_BASE) as u32);
                             let names: Vec<String> = g
                                 .top_members
                                 .iter()
@@ -191,11 +191,13 @@ impl LauncherApp {
                 });
             });
             if let Some(e) = &net.group_error {
-                ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+                ui.colored_label(crate::theme::ERROR, e);
             }
             ui.add_space(4.0);
         });
         let names: Vec<String> = msgs.iter().map(|m| self.group_sender(m.sender, net)).collect();
+        let targets: std::collections::HashMap<u32, String> =
+            msgs.iter().filter_map(|m| m.event.as_ref()).map(|e| e.account).filter(|a| *a != 0).map(|a| (a, self.group_sender(a, net))).collect();
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if !net.group_messages.contains_key(&(gid, cid)) {
                 crate::spin::spinner(ui);
@@ -206,6 +208,15 @@ impl LauncherApp {
             egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
                 for (m, name) in msgs.iter().zip(&names) {
                     if m.deleted {
+                        continue;
+                    }
+                    // A Steam line about the group ("joined the chat"), not a message of a person.
+                    if let Some(line) = event_line(m, name, &targets) {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(format!("{line}  {}", crate::fmt_day(m.time as u64))).size(12.0).color(crate::theme::DIM));
+                        continue;
+                    }
+                    if m.text.is_empty() {
                         continue;
                     }
                     // The same pieces as in a friend chat: images, stickers, spoilers, links.
@@ -230,8 +241,40 @@ impl LauncherApp {
     }
 }
 
+/// What a Steam line of the channel says (numbers of EChatRoomServerMessage); None - a normal message.
+fn event_line(m: &GroupMessage, who: &str, names: &std::collections::HashMap<u32, String>) -> Option<String> {
+    let e = m.event.as_ref()?;
+    let whom = names.get(&e.account).map(String::as_str).unwrap_or("");
+    let text = &e.text;
+    Some(match e.kind {
+        1 => trf!("{who}: новое название чата - {text}", "{who} renamed the chat to {text}"),
+        2 => trf!("{who} вступает в чат", "{who} joined the chat"),
+        3 => trf!("{who} выходит из чата", "{who} left the chat"),
+        4 => trf!("{who} исключает из чата {whom}", "{who} kicked {whom} from the chat"),
+        5 => trf!("{who} приглашает в чат {whom}", "{who} invited {whom} to the chat"),
+        8 => trf!("{who} отменяет приглашение для {whom}", "{who} dismissed the invite to {whom}"),
+        9 => trf!("{who} меняет описание чата", "{who} changed the chat's tagline"),
+        10 => trf!("{who} меняет значок чата", "{who} changed the chat's avatar"),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    /// Service lines of a channel are not shown as empty messages.
+    #[test]
+    fn service_lines() {
+        use super::*;
+        let mut m = GroupMessage { sender: 1, time: 1, ordinal: 0, text: String::new(), deleted: false, event: None };
+        assert_eq!(event_line(&m, "Ann", &Default::default()), None);
+        m.event = Some(aurelia::steam_client::GroupEvent { kind: 5, text: String::new(), account: 7 });
+        let names = [(7, "Bob".to_string())].into_iter().collect();
+        let l = event_line(&m, "Ann", &names).unwrap();
+        assert!(l.starts_with("Ann") && l.contains("Bob"), "{l}");
+        m.event.as_mut().unwrap().kind = 11;
+        assert_eq!(event_line(&m, "Ann", &names), None);
+    }
+
     /// Live test (read only): own group chats and the latest messages of the first channel.
     #[test]
     #[ignore]

@@ -104,6 +104,8 @@ pub struct PipelineContext {
     pub steam_enabled: bool,
     /// `play --skip-shaders`: no replay.
     pub skip_shaders: bool,
+    /// Stops the shader replay.
+    pub shader_cancel: crate::launch::shaders::ShaderCancel,
     /// Shader replay progress for the caller.
     pub on_shader_event: Option<crate::launch::shaders::ShaderProgressFn>,
     /// Runtime events for the caller.
@@ -117,6 +119,12 @@ pub struct PipelineContext {
     pub runner: Option<Box<dyn Runner>>,
     pub command_spec: Option<CommandSpec>,
     pub child: Option<std::process::Child>,
+    /// Stand-in log for this launch.
+    pub steamworks_log: Option<std::path::PathBuf>,
+    /// Command wrapped in the stand-in overlay.
+    pub stand_in: bool,
+    /// DLL stand-in to undo after exit.
+    pub stand_in_dll: Option<crate::launch::stand_in_dll::Session>,
 
     pub session: Option<LaunchSession>,
     pub logger: Option<EventLogger>,
@@ -228,6 +236,7 @@ impl PipelineContext {
             linux_runtime: None,
             steam_enabled: false,
             skip_shaders: false,
+            shader_cancel: Default::default(),
             on_shader_event: None,
             on_runtime_event: None,
             resolved_install_dir: None,
@@ -237,6 +246,9 @@ impl PipelineContext {
             runner: None,
             command_spec: None,
             child: None,
+            steamworks_log: None,
+            stand_in: false,
+            stand_in_dll: None,
             session: None,
             logger: None,
             warnings: Vec::new(),

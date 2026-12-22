@@ -1,4 +1,4 @@
-//! vaporust: data for the "Game properties" window that is missing in Aurelia 0.2.3.
+//! vaporust: data for the "Game properties" window that Aurelia does not have.
 
 use super::*;
 
@@ -30,6 +30,7 @@ impl SteamClient {
                 app_id: *app_id,
                 name: String::new(),
                 playtime_forever_minutes: None,
+                last_played: None,
                 is_installed: true,
                 install_path: Some(dir.to_string_lossy().into_owned()),
                 local_manifest_ids: HashMap::new(),
@@ -169,7 +170,7 @@ impl SteamClient {
     /// with "no available cdn servers"), it takes the servers and key the same way the install does.
     pub async fn depot_file_names(&self, appid: u32, depot: u32, manifest: u64) -> Result<Vec<String>> {
         let connection = self.require_connection_owned()?;
-        let hosts = self.get_content_servers(connection.cell_id()).await?;
+        let hosts = self.get_content_servers().await?;
         let key = self.get_depot_key(appid, depot).await?;
         let key: [u8; 32] = key.as_slice().try_into().map_err(|_| anyhow!("bad depot key length"))?;
         let code = self.get_manifest_request_code(appid, depot, manifest).await.ok();

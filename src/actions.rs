@@ -61,7 +61,7 @@ pub async fn review_save(c: &SteamClient, appid: u32, r: &MyReview) -> Result<()
     ];
     let page = format!("https://store.steampowered.com/app/{appid}/");
     let (st, body) = web
-        .post_form("https://store.steampowered.com/friends/recommendgame", &fields, &page)
+        .post_form_text("https://store.steampowered.com/friends/recommendgame", &fields, &page)
         .await
         .map_err(|e| format!("{e:#}"))?;
     let v = ok_json(st, &body)?;
@@ -105,7 +105,7 @@ pub async fn create_topic(c: &SteamClient, appid: u32, title: &str, text: &str) 
         ("text", text.to_string()),
         ("subforum", format!("General_{}", if feature.is_empty() { "0" } else { feature })),
     ];
-    let (st, body) = web.post_form(&action, &fields, &page).await.map_err(|e| format!("{e:#}"))?;
+    let (st, body) = web.post_form_text(&action, &fields, &page).await.map_err(|e| format!("{e:#}"))?;
     let v = ok_json(st, &body)?;
     v["topic_url"].as_str().map(String::from).ok_or_else(|| {
         v["error"].as_str().map(String::from).unwrap_or_else(|| trf!("Steam отказал (код {})", "Steam refused (code {})", v["success"]))
@@ -171,8 +171,7 @@ pub struct CartLine {
     pub line_id: u64,
     pub packageid: u32,
     pub bundleid: u32,
-    #[allow(dead_code)] // the cart shows the package name from the store instead
-    pub name: String,
+
     pub price: String,
     /// A gift: the friend's account number (0 - for my account).
     pub gift_to: u32,
@@ -199,7 +198,6 @@ pub async fn cart_get(c: &SteamClient, country: &str) -> Result<Cart, String> {
             line_id: num(&l["line_item_id"]),
             packageid: num(&l["packageid"]) as u32,
             bundleid: num(&l["bundleid"]) as u32,
-            name: String::new(),
             price: money(&l["price_when_added"]),
             gift_to: num(&l["gift_info"]["accountid_giftee"]) as u32,
         })
@@ -366,11 +364,6 @@ pub async fn create_chat_group(c: &SteamClient, name: &str, invitees: &[u64]) ->
     Ok(id)
 }
 
-pub async fn invite_to_chat_group(c: &SteamClient, group: u64, friend: u64) -> Result<(), String> {
-    webapi::post(c, "IChatRoomService/InviteFriendToChatRoomGroup/v1", &[("chat_group_id", group.to_string()), ("steamid", friend.to_string())])
-        .await
-        .map(|_| ())
-}
 
 // ---------- Workshop: collections, votes, favorites ----------
 
@@ -444,7 +437,7 @@ pub async fn ws_vote(c: &SteamClient, id: u64, up: bool) -> Result<(), String> {
     let fields = [("id", id.to_string()), ("sessionid", web.sessionid().to_string())];
     let page = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
     let (st, body) = web
-        .post_form(&format!("https://steamcommunity.com/sharedfiles/{action}"), &fields, &page)
+        .post_form_text(&format!("https://steamcommunity.com/sharedfiles/{action}"), &fields, &page)
         .await
         .map_err(|e| format!("{e:#}"))?;
     let v = ok_json(st, &body)?;
@@ -458,7 +451,7 @@ pub async fn ws_favorite(c: &SteamClient, id: u64, appid: u32, add: bool) -> Res
     let fields = [("id", id.to_string()), ("appid", appid.to_string()), ("sessionid", web.sessionid().to_string())];
     let page = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
     let (st, _) = web
-        .post_form(&format!("https://steamcommunity.com/sharedfiles/{action}"), &fields, &page)
+        .post_form_text(&format!("https://steamcommunity.com/sharedfiles/{action}"), &fields, &page)
         .await
         .map_err(|e| format!("{e:#}"))?;
     if st >= 400 { Err(trf!("Steam ответил {st}", "Steam answered {st}")) } else { Ok(()) }
@@ -598,100 +591,11 @@ mod cart_live {
     }
 }
 
-// ---------- Download regions ----------
-
-/// City by Steam server code (part of the cacheN-<code>N.steamcontent.com name).
-fn region_name(code: &str) -> String {
-    let c: String = code.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect();
-    let name = match c.as_str() {
-        "vie" => tr!("Австрия - Вена", "Austria - Vienna"),
-        "waw" => tr!("Польша - Варшава", "Poland - Warsaw"),
-        "fra" => tr!("Германия - Франкфурт", "Germany - Frankfurt"),
-        "sto" => tr!("Швеция - Стокгольм", "Sweden - Stockholm"),
-        "ams" => tr!("Нидерланды - Амстердам", "Netherlands - Amsterdam"),
-        "par" => tr!("Франция - Париж", "France - Paris"),
-        "lhr" | "lon" => tr!("Великобритания - Лондон", "United Kingdom - London"),
-        "mad" => tr!("Испания - Мадрид", "Spain - Madrid"),
-        "mil" | "mxp" => tr!("Италия - Милан", "Italy - Milan"),
-        "hel" => tr!("Финляндия - Хельсинки", "Finland - Helsinki"),
-        "prg" => tr!("Чехия - Прага", "Czechia - Prague"),
-        "bud" => tr!("Венгрия - Будапешт", "Hungary - Budapest"),
-        "buh" | "otp" => tr!("Румыния - Бухарест", "Romania - Bucharest"),
-        "ist" => tr!("Турция - Стамбул", "Turkey - Istanbul"),
-        "mow" | "svo" | "dme" => tr!("Россия - Москва", "Russia - Moscow"),
-        "kbp" | "iev" => tr!("Украина - Киев", "Ukraine - Kyiv"),
-        "iad" | "was" => tr!("США - Вашингтон", "USA - Washington"),
-        "atl" => tr!("США - Атланта", "USA - Atlanta"),
-        "ord" | "chi" => tr!("США - Чикаго", "USA - Chicago"),
-        "dfw" => tr!("США - Даллас", "USA - Dallas"),
-        "lax" => tr!("США - Лос-Анджелес", "USA - Los Angeles"),
-        "sea" => tr!("США - Сиэтл", "USA - Seattle"),
-        "mia" => tr!("США - Майами", "USA - Miami"),
-        "nyc" | "jfk" => tr!("США - Нью-Йорк", "USA - New York"),
-        "yyz" | "tor" => tr!("Канада - Торонто", "Canada - Toronto"),
-        "gru" | "sao" => tr!("Бразилия - Сан-Паулу", "Brazil - Sao Paulo"),
-        "eze" | "bue" => tr!("Аргентина - Буэнос-Айрес", "Argentina - Buenos Aires"),
-        "scl" => tr!("Чили - Сантьяго", "Chile - Santiago"),
-        "lim" => tr!("Перу - Лима", "Peru - Lima"),
-        "bog" => tr!("Колумбия - Богота", "Colombia - Bogota"),
-        "jnb" => tr!("ЮАР - Йоханнесбург", "South Africa - Johannesburg"),
-        "dxb" => tr!("ОАЭ - Дубай", "UAE - Dubai"),
-        "bom" => tr!("Индия - Мумбаи", "India - Mumbai"),
-        "maa" => tr!("Индия - Ченнаи", "India - Chennai"),
-        "sgp" => tr!("Сингапур", "Singapore"),
-        "hkg" => tr!("Гонконг", "Hong Kong"),
-        "tyo" | "nrt" | "hnd" => tr!("Япония - Токио", "Japan - Tokyo"),
-        "sel" | "icn" => tr!("Корея - Сеул", "Korea - Seoul"),
-        "syd" => tr!("Австралия - Сидней", "Australia - Sydney"),
-        "mel" => tr!("Австралия - Мельбурн", "Australia - Melbourne"),
-        "akl" => tr!("Новая Зеландия - Окленд", "New Zealand - Auckland"),
-        _ => "",
-    };
-    if name.is_empty() { c.to_uppercase() } else { name.to_string() }
-}
-
-/// Download regions with Steam servers: (region id, name). Queries Steam's server directory
-/// for ids 0..=255 (like the region list in Steam settings), 24 requests in parallel.
-pub async fn download_regions() -> Result<Vec<(u32, String)>, String> {
-    let http = aurelia::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
-    let mut found: std::collections::BTreeMap<u32, String> = Default::default();
-    let mut set = tokio::task::JoinSet::new();
-    let mut next = 0u32;
-    loop {
-        while set.len() < 24 && next <= 255 {
-            let (h, cell) = (http.clone(), next);
-            next += 1;
-            set.spawn(async move {
-                let url = format!("https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id={cell}&max_servers=20");
-                let v: serde_json::Value = h.get(url).send().await.ok()?.json().await.ok()?;
-                Some(v)
-            });
-        }
-        let Some(done) = set.join_next().await else { break };
-        let Ok(Some(v)) = done else { continue };
-        for s in v["response"]["servers"].as_array().into_iter().flatten() {
-            let cell = num(&s["cell_id"]) as u32;
-            let host = s["host"].as_str().unwrap_or("");
-            // cache1-vie1.steamcontent.com -> vie1
-            let Some(code) = host.split('.').next().and_then(|p| p.split('-').nth(1)) else { continue };
-            if cell > 0 && host.ends_with(".steamcontent.com") {
-                found.entry(cell).or_insert_with(|| region_name(code));
-            }
-        }
-    }
-    if found.is_empty() {
-        return Err(tr!("Steam не ответил", "Steam did not answer").into());
-    }
-    let mut v: Vec<(u32, String)> = found.into_iter().collect();
-    v.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok(v)
-}
-
 /// Follow (true) or unfollow a curator, as the "Follow" button of a Steam curator page.
 pub async fn follow_curator(c: &SteamClient, clan_id: u64, follow: bool) -> Result<(), String> {
     let web = crate::webapi::web_session(c).await?;
     let fields = [("sessionid", web.sessionid().to_string()), ("clanid", clan_id.to_string()), ("follow", if follow { "1" } else { "0" }.to_string())];
-    match web.post_form("https://store.steampowered.com/curators/ajaxfollow", &fields, "https://store.steampowered.com/curators/").await {
+    match web.post_form_text("https://store.steampowered.com/curators/ajaxfollow", &fields, "https://store.steampowered.com/curators/").await {
         Ok((200, body)) if !body.contains("\"success\":2") && !body.contains("\"success\":false") => Ok(()),
         Ok((200, body)) => Err(trf!("Steam не подтвердил: {}", "Steam did not confirm: {}", body.chars().take(120).collect::<String>())),
         Ok((status, _)) => Err(trf!("Steam ответил кодом {status}", "Steam answered with code {status}")),

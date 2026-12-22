@@ -12,7 +12,13 @@ publish = false
 name = "vaporust_steamclient"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# SteamInRust's in-game overlay (Direct3D hooks). Vaporust does not answer it, so its DLL is built
+# without: less code inside the game and fewer false alarms of antiviruses.
+overlay = []
+
 [dependencies]
+base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 vdf = { path = "../sirvdf" }
 serde = { version = "1", features = ["derive"] }

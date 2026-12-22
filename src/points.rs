@@ -156,6 +156,8 @@ pub struct PointsUi {
     pub class: u32,
     pub search: String,
     pub asked: Option<(u32, String)>,
+    /// When the search text last changed: the request waits until typing stops.
+    typed: Option<(String, std::time::Instant)>,
     pub confirm: Option<u64>,
 }
 
@@ -175,29 +177,34 @@ impl LauncherApp {
     pub(crate) fn points_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let st = &mut self.points_ui;
         let want = (st.class, st.search.trim().to_string());
+        if st.typed.as_ref().is_none_or(|t| t.0 != want.1) {
+            st.typed = Some((want.1.clone(), std::time::Instant::now()));
+        }
         if st.asked.as_ref() != Some(&want) && net.account.is_some() {
-            st.asked = Some(want.clone());
-            let _ = self.tx.send(Cmd::PointsQuery { class: want.0, search: want.1, cursor: None });
+            let pause = std::time::Duration::from_millis(400);
+            let typing = st.asked.as_ref().is_some_and(|a| a.1 != want.1) && st.typed.as_ref().is_some_and(|t| t.1.elapsed() < pause);
+            if typing {
+                ui.ctx().request_repaint_after(pause);
+            } else {
+                st.asked = Some(want.clone());
+                let _ = self.tx.send(Cmd::PointsQuery { class: want.0, search: want.1, cursor: None });
+            }
         }
         use crate::theme;
         let shown_list = matches!(&net.points_page, Some(Ok(p)) if p.class == st.class && p.search == st.search.trim());
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            theme::page_title(ui, tr!("Магазин очков", "Points Shop"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // The balance, as the Steam points chip: a coin and the number.
-                match net.points_balance {
-                    Some(b) => {
-                        ui.label(egui::RichText::new(crate::store::group_digits(b)).font(theme::semibold(17.0)).color(egui::Color32::WHITE));
-                        let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                        coin(ui.painter(), r);
-                        ui.label(egui::RichText::new(tr!("ВАШИ ОЧКИ", "YOUR POINTS")).size(11.5).color(theme::WEAK));
-                    }
-                    None => {
-                        crate::spin::spinner(ui);
-                    }
+        theme::page_head(ui, None, tr!("Магазин очков", "Points Shop"), |ui| {
+            // The balance, as the Steam points chip: a coin and the number.
+            match net.points_balance {
+                Some(b) => {
+                    ui.label(egui::RichText::new(crate::store::group_digits(b)).font(theme::semibold(17.0)).color(egui::Color32::WHITE));
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                    coin(ui.painter(), r);
+                    ui.label(egui::RichText::new(tr!("ВАШИ ОЧКИ", "YOUR POINTS")).size(11.5).color(theme::WEAK));
                 }
-            });
+                None => {
+                    crate::spin::spinner(ui);
+                }
+            }
         });
         if let Some(m) = &net.points_msg {
             ui.label(m);
@@ -205,12 +212,9 @@ impl LauncherApp {
         ui.add_space(8.0);
         let page = match &net.points_page {
             Some(Ok(p)) if shown_list => Some(p.clone()),
-            Some(Err(e)) => {
-                ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
-                return;
-            }
             _ => None,
         };
+        let failed = net.points_page.as_ref().and_then(|p| p.as_ref().err()).filter(|_| !net.points_busy);
         let balance = net.points_balance.unwrap_or(0);
         let mut buy: Option<RewardItem> = None;
         let owned = net.points_owned.clone().unwrap_or_default();
@@ -238,7 +242,7 @@ impl LauncherApp {
                 );
                 ui.add_space(6.0);
                 if theme::text_link(ui, tr!("Магазин очков на сайте", "Points Shop on the website")).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://store.steampowered.com/points/shop"));
+                    crate::util::open_url(ui.ctx(), "https://store.steampowered.com/points/shop");
                 }
             });
             ui.add_space(12.0);
@@ -255,7 +259,14 @@ impl LauncherApp {
                 });
                 ui.add_space(8.0);
                 let Some(page) = page.as_ref() else {
-                    crate::spin::spinner(ui);
+                    if let Some(e) = failed {
+                        ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
+                        if ui.button(tr!("Повторить", "Try again")).clicked() {
+                            st.asked = None;
+                        }
+                    } else {
+                        crate::spin::spinner(ui);
+                    }
                     return;
                 };
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -365,8 +376,8 @@ mod tests {
                 let p = query(&c, cl, "", None).await.unwrap();
                 println!("{name}: {} total, on the page {}, cursor {}", p.total, p.items.len(), p.cursor.is_some());
                 for it in p.items.iter().take(2) {
-                    let r = ehttp::fetch_blocking(&ehttp::Request::get(&it.image));
-                    println!("  {} -> {:?}", it.image, r.map(|r| (r.status, r.content_type().map(str::to_owned), r.bytes.len(), r.bytes.iter().take(8).copied().collect::<Vec<u8>>())));
+                    let r = crate::http::get(&it.image, 20 << 20, &|| true);
+                    println!("  {} -> {:?}", it.image, r.map(|(b, mime)| (mime, b.len(), b.iter().take(8).copied().collect::<Vec<u8>>())));
                 }
             }
             let p = query(&c, 11, "cat", None).await.unwrap();

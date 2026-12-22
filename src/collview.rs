@@ -100,7 +100,7 @@ impl LauncherApp {
                                 let galley = p.layout(name.to_uppercase(), theme::semibold(13.0), theme::TEXT, rect.width() - 20.0);
                                 let h = galley.size().y + 18.0;
                                 p.galley(egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - h / 2.0), galley, theme::TEXT);
-                                p.text(rect.center() + egui::vec2(0.0, h / 2.0 - 6.0), egui::Align2::CENTER_CENTER, format!("( {} )", c.apps.len()), egui::FontId::proportional(12.0), theme::TEXT2);
+                                p.text(rect.center() + egui::vec2(0.0, h / 2.0 - 6.0), egui::Align2::CENTER_CENTER, format!("( {} )", self.coll_len(c, net)), egui::FontId::proportional(12.0), theme::TEXT2);
                                 if resp.clicked() {
                                     self.collection = Some(c.id.clone());
                                     self.collections_page = false;
@@ -119,7 +119,9 @@ impl LauncherApp {
                     ui.add_space(16.0);
                     ui.label(tr!("Название:", "Name:"));
                     let edit = ui.add(egui::TextEdit::singleline(&mut name).desired_width(220.0));
-                    edit.request_focus();
+                    if ui.memory(|m| m.focused().is_none()) && !edit.lost_focus() {
+                        edit.request_focus();
+                    }
                     let ok = !name.trim().is_empty();
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (theme::accent_button(ui, tr!("Создать", "Create")).clicked() || enter) && ok {
@@ -132,14 +134,7 @@ impl LauncherApp {
                 new_name = if close { None } else { Some(name) };
             }
             if let Some(i) = delete_smart {
-                self.settings.smart.remove(i);
-                // The chosen list: reset only if it was this collection; later smart ones moved down by one.
-                let chosen = self.collection.as_deref().and_then(|id| id.strip_prefix(crate::smartcoll::PREFIX)).and_then(|n| n.parse::<usize>().ok());
-                match chosen {
-                    Some(j) if j == i => self.collection = None,
-                    Some(j) if j > i => self.collection = Some(format!("{}{}", crate::smartcoll::PREFIX, j - 1)),
-                    _ => {}
-                }
+                self.delete_smart(i);
             }
             ui.data_mut(|d| match &new_name {
                 Some(n) => d.insert_temp(new_key, n.clone()),

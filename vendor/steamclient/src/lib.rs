@@ -1,6 +1,7 @@
 //! Vaporust: adapted from SteamInRust crates/steamclient (MIT, see THIRD_PARTY.md). Changes: the
-//! environment variables are VAPORUST_IPC / VAPORUST_STEAMCLIENT_LOG, the in-game overlay starts only
-//! with VAPORUST_STEAMCLIENT_OVERLAY set. Vaporust answers the pipe in src/steamdll.rs.
+//! environment variables are VAPORUST_IPC / VAPORUST_STEAMCLIENT_LOG, the in-game overlay is only built
+//! with the "overlay" feature (and starts only with VAPORUST_STEAMCLIENT_OVERLAY set). Vaporust answers
+//! the pipe in src/steamdll.rs.
 //!
 //! A stand-in for Valve's `steamclient64.dll`.
 //!
@@ -40,6 +41,7 @@ mod inventory;
 mod ipc;
 mod jingle;
 mod lobby;
+#[cfg(feature = "overlay")]
 pub mod overlay;
 mod p2p;
 mod pack;
@@ -86,7 +88,7 @@ fn mode() -> &'static Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     MODE.get_or_init(|| {
         if ipc::target().is_some() {
-            log!("steamclient: answering for SteamInRust (app {})", state::env_app_id());
+            log!("steamclient: answering for Vaporust (app {})", state::env_app_id());
             Mode::Ours
         } else {
             Mode::Forward(win::load_real_steamclient())
@@ -150,12 +152,12 @@ fn create_interface(version: usize, err: usize) -> usize {
     }
     if !p.is_null() {
         // Load the session now so GetAppID and friends are right from the start.
-        if state::ensure_session() {
-            // Vaporust: the Shift+Tab overlay inside the game (see overlay/) talks to SteamInRust's
-            // app; Vaporust does not answer it yet, so it starts only when asked for testing.
-            if std::env::var_os("VAPORUST_STEAMCLIENT_OVERLAY").is_some() {
-                overlay::start();
-            }
+        let _ready = state::ensure_session();
+        // Vaporust: the Shift+Tab overlay inside the game (see overlay/) talks to SteamInRust's
+        // app; Vaporust does not answer it yet, so it starts only when asked for testing.
+        #[cfg(feature = "overlay")]
+        if _ready && std::env::var_os("VAPORUST_STEAMCLIENT_OVERLAY").is_some() {
+            overlay::start();
         }
     }
     p as usize

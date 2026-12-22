@@ -82,7 +82,7 @@ pub enum Cmd {
     /// A request from a game using the own steamclient (steamdll.rs).
     DllCall(Box<crate::steamdll::Call>),
     /// That game closed: stop "playing".
-    DllGameClosed(u32),
+    DllGameClosed(Vec<u32>),
     SupportMessages(String),
     /// Someone's games (public profile): appid, name, minutes played.
     UserGames(u64),
@@ -148,8 +148,7 @@ pub enum Cmd {
     ChatReaction { friend: u64, time: u32, ordinal: u32, kind: i32, name: String, add: bool },
     /// Create a group chat with friends; invite a friend into the group.
     CreateChatGroup { name: String, invitees: Vec<u64> },
-    #[allow(dead_code)] // ready in the network part, no button in the interface yet
-    InviteToChatGroup { group: u64, friend: u64 },
+
     /// Own game review: load, save.
     ReviewLoad(u32),
     ReviewSave { appid: u32, review: crate::actions::MyReview },
@@ -177,8 +176,6 @@ pub enum Cmd {
     WsCollectionItems(u64),
     WsVote { id: u64, up: bool },
     WsFavorite { id: u64, appid: u32, add: bool },
-    /// List of download regions (cities with Steam servers).
-    DownloadRegions,
     /// "Recent players" (who you played with).
     Coplay,
     /// Where the account is logged in.
@@ -221,7 +218,7 @@ pub enum Cmd {
     /// Move a game to another Steam library.
     Move { appid: u32, name: String, dest: PathBuf },
     /// Uninstall a game from disk.
-    Uninstall { appid: u32, name: String },
+    Uninstall { game: crate::local::Game },
     /// Remove a game from a folder shared with other games (others): only its own files.
     UninstallShared { appid: u32, name: String, dir: PathBuf, others: Vec<u32> },
     /// Pinned version: write the branch's latest depot versions into appmanifest so that
@@ -236,7 +233,7 @@ pub enum Cmd {
     /// Game launch table for launching without Steam.
     DirectSpec(u32),
     /// Aurelia settings: download speed limit (kbit/s, 0 - none) and proxy.
-    AureliaConfig { limit_kbit: u64, proxy: Option<String> },
+    AureliaConfig { limit_kbit: u64, proxy: Option<String>, region: u32 },
     /// Add an already downloaded game (files in library/steamapps/common/<folder>) and verify the files.
     Import { appid: u32, name: String, library: PathBuf },
     Logout,
@@ -455,13 +452,14 @@ pub struct NetState {
     pub coplay: Option<Result<Vec<crate::coplay::CoplayGame>, String>>,
     pub profile_edit: Option<Result<crate::profileedit::ProfileEdit, String>>,
     pub profile_edit_msg: Option<String>,
+    /// The last save was accepted by Steam.
+    pub profile_edit_ok: bool,
     /// Own reviews per game (None inside - not written yet).
     pub my_reviews: HashMap<u32, Result<Option<crate::actions::MyReview>, String>>,
     /// Result of the last community/store action (review, topic, award, cart, order...).
     pub action_msg: Option<String>,
     pub award_config: Option<Result<Vec<(u32, u32)>, String>>,
     pub cart: Option<Result<crate::actions::Cart, String>>,
-    pub download_regions: Option<Result<Vec<(u32, String)>, String>>,
     pub app_packages: HashMap<u32, Result<Vec<(u32, String, String)>, String>>,
     pub ws_collections: HashMap<(u32, String), Result<Vec<crate::actions::WsCollection>, String>>,
     pub ws_collection_items: HashMap<u64, Result<Vec<u64>, String>>,
@@ -473,8 +471,8 @@ pub struct NetState {
     pub key_result: Option<crate::keys::KeyResult>,
     /// "Properties" window data by appid.
     pub props: HashMap<u32, PropsData>,
-    /// Version pinning: result of the last Cmd::PinRefresh (taken by the main window).
-    pub pin_done: Option<PinDone>,
+    /// Version pinning: results of Cmd::PinRefresh (taken by the main window).
+    pub pin_done: Vec<PinDone>,
     /// A rollback finished successfully - the main window pins this game.
     pub pin_after: Option<u32>,
     /// Launch table for launching without Steam: (appid, Ok(Some) - found, Ok(None) - no Windows entry).
@@ -1081,10 +1079,13 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                     if target.is_empty() {
                         return Err(tr!("Steam не сообщил версии хранилищ этой игры.", "Steam did not report the depot versions of this game.").to_string());
                     }
+                    if crate::local::steam_running() {
+                        return Err(tr!("Steam открыт: он перезапишет файл игры.", "Steam is open: it would overwrite the game file.").to_string());
+                    }
                     crate::local::write_depot_versions(&path, &target, buildid.as_deref(), 4)
                 }
                 .await;
-                upd(&st, &ctx, |s| s.pin_done = Some(PinDone { appid, launch, result }));
+                upd(&st, &ctx, |s| s.pin_done.push(PinDone { appid, launch, result }));
             });
         }
         Cmd::Import { appid, name, library } => {
@@ -1110,13 +1111,14 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 drain_progress(rx, &abort, tr!("Проверка отменена (игра добавлена).", "Verification cancelled (the game is added)."), &st2, &ctx2).await
             });
         }
-        Cmd::AureliaConfig { limit_kbit, proxy } => {
+        Cmd::AureliaConfig { limit_kbit, proxy, region } => {
             // Right away for running downloads; config.json - so Aurelia does not bring back the old value.
             aurelia::steam_client::set_download_limit_now(limit_kbit);
             tokio::spawn(async move {
                 if let Ok(mut cfg) = aurelia::core::config::LauncherConfig::load().await {
-                    if cfg.download_limit_kbit != limit_kbit || cfg.proxy.url != proxy {
+                    if cfg.download_limit_kbit != limit_kbit || cfg.proxy.url != proxy || cfg.download_region != region {
                         cfg.download_limit_kbit = limit_kbit;
+                        cfg.download_region = region;
                         cfg.proxy.url = proxy;
                         let _ = cfg.save().await;
                     }
@@ -1209,10 +1211,14 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 Ok(())
             });
         }
-        Cmd::Uninstall { appid, name } => {
-            let c = client.clone();
-            start_op(appid, trf!("Удаление: {name}", "Uninstalling: {name}"), tr!("удалена.", "uninstalled."), st, ctx, move |_| async move {
-                c.uninstall_game(appid, false).await.map_err(|e| trf!("Не удалось удалить: {e:#}", "Could not uninstall: {e:#}"))
+        // Not through Aurelia: it looks the game up by number in all libraries and takes the first one,
+        // which with two copies is not always the copy shown to the user.
+        Cmd::Uninstall { game } => {
+            start_op(game.appid, trf!("Удаление: {}", "Uninstalling: {}", game.name), tr!("удалена.", "uninstalled."), st, ctx, move |_| async move {
+                tokio::task::spawn_blocking(move || crate::local::uninstall_files(&game))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+                    .map_err(|e| trf!("Не удалось удалить: {e}", "Could not uninstall: {e}"))
             });
         }
         Cmd::UninstallShared { appid, name, dir, others } => {
@@ -1335,10 +1341,16 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         Cmd::PointsQuery { class, search, cursor } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             upd(&st, &ctx, |s| s.points_busy = true);
+            // Only the answer to the last question counts: a slow one for another category is dropped.
+            static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = LAST.fetch_add(1, Ordering::Relaxed) + 1;
             spawn_session(async move {
                 let more = cursor.is_some();
                 let r = crate::points::query(&client, class, &search, cursor.as_deref()).await;
                 upd(&st, &ctx, |s| {
+                    if LAST.load(Ordering::Relaxed) != n {
+                        return;
+                    }
                     s.points_busy = false;
                     match (r, s.points_page.take()) {
                         // "Show more" - append to the same page.
@@ -1705,7 +1717,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         | Cmd::SetNickname(..)
         | Cmd::ChatReaction { .. }
         | Cmd::CreateChatGroup { .. }
-        | Cmd::InviteToChatGroup { .. }
+
         | Cmd::ReviewLoad(_)
         | Cmd::ReviewSave { .. }
         | Cmd::CreateTopic { .. }
@@ -1726,16 +1738,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move { second_plan(&client, cmd, &st, &ctx).await });
         }
-        Cmd::DownloadRegions => {
-            let (st, ctx) = (st.clone(), ctx.clone());
-            tokio::spawn(async move {
-                let g = crate::store::gen();
-                let r = crate::actions::download_regions().await;
-                if crate::store::gen() == g {
-                    upd(&st, &ctx, |s| s.download_regions = Some(r));
-                }
-            });
-        }
+
         Cmd::Coplay => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
@@ -1876,10 +1879,10 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 crate::steamdll::answer(&client, &st, *call).await;
             });
         }
-        Cmd::DllGameClosed(_appid) => {
+        Cmd::DllGameClosed(left) => {
             let client = client.clone();
             tokio::spawn(async move {
-                crate::steamdll::games_played(&client, None).await;
+                crate::steamdll::games_played(&client, &left).await;
             });
         }
         Cmd::SupportTickets => {

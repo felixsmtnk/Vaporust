@@ -16,7 +16,7 @@ pub fn enabled() -> bool {
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(RUN)
         .and_then(|k| k.get_value::<String, _>(NAME))
-        .is_ok_and(|v| current_exe_quoted().is_some_and(|exe| v.starts_with(&exe)))
+        .is_ok_and(|v| current_exe_quoted().is_some_and(|exe| v.to_lowercase().starts_with(&exe.to_lowercase())))
 }
 
 #[cfg(windows)]
@@ -27,11 +27,20 @@ fn current_exe_quoted() -> Option<String> {
 /// Enable or disable autostart (to the tray). Writes the path to this exe.
 #[cfg(windows)]
 pub fn set(on: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().ok();
+    if on && exe.is_none() {
+        return Err(tr!("не найден путь к программе", "program path not found").into());
+    }
+    set_exe(exe.as_deref().filter(|_| on))
+}
+
+/// Start this exe with Windows (None - nothing starts).
+#[cfg(windows)]
+pub fn set_exe(exe: Option<&std::path::Path>) -> Result<(), String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN).map_err(|e| e.to_string())?;
-    if on {
-        let exe = current_exe_quoted().ok_or(tr!("не найден путь к программе", "program path not found"))?;
-        key.set_value(NAME, &format!("{exe} {TRAY_ARG}")).map_err(|e| e.to_string())
+    if let Some(exe) = exe {
+        key.set_value(NAME, &format!("\"{}\" {TRAY_ARG}", exe.display())).map_err(|e| e.to_string())
     } else {
         match key.delete_value(NAME) {
             Ok(()) => Ok(()),

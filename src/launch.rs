@@ -122,12 +122,21 @@ impl LauncherApp {
             self.launch_custom(appid);
             return;
         }
+        // The library greys the button out, but a game is also started from the store, a desktop shortcut,
+        // the gamepad mode, a plugin: files that are being written must not be played.
+        if self.net.lock().unwrap().install.as_ref().is_some_and(|i| i.active()) {
+            popup::push(popup::Kind::Game(appid), "Vaporust", tr!("Недоступно, пока идет запуск или установка", "Unavailable while a launch or installation is in progress"));
+            return;
+        }
         self.steam_task(appid, ctx, false);
     }
 
     /// Update a game via the hidden Steam (without launching the game).
     /// "Update" in the library: without Steam (Aurelia) when possible; otherwise via the hidden Steam.
     pub(crate) fn start_update(&mut self, appid: u32, ctx: &egui::Context) {
+        if self.launching.load(Ordering::Relaxed) || self.closing.load(Ordering::Relaxed) {
+            return; // Steam may be about to start: its files are not touched
+        }
         let Some(game) = self.games.iter().find(|g| g.appid == appid).cloned() else { return };
         let acf = local::appmanifest_path(&game);
         let info = local::read_acf(&acf);
@@ -146,11 +155,11 @@ impl LauncherApp {
             return;
         }
         if self.steam_running() {
-            self.install_note = tr!("Сначала закройте Steam (кнопка «Закрыть Steam» внизу), потом нажмите «Обновить» еще раз.", "Close Steam first (the \"Close Steam\" button at the bottom), then press \"Update\" again.").into();
+            popup::push(popup::Kind::Game(appid), "Vaporust", tr!("Сначала закройте Steam (меню «Vaporust» - «Закрыть Steam»), потом нажмите «Обновить» еще раз.", "Close Steam first (\"Vaporust\" menu - \"Close Steam\"), then press \"Update\" again."));
             return;
         }
         if self.net.lock().unwrap().install.as_ref().is_some_and(|i| i.active()) {
-            self.install_note = tr!("Сейчас идет другая загрузка - обновите игру, когда она закончится.", "Another download is running - update the game when it finishes.").into();
+            popup::push(popup::Kind::Game(appid), "Vaporust", tr!("Сейчас идет другая загрузка - обновите игру, когда она закончится.", "Another download is running - update the game when it finishes."));
             return;
         }
         self.install_note.clear();
@@ -174,7 +183,13 @@ impl LauncherApp {
         }
         // A game without Steam protection - launch directly (checkbox in "Properties").
         let family = is_family_only(&self.net.lock().unwrap(), appid);
-        if !update && self.settings.no_steam.contains(&appid) && !family {
+        // Joining a friend goes through Steam even for such a game: only Steam passes the lobby on. A
+        // request that did not lead to a launch is forgotten, so the next game is not sent there.
+        let join = self.join_url.as_ref().is_some_and(|(a, _, at)| *a == appid && at.elapsed().as_secs() < 90);
+        if !join {
+            self.join_url = None;
+        }
+        if !update && !join && self.settings.no_steam.contains(&appid) && !family {
             let net = self.net.lock().unwrap().clone();
             self.direct_launch(appid, &net);
             return;
@@ -209,7 +224,7 @@ impl LauncherApp {
             freeze_soft: self.settings.freeze_soft,
             freeze_exit: self.settings.freeze_exit && crate::exp::on(),
             steam_args: self.settings.steam_args.clone(),
-            url: if update { None } else { self.join_url.take() },
+            url: if update { None } else { self.join_url.take().map(|(_, url, _)| url) },
         };
         self.launching.store(true, Ordering::Relaxed);
         self.cancel.store(false, Ordering::Relaxed);
@@ -231,7 +246,7 @@ impl LauncherApp {
                 if !script.before.trim().is_empty() {
                     set(tr!("Выполняю команду перед запуском...", "Running the pre-launch command..."));
                 }
-                let warn = scripts::run_before(&script, game.appid, &game.name, &game.dir);
+                let warn = scripts::run_before(&script, game.appid, &game.name, &game.dir, &cancel);
                 let res = local::run_chain(&steam, &game, opts, &cancel, &set);
                 let after = if res.is_ok() && !cancel.load(Ordering::Relaxed) {
                     scripts::run_after(&script, game.appid, &game.name, &game.dir)

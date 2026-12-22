@@ -49,38 +49,48 @@ pub fn icon_url(name: &str) -> String {
 // ---------- Captions from Steam localization ----------
 
 static STEAM_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
-/// Captions per interface language: [Russian, English] (the language can change while running).
-static LABELS: [OnceLock<HashMap<String, String>>; 2] = [OnceLock::new(), OnceLock::new()];
+/// Captions in the interface language they were read for (it can change while running).
+type Labels = std::sync::Arc<HashMap<String, String>>;
+static LABELS: std::sync::Mutex<Option<(&'static str, Labels)>> = std::sync::Mutex::new(None);
 
 pub fn set_steam_dir(dir: &std::path::Path) {
     let _ = STEAM_DIR.set(dir.to_path_buf());
 }
 
 /// "%1$s launches balloons!" from Steam's translation file (steamui\localization).
-fn labels() -> &'static HashMap<String, String> {
-    LABELS[crate::lang::en() as usize].get_or_init(|| {
-        let mut map = HashMap::new();
-        let Some(dir) = STEAM_DIR.get() else { return map };
-        let Ok(text) = std::fs::read_to_string(dir.join(format!("steamui/localization/friendsui_{}-json.js", crate::lang::steam()))) else {
-            return map;
-        };
-        let key = "\"ChatRoom_RoomEffect";
-        let mut rest = text.as_str();
-        while let Some(p) = rest.find(key) {
-            rest = &rest[p + key.len()..];
-            let Some(q) = rest.find('"') else { break };
-            let name = rest[..q].to_lowercase();
-            let after = &rest[q..];
-            if let Some(v) = after.strip_prefix("\":\"") {
-                if let Some(end) = v.find('"') {
-                    if !name.is_empty() {
-                        map.insert(name, unescape(&v[..end]));
-                    }
+fn labels() -> Labels {
+    let lang = crate::lang::steam();
+    let mut cache = LABELS.lock().unwrap();
+    if let Some((_, l)) = cache.as_ref().filter(|(k, _)| *k == lang) {
+        return l.clone();
+    }
+    let l = Labels::new(read_labels(lang));
+    *cache = Some((lang, l.clone()));
+    l
+}
+
+fn read_labels(lang: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Some(dir) = STEAM_DIR.get() else { return map };
+    let Ok(text) = std::fs::read_to_string(dir.join(format!("steamui/localization/friendsui_{lang}-json.js"))) else {
+        return map;
+    };
+    let key = "\"ChatRoom_RoomEffect";
+    let mut rest = text.as_str();
+    while let Some(p) = rest.find(key) {
+        rest = &rest[p + key.len()..];
+        let Some(q) = rest.find('"') else { break };
+        let name = rest[..q].to_lowercase();
+        let after = &rest[q..];
+        if let Some(v) = after.strip_prefix("\":\"") {
+            if let Some(end) = v.find('"') {
+                if !name.is_empty() {
+                    map.insert(name, unescape(&v[..end]));
                 }
             }
         }
-        map
-    })
+    }
+    map
 }
 
 /// \uXXXX -> character (that is how JSON is written in Steam files).
@@ -180,7 +190,7 @@ impl Assets {
                 .and_then(|f| image::open(f).ok())
                 .map(|i| i.to_rgba8())
                 .or_else(|| {
-                    let (bytes, _) = crate::util::http_get_limited(&format!("{CDN}{rel}"), 16 << 20, &|| true).ok()?;
+                    let (bytes, _) = crate::http::get(&format!("{CDN}{rel}"), 16 << 20, &|| true).ok()?;
                     let mut img = crate::imgload::decode_limited(&bytes).ok()?.to_rgba8();
                     if scale > 1.0 {
                         let (w, h) = ((img.width() as f32 / scale) as u32, (img.height() as f32 / scale) as u32);

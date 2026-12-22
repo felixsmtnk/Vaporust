@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod lang;
+mod http;
 mod util;
 mod activity;
 mod anim;
@@ -288,7 +289,8 @@ struct LauncherApp {
     pub(crate) bp: bigpicture::BigPicture,
     bp_started: bool,
     /// "Join game": the Steam command for the next launch instead of starting the game.
-    pub(crate) join_url: Option<String>,
+    /// "Join game": the game, its Steam command and when it was asked.
+    pub(crate) join_url: Option<(u32, String, std::time::Instant)>,
     /// "A download is running - quit?": asked / answered.
     quit_ask: bool,
     quit_ok: bool,
@@ -322,7 +324,7 @@ struct LauncherApp {
     genre: Option<String>,
     genre_asked: bool,
     /// Interface language of the previous frame (true - English): on a change the cached Steam texts are dropped.
-    lang_seen: Option<bool>,
+    lang_seen: Option<&'static str>,
     /// SteamID seen on the previous frame: when it changes, everything loaded for the old account in
     /// the interface is dropped and asked for again.
     account_seen: Option<u64>,
@@ -453,12 +455,15 @@ struct LauncherApp {
     /// Speed limit sent to Aurelia (KB/s).
     sent_limit: Option<u64>,
     install_note: String,
+    /// The operation shown when the last download was started: its result is not the new download's.
+    install_before: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl LauncherApp {
     fn new(cc: &eframe::CreationContext) -> Self {
         popup::test_from_env();
         let ctx = &cc.egui_ctx;
+        gamemisc::watch_requests(ctx);
         // Settings from the previous run (or defaults).
         let saved: settings::Settings = cc
             .storage
@@ -468,7 +473,7 @@ impl LauncherApp {
                 s
             })
             .unwrap_or_default();
-        crate::lang::set_code(&crate::lang::resolve(&saved.language));
+        crate::lang::set_code(crate::lang::resolve(&saved.language));
         // Intel GPUs: with the frame drawn by the program, on some laptops Windows draws its own
         // title bar on top (a black bar, the mouse misses). There the normal Windows frame is the
         // default; checked once, then it is the user's choice in "Settings -> Window".
@@ -623,6 +628,7 @@ impl LauncherApp {
             last_rescan: std::time::Instant::now(),
             was_focused: true,
             install_note: String::new(),
+            install_before: None,
             sched_check: None,
             offline_retry: None,
             notices: Default::default(),
@@ -913,7 +919,7 @@ impl LauncherApp {
             // No connection: a quiet amber status in the top bar with the actions next to it.
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(egui::RichText::new("VAPORUST").size(14.0).strong().color(theme::TEXT));
+                ui.label(egui::RichText::new("VAPORUST").font(crate::theme::semibold(14.0)).color(theme::TEXT));
                 // The sections that work without a connection: from any other one (downloads, store)
                 // there must be a way back.
                 if nav::top_item(ui, self.view == View::Library, tr!("БИБЛИОТЕКА", "LIBRARY")).clicked() {
@@ -925,8 +931,8 @@ impl LauncherApp {
                 }
                 ui.add_space(8.0);
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.0, egui::Color32::from_rgb(230, 170, 60));
-                ui.label(egui::RichText::new(tr!("Нет связи со Steam", "No connection to Steam")).color(egui::Color32::from_rgb(230, 170, 60)))
+                ui.painter().circle_filled(dot.center(), 4.0, crate::theme::WARN);
+                ui.label(egui::RichText::new(tr!("Нет связи со Steam", "No connection to Steam")).color(crate::theme::WARN))
                     .on_hover_text(trf!(
                         "Автономный режим: игры из сохраненного списка, запуск через Steam без сети.\n{}",
                         "Offline mode: games from the saved list, launched through Steam without network.\n{}",
@@ -952,7 +958,7 @@ impl LauncherApp {
             // The login form itself is a page in the middle of the window (loginui.rs); the top bar
             // keeps only the name, the window buttons and dragging.
             ui.add_space(4.0);
-            ui.label(egui::RichText::new("VAPORUST").size(14.0).strong().color(theme::TEXT));
+            ui.label(egui::RichText::new("VAPORUST").font(crate::theme::semibold(14.0)).color(theme::TEXT));
             return;
         }
         if !net.message.is_empty() {
@@ -1115,8 +1121,7 @@ pub(crate) fn draw_seg(ui: &mut egui::Ui, seg: chatfmt::Seg, anims: &mut anim::C
             // game's page in Vaporust's store).
             if let Some(appid) = chatfmt::store_app_id(&url) {
                 let pic = format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/header.jpg");
-                let card = ui
-                    .add(egui::Image::new(pic).fit_to_exact_size(egui::vec2(230.0, 107.0)).rounding(3.0).sense(egui::Sense::click()))
+                let card = theme::game_tile(ui, egui::vec2(230.0, 107.0), &pic, "")
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(tr!("Открыть страницу игры в магазине", "Open the game's store page"));
                 if card.clicked() {
@@ -1227,17 +1232,24 @@ impl eframe::App for LauncherApp {
         false
     }
 
-    /// Vaporust closes: the launch thread is cut off, so whatever it froze is unfrozen here.
     /// Screenshot tour: the real mouse over the window must not leave hover effects and tooltips.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         editmenu::inject(raw);
         if self.tour.is_some() {
+            // The mouse "leaves" only when it moved. An event on every frame made egui repaint without a
+            // pause, and with the chat window open the main one never got its turn (the tour hung).
+            let n = raw.events.len();
             raw.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. } | egui::Event::MouseWheel { .. }));
-            raw.events.push(egui::Event::PointerGone);
+            if raw.events.len() != n {
+                raw.events.push(egui::Event::PointerGone);
+            }
         }
     }
 
+    /// Vaporust closes: the launch thread is cut off, so what it froze is unfrozen here and what the own
+    /// steamclient changed in the registry is put back.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        steamdll::restore_all();
         // "Freeze and exit" leaves steamwebhelper frozen on purpose: the next start unfreezes it.
         if !local::KEEP_FROZEN.load(Ordering::Relaxed) {
             local::thaw_leftovers();
@@ -1280,19 +1292,21 @@ impl eframe::App for LauncherApp {
         }
         crate::exp::set(self.settings.experimental);
         crate::lite::set(self.settings.light_mode);
-        crate::lang::set_code(&crate::lang::resolve(&self.settings.language));
+        crate::lang::set_code(crate::lang::resolve(&self.settings.language));
         self.language_tick();
         imgload::ANIMATIONS.store(self.settings.animations, Ordering::Relaxed);
         imgload::ECONOMY.store(self.settings.economy, Ordering::Relaxed);
         imgload::budget_tick(ctx);
         self.memory_tick(ctx);
-        covers::tick(self.steam.as_ref().map(|s| s.dir.as_path()), &self.settings.custom_art);
+        covers::tick(&self.covers, self.steam.as_ref().map(|s| s.dir.as_path()), &self.settings.custom_art);
         self.music_tick(ctx);
         // Network state snapshot per frame so the lock is not held. Copied again only
         // when the state changed (and every 2 s just in case), otherwise the previous copy is used.
         let gen = self.net.gen();
         if gen != self.net_gen || self.net_snap_at.elapsed() >= std::time::Duration::from_secs(2) {
             self.net_snap = self.net.lock().unwrap().clone();
+            // Demo mode: names, avatars and money are replaced in this copy, before anything is drawn.
+            demo::clean(&mut self.net_snap);
             self.net_gen = gen;
             self.snap_count += 1;
             self.net_snap_at = std::time::Instant::now();
@@ -1623,7 +1637,7 @@ impl eframe::App for LauncherApp {
                     let _ = self.tx.send(Cmd::Licenses);
                 }
                 // The table view has no left column - go back to the table with a button.
-                if page_row.is_some() && table_mode && ui.button(tr!("< Все игры", "< All games")).clicked() {
+                if page_row.is_some() && table_mode && crate::theme::text_link(ui, tr!("< Все игры", "< All games")).clicked() {
                     self.lib_page = None;
                 }
                 let action = if let Some(r) = &page_row {
@@ -1652,13 +1666,13 @@ impl eframe::App for LauncherApp {
                         let title = self.list_title(&net);
                         // In the grid the title and count are its own header; the table keeps the title here.
                         if table_mode {
-                            ui.label(egui::RichText::new(format!("{title} ({})", rows.len())).font(theme::semibold(16.0)).color(theme::TEXT));
+                            theme::caps_title(ui, &title, Some(rows.len()));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if self.settings.covers {
-                                ui.selectable_value(&mut self.settings.view, settings::View::List, tr!("Таблица", "Table"))
+                                theme::tab_value(ui, &mut self.settings.view, settings::View::List, tr!("Таблица", "Table"))
                                     .on_hover_text(tr!("Компактный вид: игры таблицей, без обложек", "Compact view: games in a table, no covers"));
-                                ui.selectable_value(&mut self.settings.view, settings::View::Grid, tr!("Плитка", "Grid"));
+                                theme::tab_value(ui, &mut self.settings.view, settings::View::Grid, tr!("Плитка", "Grid"));
                             }
                             if self.settings.random_button
                                 && !rows.is_empty()
@@ -1816,7 +1830,7 @@ impl eframe::App for LauncherApp {
         self.notices_tick(&net);
         self.steam_notifs_tick(&net);
         self.stats_tick(&net);
-        demo::tick(&net);
+
         self.popups_ui(ctx);
         self.custom_tick(ctx);
         self.uninstall_dialog(ctx, &net);
@@ -1845,7 +1859,6 @@ impl eframe::App for LauncherApp {
                 .map(|i| (i.name.clone(), i.done as f32 / i.total as f32)),
         );
         self.zoom_tick(ctx);
-        aurelia::steam_client::CELL_OVERRIDE.store(self.settings.download_cell, std::sync::atomic::Ordering::Relaxed);
         // Startup section (the "Open on startup" setting).
         if !self.start_applied {
             self.start_applied = true;
@@ -1854,26 +1867,25 @@ impl eframe::App for LauncherApp {
                 self.open_store(None, false);
             }
         }
-        self.run_queue(&net);
-        self.guard_partials(&net);
+        // The screenshot tour only looks: it does not save settings, so it must not start downloads.
+        if std::env::var_os("VAPORUST_TOUR").is_none() {
+            self.run_queue(&net);
+            self.guard_partials(&net);
+        }
 
         self.store_window(ctx, &net);
         self.inventory_window(ctx, &net);
         self.social_windows(ctx, &net);
         self.friends_window(ctx, &net);
         self.props_window(ctx, &net);
-        let dynamic_coll = self
-            .collection
-            .as_ref()
-            .is_some_and(|id| net.collections.as_deref().unwrap_or(&[]).iter().any(|c| &c.id == id && c.filter.is_some()));
-        if self.smart_edit.open || self.smart_genre().is_some() || dynamic_coll {
-            // Game tags come from the store: asked once for all library games (as for the genre filter),
-            // also when a smart collection with a genre rule is chosen (after a restart nothing asked them).
-            if !self.genre_asked && net.account.is_some() {
-                self.genre_asked = true;
-                let ids: Vec<u32> = self.row_map(&net).keys().copied().filter(|id| *id < crate::custom::BASE).collect();
-                let _ = self.tx.send(Cmd::Store(store::StoreCmd::Details(ids)));
-            }
+        // Game tags come from the store: asked once for all library games (as for the genre filter), also
+        // when a list or a home shelf goes by them (after a restart nothing asked them).
+        if !self.genre_asked && net.account.is_some() && !net.owned.is_empty() && (self.smart_edit.open || self.tags_needed(&net)) {
+            self.genre_asked = true;
+            let ids: Vec<u32> = self.row_map(&net).keys().copied().filter(|id| *id < crate::custom::BASE).collect();
+            let _ = self.tx.send(Cmd::Store(store::StoreCmd::Details(ids)));
+        }
+        if self.smart_edit.open {
             let genres = self.known_genres(&net);
             self.smart_dialog(ctx, &genres);
         }
@@ -1914,9 +1926,9 @@ fn main() -> eframe::Result<()> {
     let persistence_path = portable::init();
     accounts::init();
     demo::init();
-    // The proxy from the settings (saved in Aurelia's config.json): Aurelia 0.3 applies it through the
-    // HTTP_PROXY / HTTPS_PROXY / ALL_PROXY variables, set once here, before any thread or runtime starts.
-    aurelia::core::net::install_proxy_env(&aurelia::core::config::load_proxy_config_blocking());
+    // The proxy from the settings: applied through HTTP_PROXY and the like, set once here, before any
+    // thread or runtime starts.
+    http::proxy_env();
     errlog::install_panic_hook();
     // A fresh update that could not start twice is rolled back here (before any window).
     updater::startup_guard();
@@ -1967,7 +1979,8 @@ fn should_resume(err: &str, user_stop: bool, tries: u8) -> bool {
 /// The download error looks like a lost connection (not lack of space, access and the like).
 fn network_error(e: &str) -> bool {
     let t = e.to_lowercase();
-    ["timed out", "timeout", "connection", "network", "cdn", "dns", "reset", "unreachable", "сет", "связ", "offline"]
+    // Our own messages come in the interface language: Russian, Ukrainian and Spanish words too.
+    ["timed out", "timeout", "connection", "network", "cdn", "dns", "reset", "unreachable", "сет", "связ", "offline", "мереж", "зв'яз", "conexi", "la red", "de red"]
         .iter()
         .any(|w| t.contains(w))
 }

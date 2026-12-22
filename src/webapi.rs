@@ -20,6 +20,14 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 
 async fn token(client: &SteamClient) -> Result<String, String> {
     let me = client.my_steam_id().ok_or_else(|| tr!("Нет входа в Steam.", "Not logged in to Steam.").to_string())?;
+    // The site refused the login since then (revoked, expired): a new token, at most once a minute
+    // (some pages answer 403 for their own reasons).
+    if aurelia::web::web_session::take_rejected() {
+        let mut t = TOKEN.lock().unwrap();
+        if t.as_ref().is_some_and(|(.., at)| at.elapsed() > Duration::from_secs(60)) {
+            *t = None;
+        }
+    }
     if let Some((id, t, at)) = TOKEN.lock().unwrap().clone() {
         if id == me && at.elapsed() < Duration::from_secs(3600) {
             return Ok(t);
@@ -81,7 +89,7 @@ pub async fn post(client: &SteamClient, method: &str, params: &[(&str, String)])
         .body(body)
         .send()
         .await
-        .map_err(err)?;
+        .map_err(|e| err(e.without_url()))?;
     let status = resp.status().as_u16();
     if status == 401 || status == 403 {
         // The token was revoked: forget it so the next request gets a new one (as get() does).

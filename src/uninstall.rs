@@ -1,8 +1,8 @@
 //! Uninstalling a game from disk: confirmation (from the game menu and from "Properties") and the removal itself.
 //!
-//! Fully installed games are uninstalled by Aurelia (as before). Unfinished Vaporust downloads
-//! we remove ourselves: their appmanifest is hidden from Steam (see local::stash_manifest),
-//! and Aurelia does not find them - previously such a game stayed on disk with a "Resume" button.
+//! Always the folder shown to the user (local::uninstall_files), never "the game with this number":
+//! a game can be installed in two libraries, and an unfinished download is hidden from Steam
+//! (see local::stash_manifest).
 
 use crate::net::{Cmd, NetState};
 use crate::{local, LauncherApp};
@@ -20,14 +20,19 @@ impl LauncherApp {
         let shared = !self.neighbours(appid).is_empty();
         let Some(g) = self.games.iter().find(|g| g.appid == appid) else { return };
         // A folder shared with other games: its size is not this game's size.
-        let size = if (g.size > 0 && g.ready) || shared { g.size } else { local::dir_size(&g.dir) };
+        let size = if (g.size > 0 && g.ready) || shared { g.size } else { crate::downloads::partial_size(g) };
         self.uninstall_ask = Some((appid, name, size));
     }
 
     /// Confirmation window (on top of the main window).
     pub(crate) fn uninstall_dialog(&mut self, ctx: &egui::Context, net: &NetState) {
-        let Some((appid, name, size)) = self.uninstall_ask.clone() else { return };
+        let Some((appid, name, mut size)) = self.uninstall_ask.clone() else { return };
         let custom = crate::custom::is_custom(appid);
+        if size == 0 && !custom {
+            // An unfinished game: its folder is counted in another thread.
+            size = self.games.iter().find(|g| g.appid == appid).filter(|g| !g.ready).map_or(0, crate::downloads::partial_size);
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
         let steam_running = !custom && self.steam_running();
         // With Steam open an installed game can be uninstalled; an unfinished one Steam may be downloading itself.
         // Own unfinished one (started in Vaporust) - Steam does not download it, it can be removed.
@@ -46,14 +51,14 @@ impl LauncherApp {
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
                 let title = if custom { trf!("Убрать «{name}» из библиотеки?", "Remove \"{name}\" from the library?") } else { trf!("Удалить «{name}»?", "Uninstall \"{name}\"?") };
-                ui.label(egui::RichText::new(title).size(16.0).strong());
+                ui.label(egui::RichText::new(title).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
                 ui.add_space(4.0);
                 if custom {
                     ui.label(tr!("Игра пропадет из библиотеки Vaporust. Файлы игры на диске не удаляются.", "The game disappears from the Vaporust library. The game files on disk are not deleted."));
                 } else if !neighbours.is_empty() {
                     let names: Vec<&str> = neighbours.iter().map(|(_, n)| n.as_str()).collect();
                     ui.label(trf!(
-                        "Эта игра лежит в одной папке с другими: {}. Удалятся только файлы самой «{name}»{}, \n                         остальные игры не пострадают. Нужна связь со Steam: он подскажет, какие файлы ее.", "This game shares a folder with others: {}. Only the files of \"{name}\" itself{} are deleted, the other games are not affected. A connection to Steam is needed: it tells which files are its.",
+                        "Эта игра лежит в одной папке с другими: {}. Удалятся только файлы самой «{name}»{}, остальные игры не пострадают. Нужна связь со Steam: он подскажет, какие файлы ее.", "This game shares a folder with others: {}. Only the files of \"{name}\" itself{} are deleted, the other games are not affected. A connection to Steam is needed: it tells which files are its.",
                         names.join(", "),
                         if size > 0 { format!(" ({})", crate::net::fmt_bytes(size)) } else { String::new() }
                     ));
@@ -75,7 +80,7 @@ impl LauncherApp {
                 };
                 if let Some(b) = blocked {
                     ui.add_space(4.0);
-                    ui.colored_label(egui::Color32::from_rgb(230, 170, 90), b);
+                    ui.colored_label(crate::theme::WARN, b);
                 }
                 if steam_running && ready && blocked.is_none() {
                     ui.weak(tr!("Steam открыт: он заметит удаление после перезапуска.", "Steam is open: it notices the removal after a restart."));
@@ -124,7 +129,7 @@ impl LauncherApp {
             return;
         }
         if game.ready && !game.stashed {
-            let _ = self.tx.send(Cmd::Uninstall { appid, name });
+            let _ = self.tx.send(Cmd::Uninstall { game });
             return;
         }
         *self.launch_status.lock().unwrap() = trf!("Удаляю «{name}»...", "Uninstalling \"{name}\"...");
@@ -167,7 +172,7 @@ impl LauncherApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_max_width(400.0);
-                ui.label(egui::RichText::new(trf!("Установить «{name}»?", "Install \"{name}\"?")).size(16.0).strong());
+                ui.label(egui::RichText::new(trf!("Установить «{name}»?", "Install \"{name}\"?")).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
                 ui.label(tr!("Игра не установлена. Vaporust скачает ее в библиотеку:", "The game is not installed. Vaporust downloads it to the library:"));
                 if let Some(l) = &lib {
                     let free = local::free_space(l).map(crate::net::fmt_bytes).unwrap_or_default();
@@ -220,16 +225,29 @@ impl LauncherApp {
                     }
                 });
             });
-        if go {
-            self.install_ask = None;
-            if let Some((_, lang)) = self.lang_pick.take().filter(|(a, _)| *a == appid) {
+        if go || close {
+            self.answer_install(go, net);
+        }
+    }
+
+    /// "Install" or "Cancel" in that window (also from Big Picture).
+    pub(crate) fn answer_install(&mut self, yes: bool, net: &NetState) {
+        let Some((appid, name)) = self.install_ask.take() else { return };
+        let lang = self.lang_pick.take().filter(|(a, _)| *a == appid);
+        if yes {
+            if let Some((_, lang)) = lang {
                 self.settings.install_lang.insert(appid, lang);
             }
             self.enqueue(appid, name, net);
-        } else if close {
-            self.install_ask = None;
-            self.lang_pick = None;
         }
+    }
+
+    pub(crate) fn ask_install(&mut self, appid: u32, name: String) {
+        self.install_ask = Some((appid, name));
+    }
+
+    pub(crate) fn install_asked(&self) -> bool {
+        self.install_ask.is_some()
     }
 }
 

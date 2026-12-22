@@ -161,17 +161,18 @@ pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st
                 exact: m.timestamp > 0,
                 ..Default::default()
             };
+            let mut dup = false;
             upd(&st, &ctx, |s| {
                 let conv = Arc::make_mut(&mut s.chats).entry(friend).or_default();
                 // Our own message comes back as an echo: SendChat may have added it already
                 // (same server time and number) - then it is not added twice.
-                let dup = line.exact
+                dup = line.exact
                     && conv.lines.iter().rev().take(50).any(|l| l.exact && l.from_self == line.from_self && l.time == line.time && l.ordinal == line.ordinal);
                 if !dup {
                     conv.lines.push(line);
                 }
                 conv.typing_at = None;
-                if !from_self {
+                if !from_self && !dup {
                     conv.unread += 1;
                 }
             });
@@ -179,7 +180,7 @@ pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st
             if stale_task() {
                 break;
             }
-            if !from_self {
+            if !from_self && !dup {
                 // Sound, taskbar flashing, tray dot and a popup notification.
                 let (name, accent) = names
                     .read()

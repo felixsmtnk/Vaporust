@@ -40,16 +40,11 @@ impl LauncherApp {
         let mut open_app: Option<u32> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             theme::centered(ui, 940.0, |ui| {
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    theme::page_title(ui, tr!("Ваша корзина", "Your shopping cart"));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
-                            let _ = self.tx.send(Cmd::CartLoad);
-                        }
-                    });
+                theme::page_head(ui, None, tr!("Ваша корзина", "Your shopping cart"), |ui| {
+                    if theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
+                        let _ = self.tx.send(Cmd::CartLoad);
+                    }
                 });
-                ui.add_space(12.0);
                 let cart = match &net.cart {
                     None => {
                         crate::spin::spinner(ui);
@@ -89,7 +84,7 @@ impl LauncherApp {
                             match app {
                                 Some(a) => {
                                     let url = format!("https://cdn.akamai.steamstatic.com/steam/apps/{a}/capsule_184x69.jpg");
-                                    let r = ui.add(egui::Image::new(url).fit_to_exact_size(size).sense(egui::Sense::click()));
+                                    let r = theme::game_tile(ui, size, &url, "");
                                     if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                         open_app = Some(a);
                                     }
@@ -160,7 +155,7 @@ impl LauncherApp {
                             .on_hover_text(tr!("Откроется корзина Steam в браузере", "The Steam cart opens in the browser"))
                             .clicked()
                         {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab("https://store.steampowered.com/cart/"));
+                            crate::util::open_url(ui.ctx(), "https://store.steampowered.com/cart/");
                         }
                     });
                 });

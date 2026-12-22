@@ -193,7 +193,8 @@ pub fn add(path: &Path, name: &str, exe: &str, args: &str) -> Result<bool, Strin
         return Ok(false);
     }
     let exe_q = format!("\"{exe}\"");
-    let dir = Path::new(exe).parent().map(|p| format!("\"{}\\\"", p.display())).unwrap_or_default();
+    // "C:\" already ends with a slash.
+    let dir = Path::new(exe).parent().map(|p| format!("\"{}\\\"", p.display().to_string().trim_end_matches('\\'))).unwrap_or_default();
     let next = list.iter().filter_map(|(k, _)| k.parse::<u32>().ok()).max().map_or(0, |n| n + 1);
     let s = |v: &str| Node::Str(v.to_string());
     let entry = vec![
@@ -224,9 +225,7 @@ pub fn add(path: &Path, name: &str, exe: &str, args: &str) -> Result<bool, Strin
     if path.exists() && !bak.exists() {
         std::fs::copy(path, &bak).map_err(|e| trf!("копия: {e}", "backup: {e}"))?;
     }
-    let tmp = path.with_file_name("shortcuts.vdf.vaporust.tmp");
-    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    crate::util::write_atomic(path, &bytes).map_err(|e| e.to_string())?;
     Ok(true)
 }
 

@@ -19,6 +19,19 @@ pub enum SteamWinePolicy {
     Disabled,
 }
 
+/// Steam install the stand-in pairs with.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum StandInSteamInstall {
+    /// In-Wine if installed, else host.
+    #[default]
+    Auto,
+    /// Host Steam root and compatdata.
+    Host,
+    /// Aurelia's in-Wine Steam prefix.
+    InWine,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SteamLaunchConfig {
     #[serde(default = "default_true")]
@@ -122,12 +135,24 @@ impl Default for GraphicsLayerConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct UserAppConfig {
-    pub launch_options: String,                 // e.g. "-novid -console"
+    pub launch_options: String, // e.g. "-novid -console"
+    /// One launch's literal game arguments.
+    #[serde(skip)]
+    pub extra_args: Vec<String>,
+    /// One launch's `--steam-mode host`.
+    #[serde(skip)]
+    pub wants_host_steam: bool,
     pub env_variables: HashMap<String, String>, // e.g. {"MANGOHUD": "1"}
     #[serde(default)]
     pub steam_wine_policy: SteamWinePolicy,
     #[serde(default)]
     pub steam_prefix_mode: SteamPrefixMode,
+    /// Per-game stand-in install override.
+    #[serde(default)]
+    pub stand_in_steam_install: Option<StandInSteamInstall>,
+    /// Skip the ownership ticket check.
+    #[serde(default)]
+    pub skip_ticket_check: bool,
     #[serde(default)]
     pub steam_launch_config: SteamLaunchConfig,
     #[serde(default)]
@@ -164,6 +189,7 @@ pub struct OwnedGame {
     pub app_id: u32,
     pub name: String,
     pub playtime_forever_minutes: u32,
+    pub last_played: Option<u32>,
     #[serde(default)]
     pub local_manifest_ids: HashMap<u64, u64>,
     #[serde(default)]
@@ -179,6 +205,7 @@ pub struct LibraryGame {
     pub app_id: u32,
     pub name: String,
     pub playtime_forever_minutes: Option<u32>,
+    pub last_played: Option<u32>,
     pub is_installed: bool,
     pub install_path: Option<String>,
     #[serde(default)]

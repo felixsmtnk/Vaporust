@@ -37,8 +37,10 @@ Vaporust is an alpha, old versions are not updated.
 - **The saved login** (a session key, not the password) is kept encrypted in
   `%USERPROFILE%\.config\Aurelia\session.json`; the encryption key is in the Windows Credential
   Manager. Its state is shown in "Settings -> Account".
-- **No telemetry.** Vaporust talks only to Steam (Valve) servers and to GitHub (update check,
-  which can be turned off).
+- **No telemetry.** By itself Vaporust talks only to Steam (Valve) servers and to GitHub (update check,
+  which can be turned off). Other addresses only with the feature that needs them: pictures from other
+  sites in chat (after "Show"), `api.isthereanydeal.com` (with your own key), `open.er-api.com` (exchange
+  rates for a gift), game servers (server info) and the sites allowed to a plugin.
 - **The error log** (`%APPDATA%\Vaporust\vaporust.log`) is written without the login, SteamID,
   Windows user name and login keys.
 

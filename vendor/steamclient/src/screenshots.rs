@@ -140,12 +140,14 @@ extern "C" fn add_vr(_t: This, _kind: i32, file: *const c_char, _vr_file: *const
 
 /// Whether the game takes its own screenshots (it asked to with
 /// HookScreenshots).
+#[cfg(feature = "overlay")]
 pub fn game_takes_them() -> bool {
     HOOKED.load(Ordering::Relaxed)
 }
 
 /// The screenshot key was pressed: a game that takes its own gets
 /// ScreenshotRequested; otherwise the overlay copies the next frame.
+#[cfg(feature = "overlay")]
 pub fn requested_by_key() {
     if game_takes_them() {
         lock().post(REQUESTED, vec![0]);
@@ -153,6 +155,7 @@ pub fn requested_by_key() {
 }
 
 /// Save a frame the overlay copied, off the game's render thread.
+#[cfg(feature = "overlay")]
 pub fn save_frame(rgb: Vec<u8>, width: u32, height: u32) {
     std::thread::spawn(move || {
         let r = save_rgb(rgb, width, height);
@@ -163,6 +166,7 @@ pub fn save_frame(rgb: Vec<u8>, width: u32, height: u32) {
 }
 
 /// The game window from the screen, when the frame couldn't be copied.
+#[cfg(feature = "overlay")]
 pub fn capture_window() {
     std::thread::spawn(|| {
         let r = capture::game_window().ok_or_else(|| "couldn't capture the game window".to_string()).and_then(|(rgb, w, h)| save_rgb(rgb, w, h));
@@ -253,6 +257,19 @@ mod capture {
             let screen = GetDC(std::ptr::null_mut());
             let mem = CreateCompatibleDC(screen);
             let bmp = CreateCompatibleBitmap(screen, w, h);
+            // Vaporust: out of GDI objects or memory - no screenshot.
+            if screen.is_null() || mem.is_null() || bmp.is_null() {
+                if !bmp.is_null() {
+                    DeleteObject(bmp);
+                }
+                if !mem.is_null() {
+                    DeleteDC(mem);
+                }
+                if !screen.is_null() {
+                    ReleaseDC(std::ptr::null_mut(), screen);
+                }
+                return None;
+            }
             let old = SelectObject(mem, bmp);
             // SRCCOPY | CAPTUREBLT
             let ok = BitBlt(mem, 0, 0, w, h, screen, r[0], r[1], 0x00CC_0020 | 0x4000_0000) != 0;
@@ -263,7 +280,7 @@ mod capture {
             info[8..12].copy_from_slice(&(-h).to_le_bytes());
             info[12..14].copy_from_slice(&1u16.to_le_bytes());
             info[14..16].copy_from_slice(&32u16.to_le_bytes());
-            let mut bgra = vec![0u8; (w * h * 4) as usize];
+            let mut bgra = vec![0u8; w as usize * h as usize * 4];
             let lines = if ok { GetDIBits(mem, bmp, 0, h as u32, bgra.as_mut_ptr().cast(), info.as_mut_ptr(), 0) } else { 0 };
             SelectObject(mem, old);
             DeleteObject(bmp);

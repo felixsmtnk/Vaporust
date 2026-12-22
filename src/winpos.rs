@@ -46,7 +46,7 @@ pub fn fit(p: WinPos, work: (i32, i32, i32, i32)) -> Option<WinPos> {
 #[cfg(windows)]
 pub fn read(prev: Option<WinPos>) -> Option<WinPos> {
     use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, IsZoomed};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed, WINDOWPLACEMENT};
     let hwnd = crate::notify::main_hwnd();
     if hwnd == 0 || crate::notify::in_tray() {
         return None;
@@ -56,7 +56,18 @@ pub fn read(prev: Option<WinPos>) -> Option<WinPos> {
             return None;
         }
         if IsZoomed(hwnd as _) != 0 {
-            return prev.map(|p| WinPos { max: true, ..p });
+            if prev.is_some() {
+                return prev.map(|p| WinPos { max: true, ..p });
+            }
+            // Maximized on the very first run: the normal size from Windows itself.
+            let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
+            wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+            if GetWindowPlacement(hwnd as _, &mut wp) == 0 {
+                return None;
+            }
+            let r = wp.rcNormalPosition;
+            let p = WinPos { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top, max: true };
+            return (p.w >= MIN_W && p.h >= MIN_H).then_some(p);
         }
         let mut r: RECT = std::mem::zeroed();
         if GetWindowRect(hwnd as _, &mut r) == 0 {

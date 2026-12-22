@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.10.2-alpha"><b>Descargar para Windows</b></a> ·
+  <a href="../../releases/tag/v0.11.0-alpha"><b>Descargar para Windows</b></a> ·
   <a href="#contraseña-y-seguridad">Contraseña y seguridad</a> ·
   <a href="#funciones">Funciones</a> ·
   <a href="#preguntas-frecuentes">Preguntas frecuentes</a> ·
@@ -123,7 +123,7 @@ El nombre viene de *vapor* + *Rust*.
 
 1. Necesitas **Windows 10 u 11** y **Steam** instalado, en el que hayas iniciado sesión al menos una
    vez con "Recordar contraseña" marcado.
-2. Descarga `Vaporust-0.10.2-alpha-windows-x64.zip` de la página del [último lanzamiento](../../releases/tag/v0.10.2-alpha)
+2. Descarga `Vaporust-0.11.0-alpha-windows-x64.zip` de la página del [último lanzamiento](../../releases/tag/v0.11.0-alpha)
    (para Windows de 32 bits, `windows-x86`).
 3. Descomprímelo en cualquier carpeta y ejecuta `vaporust.exe`. No hace falta instalarlo.
 4. Inicia sesión en tu cuenta de Steam: contraseña y código de Steam Guard, o un código QR desde la
@@ -141,9 +141,12 @@ Después, Vaporust se actualiza solo: arriba aparece "Vaporust X está disponibl
   guarda en el Administrador de credenciales de Windows. Su estado se muestra en "Ajustes -> Cuenta".
   Si más tarde el almacén de claves no está disponible, el inicio de sesión no se vuelve a guardar en
   lugar de guardarse sin cifrar.
-- **Sin telemetría.** Vaporust solo habla con los servidores de Steam y con GitHub (comprobación de
-  actualizaciones, se puede desactivar en los ajustes). Con otros sitios, solo cuando lo pides: una
-  imagen de otro sitio en el chat se carga tras pulsar "Mostrar", y un enlace se abre tras un aviso.
+- **Sin telemetría.** Por sí mismo, Vaporust solo habla con los servidores de Steam y con GitHub
+  (comprobación de actualizaciones, se puede desactivar en los ajustes). Con otras direcciones, solo cuando
+  usas la función que las necesita: una imagen de otro sitio en el chat (tras pulsar "Mostrar"), el historial
+  de precios de IsThereAnyDeal (solo con tu propia clave), los tipos de cambio de `open.er-api.com` (al
+  comprobar si un regalo sirve para la región de un amigo), el propio servidor de juego y los sitios que
+  indica un complemento y que tú permites. Tu inicio de sesión nunca se envía allí.
 - **Revocar el acceso:** "Cerrar sesión" en el menú "Vaporust" borra el inicio de sesión guardado;
   todos los inicios de sesión a la vez, en la [página de dispositivos de Steam](https://store.steampowered.com/account/authorizeddevices).
 - **Desinstalar:** primero "Ajustes -> Acerca de -> Quitar los cambios de Vaporust en Steam" (los
@@ -202,7 +205,9 @@ del autor en dos PC; otros contadores (memoria confirmada, conjunto de trabajo c
 
 Vaporust no es oficial y modifica por sí mismo archivos de Steam. Cualquier programa de terceros que
 trabaje con Steam conlleva ese riesgo. Los juegos los sigue iniciando el Steam real, y Vaporust no se
-inyecta en los procesos de los juegos. La decisión es tuya; consulta el [aviso legal](#aviso-legal).
+inyecta en los procesos de los juegos. Hay una sola excepción, desactivada por defecto: con el "steamclient
+propio" experimental, un juego iniciado sin Steam carga nuestra biblioteca en lugar de la de Steam (nunca en
+juegos con sistema antitrampas). La decisión es tuya; consulta el [aviso legal](#aviso-legal).
 </details>
 
 <details>
@@ -260,7 +265,7 @@ Steam viene de Aurelia; la interfaz y todo lo demás son propios.
 ## Cómo funciona
 
 - **Red de Steam** (inicio de sesión, descargas, amigos, chat): la biblioteca [Aurelia](https://github.com/Drackrath/Aurelia);
-  su copia modificada está en `vendor/aurelia` (versión 0.5.7) y los cambios se enumeran en
+  su copia modificada está en `vendor/aurelia` (versión 0.7.1) y los cambios se enumeran en
   [`VAPORUST_CHANGES.md`](vendor/aurelia/VAPORUST_CHANGES.md).
 - **Interfaz**: [egui](https://github.com/emilk/egui), sin navegador. El ruso y el inglés están juntos
   en el código (`tr!("Готово.", "Done.")`); los demás idiomas son archivos `lang/<código>.tsv` (el

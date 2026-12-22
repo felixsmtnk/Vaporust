@@ -4,6 +4,7 @@ use crate::app::cli::*;
 use crate::app::commands::*;
 use crate::app::daemon;
 use anyhow::{Result, bail};
+use aurelia::steam_client::workshop_publish::ItemChanges;
 use clap::Parser;
 
 /// ASCII-art banner shown when `aurelia` is run with no subcommand.
@@ -47,6 +48,12 @@ pub(crate) fn main() {
 /// Whether this invocation must run in **this** process rather than being forwarded
 /// to the session daemon.
 ///
+/// Old `config steamworks-client` spelling used.
+pub(crate) fn deprecated_command_used(argv: &[String]) -> bool {
+    argv.windows(2)
+        .any(|w| w[0] == "config" && w[1] == "steamworks-client")
+}
+
 /// Interactive `login` (default credential prompts, `--qr`, or `--code`/`--pin`) needs
 /// the real terminal: it reads the username and **masks the password**. Forwarding it
 /// would run `rpassword` inside the daemon — a process with no access to the user's tty
@@ -152,9 +159,15 @@ async fn async_main() {
         aurelia::logging::init_cli_logging(cli.verbose);
     }
 
+    let argv: Vec<String> = std::env::args().collect();
+    if deprecated_command_used(&argv) {
+        tracing::warn!("`aurelia config steamworks-client` is now `aurelia config aureliaworks`");
+    }
+
     // Bare `aurelia daemon`: become the shared-session server. Never forwards.
     if let Command::Daemon {
         socket,
+        owner_pid,
         command: None,
     } = &cli.command
     {
@@ -162,13 +175,15 @@ async fn async_main() {
             // SAFETY: single-threaded at this point (set before any worker spawns).
             unsafe { std::env::set_var("AURELIA_DAEMON_SOCKET", path) };
         }
-        if let Err(e) = daemon::run_server().await {
+        if let Err(e) = daemon::run_server(*owner_pid).await {
             cli_eprintln!("daemon error: {e:#}");
             std::process::exit(1);
         }
         return;
     }
 
+    // Local and daemon launches alike.
+    aurelia::launch::stand_in_dll::set_token_issuer(daemon::issue_game_token);
     let local_only = must_run_locally(&cli);
 
     // Thin client: forward this command to a running daemon (auto-spawning one if
@@ -189,6 +204,8 @@ async fn async_main() {
         }
     }
 
+    // Local runs point at the daemon too.
+    daemon::publish_socket_path();
     let code = run_and_report(cli).await;
     // Spawned work dies with the process, before its lease can start Steam again.
     aurelia::steam_client::restart_stopped_steam();
@@ -321,6 +338,12 @@ pub(crate) fn absolutize_path_args(command: &mut Command) {
         Command::Config {
             command: ConfigCommand::SteamWineRunner { runner },
         } => proton(runner),
+        // "" clears; `~` expands later.
+        Command::Config {
+            command: ConfigCommand::Aureliaworks { path: Some(p), .. },
+        } if !p.trim().is_empty() && !p.trim_start().starts_with('~') => {
+            *p = user_path_str(std::mem::take(p).trim().to_string());
+        }
         _ => {}
     }
 }
@@ -330,6 +353,7 @@ async fn run(mut cli: Cli) -> Result<()> {
     absolutize_path_args(&mut cli.command);
 
     let json = cli.json;
+    let verbose = cli.verbose > 0;
     match cli.command {
         Command::Login(args) => cmd_login(args, json).await,
         Command::Logout => cmd_logout(json).await,
@@ -339,7 +363,23 @@ async fn run(mut cli: Cli) -> Result<()> {
             collection,
             online,
             check_updates,
-        } => cmd_list(installed, search, collection, online, check_updates, json).await,
+            license,
+            filter,
+        } => {
+            cmd_list(
+                ListArgs {
+                    installed,
+                    search,
+                    collection,
+                    online,
+                    check_updates,
+                    license,
+                    filter,
+                },
+                json,
+            )
+            .await
+        }
         Command::Account => cmd_account(json).await,
         Command::Collections { command } => match command {
             CollectionsCommand::List => cmd_collections_list(json).await,
@@ -379,6 +419,32 @@ async fn run(mut cli: Cli) -> Result<()> {
         },
         Command::Inventory { app_id, context } => cmd_inventory(app_id, context, json).await,
         Command::Wallet => cmd_wallet(json).await,
+        Command::Join {
+            friend,
+            connect,
+            lobby,
+            app,
+            no_launch,
+        } => {
+            let args = crate::app::commands::join::JoinArgs {
+                friend,
+                connect,
+                lobby,
+                app,
+                no_launch,
+            };
+            crate::app::commands::join::cmd_join(args, json).await
+        }
+        Command::Microtxn { command } => match command {
+            MicrotxnCommand::List => crate::app::commands::microtxn::cmd_list(json).await,
+            MicrotxnCommand::Approve { order } => {
+                crate::app::commands::microtxn::cmd_decide(order, true, json).await
+            }
+            MicrotxnCommand::Deny { order } => {
+                crate::app::commands::microtxn::cmd_decide(order, false, json).await
+            }
+        },
+        Command::Overlay { app_id } => crate::app::commands::overlay::cmd_overlay(app_id).await,
         Command::Market { command } => match command {
             MarketCommand::Price {
                 app_id,
@@ -430,6 +496,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             }
         },
         Command::Libraries => cmd_libraries(json).await,
+        Command::Doctor => cmd_doctor(json, verbose).await,
         Command::Uninstall {
             app_id,
             delete_prefix,
@@ -480,6 +547,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             steam,
             platform,
             steam_mode,
+            steam_install,
+            no_ticket_check,
             launch_option,
             no_update,
             skip_shaders,
@@ -488,7 +557,11 @@ async fn run(mut cli: Cli) -> Result<()> {
             let target = PlayTarget {
                 platform,
                 steam_mode,
+                steam_install,
+                no_ticket_check,
                 launch_option,
+                extra_args: Vec::new(),
+                launch_command_line: None,
             };
             let wait = PlayWait {
                 skip_shaders,
@@ -509,7 +582,10 @@ async fn run(mut cli: Cli) -> Result<()> {
             };
             cmd_play(app_id, run, target, wait, no_update, json).await
         }
-        Command::Shaders { app_id, force } => cmd_shaders(app_id, force, json).await,
+        Command::Shaders {
+            app_id, skip: true, ..
+        } => cmd_shaders_skip(app_id, json),
+        Command::Shaders { app_id, force, .. } => cmd_shaders(app_id, force, json).await,
         Command::LaunchTargets { app_id, steam } => cmd_launch_targets(app_id, steam, json).await,
         Command::Running => cmd_running(json),
         Command::Stop { app_id, force } => cmd_stop(app_id, force, json).await,
@@ -631,7 +707,11 @@ async fn run(mut cli: Cli) -> Result<()> {
             ConfigCommand::PlatformSwitchInstall { mode } => {
                 cmd_config_platform_switch_install(mode, json).await
             }
+            ConfigCommand::UpdateStaging { mode } => cmd_config_update_staging(mode, json).await,
             ConfigCommand::DownloadLimit { kbit } => cmd_config_download_limit(kbit, json).await,
+            ConfigCommand::DownloadRegion { region, list } => {
+                cmd_config_download_region(&region, list, json).await
+            }
             ConfigCommand::DaemonIdleTimeout { minutes } => {
                 cmd_config_daemon_idle_timeout(minutes, json).await
             }
@@ -640,6 +720,37 @@ async fn run(mut cli: Cli) -> Result<()> {
                 cmd_config_hide_uninstalled_launch_options(mode, json).await
             }
             ConfigCommand::CloudSync { mode } => cmd_config_cloud_sync(mode, json).await,
+            ConfigCommand::Aureliaworks {
+                mode,
+                path,
+                install,
+                stats_writes,
+                allow,
+                disallow,
+                cloud_write,
+                workshop_publish,
+                steam_install,
+                ticket_check,
+                yes,
+            } => {
+                cmd_config_aureliaworks(
+                    AureliaworksArgs {
+                        mode,
+                        path,
+                        install,
+                        steam_install,
+                        ticket_check,
+                        stats_writes,
+                        allow,
+                        disallow,
+                        cloud_write,
+                        workshop_publish,
+                        yes,
+                    },
+                    json,
+                )
+                .await
+            }
             ConfigCommand::AnticheatAutoInstall { mode } => {
                 cmd_config_anticheat_auto_install(mode, json).await
             }
@@ -697,6 +808,31 @@ async fn run(mut cli: Cli) -> Result<()> {
             }
             WorkshopCommand::Uninstall { ids, no_recurse } => {
                 cmd_workshop_uninstall(ids, no_recurse, json).await
+            }
+            WorkshopCommand::Publish {
+                app_id,
+                item,
+                content,
+                title,
+                description,
+                preview,
+                tags,
+                visibility,
+                change_note,
+                yes,
+            } => {
+                let changes = ItemChanges {
+                    id: item.unwrap_or(0),
+                    content,
+                    title,
+                    description,
+                    preview,
+                    tags: (!tags.is_empty()).then_some(tags),
+                    visibility: visibility.map(VisibilityArg::number),
+                    note: change_note,
+                    ..ItemChanges::default()
+                };
+                cmd_workshop_publish(app_id, changes, yes, json).await
             }
             WorkshopCommand::Subscribe {
                 ids,

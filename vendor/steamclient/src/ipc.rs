@@ -4,7 +4,8 @@ use crate::protocol::{ENV_IPC, Envelope, Reply, Request};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::time::{Duration, Instant};
 
-const MAX_IPC_REPLY: u64 = 64 << 20;
+/// Vaporust gives ISteamHTTP answers of up to 64 MiB, a third more as base64.
+const MAX_IPC_REPLY: u64 = 96 << 20;
 
 /// `(pipe path, token)` from the environment SteamInRust gave the game.
 pub fn target() -> Option<(String, String)> {
@@ -28,8 +29,8 @@ fn open(pipe: &str) -> std::io::Result<std::os::unix::net::UnixStream> {
 /// reached (closed, signed out) or answered nonsense.
 pub fn request(req: Request) -> Option<Reply> {
     let (pipe, token) = target()?;
-    let what = format!("{req:?}");
-    let what = &what[..what.len().min(60)];
+    // Vaporust: by characters - a cut inside one would panic, and so end the game.
+    let what: String = format!("{req:?}").chars().take(60).collect();
     let started = Instant::now();
     // The server makes a new pipe instance after each connection; a busy
     // pipe just means another request is being accepted right now.
@@ -45,7 +46,7 @@ pub fn request(req: Request) -> Option<Reply> {
             }
         }
     };
-    exchange(&file, token, req, what, started)
+    exchange(&file, token, req, &what, started)
 }
 
 /// Write the request line, read the reply line.
@@ -67,7 +68,7 @@ where
         return None;
     }
     if !reply.ends_with('\n') {
-        crate::log!("ipc: reply truncated or exceeded 64 MiB limit");
+        crate::log!("ipc: reply truncated or too large");
         return None;
     }
     let parsed = serde_json::from_str::<Reply>(reply.trim());
@@ -108,11 +109,12 @@ mod tests {
     }
 
     #[test]
-    fn exchange_bounds_reply_at_64_mib() {
-        let pipe = FloodPipe { read_bytes: AtomicUsize::new(0), limit: 68 << 20 };
+    fn exchange_bounds_reply() {
+        let max = MAX_IPC_REPLY as usize;
+        let pipe = FloodPipe { read_bytes: AtomicUsize::new(0), limit: max + (4 << 20) };
         let got = exchange(&pipe, "tok".into(), Request::Poll, "Poll", Instant::now());
         assert!(got.is_none());
         let read = pipe.read_bytes.load(Ordering::Relaxed);
-        assert!(read <= (64 << 20) + 16 * 1024, "read_line was not bounded at 64 MiB: read {read} bytes");
+        assert!(read <= max + 16 * 1024, "read_line was not bounded: read {read} bytes");
     }
 }

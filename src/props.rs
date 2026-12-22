@@ -34,8 +34,15 @@ pub struct PropsWin {
     move_idx: usize,
     confirm_uninstall: bool,
     /// Game folder size if appmanifest does not have it (an unfinished game).
-    dir_size: Option<u64>,
-    note: Option<String>,
+    dir_size: Option<crate::util::Later<u64>>,
+    /// Result of the last action: (went wrong, text).
+    note: Option<(bool, String)>,
+    /// Save backup or restore running in its own thread.
+    job: Option<crate::util::Later<Result<String, String>>>,
+    /// What the page needs from the disk, read once a second.
+    disk: Option<(std::time::Instant, Disk)>,
+    /// Which cloud files are on this PC.
+    on_disk: Option<(std::time::Instant, Vec<bool>)>,
     // Workshop: subscriptions already requested.
     ws_loaded: bool,
     // Rollback: entered version numbers per depot.
@@ -46,46 +53,31 @@ pub struct PropsWin {
     restore_confirm: Option<std::path::PathBuf>,
 }
 
-const YELLOW: egui::Color32 = egui::Color32::from_rgb(230, 170, 60);
-const GREEN: egui::Color32 = egui::Color32::from_rgb(110, 200, 110);
-
-/// Russian name of a Steam language (keys as in appinfo).
-fn lang_name(key: &str) -> String {
-    let n = match key {
-        "english" => tr!("Английский", "English"),
-        "russian" => tr!("Русский", "Russian"),
-        "ukrainian" => tr!("Украинский", "Ukrainian"),
-        "german" => tr!("Немецкий", "German"),
-        "french" => tr!("Французский", "French"),
-        "italian" => tr!("Итальянский", "Italian"),
-        "spanish" => tr!("Испанский (Испания)", "Spanish (Spain)"),
-        "latam" => tr!("Испанский (Латинская Америка)", "Spanish (Latin America)"),
-        "brazilian" => tr!("Португальский (Бразилия)", "Portuguese (Brazil)"),
-        "portuguese" => tr!("Португальский", "Portuguese"),
-        "polish" => tr!("Польский", "Polish"),
-        "czech" => tr!("Чешский", "Czech"),
-        "turkish" => tr!("Турецкий", "Turkish"),
-        "japanese" => tr!("Японский", "Japanese"),
-        "koreana" => tr!("Корейский", "Korean"),
-        "schinese" => tr!("Китайский (упрощенный)", "Chinese (Simplified)"),
-        "tchinese" => tr!("Китайский (традиционный)", "Chinese (Traditional)"),
-        "dutch" => tr!("Нидерландский", "Dutch"),
-        "hungarian" => tr!("Венгерский", "Hungarian"),
-        "swedish" => tr!("Шведский", "Swedish"),
-        "finnish" => tr!("Финский", "Finnish"),
-        "danish" => tr!("Датский", "Danish"),
-        "norwegian" => tr!("Норвежский", "Norwegian"),
-        "romanian" => tr!("Румынский", "Romanian"),
-        "bulgarian" => tr!("Болгарский", "Bulgarian"),
-        "greek" => tr!("Греческий", "Greek"),
-        "thai" => tr!("Тайский", "Thai"),
-        "vietnamese" => tr!("Вьетнамский", "Vietnamese"),
-        "arabic" => tr!("Арабский", "Arabic"),
-        "indonesian" => tr!("Индонезийский", "Indonesian"),
-        other => return other.to_string(),
-    };
-    n.to_string()
+#[derive(Clone)]
+struct Disk {
+    acf: local::AcfInfo,
+    auto_update: u8,
+    depots: std::collections::BTreeMap<u32, u64>,
+    sizes: std::collections::HashMap<u32, u64>,
+    relink: Vec<std::path::PathBuf>,
+    /// The same game in another library too: checking and moving would take the first copy found.
+    twice: bool,
 }
+
+/// The result of an action for the bottom row; `touched` - the game files are read again.
+fn said(touched: &mut bool, r: Result<String, String>) -> Option<(bool, String)> {
+    *touched = true;
+    Some(match r {
+        Ok(t) => (false, t),
+        Err(t) => (true, t),
+    })
+}
+
+const RED: egui::Color32 = crate::theme::ERROR;
+const YELLOW: egui::Color32 = crate::theme::WARN;
+const GREEN: egui::Color32 = crate::theme::GOOD;
+
+use crate::uninstall::steam_language_name as lang_name;
 
 fn branch_name(key: &str) -> String {
     if key.is_empty() || key == "public" {
@@ -124,6 +116,20 @@ fn fmt_date(unix: u64) -> String {
         .unwrap_or_default()
 }
 
+impl PropsWin {
+    /// Which page to show during the screenshot tour.
+    pub(crate) fn tour_tab(&mut self, step: &str) {
+        self.tab = match step {
+            "props_betas" => Tab::Betas,
+            "props_files" => Tab::Files,
+            "props_dlc" => Tab::Dlc,
+            "props_cloud" => Tab::Cloud,
+            "props_workshop" => Tab::Workshop,
+            _ => Tab::General,
+        };
+    }
+}
+
 impl LauncherApp {
     pub(crate) fn open_props(&mut self, appid: u32, name: String) {
         if crate::custom::is_custom(appid) {
@@ -132,10 +138,10 @@ impl LauncherApp {
         }
         let lc_path = self.steam.as_ref().and_then(|s| launchopts::find_localconfig(&s.dir));
         let (launch, note) = match &lc_path {
-            None => (String::new(), Some(tr!("Не найден файл настроек Steam (localconfig.vdf).", "Steam settings file (localconfig.vdf) not found.").to_string())),
+            None => (String::new(), Some((true, tr!("Не найден файл настроек Steam (localconfig.vdf).", "Steam settings file (localconfig.vdf) not found.").to_string()))),
             Some(p) => match launchopts::read(p, appid) {
                 Ok(v) => (v, None),
-                Err(e) => (String::new(), Some(e)),
+                Err(e) => (String::new(), Some((true, e))),
             },
         };
         self.props = Some(PropsWin {
@@ -151,6 +157,9 @@ impl LauncherApp {
             confirm_uninstall: false,
             dir_size: None,
             note,
+            job: None,
+            disk: None,
+            on_disk: None,
             ws_loaded: false,
             dg_inputs: Default::default(),
             drm: None,
@@ -202,6 +211,11 @@ impl LauncherApp {
         let logged_in = net.account.is_some();
         let my_id = net.my_id;
         let steam_dir = self.steam.as_ref().map(|s| s.dir.clone());
+        let mut touched = false;
+        if let Some(r) = w.job.as_ref().and_then(|j| j.get()).cloned() {
+            w.note = said(&mut touched, r);
+            w.job = None;
+        }
 
         // As the Steam game properties: a dark column of sections on the left.
         egui::SidePanel::left("props_tabs")
@@ -227,16 +241,16 @@ impl LauncherApp {
             });
 
         // Bottom row: result of the last action (panels are declared before the central one).
-        if let Some(n) = &w.note {
+        if let Some((bad, n)) = &w.note {
             egui::TopBottomPanel::bottom("props_note").show_inside(ui, |ui| {
-                ui.colored_label(GREEN, n);
+                ui.colored_label(if *bad { RED } else { GREEN }, n);
             });
         }
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(crate::theme::BG()).inner_margin(egui::Margin { left: 20.0, right: 14.0, top: 12.0, bottom: 8.0 })).show_inside(ui, |ui| {
             ui.label(egui::RichText::new(&w.name).font(crate::theme::semibold(20.0)).color(egui::Color32::WHITE));
             if steam_running {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
                         YELLOW,
                         tr!("Steam открыт: менять настройки и файлы игры можно, когда он закрыт.", "Steam is open: game settings and files can be changed when it is closed."),
@@ -246,19 +260,34 @@ impl LauncherApp {
                     }
                 });
             }
-            let locked = steam_running || busy || op_active;
+            let locked = steam_running || busy || op_active || w.job.is_some();
             ui.separator();
             let Some(game) = game else {
                 ui.label(tr!("Игра не установлена.", "The game is not installed."));
                 return;
             };
             let acf_path = local::appmanifest_path(&game);
-            let acf = local::read_acf(&acf_path);
+            if w.disk.as_ref().is_none_or(|d| d.0.elapsed().as_millis() > 1000) {
+                w.disk = Some((
+                    std::time::Instant::now(),
+                    Disk {
+                        acf: local::read_acf(&acf_path),
+                        auto_update: local::acf_top(&acf_path, "AutoUpdateBehavior").and_then(|v| v.parse().ok()).unwrap_or(0),
+                        depots: local::installed_depots(&acf_path),
+                        sizes: local::installed_depot_sizes(&acf_path).into_iter().collect(),
+                        relink: steam_dir.as_ref().map(|d| local::relink_candidates(d, &game)).unwrap_or_default(),
+                        twice: self.libraries.iter().filter(|l| l.join("steamapps").join(format!("appmanifest_{}.acf", w.appid)).is_file()).count() > 1,
+                    },
+                ));
+            }
+            let disk = w.disk.as_ref().map(|d| d.1.clone()).unwrap();
+            let acf = disk.acf.clone();
             // For unfinished games (especially those hidden from Steam) the appmanifest size is 0 - count by the folder.
             let disk_size = if acf.size_on_disk > 0 && game.ready {
                 acf.size_on_disk
             } else {
-                *w.dir_size.get_or_insert_with(|| local::dir_size(&game.dir))
+                let dir = game.dir.clone();
+                w.dir_size.get_or_insert_with(|| crate::util::Later::new(ctx, move || local::dir_size(&dir))).get().copied().unwrap_or(0)
             };
 
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match w.tab {
@@ -281,9 +310,9 @@ impl LauncherApp {
                                 match launchopts::write(p, w.appid, &w.launch_text) {
                                     Ok(()) => {
                                         w.launch_saved = w.launch_text.trim().to_string();
-                                        w.note = Some(tr!("Параметры запуска сохранены.", "Launch options saved.").into());
+                                        w.note = Some((false, tr!("Параметры запуска сохранены.", "Launch options saved.").into()));
                                     }
-                                    Err(e) => w.note = Some(e),
+                                    Err(e) => w.note = Some((true, e)),
                                 }
                             }
                         }
@@ -296,7 +325,7 @@ impl LauncherApp {
                     // Steam's "Properties -> Updates"). Change only while Steam is closed.
                     ui.add_space(12.0);
                     crate::theme::caps_title(ui, tr!("Обновления", "Updates"), None);
-                    let cur: u8 = local::acf_top(&acf_path, "AutoUpdateBehavior").and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let cur = disk.auto_update;
                     let names = [
                         (0u8, tr!("Всегда обновлять эту игру", "Always keep this game updated")),
                         (1, tr!("Обновлять только при запуске", "Only update when I launch it")),
@@ -316,10 +345,8 @@ impl LauncherApp {
                     .response
                     .on_disabled_hover_text(tr!("Сначала закройте Steam", "Close Steam first"));
                     if pick != cur {
-                        w.note = Some(match local::set_acf_top(&acf_path, "AutoUpdateBehavior", &pick.to_string()) {
-                            Ok(()) => tr!("Настройка обновлений сохранена.", "Update setting saved.").into(),
-                            Err(e) => e,
-                        });
+                        let r = local::set_acf_top(&acf_path, "AutoUpdateBehavior", &pick.to_string());
+                        w.note = said(&mut touched, r.map(|_| tr!("Настройка обновлений сохранена.", "Update setting saved.").into()));
                     }
                     ui.weak(tr!("Так же, как в Steam. Vaporust сам игры в фоне не обновляет: кнопка «Обновить» появляется, когда обновление есть.", "The same as in Steam. Vaporust does not update games in the background itself: the \"Update\" button appears when an update is available."));
 
@@ -366,7 +393,7 @@ impl LauncherApp {
                             let (ok, text) = r.verdict();
                             let color = match ok {
                                 Some(true) => GREEN,
-                                Some(false) => egui::Color32::from_rgb(230, 110, 110),
+                                Some(false) => crate::theme::ERROR,
                                 None => YELLOW,
                             };
                             ui.colored_label(color, text);
@@ -382,12 +409,12 @@ impl LauncherApp {
                             if direct && ok == Some(false) {
                                 ui.colored_label(YELLOW, tr!("Галочку лучше снять: игра будет запускаться через Steam.", "Better uncheck it: the game will be launched through Steam."));
                             }
-                            if ui.small_button(tr!("Проверить еще раз", "Check again")).clicked() {
+                            if ui.button(tr!("Проверить еще раз", "Check again")).clicked() {
                                 w.drm = None;
                             }
                         }
                     }
-                    ui.weak(tr!("Без Steam не работают достижения, облачные сохранения, оверлей и учет времени в игре.", "Without Steam, achievements, cloud saves, the overlay and playtime tracking do not work."));
+                    ui.weak(tr!("Без Steam не работают облачные сохранения и оверлей. Достижения и время в игре - только со своим steamclient (экспериментальная функция в «Настройках»).", "Without Steam, cloud saves and the overlay do not work. Achievements and playtime - only with our own steamclient (an experimental feature in \"Settings\")."));
 
                     ui.add_space(12.0);
                     crate::theme::caps_title(ui, tr!("Скрипты запуска", "Launch scripts"), None);
@@ -453,13 +480,10 @@ impl LauncherApp {
                                     .add_enabled(!locked && *choice != current, egui::Button::new(tr!("Применить", "Apply")))
                                     .clicked()
                                 {
-                                    w.note = Some(match local::set_user_config(&acf_path, "language", choice) {
-                                        Ok(()) => trf!(
-                                            "Язык: {}. Нажмите «Обновить сейчас» (или Steam докачает файлы при следующем «Играть»).", "Language: {}. Press \"Update now\" (or Steam downloads the files at the next \"Play\").",
-                                            lang_name(choice)
-                                        ),
-                                        Err(e) => e,
-                                    });
+                                    w.note = said(&mut touched, local::set_user_config(&acf_path, "language", choice).map(|_| trf!(
+                                        "Язык: {}. Нажмите «Обновить сейчас» (или Steam докачает файлы при следующем «Играть»).", "Language: {}. Press \"Update now\" (or Steam downloads the files at the next \"Play\").",
+                                        lang_name(choice)
+                                    )));
                                 }
                             });
                             if acf.language_pending() {
@@ -507,7 +531,9 @@ impl LauncherApp {
                             let current = if acf.user_beta.is_empty() { "public".to_string() } else { acf.user_beta.clone() };
                             let choice = w.beta_choice.get_or_insert_with(|| current.clone());
                             for (b, desc) in branches {
-                                ui.horizontal(|ui| {
+                                // The description goes under the name when it is long: in one row it pushed
+                                // the whole page past the edge of the window.
+                                ui.horizontal_wrapped(|ui| {
                                     ui.radio_value(choice, b.clone(), branch_name(b));
                                     if let Some(d) = desc {
                                         ui.weak(format!("- {d}"));
@@ -520,13 +546,10 @@ impl LauncherApp {
                                 .clicked()
                             {
                                 let key = if choice == "public" { "" } else { choice.as_str() };
-                                w.note = Some(match local::set_user_config(&acf_path, "BetaKey", key) {
-                                    Ok(()) => trf!(
-                                        "Выбрана {}. Нажмите «Обновить сейчас» (или Steam скачает ее при следующем «Играть»).", "{} selected. Press \"Update now\" (or Steam downloads it at the next \"Play\").",
-                                        branch_name(choice)
-                                    ),
-                                    Err(e) => e,
-                                });
+                                w.note = said(&mut touched, local::set_user_config(&acf_path, "BetaKey", key).map(|_| trf!(
+                                    "Выбрана {}. Нажмите «Обновить сейчас» (или Steam скачает ее при следующем «Играть»).", "{} selected. Press \"Update now\" (or Steam downloads it at the next \"Play\").",
+                                    branch_name(choice)
+                                )));
                             }
                         }
                     }
@@ -575,12 +598,12 @@ impl LauncherApp {
                         );
                         ui.add_space(4.0);
                         // Real versions: a pinned game has "masking" ones written in its file.
-                        let current = pinned_real.clone().unwrap_or_else(|| local::installed_depots(&acf_path));
+                        let current = pinned_real.clone().unwrap_or_else(|| disk.depots.clone());
                         if current.is_empty() {
                             ui.weak(tr!("В файле игры нет списка хранилищ.", "The game file has no depot list."));
                             return;
                         }
-                        let sizes = local::installed_depot_sizes(&acf_path);
+                        let sizes = &disk.sizes;
                         let descs = data.depots.as_ref().and_then(|r| r.as_ref().ok());
                         egui::Grid::new("dg_grid").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
                             ui.weak(tr!("Часть игры (хранилище)", "Game part (depot)"));
@@ -629,13 +652,13 @@ impl LauncherApp {
                                 .unwrap_or_default();
                             cmds.push(Cmd::Downgrade { appid, name: w.name.clone(), library, overrides });
                             w.dg_inputs.clear();
-                            w.note = Some(tr!("Откат начат - ход загрузки внизу главного окна.", "Rollback started - the download progress is at the bottom of the main window.").into());
+                            w.note = Some((false, tr!("Откат начат - ход загрузки внизу главного окна.", "Rollback started - the download progress is at the bottom of the main window.").into()));
                         }
                     });
                 }
 
                 Tab::Files => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(trf!("Папка: {}", "Folder: {}", game.dir.display()));
                         if ui.button(tr!("Открыть", "Open")).clicked() {
                             local::open_folder(&game.dir);
@@ -657,8 +680,14 @@ impl LauncherApp {
                     }
                     ui.add_space(10.0);
 
+                    if disk.twice {
+                        ui.colored_label(
+                            crate::theme::WARN,
+                            tr!("Игра стоит в двух библиотеках сразу. Проверка и перенос недоступны, пока не удалена лишняя копия.", "The game is installed in two libraries at once. Verifying and moving are unavailable until the extra copy is uninstalled."),
+                        );
+                    }
                     if ui
-                        .add_enabled(!locked && pinned_real.is_none(), egui::Button::new(tr!("Проверить целостность файлов", "Verify integrity of game files")))
+                        .add_enabled(!locked && pinned_real.is_none() && !disk.twice, egui::Button::new(tr!("Проверить целостность файлов", "Verify integrity of game files")))
                         .on_hover_text(tr!("Сравнить файлы с серверами Steam и докачать испорченные. Ход проверки - внизу главного окна.", "Compare the files with Steam servers and re-download damaged ones. The progress is at the bottom of the main window."))
                         .clicked()
                     {
@@ -676,7 +705,7 @@ impl LauncherApp {
                         ui.weak(tr!("Перенос: у Steam одна папка библиотеки, переносить некуда.", "Move: Steam has a single library folder, nowhere to move."));
                     } else {
                         w.move_idx = w.move_idx.min(others.len() - 1);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(tr!("Перенести в:", "Move to:"));
                             egui::ComboBox::from_id_salt("move")
                                 .selected_text(others[w.move_idx].display().to_string())
@@ -688,7 +717,7 @@ impl LauncherApp {
                                         ui.selectable_value(&mut w.move_idx, i, format!("{}{free}", l.display()));
                                     }
                                 });
-                            if ui.add_enabled(!locked, egui::Button::new(tr!("Перенести", "Move"))).clicked() {
+                            if ui.add_enabled(!locked && !disk.twice, egui::Button::new(tr!("Перенести", "Move"))).clicked() {
                                 cmds.push(Cmd::Move {
                                     appid: w.appid,
                                     name: w.name.clone(),
@@ -700,7 +729,7 @@ impl LauncherApp {
 
                     // Relink: the game files already lie in another library (moved manually).
                     if let Some(steam) = self.steam.clone() {
-                        for lib in local::relink_candidates(&steam.dir, &game) {
+                        for lib in disk.relink.iter().cloned() {
                             ui.add_space(6.0);
                             ui.weak(trf!("Папка этой игры есть и в библиотеке {}.", "This game's folder is also in library {}.", lib.display()));
                             if ui
@@ -712,13 +741,13 @@ impl LauncherApp {
                                 )
                                 .clicked()
                             {
-                                w.note = Some(match local::relink_game(&steam.dir, &game, &lib) {
-                                    Ok(p) => {
-                                        self.rescan_needed.store(true, std::sync::atomic::Ordering::Relaxed);
-                                        trf!("Готово: игра теперь в {}.", "Done: the game is now in {}.", p.display())
-                                    }
-                                    Err(e) => trf!("Не получилось: {e}", "Failed: {e}"),
-                                });
+                                let r = local::relink_game(&steam.dir, &game, &lib);
+                                if r.is_ok() {
+                                    self.rescan_needed.store(true, std::sync::atomic::Ordering::Relaxed);
+                                }
+                                w.note = said(&mut touched, r
+                                    .map(|p| trf!("Готово: игра теперь в {}.", "Done: the game is now in {}.", p.display()))
+                                    .map_err(|e| trf!("Не получилось: {e}", "Failed: {e}")));
                             }
                         }
                     }
@@ -729,13 +758,13 @@ impl LauncherApp {
                             w.confirm_uninstall = true;
                         }
                     } else {
-                        ui.colored_label(egui::Color32::from_rgb(230, 110, 110), trf!(
+                        ui.colored_label(crate::theme::ERROR, trf!(
                             "Удалить «{}» с диска? Будет удалена папка игры ({}). Игра останется на аккаунте, \
                              сохранения в облаке Steam не пострадают.", "Remove \"{}\" from the disk? The game folder ({}) will be deleted. The game stays on the account, saves in the Steam cloud are not affected.",
                             w.name,
                             net::fmt_bytes(disk_size)
                         ));
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui.add_enabled(!locked, egui::Button::new(tr!("Да, удалить", "Yes, uninstall"))).clicked() {
                                 do_uninstall = true;
                                 w.confirm_uninstall = false;
@@ -772,7 +801,7 @@ impl LauncherApp {
                                     unknown.push(d.app_id);
                                     trf!("Дополнение без названия (№ {})", "DLC without a name (No. {})", d.app_id)
                                 });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if d.owned && d.installed {
                                     let mut on = !d.disabled;
                                     if crate::theme::switch(ui, !locked, &mut on, name.as_str()).changed() {
@@ -802,7 +831,7 @@ impl LauncherApp {
                             cmds.push(Cmd::ResolveApps(unknown));
                         }
                         if let Some(e) = &data.error {
-                            ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+                            ui.colored_label(crate::theme::ERROR, e);
                         }
                     }
                 },
@@ -870,7 +899,7 @@ impl LauncherApp {
                                 ui.weak(trf!("Пропущено (неизвестная папка сохранений): {}", "Skipped (unknown save folder): {}", o.skipped));
                             }
                             for f in &o.failed {
-                                ui.colored_label(egui::Color32::from_rgb(230, 110, 110), f);
+                                ui.colored_label(crate::theme::ERROR, f);
                             }
                             if !o.conflicts.is_empty() {
                                 ui.colored_label(
@@ -887,7 +916,7 @@ impl LauncherApp {
                                         net::fmt_bytes(*cloud)
                                     ));
                                 }
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if ui.add_enabled(can, egui::Button::new(tr!("Взять из облака", "Take from cloud"))).clicked() {
                                         go = Some((2, Some(true)));
                                     }
@@ -898,7 +927,7 @@ impl LauncherApp {
                             }
                         }
                         Some(Err(e)) => {
-                            ui.colored_label(egui::Color32::from_rgb(230, 110, 110), trf!("Не получилось: {e}", "Failed: {e}"));
+                            ui.colored_label(crate::theme::ERROR, trf!("Не получилось: {e}", "Failed: {e}"));
                         }
                         None => {}
                     }
@@ -937,7 +966,7 @@ impl LauncherApp {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(tr!("Сохранения на этом ПК:", "Saves on this PC:"));
                                 ui.monospace(b.display().to_string());
-                                if ui.small_button(tr!("Открыть папку", "Open folder")).clicked() {
+                                if ui.button(tr!("Открыть папку", "Open folder")).clicked() {
                                     let dir = if b.is_dir() { b.clone() } else { b.parent().unwrap_or(b).to_path_buf() };
                                     local::open_folder(&dir);
                                 }
@@ -948,23 +977,27 @@ impl LauncherApp {
                             crate::theme::caps_title(ui, tr!("Резервные копии", "Backups"), None);
                             if ui
                                 .button(tr!("Сделать копию", "Make a backup"))
-                                .on_hover_text(tr!("Сложить сохранения с этого ПК в zip-архив (Документы\\Vaporust\\Сохранения)", "Put the saves from this PC into a zip archive (Documents\\Vaporust\\Сохранения)"))
+                                .on_hover_text(trf!("Сложить сохранения с этого ПК в zip-архив ({})", "Put the saves from this PC into a zip archive ({})", crate::backup::game_dir(&w.name).display()))
                                 .clicked()
+                                && w.job.is_none()
                             {
                                 let paths: Vec<std::path::PathBuf> = local.iter().flatten().cloned().collect();
-                                w.note = Some(match crate::backup::backup(&w.name, &paths) {
-                                    Ok((p, n)) => trf!("Копия сделана: {} (файлов: {n}).", "Backup made: {} (files: {n}).", p.display()),
-                                    Err(e) => e,
-                                });
+                                let name = w.name.clone();
+                                w.job = Some(crate::util::Later::new(ctx, move || {
+                                    crate::backup::backup(&name, &paths).map(|(p, n)| trf!("Копия сделана: {} (файлов: {n}).", "Backup made: {} (files: {n}).", p.display()))
+                                }));
                             }
-                            if ui.small_button(tr!("Открыть папку копий", "Open the backups folder")).clicked() {
+                            if w.job.is_some() {
+                                crate::spin::spinner(ui);
+                            }
+                            if ui.button(tr!("Открыть папку копий", "Open the backups folder")).clicked() {
                                 let d = crate::backup::game_dir(&w.name);
                                 let _ = std::fs::create_dir_all(&d);
                                 local::open_folder(&d);
                             }
                         });
                         for (zip, time, size) in crate::backup::list(&w.name).into_iter().take(8) {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 let when: chrono::DateTime<chrono::Local> = time.into();
                                 ui.label(when.format("%d.%m.%Y %H:%M").to_string());
                                 ui.weak(net::fmt_bytes(size));
@@ -975,16 +1008,19 @@ impl LauncherApp {
                                         // If the backup failed (no space, no access) - replace nothing:
                                         // otherwise the current saves would be lost for good.
                                         let paths: Vec<std::path::PathBuf> = local.iter().flatten().cloned().collect();
-                                        let has_current = paths.iter().any(|p| p.is_file());
-                                        let safety = if has_current { crate::backup::backup(&w.name, &paths).map(|_| true) } else { Ok(false) };
-                                        w.note = Some(match safety {
-                                            Err(e) => trf!("Не восстановлено: не удалось сначала сохранить копию текущих сохранений ({e}). Файлы игры не тронуты.", "Not restored: could not save a backup of the current saves first ({e}). The game files are untouched."),
-                                            Ok(saved) => match crate::backup::restore(&zip, &paths) {
-                                                Ok(n) if saved => trf!("Восстановлено файлов: {n}. Прежние сохранения - в новой копии сверху.", "Files restored: {n}. The previous saves are in the new backup at the top."),
-                                                Ok(n) => trf!("Восстановлено файлов: {n}.", "Files restored: {n}."),
-                                                Err(e) => e,
-                                            },
-                                        });
+                                        let (name, zip) = (w.name.clone(), zip.clone());
+                                        w.job = Some(crate::util::Later::new(ctx, move || {
+                                            let has_current = paths.iter().any(|p| p.is_file());
+                                            if has_current {
+                                                crate::backup::backup(&name, &paths).map_err(|e| trf!("Не восстановлено: не удалось сначала сохранить копию текущих сохранений ({e}). Файлы игры не тронуты.", "Not restored: could not save a backup of the current saves first ({e}). The game files are untouched."))?;
+                                            }
+                                            let n = crate::backup::restore(&zip, &paths)?;
+                                            Ok(if has_current {
+                                                trf!("Восстановлено файлов: {n}. Прежние сохранения - в новой копии сверху.", "Files restored: {n}. The previous saves are in the new backup at the top.")
+                                            } else {
+                                                trf!("Восстановлено файлов: {n}.", "Files restored: {n}.")
+                                            })
+                                        }));
                                         w.restore_confirm = None;
                                     }
                                     if ui.button(tr!("Нет", "No")).clicked() {
@@ -1007,7 +1043,11 @@ impl LauncherApp {
                         ui.label(trf!("Файлов в облаке: {}, всего {}", "Files in the cloud: {}, total {}", files.len(), net::fmt_bytes(total)));
                         ui.separator();
                         egui::Grid::new("cloud").striped(true).num_columns(4).show(ui, |ui| {
-                            for (f, p) in files.iter().zip(&local) {
+                            if w.on_disk.as_ref().is_none_or(|d| d.0.elapsed().as_secs() >= 2 || d.1.len() != local.len()) {
+                                w.on_disk = Some((std::time::Instant::now(), local.iter().map(|p| p.as_ref().is_some_and(|p| p.is_file())).collect()));
+                            }
+                            let there = w.on_disk.as_ref().map(|d| d.1.clone()).unwrap_or_default();
+                            for (i, (f, p)) in files.iter().zip(&local).enumerate() {
                                 let short = match (p, &base) {
                                     (Some(p), Some(b)) => p
                                         .strip_prefix(b)
@@ -1023,7 +1063,7 @@ impl LauncherApp {
                                 ui.label(net::fmt_bytes(f.size));
                                 ui.weak(fmt_date(f.time));
                                 match p {
-                                    Some(p) if p.is_file() => ui.weak(tr!("есть на диске", "on disk")),
+                                    Some(_) if there.get(i) == Some(&true) => ui.weak(tr!("есть на диске", "on disk")),
                                     Some(_) => ui.colored_label(YELLOW, tr!("нет на диске", "not on disk")),
                                     None => ui.weak(""),
                                 };
@@ -1036,6 +1076,10 @@ impl LauncherApp {
             });
         });
 
+        if touched {
+            w.disk = None;
+            w.on_disk = None;
+        }
         for c in cmds {
             let _ = self.tx.send(c);
         }
@@ -1056,7 +1100,8 @@ impl LauncherApp {
         if let Some(on) = pin_action {
             let res = if on { self.pin_game(appid) } else { self.unpin_game(appid) };
             if let Some(w) = self.props.as_mut() {
-                w.note = Some(res.unwrap_or_else(|e| e));
+                w.note = said(&mut touched, res);
+                w.disk = None;
             }
         }
     }

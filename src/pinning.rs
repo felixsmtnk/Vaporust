@@ -61,9 +61,13 @@ impl LauncherApp {
         let game = self.games.iter().find(|g| g.appid == appid).ok_or(tr!("Игра не установлена.", "The game is not installed."))?;
         let path = local::appmanifest_path(game);
         let Some(real) = self.settings.pinned.get(&appid).cloned() else { return Ok(String::new()) };
+        if local::steam_running() {
+            return Err(tr!("Сначала закройте Steam: он перезапишет файл игры.", "Close Steam first: it would overwrite the game file.").into());
+        }
         let outdated = local::installed_depots(&path) != real;
         local::write_depot_versions(&path, &real, None, if outdated { 6 } else { 4 })?;
         self.settings.pinned.remove(&appid);
+        self.pin_stale_sent.remove(&appid);
         self.rescan();
         Ok(if outdated {
             tr!("Версия откреплена. Игра отстала от последней версии - нажмите «Обновить».", "Version unpinned. The game is behind the latest version - press \"Update\".").into()
@@ -76,9 +80,11 @@ impl LauncherApp {
     pub(crate) fn pin_tick(&mut self, ctx: &egui::Context, net: &mut NetState) {
         let (done, after) = {
             let mut s = self.net.lock().unwrap();
-            (s.pin_done.take(), s.pin_after.take())
+            (std::mem::take(&mut s.pin_done), s.pin_after.take())
         };
-        if let Some(d) = done {
+        for d in done {
+            // The next new version may come out in the same session.
+            self.pin_stale_sent.remove(&d.appid);
             match d.result {
                 Ok(()) if d.launch => {
                     self.pin_ok.insert(d.appid);

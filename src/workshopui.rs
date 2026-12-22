@@ -65,27 +65,12 @@ fn item_info(ui: &mut egui::Ui, it: &WorkshopItem) {
 pub fn browse(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &mut Vec<Cmd>) {
     let appid = w.appid;
     let subs = ws.sub_ids.get(&appid).cloned().unwrap_or_default();
-    // The Workshop banner, as the top of a Steam Workshop page: the game header darkened, "WORKSHOP".
-    let (banner, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 74.0), egui::Sense::hover());
-    let img = egui::Image::new(format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/header.jpg"))
-        .uv(egui::Rect::from_min_max(egui::pos2(0.0, 0.3), egui::pos2(1.0, 0.62)))
-        .tint(egui::Color32::from_gray(110));
-    img.paint_at(ui, banner);
-    crate::theme::gradient_rect(ui.painter(), banner, egui::Color32::from_black_alpha(200), egui::Color32::from_black_alpha(40));
-    ui.painter().text(banner.left_center() + egui::vec2(16.0, -8.0), egui::Align2::LEFT_CENTER, tr!("МАСТЕРСКАЯ", "WORKSHOP"), crate::theme::semibold(22.0), egui::Color32::WHITE);
-    ui.painter().text(
-        banner.left_center() + egui::vec2(16.0, 16.0),
-        egui::Align2::LEFT_CENTER,
-        trf!("подписок: {} (включить/выключить - в «Свойствах»)", "subscriptions: {} (enable/disable in \"Properties\")", subs.len()),
-        egui::FontId::proportional(12.5),
-        crate::theme::TEXT2,
-    );
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     if let Some(e) = &ws.error {
-        ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+        ui.colored_label(crate::theme::ERROR, e);
     }
     ui.horizontal_wrapped(|ui| {
-        let edit = ui.add(egui::TextEdit::singleline(&mut w.text).hint_text(tr!("Поиск модов", "Search mods")).desired_width(220.0));
+        let edit = crate::theme::search_field(ui, &mut w.text, tr!("Поиск модов", "Search mods"), 220.0);
         let sorts = [(0u32, tr!("популярные", "popular")), (3, tr!("в тренде", "trending")), (1, tr!("новые", "newest")), (21, tr!("обновленные", "updated")), (9, tr!("по подпискам", "by subscriptions"))];
         let before = w.sort;
         egui::ComboBox::from_id_salt("ws_sort")
@@ -102,6 +87,7 @@ pub fn browse(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &mut Ve
         if ws.searching.contains(&appid) {
             crate::spin::spinner(ui);
         }
+        ui.weak(trf!("подписок: {} (включить/выключить - в «Свойствах»)", "subscriptions: {} (enable/disable in \"Properties\")", subs.len()));
     });
     match ws.results.get(&appid) {
         None => {}
@@ -265,25 +251,30 @@ impl crate::LauncherApp {
         let mut cmds = Vec::new();
         self.ws_ui.ensure(appid, &mut cmds);
         let in_item = self.ws_ui.item.is_some();
-        ui.horizontal(|ui| {
+        let back = if in_item {
+            Some(tr!("< Все моды", "< All mods"))
+        } else if !self.ws_detached {
+            Some(tr!("< К игре", "< Back to game"))
+        } else {
+            None
+        };
+        if crate::theme::page_head(ui, back, &trf!("Мастерская: {name}", "Workshop: {name}"), |_| {}) {
             if in_item {
-                if ui.button(tr!("< Все моды", "< All mods")).clicked() {
-                    self.ws_ui.item = None;
-                }
-            } else if !self.ws_detached && ui.button(tr!("< К игре", "< Back to game")).clicked() {
+                self.ws_ui.item = None;
+            } else {
                 self.view = crate::View::Library;
             }
-            ui.label(egui::RichText::new(trf!("Мастерская  ·  {name}", "Workshop  ·  {name}")).size(15.0).color(crate::theme::WEAK));
-            if !in_item {
-                ui.add_space(12.0);
+        }
+        if !in_item {
+            ui.horizontal(|ui| {
                 if crate::theme::tab(ui, !self.ws_ui.collections, tr!("Моды", "Mods")).clicked() {
                     self.ws_ui.collections = false;
                 }
                 if crate::theme::tab(ui, self.ws_ui.collections, tr!("Коллекции", "Collections")).on_hover_text(tr!("Наборы модов, собранные игроками", "Mod sets collected by players")).clicked() {
                     self.ws_ui.collections = true;
                 }
-            }
-        });
+            });
+        }
         ui.add_space(4.0);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let ws = net.workshop.lock().unwrap();
@@ -333,7 +324,7 @@ pub fn subscriptions(ui: &mut egui::Ui, appid: u32, ws: &WorkshopState, cmds: &m
     let subs = ws.sub_ids.get(&appid).cloned().unwrap_or_default();
     ui.weak(tr!("Включенные моды Steam скачает и обновит при следующем запуске игры. Найти новые - на странице игры в библиотеке.", "Steam downloads and updates the enabled mods the next time the game starts. Find new ones on the game page in the library."));
     if let Some(e) = &ws.error {
-        ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+        ui.colored_label(crate::theme::ERROR, e);
     }
     match ws.subscribed.get(&appid) {
         None => {
@@ -351,7 +342,7 @@ pub fn subscriptions(ui: &mut egui::Ui, appid: u32, ws: &WorkshopState, cmds: &m
             for it in list {
                 ui.horizontal_wrapped(|ui| {
                     let mut on = subs.contains(&it.id);
-                    if ui.checkbox(&mut on, "").changed() {
+                    if crate::theme::switch(ui, true, &mut on, "").changed() {
                         cmds.push(Cmd::Social(SocialCmd::WorkshopSubscribe { appid, id: it.id, on }));
                     }
                     item_info(ui, it);
@@ -565,7 +556,7 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
             let cur = w.preview.min(d.previews.len().saturating_sub(1));
             // A dark frame with the picture in its own proportions (Steam previews are not all 16:9).
             let (frame, _) = ui.allocate_exact_size(big, egui::Sense::hover());
-            ui.painter().rect_filled(frame, 4.0, egui::Color32::from_rgb(14, 20, 27));
+            ui.painter().rect_filled(frame, 4.0, crate::theme::TRACK);
             if let Some(u) = d.previews.get(cur) {
                 let img = egui::Image::new(preview_big(u)).rounding(4.0);
                 match img.load_for_size(ui.ctx(), big) {
@@ -584,7 +575,7 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
                 ui.horizontal_wrapped(|ui| {
                     for (i, u) in d.previews.iter().enumerate().take(12) {
                         let (rect, r) = ui.allocate_exact_size(egui::vec2(80.0, 45.0), egui::Sense::click());
-                        ui.painter().rect_filled(rect, 3.0, egui::Color32::from_rgb(14, 20, 27));
+                        ui.painter().rect_filled(rect, 3.0, crate::theme::TRACK);
                         egui::Image::new(crate::richtext::ugc_small(u, 160)).rounding(3.0).paint_at(ui, rect);
                         if i == cur {
                             ui.painter().rect_stroke(r.rect, 3.0, egui::Stroke::new(2.0_f32, crate::theme::ACCENT()));
@@ -619,7 +610,7 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
             } else {
                 (tr!("Подписаться", "Subscribe"), crate::theme::PLAY)
             };
-            if crate::theme::big_button(ui, text, fill, true).clicked() {
+            if crate::theme::action_button(ui, text, fill, if subscribed { fill } else { crate::theme::PLAY_DARK }, None, true).clicked() {
                 cmds.push(Cmd::Social(SocialCmd::WorkshopSubscribe { appid, id, on: !subscribed }));
             }
             ui.weak(tr!("Steam скачает мод сам при следующем запуске игры.", "Steam downloads the mod itself the next time the game starts."));
@@ -633,11 +624,14 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
                 if crate::exp::button(ui, tr!("В избранное", "Add to favorites")).on_hover_text(tr!("Избранное Мастерской в вашем профиле", "Workshop favorites in your profile")).clicked() {
                     cmds.push(Cmd::WsFavorite { id, appid, add: true });
                 }
+                if crate::exp::button(ui, tr!("Убрать из избранного", "Remove from favorites")).clicked() {
+                    cmds.push(Cmd::WsFavorite { id, appid, add: false });
+                }
                 if crate::exp::button(ui, tr!("Наградить...", "Award...")).on_hover_text(tr!("Наградить мод очками Steam", "Award the mod with Steam Points")).clicked() {
                     crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::Award(2, id.to_string(), trf!("мод «{}»", "mod \"{}\"", d.title)));
                 }
                 if ui.button(tr!("Комментарии", "Comments")).on_hover_text(tr!("Откроются на сайте Steam", "Open on the Steam website")).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://steamcommunity.com/sharedfiles/filedetails/comments/{id}")));
+                    crate::util::open_url(ui.ctx(), format!("https://steamcommunity.com/sharedfiles/filedetails/comments/{id}"));
                 }
             });
             ui.add_space(8.0);
@@ -674,16 +668,17 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
             if !d.tags.is_empty() {
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
                     for t in &d.tags {
-                        egui::Frame::none().fill(crate::theme::CARD()).rounding(3.0).inner_margin(egui::Margin::symmetric(6.0, 2.0)).show(ui, |ui| {
-                            ui.label(egui::RichText::new(t).size(12.0));
-                        });
+                        // Plates of a fixed size: they go to the next line whole (a framed label broke
+                        // into one letter per line at the edge).
+                        crate::theme::plate(ui, t);
                     }
                 });
             }
             ui.add_space(6.0);
             if ui.link(tr!("Открыть в браузере (комментарии, обсуждения)", "Open in the browser (comments, discussions)")).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", d.id)));
+                crate::util::open_url(ui.ctx(), format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", d.id));
             }
         });
     });
@@ -691,14 +686,14 @@ pub fn detail_page(ui: &mut egui::Ui, w: &mut WsUi, ws: &WorkshopState, cmds: &m
     // Description - in a card, in normal text size.
     egui::Frame::none().fill(crate::theme::CARD()).rounding(4.0).inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(egui::RichText::new(tr!("Описание", "Description")).size(15.0).strong());
+        ui.label(egui::RichText::new(tr!("Описание", "Description")).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
         ui.add_space(6.0);
         ui.style_mut().override_text_style = Some(egui::TextStyle::Body);
         for b in crate::store::description_blocks(&d.description) {
         match b {
             crate::store::Block::Heading(t) => {
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new(crate::richtext::fix(ui, &t)).size(16.0).strong());
+                ui.label(egui::RichText::new(crate::richtext::fix(ui, &t)).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
             }
             crate::store::Block::Para(t) => {
                 ui.add(egui::Label::new(crate::richtext::fix(ui, &t)).wrap());
@@ -759,7 +754,7 @@ fn collections_view(ui: &mut egui::Ui, w: &mut WsUi, net: &net::NetState, ws: &W
     let appid = w.appid;
     let subs = ws.sub_ids.get(&appid).cloned().unwrap_or_default();
     if let Some(cid) = w.coll_open {
-        if ui.button(tr!("< Все коллекции", "< All collections")).clicked() {
+        if crate::theme::text_link(ui, tr!("< Все коллекции", "< All collections")).clicked() {
             w.coll_open = None;
             w.sub_all = false;
             return;
@@ -776,7 +771,7 @@ fn collections_view(ui: &mut egui::Ui, w: &mut WsUi, net: &net::NetState, ws: &W
             .find(|c| c.id == cid)
             .map(|c| c.title.clone())
             .unwrap_or_default();
-        ui.label(egui::RichText::new(crate::richtext::fix(ui, &title)).size(17.0).strong());
+        ui.label(egui::RichText::new(crate::richtext::fix(ui, &title)).font(crate::theme::semibold(17.0)).color(egui::Color32::WHITE));
         match net.ws_collection_items.get(&cid) {
             None => {
                 crate::spin::spinner(ui);
@@ -796,9 +791,7 @@ fn collections_view(ui: &mut egui::Ui, w: &mut WsUi, net: &net::NetState, ws: &W
                         } else {
                             ui.label(trf!("Подписаться на {} модов? Steam скачает их при запуске игры.", "Subscribe to {} mods? Steam downloads them when the game starts.", missing.len()));
                             if ui.button(tr!("Да", "Yes")).clicked() {
-                                for id in &missing {
-                                    cmds.push(Cmd::Social(SocialCmd::WorkshopSubscribe { appid, id: *id, on: true }));
-                                }
+                                cmds.push(Cmd::Social(SocialCmd::WorkshopSubscribeAll { appid, ids: missing.clone() }));
                                 w.sub_all = false;
                             }
                             if ui.button(tr!("Нет", "No")).clicked() {
@@ -845,7 +838,7 @@ fn collections_view(ui: &mut egui::Ui, w: &mut WsUi, net: &net::NetState, ws: &W
     }
     let key = (appid, w.text.trim().to_string());
     ui.horizontal(|ui| {
-        let edit = ui.add(egui::TextEdit::singleline(&mut w.text).hint_text(tr!("Поиск коллекций", "Search collections")).desired_width(220.0));
+        let edit = crate::theme::search_field(ui, &mut w.text, tr!("Поиск коллекций", "Search collections"), 220.0);
         if (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button(tr!("Искать", "Search")).clicked() {
             w.coll_asked.remove(&(appid, w.text.trim().to_string()));
         }

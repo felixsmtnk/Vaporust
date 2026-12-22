@@ -1,10 +1,10 @@
-# Vaporust changes to Aurelia 0.5.7
+# Vaporust changes to Aurelia 0.7.1
 
 **English** · [Русский](VAPORUST_CHANGES.ru.md)
 
-This directory is a copy of [Aurelia](https://github.com/Drackrath/Aurelia) version 0.5.7
+This directory is a copy of [Aurelia](https://github.com/Drackrath/Aurelia) version 0.7.1
 (crate `aurelia-steam`, author Drackrath, license GPL-3.0-or-later, see `LICENSE`).
-Vaporust uses it as a library and made the changes listed below (November 2026).
+Vaporust uses it as a library and made the changes listed below (November - December 2026).
 All other files are unchanged. Every change in the code is marked with a `vaporust` comment.
 
 ## Updates of the copy
@@ -32,6 +32,8 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
   (the root names became `RootToken` values; our known folders kept). New API used by Vaporust: DLC
   selection in size estimates, `plan_move` / `plan_import` before a move or import, DLC switching under a
   lease on Steam's files. The QR login follows the rotated client id (0.5.7).
+- **0.5.7 -> 0.7.1:** merged the same way (tag v0.7.1). The author now has a download region of his own,
+  so our `CELL_OVERRIDE` is gone and Vaporust sets the author's setting.
 
 ## Changed files
 
@@ -44,7 +46,7 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
 - `src/steam_client/content.rs`:
   - `fetch_achievements` moved to `fetch_achievements_for(appid, language, steam_id)`: achievements
     of any user (comparison with a friend);
-  - `CELL_OVERRIDE` - the download region chosen by the user (0 - as assigned by Steam), exported.
+
 - `src/steam_client/friends.rs`:
   - `Friend.avatar_hash` (avatar hash in hex) from `CMsgClientPersonaState` - avatars in the friends list;
   - `Friend.nickname` (own nickname for a friend from `CMsgClientPlayerNicknameList`, parsed together
@@ -71,7 +73,9 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
   - `wallet_via` reads the wallet from the own inventory page first: the new market page (December 2026)
     has no `g_rgWalletInfo`; the market page stays as the fallback.
 - `src/web/web_session.rs`:
-  - `post_form` (a form POST with the web session cookies) and `put_bytes` (a file PUT to the upload server);
+  - `post_form_text` (a form POST with the web session cookies) and `put_bytes` (a file PUT to the upload
+    server);
+  - `take_rejected` - true once after Steam refused the web login, so that Vaporust gets a new token;
   - `post_raw` (POST of a ready body - JSON, multipart - with headers) and `get_raw` (GET with headers,
     for example `x-valve-action-type` for the new market pages);
   - `get_text` follows ordinary redirects inside steamcommunity.com (up to 4 hops, except login and
@@ -106,10 +110,12 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
   `ChatGroup.top_members` - a few members to name a group without a name; the group icon address
   `{sha}_64.jpg` as in the Steam client, `_medium.jpg` gave 404), channel history (`group_messages`),
   sending (`send_group_message`), the session's active groups (`activate_chat_groups`).
+  `GroupMessage.event` (`GroupEvent`) - lines written by Steam itself (joined, left, invited...): their text
+  is empty.
 - `src/library/cloud_sync/` (`paths.rs`, `transfer.rs`, `transport.rs`): a download that matches the expected hash neither as received nor unzipped
   is an error (retried; a damaged body never overwrites a local save that the next sync would upload);
-  the cloud file list is read page by page up to `total_files`; `WinMyDocuments` and `WinSavedGames` are
-  the real Windows known folders (Documents moved to OneDrive or another disk).
+  the cloud file list is read page by page up to `total_files`; `WinMyDocuments`, `WinSavedGames` and
+  `WinAppDataLocalLow` are the real Windows known folders (Documents moved to OneDrive or another disk).
 - `src/core/session_crypto.rs`: a new keyring key is made only when there is no entry (a passing keyring
   error no longer replaces the key of an encrypted session); a nonce of a wrong length is an error, not a
   crash.

@@ -1,7 +1,5 @@
 //! Steam integration mode resolution.
 
-use crate::launch::runners::LaunchContext;
-
 /// Which Steam-integration mode a launch runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteamMode {
@@ -20,7 +18,8 @@ pub enum SteamMode {
 }
 
 /// Resolve the Steam-integration mode, reconciling the `--steam` flag with the
-/// configurable [`SteamWinePolicy`] and which Steam installs are present.
+/// configurable [`SteamWinePolicy`](crate::core::models::SteamWinePolicy) and
+/// which Steam installs are present.
 ///
 /// The policy is the authoritative knob, resolved per-game first
 /// (`aurelia config game <id> --steam-wine …`) and, when that is `Auto`, from the
@@ -34,15 +33,6 @@ pub enum SteamMode {
 ///     issue #3). Without `--steam`, standalone.
 ///
 /// Returns the mode and a short source label recorded in launch diagnostics.
-pub(super) fn resolve_steam_mode(ctx: &LaunchContext) -> (SteamMode, &'static str) {
-    resolve_steam_mode_for(
-        ctx.user_config.as_ref(),
-        &ctx.launcher_config,
-        ctx.steam_enabled,
-    )
-}
-
-/// `resolve_steam_mode` without a launch context.
 pub fn resolve_steam_mode_for(
     user_config: Option<&crate::core::models::UserAppConfig>,
     launcher_config: &crate::core::config::LauncherConfig,
@@ -52,6 +42,10 @@ pub fn resolve_steam_mode_for(
 
     // Per-game wins; `Auto` inherits global.
     let per_game = user_config.map(|c| c.steam_wine_policy).unwrap_or_default();
+    // Stand-in needs Proton's lsteamclient.
+    if stand_in_client_active(launcher_config) && per_game == SteamWinePolicy::Auto {
+        return (SteamMode::Standalone, STAND_IN_SOURCE);
+    }
     let effective = match per_game {
         SteamWinePolicy::Auto => launcher_config.steam_wine_policy,
         explicit => explicit,
@@ -64,7 +58,7 @@ pub fn resolve_steam_mode_for(
     };
     let host_installed = || crate::core::steam_host::host_steam_client_path().is_some();
 
-    match effective {
+    let (mode, source) = match effective {
         // Explicitly configured to use the Steam-Wine client.
         SteamWinePolicy::Enabled => {
             if master_installed() {
@@ -105,5 +99,29 @@ pub fn resolve_steam_mode_for(
                 (SteamMode::Standalone, "steam_flag_no_steam")
             }
         }
+    };
+    if stand_in_client_active(launcher_config) && mode != SteamMode::Standalone {
+        tracing::warn!(
+            "explicit Steam mode {mode:?} bypasses the stand-in steamclient; \
+             use --steam-mode none to reach it"
+        );
     }
+    (mode, source)
+}
+
+/// Stand-in replaces every Steam client.
+pub fn stand_in_client_active(config: &crate::core::config::LauncherConfig) -> bool {
+    crate::launch::stand_in_guard::os_supported() && config.aureliaworks
+}
+
+/// Mode source when the stand-in decides.
+pub const STAND_IN_SOURCE: &str = "stand_in";
+
+/// Proton's lsteamclient stays loadable.
+pub fn keeps_lsteamclient(
+    mode: SteamMode,
+    launcher_config: &crate::core::config::LauncherConfig,
+) -> bool {
+    mode == SteamMode::HostBridge
+        || (mode == SteamMode::Standalone && stand_in_client_active(launcher_config))
 }

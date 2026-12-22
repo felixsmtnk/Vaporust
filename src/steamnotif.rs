@@ -230,16 +230,16 @@ impl LauncherApp {
         if !unknown.is_empty() {
             let _ = self.tx.send(Cmd::ResolveApps(unknown));
         }
-        // Images of new items - from the inventory, once per session.
-        static ICONS_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        // Images of new items - from the inventory, asked once per item.
+        static ICONS_ASKED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
         let invs: std::collections::BTreeSet<(u32, u32)> = ns
             .list
             .iter()
             .filter_map(|n| n.asset.as_ref())
-            .filter(|a| !net.notif_icons.contains_key(&a.2))
+            .filter(|a| !net.notif_icons.contains_key(&a.2) && ICONS_ASKED.lock().unwrap().insert(a.2.clone()))
             .map(|a| (a.0, a.1))
             .collect();
-        if !invs.is_empty() && !ICONS_ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        if !invs.is_empty() {
             let _ = self.tx.send(Cmd::NotifIcons(invs.into_iter().collect()));
         }
         // The bell, as in Steam: the unread count in a red circle.
@@ -339,7 +339,7 @@ impl LauncherApp {
             let _ = self.tx.send(Cmd::SteamNotifsRead);
         }
         match go {
-            Some(Link::Url(u)) => ui.ctx().open_url(egui::OpenUrl::new_tab(u)),
+            Some(Link::Url(u)) => crate::util::open_url(ui.ctx(), u),
             Some(Link::Store(a)) => self.open_store(Some(a), false),
             Some(Link::Wishlist) => self.open_wishlist(),
             Some(Link::Inventory) => self.open_inventory(false),

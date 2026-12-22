@@ -66,11 +66,6 @@ pub(crate) mod capture {
         s
     }
 
-    fn first_between<'a>(s: &'a str, a: &str, b: &str) -> Option<&'a str> {
-        let i = s.find(a)? + a.len();
-        let j = s[i..].find(b)? + i;
-        Some(&s[i..j])
-    }
 
     /// The first `sharedfiles/filedetails/?id=<digits>` on a page: digits only. A link can also sit in
     /// plain text with words after it (a mod description "…?id=3411768379 感谢…" made Steam answer 500).

@@ -36,7 +36,7 @@ fn render_all_help() -> String {
 fn cli_help_matches_snapshot() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/cli_help.txt");
-    let actual = render_all_help();
+    let actual = with_big_stack(render_all_help);
     if std::env::var_os("AURELIA_UPDATE_SNAPSHOTS").is_some() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &actual).unwrap();
@@ -67,7 +67,7 @@ fn launch_targets_json_shape() {
         LaunchTargetChoice {
             id: "windows-host",
             platform: "windows",
-            steam_mode: Some("host"),
+            steam_mode: "host",
             flags: vec!["--windows".into(), "--steam".into()],
             available: false,
             missing: Some("host-steam"),
@@ -76,7 +76,7 @@ fn launch_targets_json_shape() {
         LaunchTargetChoice {
             id: "linux",
             platform: "linux",
-            steam_mode: None,
+            steam_mode: "none",
             flags: vec![],
             available: true,
             missing: None,
@@ -95,7 +95,7 @@ fn launch_targets_json_shape() {
                     "missing": "host-steam", "default": false
                 },
                 {
-                    "id": "linux", "platform": "linux", "steam_mode": null,
+                    "id": "linux", "platform": "linux", "steam_mode": "none",
                     "flags": [], "available": true, "missing": null, "default": true
                 }
             ]

@@ -5,9 +5,9 @@
 //! alive and asks it for the signed-in user, stats, achievements... For a "launch without Steam" with
 //! this switch on, Vaporust points that value at vaporust_steamclient64.dll (vendor/steamclient,
 //! adapted from SteamInRust, MIT), sets `pid` to itself, starts the game with VAPORUST_IPC=<pipe>|<token>
-//! and answers the DLL here over a named pipe, from its own connection to Steam. The registry values
-//! go back as soon as the game connected (or after 5 minutes) and the rest when the game closes; a
-//! crash is repaired at the next start (repair_registry). Games with anti-cheat never use it.
+//! and answers the DLL here over a named pipe, from its own connection to Steam. The DLL path goes
+//! back as soon as the game connected (or after 5 minutes), the rest when the game or Vaporust closes;
+//! a crash is repaired at the next start (repair_registry). Games with anti-cheat never use it.
 //!
 //! Answered: the account, owned apps and DLC, language, friends, stats and achievements (read and
 //! store), current players, avatars, global achievement percentages, ISteamHTTP. Playtime: while the
@@ -65,9 +65,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 }
 
 fn random_hex() -> String {
-    use rand::RngCore;
-    let mut b = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut b);
+    let b: [u8; 16] = rand::random();
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -79,7 +77,7 @@ pub fn unsuitable(dir: &Path, exe: &Path) -> Option<String> {
     if crate::local::steam_running() {
         return Some(tr!("открыт настоящий Steam", "the real Steam is open").into());
     }
-    if crate::updater::pe_is_64(&std::fs::read(exe).unwrap_or_default()) != Some(true) {
+    if !crate::updater::exe_is_x64(exe) {
         return Some(tr!("игра 32-битная (пока поддерживаются только 64-битные)", "the game is 32-bit (only 64-bit games are supported yet)").into());
     }
     let ac = aurelia::compat::anticheat::detect(dir);
@@ -103,15 +101,25 @@ pub fn register(appid: u32, install_dir: &Path) -> (String, String) {
     (format!("{}|{}", s.pipe, token), token)
 }
 
-/// The game closed: forget its token, put the registry back, stop "playing".
-pub fn finished(token: &str, appid: u32) {
+/// The game closed: forget its token, put the registry back, stop "playing" it.
+fn finished(token: &str) {
     if let Some(s) = SERVER.lock().unwrap().as_ref() {
         s.tokens.lock().unwrap().remove(token);
     }
     swap_exited(token);
     if let Some(tx) = TX.lock().unwrap().as_ref() {
-        let _ = tx.send(crate::net::Cmd::DllGameClosed(appid));
+        let _ = tx.send(crate::net::Cmd::DllGameClosed(playing()));
     }
+}
+
+/// The running games that connected to us.
+fn playing() -> Vec<u32> {
+    let server = SERVER.lock().unwrap();
+    let Some(s) = server.as_ref() else { return Vec::new() };
+    let mut ids: Vec<u32> = s.tokens.lock().unwrap().values().filter(|s| s.connected).map(|s| s.appid).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 async fn accept(name: String, tokens: Arc<Mutex<HashMap<String, Slot>>>) {
@@ -139,7 +147,8 @@ async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, token
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let (r, mut w) = tokio::io::split(pipe);
     let mut line = String::new();
-    let mut reader = BufReader::new(r).take(1 << 20);
+    // Room for a file a game uploads over ISteamHTTP.
+    let mut reader = BufReader::new(r).take(32 << 20);
     let read = tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut line)).await;
     let reply = match (read, serde_json::from_str::<protocol::Envelope>(line.trim())) {
         (Ok(Ok(_)), Ok(env)) => {
@@ -208,7 +217,15 @@ pub async fn answer(c: &SteamClient, st: &crate::net::SharedNet, call: Call) {
         Request::CurrentPlayers => Reply::Players { count: c.current_players(appid).await.ok().map(|n| n as i32) },
         Request::GlobalPercentages => Reply::Percentages { list: global_percentages(c, appid).await },
         Request::Avatar { steam_id, size } => {
-            let hash = st.lock().unwrap().roster.read().ok().and_then(|r| r.get(&steam_id).and_then(|f| f.avatar_hash.clone()));
+            let hash = {
+                let n = st.lock().unwrap();
+                let friend = n.roster.read().ok().and_then(|r| r.get(&steam_id).and_then(|f| f.avatar_hash.clone()));
+                // The player is not in the friends list: from the profile.
+                friend.or_else(|| match n.profiles.get(&steam_id) {
+                    Some(Ok(p)) => p.avatar_url.as_deref().and_then(avatar_hash),
+                    _ => None,
+                })
+            };
             match hash {
                 Some(h) => match tokio::task::spawn_blocking(move || avatar(&h, size)).await.ok().flatten() {
                     Some((width, height, rgba)) => Reply::Image { width, height, rgba },
@@ -230,11 +247,15 @@ pub async fn answer(c: &SteamClient, st: &crate::net::SharedNet, call: Call) {
 
 async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Path) -> Reply {
     let Some(me) = c.steam_id() else { return Reply::Err { message: "not signed in".into() } };
-    let (account, persona, owned, friends) = {
+    let (account, persona, level, owned, friends) = {
         let n = st.lock().unwrap();
         let persona = match n.profiles.get(&me) {
             Some(Ok(p)) => p.persona_name.clone().unwrap_or_default(),
             _ => String::new(),
+        };
+        let level = match n.profile_extra.get(&me) {
+            Some(Ok(x)) => x.level.unwrap_or(0),
+            _ => 0,
         };
         let owned: Vec<u32> = n.owned.iter().map(|g| g.app_id).collect();
         let friends = n
@@ -253,7 +274,7 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
                     .collect()
             })
             .unwrap_or_default();
-        (n.account.clone().unwrap_or_default(), persona, owned, friends)
+        (n.account.clone().unwrap_or_default(), persona, level, owned, friends)
     };
     // DLC of this game the account owns (the game asks BIsDlcInstalled / BIsSubscribedApp).
     let dlc = match c.get_extended_app_info(appid).await {
@@ -270,7 +291,7 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
     // Playtime and "playing" for friends - only while the real Steam is closed (two sessions must
     // never both play: Steam would count the game on two devices).
     if !crate::local::steam_running() {
-        games_played(c, Some(appid)).await;
+        games_played(c, &playing()).await;
     }
     let steam_root = crate::local::find_steam().map(|s| s.dir.to_string_lossy().into_owned()).unwrap_or_default();
     Reply::Hello(Box::new(protocol::Session {
@@ -278,10 +299,10 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
         steam_id: me,
         account,
         persona_name: persona,
-        country: String::new(),
+        country: c.store_country(),
         ui_language: crate::lang::steam().to_string(),
         game_language: language.unwrap_or_else(|| "english".into()),
-        level: 0,
+        level: level as _,
         owned: all,
         dlc,
         friends,
@@ -294,15 +315,15 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
     }))
 }
 
-/// "Playing <game>" (Some) or nothing (None) from Vaporust's session.
-pub async fn games_played(c: &SteamClient, appid: Option<u32>) {
+/// "Playing <games>" (an empty list - nothing) from Vaporust's session.
+pub async fn games_played(c: &SteamClient, appids: &[u32]) {
     use steam_vent::ConnectionTrait;
     use steam_vent_proto::steammessages_clientserver::{cmsg_client_games_played::GamePlayed, CMsgClientGamesPlayed};
     let Some(conn) = c.connection() else { return };
     let mut msg = CMsgClientGamesPlayed::new();
-    if let Some(a) = appid {
+    for a in appids {
         let mut g = GamePlayed::new();
-        g.set_game_id(a as u64);
+        g.set_game_id(*a as u64);
         g.set_process_id(std::process::id());
         msg.games_played.push(g);
     }
@@ -354,7 +375,7 @@ async fn user_stats(c: &SteamClient, appid: u32, steam_id: u64) -> Result<Stats,
     for a in &mut stats.achievements {
         let bits = values.get(&a.block).copied().unwrap_or(0);
         let time = times.get(&a.block).and_then(|t| t.get(a.bit as usize)).copied().unwrap_or(0);
-        a.unlocked = (bits >> a.bit) & 1 == 1 || time != 0;
+        a.unlocked = bits.checked_shr(a.bit).unwrap_or(0) & 1 == 1 || time != 0;
         a.unlock_time = if a.unlocked { time } else { 0 };
     }
     Ok(stats)
@@ -476,6 +497,12 @@ async fn global_percentages(c: &SteamClient, appid: u32) -> Vec<(String, f32)> {
     }
 }
 
+/// The hash in an avatar's address (".../<hash>_full.jpg").
+fn avatar_hash(url: &str) -> Option<String> {
+    let name = url.rsplit('/').next()?.split(['_', '.']).next()?;
+    (name.len() == 40 && name.chars().all(|c| c.is_ascii_hexdigit())).then(|| name.to_string())
+}
+
 fn avatar(hash: &str, size: u8) -> Option<(u32, u32, Vec<u8>)> {
     let suffix = match size {
         0 => "",
@@ -485,7 +512,7 @@ fn avatar(hash: &str, size: u8) -> Option<(u32, u32, Vec<u8>)> {
     if !hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    let (bytes, _) = crate::util::http_get_limited(&format!("https://avatars.fastly.steamstatic.com/{hash}{suffix}.jpg"), 2 << 20, &|| true).ok()?;
+    let (bytes, _) = crate::http::get(&format!("https://avatars.fastly.steamstatic.com/{hash}{suffix}.jpg"), 2 << 20, &|| true).ok()?;
     let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
     Some((img.width(), img.height(), img.into_raw()))
 }
@@ -505,39 +532,27 @@ fn http_request(method: i32, url: &str, headers: &[(String, String)], params: &[
         7 => "PATCH",
         _ => "GET",
     };
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_millis(if timeout_ms == 0 { 60_000 } else { timeout_ms as u64 })).user_agent("Valve/Steam HTTP Client 1.0").build();
-    let mut req = agent.request(m, url);
-    for (k, v) in headers.iter().take(50) {
-        req = req.set(k, v);
+    let Ok(mut url) = url::Url::parse(url) else { return failed(false) };
+    let mut headers: Vec<(String, String)> = headers.iter().take(50).cloned().collect();
+    let form = body.is_none() && !params.is_empty() && !matches!(m, "GET" | "HEAD" | "DELETE");
+    if !form && !params.is_empty() {
+        url.query_pairs_mut().extend_pairs(params);
     }
-    let get_like = matches!(m, "GET" | "HEAD" | "DELETE");
-    let res = if let Some((ct, data)) = body {
-        for (k, v) in params {
-            req = req.query(k, v);
-        }
-        req.set("Content-Type", &ct).send_bytes(&data)
-    } else if !params.is_empty() && !get_like {
-        let p: Vec<(&str, &str)> = params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        req.send_form(&p)
+    let body = if form {
+        headers.push(("Content-Type".into(), "application/x-www-form-urlencoded".into()));
+        Some(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish().into_bytes())
     } else {
-        for (k, v) in params {
-            req = req.query(k, v);
-        }
-        req.call()
+        body.map(|(ct, data)| {
+            headers.push(("Content-Type".into(), ct));
+            data
+        })
     };
-    let resp = match res {
-        Ok(r) => r,
-        Err(ureq::Error::Status(_, r)) => r,
-        Err(ureq::Error::Transport(t)) => return failed(t.kind() == ureq::ErrorKind::Io),
-    };
-    let status = resp.status() as i32;
-    let headers: Vec<(String, String)> = resp.headers_names().into_iter().filter_map(|n| resp.header(&n).map(|v| (n.clone(), v.to_string()))).collect();
-    let mut data = Vec::new();
-    use std::io::Read;
-    if resp.into_reader().take(64 << 20).read_to_end(&mut data).is_err() {
-        return failed(false);
+    let timeout = std::time::Duration::from_millis(if timeout_ms == 0 { 60_000 } else { timeout_ms.clamp(1_000, 120_000) as u64 });
+    let ask = crate::http::Ask { method: m, url, headers: &headers, body, agent: "Valve/Steam HTTP Client 1.0", timeout, max: 64 << 20 };
+    match crate::http::ask_for_game(ask) {
+        Ok(a) => Reply::HttpDone { status: a.status as i32, headers: a.headers, body: a.body, timed_out: false },
+        Err(e) => failed(matches!(e, crate::http::Fail::TimedOut)),
     }
-    Reply::HttpDone { status, headers, body: data, timed_out: false }
 }
 
 /// Game language, branch and build from the appmanifest next to the install folder.
@@ -557,11 +572,25 @@ fn manifest_info(appid: u32, install_dir: &Path) -> (Option<String>, String, u32
 
 const ACTIVE: &str = r"Software\Valve\Steam\ActiveProcess";
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Saved {
     pid: Option<u32>,
     user: Option<u32>,
     dll64: Option<String>,
+}
+
+/// What to put back after a crash, kept in a file while the registry is changed.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Note {
+    /// The Vaporust that changed it, with its start time: process numbers are reused.
+    pid: u32,
+    started: u64,
+    saved: Saved,
+    ours: Saved,
+}
+
+fn note_path() -> Option<PathBuf> {
+    crate::local::state_dir().map(|d| d.join("steamclient_swap.json"))
 }
 
 struct Swap {
@@ -606,19 +635,34 @@ fn put_dword(name: &str, v: Option<u32>) {
 /// Point steam_api at our DLL for one launch.
 pub fn swap_begin(token: &str, dll: &Path, account_id: u32) -> Result<(), String> {
     let mut swap = SWAP.lock().unwrap();
+    let pid = std::process::id();
+    let ours = Saved { pid: Some(pid), user: Some(account_id), dll64: Some(dll.to_string_lossy().into_owned()) };
+    let fresh = swap.is_none();
     let state = swap.get_or_insert_with(|| Swap {
         saved: Saved { pid: reg_dword("pid"), user: reg_dword("ActiveUser"), dll64: reg_string("SteamClientDll64") },
         ours: Saved::default(),
         pending: Default::default(),
         running: Default::default(),
     });
-    let dll = dll.to_string_lossy().into_owned();
-    let pid = std::process::id();
-    let k = key().map_err(|e| e.to_string())?;
-    k.set_value("SteamClientDll64", &dll).map_err(|e| e.to_string())?;
-    k.set_value("pid", &pid).map_err(|e| e.to_string())?;
-    k.set_value("ActiveUser", &account_id).map_err(|e| e.to_string())?;
-    state.ours = Saved { pid: Some(pid), user: Some(account_id), dll64: Some(dll) };
+    state.ours = ours.clone();
+    if let Some(p) = note_path() {
+        let note = Note { pid, started: crate::local::process_started(pid), saved: state.saved.clone(), ours: ours.clone() };
+        let _ = crate::util::write_atomic(&p, &serde_json::to_vec(&note).unwrap_or_default());
+    }
+    let write = || -> std::io::Result<()> {
+        let k = key()?;
+        k.set_value("SteamClientDll64", ours.dll64.as_ref().unwrap())?;
+        k.set_value("pid", &pid)?;
+        k.set_value("ActiveUser", &account_id)
+    };
+    if let Err(e) = write() {
+        // Nothing of ours stays half-written.
+        if fresh {
+            restore(state);
+            *swap = None;
+        }
+        return Err(e.to_string());
+    }
     state.pending.insert(token.to_string());
     state.running.insert(token.to_string());
     Ok(())
@@ -644,20 +688,45 @@ fn swap_exited(token: &str) {
         restore_dll(s);
     }
     if s.running.is_empty() {
-        restore_dll(s);
-        if reg_dword("pid") == s.ours.pid {
-            put_dword("pid", s.saved.pid);
-        }
+        restore(s);
         *swap = None;
     }
 }
 
-fn restore_dll(s: &Swap) {
-    if s.ours.dll64.is_some() && reg_string("SteamClientDll64") == s.ours.dll64 {
-        put_string("SteamClientDll64", &s.saved.dll64);
+/// Vaporust closes: everything goes back, also while a game still runs (nobody answers it any more).
+pub fn restore_all() {
+    if let Some(s) = SWAP.lock().unwrap().take() {
+        restore(&s);
     }
-    if reg_dword("ActiveUser") == s.ours.user {
-        put_dword("ActiveUser", s.saved.user);
+}
+
+fn restore_dll(s: &Swap) {
+    put_dll_back(&s.saved, &s.ours);
+}
+
+fn restore(s: &Swap) {
+    put_dll_back(&s.saved, &s.ours);
+    put_user_back(&s.saved, &s.ours);
+    if let Some(p) = note_path() {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+fn put_dll_back(saved: &Saved, ours: &Saved) {
+    if ours.dll64.is_some() && reg_string("SteamClientDll64") == ours.dll64 {
+        put_string("SteamClientDll64", &saved.dll64);
+    }
+}
+
+/// The process and the user together: with another process there, the real Steam has started since and
+/// both values are its own (the account may well be the same).
+fn put_user_back(saved: &Saved, ours: &Saved) {
+    if reg_dword("pid") != ours.pid {
+        return;
+    }
+    put_dword("pid", saved.pid);
+    if reg_dword("ActiveUser") == ours.user {
+        put_dword("ActiveUser", saved.user);
     }
 }
 
@@ -665,6 +734,19 @@ fn restore_dll(s: &Swap) {
 pub fn repair_registry() {
     if SWAP.lock().unwrap().is_some() {
         return;
+    }
+    if let Some(p) = note_path().filter(|p| p.exists()) {
+        let note = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Note>(&b).ok());
+        if let Some(n) = note {
+            // Another copy of Vaporust is running with a game right now.
+            if n.started != 0 && n.pid != std::process::id() && crate::local::process_started(n.pid) == n.started {
+                return;
+            }
+            put_dll_back(&n.saved, &n.ours);
+            put_user_back(&n.saved, &n.ours);
+            crate::errlog::write("steamclient", "the last run ended with a game on the own steamclient: the registry is put back");
+        }
+        let _ = std::fs::remove_file(&p);
     }
     let Some(dll) = reg_string("SteamClientDll64") else { return };
     if !dll.to_lowercase().ends_with(&DLL_NAME.to_lowercase()) {
@@ -706,6 +788,27 @@ mod tests {
     }
 
     #[test]
+    fn avatar_from_address() {
+        let h = "fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb";
+        assert_eq!(super::avatar_hash(&format!("https://avatars.fastly.steamstatic.com/{h}_full.jpg")).as_deref(), Some(h));
+        assert_eq!(super::avatar_hash(&format!("https://avatars.fastly.steamstatic.com/{h}.jpg")).as_deref(), Some(h));
+        assert_eq!(super::avatar_hash("https://example.com/me.jpg"), None);
+    }
+
+    #[test]
+    fn bytes_are_compact() {
+        use super::protocol::{Reply, Request};
+        let body: Vec<u8> = (0..=255).cycle().take(3000).collect();
+        let line = serde_json::to_string(&Reply::HttpDone { status: 200, headers: Vec::new(), body: body.clone(), timed_out: false }).unwrap();
+        assert!(line.len() < 4200, "{}", line.len());
+        assert!(matches!(serde_json::from_str(&line).unwrap(), Reply::HttpDone { body: b, .. } if b == body));
+        for sent in [Some(("a/b".to_string(), body.clone())), None] {
+            let line = serde_json::to_string(&Request::Http { method: 3, url: "u".into(), headers: Vec::new(), params: Vec::new(), body: sent.clone(), timeout_ms: 0 }).unwrap();
+            assert!(matches!(serde_json::from_str(&line).unwrap(), Request::Http { body: b, .. } if b == sent));
+        }
+    }
+
+    #[test]
     fn protocol_round_trip() {
         let env = super::protocol::Envelope { token: "t".into(), pid: 1, req: super::protocol::Request::StoreStats { stats: vec![(4, 1)], crc: 9, reset: false } };
         let line = serde_json::to_string(&env).unwrap();
@@ -715,11 +818,11 @@ mod tests {
 }
 
 /// Ends a launch with the own steamclient when dropped (any way the watching thread ends).
-pub struct Finish(pub String, pub u32);
+pub struct Finish(pub String);
 
 impl Drop for Finish {
     fn drop(&mut self) {
-        finished(&self.0, self.1);
+        finished(&self.0);
     }
 }
 
@@ -794,7 +897,7 @@ mod live {
         rt.block_on(async {
             let mut c = aurelia::steam_client::SteamClient::new().unwrap();
             if c.restore_session().await.is_ok() {
-                super::games_played(&c, None).await;
+                super::games_played(&c, &[]).await;
             }
         });
     }

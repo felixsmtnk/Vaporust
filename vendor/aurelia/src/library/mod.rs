@@ -556,6 +556,25 @@ pub async fn all_library_roots() -> Vec<PathBuf> {
     expand_library_roots(&roots).await
 }
 
+/// Every library root a game can be installed into.
+pub async fn install_library_roots() -> Vec<PathBuf> {
+    let configured = load_launcher_config()
+        .await
+        .ok()
+        .map(|cfg| PathBuf::from(cfg.steam_library_path));
+    installable_roots(all_library_roots().await, configured)
+}
+
+/// The `roots` that hold a `steamapps`. With none yet, the `configured` library,
+/// since the first install creates it.
+fn installable_roots(mut roots: Vec<PathBuf>, configured: Option<PathBuf>) -> Vec<PathBuf> {
+    roots.retain(|root| root.join("steamapps").is_dir());
+    if roots.is_empty() {
+        roots.extend(configured.filter(|path| !path.as_os_str().is_empty()));
+    }
+    roots
+}
+
 /// Every standard location a Steam data root can live in on this platform.
 ///
 /// All of them are returned, not just the first that exists: the packaging
@@ -852,6 +871,7 @@ pub fn build_game_library(
             app_id: owned_game.app_id,
             name: owned_game.name,
             playtime_forever_minutes: Some(owned_game.playtime_forever_minutes),
+            last_played: owned_game.last_played,
             is_installed: install_path.is_some(),
             install_path,
             local_manifest_ids: owned_game.local_manifest_ids,
@@ -891,6 +911,7 @@ pub fn build_game_library(
             app_id,
             name: info.name.unwrap_or_else(|| format!("App {app_id}")),
             playtime_forever_minutes: None,
+            last_played: None,
             is_installed: true,
             install_path: Some(info.install_path.to_string_lossy().to_string()),
             local_manifest_ids: HashMap::new(),

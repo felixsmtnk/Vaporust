@@ -61,7 +61,7 @@ downloads, chat, Workshop, community pages, achievements. Still to do - these pr
 - The full list of download regions, as in Steam (Steam keeps it only inside its client).
 
 **Store and market**
-- Buying from the Community Market, a new buy order, offering a trade to a friend (on the Steam website for now).
+
 - Your own game tags.
 
 **Profile and community**
@@ -76,8 +76,7 @@ Hard things: a week or more each.
 
 - Remote install of a game on another of your PCs.
 - Uploading your screenshots to the Steam cloud.
-- A gamepad mode (like Big Picture).
-- Trailers and videos right in the program.
+
 - Sale pages with their storefronts.
 - Broadcasts (watching friends' streams).
 - Setting up profile showcases.
@@ -117,7 +116,7 @@ We will come back if a way is found.
 - **Steam voice chat.** A closed protocol over WebRTC: a lot of work, and the program would get heavier.
 - **Windows 7.** Steam itself has not worked on Windows 7 since January 1, 2024, so only launching
   without Steam is left there; plus a special Rust build is needed.
-- **New Aurelia versions.** Follow them and bring them in (0.2.5 inside now).
+- **New Aurelia versions.** Follow them and bring them in (0.7.1 inside now).
 
 ---
 

@@ -200,7 +200,7 @@ impl LauncherApp {
         let persona = self.settings.persona;
         let color = match persona {
             0 | 7 => egui::Color32::from_gray(140),
-            2 => egui::Color32::from_rgb(220, 120, 110),
+            2 => crate::theme::ERROR,
             3 | 4 => egui::Color32::from_rgb(110, 140, 170),
             _ => crate::theme::ONLINE,
         };
@@ -224,7 +224,7 @@ impl LauncherApp {
                 ui.set_max_width((ui.available_width() - 66.0).max(60.0));
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let name = me.and_then(|p| p.persona_name.clone()).unwrap_or_else(|| tr!("Вы", "You").into());
-                ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &name)).size(15.0).strong()).truncate());
+                ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &name)).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE)).truncate());
                 // Status - a click opens the choice, as in Steam.
                 // A down arrow after the status and a hand cursor - it is clear the status can be changed.
                 // Text on one line (no wrap), space for the arrow - to the right of the text.
@@ -356,7 +356,7 @@ impl LauncherApp {
             }
             FriendAction::Join(appid, url) => {
                 if self.games.iter().any(|g| g.appid == appid && g.ready) {
-                    self.join_url = Some(url);
+                    self.join_url = Some((appid, url, std::time::Instant::now()));
                     self.start(appid, ctx);
                 } else {
                     crate::popup::push(crate::popup::Kind::Info, tr!("Присоединиться к игре", "Join game"), tr!("Сначала установите эту игру.", "Install this game first."));
@@ -564,7 +564,7 @@ impl LauncherApp {
                 self.lib_page = None;
                 self.settings.sort = crate::settings::Sort::LastPlayed;
             }
-            Some(ProfileAct::Url(u)) => ctx.open_url(egui::OpenUrl::new_tab(u)),
+            Some(ProfileAct::Url(u)) => crate::util::open_url(&ctx, &u),
             Some(ProfileAct::Group(u)) => self.open_group(u),
             Some(ProfileAct::Edit) => self.open_profile_edit(),
             Some(ProfileAct::Store(a)) => self.open_store(Some(a), false),
@@ -583,33 +583,27 @@ impl LauncherApp {
                 self.social_ui.comment_page = n;
                 let _ = self.tx.send(Cmd::MoreComments { id, start: n * 10 });
             }
-            Some(ProfileAct::Count(label, href)) => {
+            Some(ProfileAct::Count(href)) => {
                 // Own sections open in the program, the rest in the browser.
-                let l = label.to_lowercase();
-                if is_me && (l.starts_with("значки") || l.starts_with("badges")) {
-                    self.open_badges();
-                } else if is_me && (l.starts_with("инвентарь") || l.starts_with("inventory")) {
-                    self.open_inventory(false);
-                } else if is_me && (l.starts_with("друзья") || l.starts_with("friends")) {
-                    self.open_friends_page(0);
-                } else if is_me && (l.starts_with("игры") || l.starts_with("games")) {
-                    self.close_extras(crate::View::Library);
-                    self.view = crate::View::Library;
-                    self.lib_page = None;
-                } else if l.starts_with("игры") || l.starts_with("games") {
-                    // Someone's games inside the program (as SteamInRust's profile pages): with hours and the ones you share.
-                    if !net.user_games.contains_key(&id) {
-                        let _ = self.tx.send(Cmd::UserGames(id));
+                match count_section(&href) {
+                    "badges" if is_me => self.open_badges(),
+                    "inventory" if is_me => self.open_inventory(false),
+                    "friends" if is_me => self.open_friends_page(0),
+                    "games" if is_me => {
+                        self.close_extras(crate::View::Library);
+                        self.view = crate::View::Library;
+                        self.lib_page = None;
                     }
-                    self.social_ui.user_games = Some((id, name.clone()));
-                } else if l.starts_with("скриншоты") || l.starts_with("screenshots") {
-                    if is_me {
-                        self.open_shots(None);
-                    } else {
-                        self.open_friend_shots(id, name.clone());
+                    "games" => {
+                        // Someone's games inside the program (as SteamInRust's profile pages): with hours and the ones you share.
+                        if !net.user_games.contains_key(&id) {
+                            let _ = self.tx.send(Cmd::UserGames(id));
+                        }
+                        self.social_ui.user_games = Some((id, name.clone()));
                     }
-                } else if !href.is_empty() {
-                    ctx.open_url(egui::OpenUrl::new_tab(href));
+                    "screenshots" if is_me => self.open_shots(None),
+                    "screenshots" => self.open_friend_shots(id, name.clone()),
+                    _ => crate::util::open_url(&ctx, &href),
                 }
             }
             None => {}
@@ -638,8 +632,8 @@ impl LauncherApp {
                         Some(Ok(list)) => {
                             let shared = list.iter().filter(|g| mine.contains(&g.0)).count();
                             ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut self.social_ui.user_games_q).hint_text(tr!("Поиск", "Search")).desired_width(200.0));
-                                ui.checkbox(&mut self.social_ui.user_games_shared, trf!("Только общие ({shared})", "Shared only ({shared})"));
+                                crate::theme::search_field(ui, &mut self.social_ui.user_games_q, tr!("Поиск", "Search"), 200.0);
+                                crate::theme::switch(ui, true, &mut self.social_ui.user_games_shared, trf!("Только общие ({shared})", "Shared only ({shared})"));
                             });
                             ui.weak(trf!("Игр: {} · общих с вами: {shared}", "Games: {} · shared with you: {shared}", list.len()));
                             let q = self.social_ui.user_games_q.to_lowercase();
@@ -655,8 +649,9 @@ impl LauncherApp {
                                     if resp.hovered() {
                                         ui.painter().rect_filled(r, 2.0, crate::theme::SELECTED());
                                     }
-                                    let img = format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/capsule_sm_120.jpg", g.0);
-                                    egui::Image::new(img).paint_at(ui, egui::Rect::from_min_size(r.min + egui::vec2(2.0, 2.0), egui::vec2(80.0, 36.0)));
+                                    // New games have no small capsule: the header, made smaller when loaded.
+                                    let img = crate::imgload::sized(&format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/header.jpg", g.0), 160);
+                                    crate::theme::game_pic(ui, egui::Rect::from_min_size(r.min + egui::vec2(2.0, 2.0), egui::vec2(80.0, 36.0)), &img, "");
                                     let col = if mine.contains(&g.0) { crate::theme::PLAY_TEXT } else { egui::Color32::WHITE };
                                     ui.painter().text(egui::pos2(r.left() + 92.0, r.center().y), egui::Align2::LEFT_CENTER, crate::richtext::fix(ui, &g.1), egui::FontId::proportional(13.5), col);
                                     let hours = trf!("{:.1} ч", "{:.1} h", g.2 as f32 / 60.0);
@@ -841,7 +836,7 @@ impl LauncherApp {
                         }
                     }
                     if let Some(e) = &self.social_ui.add_error {
-                        ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+                        ui.colored_label(crate::theme::ERROR, e);
                     }
                     if let Some(id) = self.social_ui.add_found {
                         ui.separator();
@@ -996,7 +991,15 @@ enum ProfileAct {
     Post(String),
     Delete(String),
     Page(u32),
-    Count(String, String),
+    /// A counter of the profile: its address.
+    Count(String),
+}
+
+/// Section of a profile counter by its address (.../id/<name>/badges/ -> "badges"): the caption
+/// depends on the language, the address does not.
+fn count_section(href: &str) -> &str {
+    let mut parts = href.split(['?', '#']).next().unwrap_or("").trim_end_matches('/').split('/').skip_while(|p| *p != "id" && *p != "profiles").skip(2);
+    parts.next().unwrap_or("")
 }
 
 /// Section header as a bar, as on a Steam profile: name on the left, caption on the right.
@@ -1265,7 +1268,7 @@ fn profile_left(
                                     sui.confirm_delete = None;
                                 }
                                 if ui
-                                    .small_button(egui::RichText::new(tr!("Удалить навсегда", "Delete forever")).color(egui::Color32::from_rgb(230, 110, 110)))
+                                    .small_button(egui::RichText::new(tr!("Удалить навсегда", "Delete forever")).color(crate::theme::ERROR))
                                     .clicked()
                                 {
                                     *act = Some(ProfileAct::Delete(c.id.clone()));
@@ -1312,8 +1315,7 @@ fn profile_right(
     ui.label(egui::RichText::new(status).size(22.0).color(color));
     ui.add_space(12.0);
     let counts = extra.map(|x| x.counts.clone()).unwrap_or_default();
-    for (label, total, href) in counts.into_iter().filter(|(l, t, _)| !t.is_empty() || l.to_lowercase().starts_with("инвентарь") || l.to_lowercase().starts_with("inventory")) {
-        let lower = label.to_lowercase();
+    for (label, total, href) in counts.into_iter().filter(|(_, t, href)| !t.is_empty() || count_section(href) == "inventory") {
         let resp = ui
             // A fixed-height row: otherwise a bottom-aligned layout stretched over the whole
             // remaining column height and pushed the rest below the comments.
@@ -1329,15 +1331,13 @@ fn profile_right(
             .inner
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() {
-            *act = Some(ProfileAct::Count(label.clone(), href.clone()));
+            *act = Some(ProfileAct::Count(href.clone()));
         }
         // Images under a counter: profile awards and badges.
-        let icons: &[String] = if lower.starts_with("награды") || lower.contains("awards") {
-            &page.awards
-        } else if lower.starts_with("значки") || lower.starts_with("badges") {
-            &page.badges
-        } else {
-            &[]
+        let icons: &[String] = match count_section(&href) {
+            "awards" => &page.awards,
+            "badges" => &page.badges,
+            _ => &[],
         };
         if !icons.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -1406,7 +1406,7 @@ fn profile_right(
 fn trash_button(ui: &mut egui::Ui) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let c = if resp.hovered() { egui::Color32::from_rgb(230, 110, 110) } else { crate::theme::WEAK };
+    let c = if resp.hovered() { crate::theme::ERROR } else { crate::theme::WEAK };
     let s = egui::Stroke::new(1.4_f32, c);
     let p = ui.painter();
     let m = r.center();
@@ -1438,6 +1438,7 @@ impl LauncherApp {
             }
         };
         ui.weak(trf!("Найдено профилей: {total}", "Profiles found: {total}"));
+        let mut more = false;
         egui::ScrollArea::vertical().max_height(220.0).id_salt("user_search").show(ui, |ui| {
             for u in list {
                 ui.horizontal(|ui| {
@@ -1467,8 +1468,16 @@ impl LauncherApp {
                     });
                 });
             }
+            if list.len() < *total as usize && !list.is_empty() {
+                more = ui.button(tr!("Показать еще", "Show more")).clicked();
+            }
         });
-        let _ = (t, page);
+        // Each page is asked once, however many times the button is pressed.
+        let key = egui::Id::new(("user_search_page", t));
+        if more && ui.data(|d| d.get_temp::<u32>(key)) != Some(page + 1) {
+            ui.data_mut(|d| d.insert_temp(key, page + 1));
+            let _ = self.tx.send(Cmd::Social(SocialCmd::SearchUsers { text: t.clone(), page: page + 1 }));
+        }
     }
 
     /// "Your Quick Invite link": a link that adds you as a friend once, valid 30 days (as Steam's).

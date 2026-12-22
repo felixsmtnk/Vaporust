@@ -59,7 +59,7 @@ pub fn parse_suggest(v: &serde_json::Value) -> Vec<Suggestion> {
 pub fn money(cents: u64, cur: &str) -> String {
     let whole = cents / 100;
     let frac = cents % 100;
-    let sep = if crate::lang::en() { '.' } else { ',' };
+    let sep = if crate::lang::code() == "en" { '.' } else { ',' };
     if frac == 0 { format!("{whole} {cur}") } else { format!("{whole}{sep}{frac:02} {cur}") }
 }
 
@@ -263,13 +263,16 @@ pub fn parse_history(raw: &serde_json::Value, lows: &serde_json::Value) -> Price
         })
         .collect();
     points.sort_by_key(|p| p.time);
-    let low = lows
+    let lowest = lows
         .as_array()
         .into_iter()
         .flatten()
         .flat_map(|l| l["lows"].as_array().into_iter().flatten())
-        .find(|l| l["shop"]["id"].as_u64() == Some(ITAD_STEAM as u64))
-        .and_then(|l| Some((l["price"]["amount"].as_f64()?, l["timestamp"].as_str().and_then(parse_time).unwrap_or(0))));
+        .find(|l| l["shop"]["id"].as_u64() == Some(ITAD_STEAM as u64));
+    if currency.is_empty() {
+        currency = lowest.and_then(|l| l["price"]["currency"].as_str()).unwrap_or("").to_string();
+    }
+    let low = lowest.and_then(|l| Some((l["price"]["amount"].as_f64()?, l["timestamp"].as_str().and_then(parse_time).unwrap_or(0))));
     PriceHistory { points, currency, low, url: None }
 }
 
@@ -452,7 +455,7 @@ pub fn parse_offer(bundle: bool, id: u32, i: &serde_json::Value) -> Offer {
         bundle,
         id,
         name: i["name"].as_str().unwrap_or("").to_string(),
-        art: art_of(i).unwrap_or_else(|| header_art(first_app)),
+        art: art_of(i).unwrap_or_else(|| if first_app > 0 { header_art(first_app) } else { String::new() }),
         parts,
         price: o["formatted_final_price"].as_str().unwrap_or("").to_string(),
         before: if discount_pct > 0 { before } else { String::new() },

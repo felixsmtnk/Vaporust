@@ -15,6 +15,8 @@ static PENDING: Mutex<Vec<egui::Event>> = Mutex::new(Vec::new());
 struct Open {
     pos: egui::Pos2,
     field: egui::Id,
+    /// There is text in the clipboard (looked at once: other programs need it too).
+    paste: bool,
 }
 
 /// Every frame, after the windows are drawn: open the menu on a right click over the focused text
@@ -29,7 +31,8 @@ pub fn tick(ctx: &egui::Context) {
         if let (Some(id), Some(pos)) = (focused, pos) {
             let is_text = egui::TextEdit::load_state(ctx, id).is_some();
             if is_text && ctx.read_response(id).is_some_and(|r| r.rect.contains(pos)) {
-                open = Some(Open { pos, field: id });
+                open = Some(Open { pos, field: id, paste: clipboard().is_some() });
+                ctx.request_repaint();
             }
         }
     }
@@ -44,29 +47,19 @@ pub fn tick(ctx: &egui::Context) {
     let area = egui::Area::new(key.with("area")).order(egui::Order::Foreground).fixed_pos(o.pos).show(ctx, |ui| {
         egui::Frame::menu(ui.style()).show(ui, |ui| {
             ui.set_min_width(150.0);
-            let mut item = |ui: &mut egui::Ui, text: &str, enabled: bool, ev: Vec<egui::Event>| {
+            let mut item = |ui: &mut egui::Ui, text: &str, enabled: bool, ev: &dyn Fn() -> Option<egui::Event>| {
                 if ui.add_enabled(enabled, egui::Button::new(text).frame(false).min_size(egui::vec2(140.0, 22.0))).clicked() {
-                    PENDING.lock().unwrap().extend(ev);
+                    PENDING.lock().unwrap().extend(ev());
                     keep = false;
                 }
             };
-            item(ui, tr!("Вырезать", "Cut"), has_selection, vec![egui::Event::Cut]);
-            item(ui, tr!("Копировать", "Copy"), has_selection, vec![egui::Event::Copy]);
-            let clip = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok()).filter(|t| !t.is_empty());
-            item(ui, tr!("Вставить", "Paste"), clip.is_some(), clip.map(|t| vec![egui::Event::Paste(t)]).unwrap_or_default());
+            item(ui, tr!("Вырезать", "Cut"), has_selection, &|| Some(egui::Event::Cut));
+            item(ui, tr!("Копировать", "Copy"), has_selection, &|| Some(egui::Event::Copy));
+            item(ui, tr!("Вставить", "Paste"), o.paste, &|| clipboard().map(egui::Event::Paste));
             ui.separator();
-            item(
-                ui,
-                tr!("Выделить все", "Select all"),
-                true,
-                vec![egui::Event::Key {
-                    key: egui::Key::A,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::COMMAND,
-                }],
-            );
+            item(ui, tr!("Выделить все", "Select all"), true, &|| {
+                Some(egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND })
+            });
         });
     });
     // A click elsewhere or Esc closes it.
@@ -80,8 +73,13 @@ pub fn tick(ctx: &egui::Context) {
         ctx.data_mut(|d| d.insert_temp(key, o));
     } else {
         ctx.data_mut(|d| d.remove::<Open>(key));
+        // One more frame: the chosen command goes to the field at its start.
+        ctx.request_repaint();
     }
-    ctx.request_repaint();
+}
+
+fn clipboard() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get_text().ok().filter(|t| !t.is_empty())
 }
 
 /// At the start of a frame: hand the chosen command to the focused field.

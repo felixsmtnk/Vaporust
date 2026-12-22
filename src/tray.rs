@@ -10,6 +10,13 @@ enum TrayCmd {
     Unread(bool),
     /// Download progress: (name, fraction 0..1); None - no download.
     Download(Option<(String, f32)>),
+    /// The interface language or the program icon changed: menu texts and pictures again.
+    Refresh,
+}
+
+/// Menu texts and the icon again (after a language or icon change).
+pub fn refresh() {
+    send(TrayCmd::Refresh);
 }
 
 static SENDER: OnceLock<Mutex<mpsc::Sender<TrayCmd>>> = OnceLock::new();
@@ -162,7 +169,13 @@ pub fn show_main() {
             let ex = GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE);
             let app = if HAD_APPWINDOW.load(std::sync::atomic::Ordering::Relaxed) { WS_EX_APPWINDOW as LongPtr } else { 0 };
             SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, (ex & !(WS_EX_TOOLWINDOW as LongPtr)) | app);
-            if let Some((x, y)) = SAVED_POS.lock().unwrap().take() {
+            if let Some((mut x, mut y)) = SAVED_POS.lock().unwrap().take() {
+                // The monitor may have been unplugged meanwhile: then to the corner of the main one.
+                use windows_sys::Win32::Foundation::POINT;
+                use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
+                if MonitorFromPoint(POINT { x: x + 60, y: y + 20 }, MONITOR_DEFAULTTONULL).is_null() {
+                    (x, y) = (40, 40);
+                }
                 SetWindowPos(hwnd as _, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
             }
         }
@@ -199,8 +212,8 @@ pub fn start() {
             let d = crate::icons::icon(kind);
             Icon::from_rgba(d.rgba.clone(), d.width, d.height).ok()
         };
-        let (normal, unread) = (to_icon(crate::icons::Kind::Tray), to_icon(crate::icons::Kind::TrayUnread));
-        let base = crate::icons::icon(crate::icons::Kind::Tray);
+        let (mut normal, mut unread) = (to_icon(crate::icons::Kind::Tray), to_icon(crate::icons::Kind::TrayUnread));
+        let mut base = crate::icons::icon(crate::icons::Kind::Tray);
         // Current state: unread and download - the icon and tooltip are built from both.
         let mut is_unread = false;
         let mut download: Option<(String, f32)> = None;
@@ -270,6 +283,13 @@ pub fn start() {
                         match cmd {
                             TrayCmd::Unread(on) => is_unread = on,
                             TrayCmd::Download(d) => download = d,
+                            TrayCmd::Refresh => {
+                                open.set_text(tr!("Открыть Vaporust", "Open Vaporust"));
+                                tray_close.set_text(tr!("Крестик сворачивает в трей", "Close button minimizes to the tray"));
+                                quit.set_text(tr!("Выход", "Exit"));
+                                (normal, unread) = (to_icon(crate::icons::Kind::Tray), to_icon(crate::icons::Kind::TrayUnread));
+                                base = crate::icons::icon(crate::icons::Kind::Tray);
+                            }
                         }
                         let icon = match (&download, is_unread) {
                             (_, true) => unread.clone(),
@@ -279,8 +299,7 @@ pub fn start() {
                         let _ = tray.set_icon(icon);
                         let mut tip = String::from(if is_unread { tr!("Vaporust - новые сообщения", "Vaporust - new messages") } else { "Vaporust" });
                         if let Some((name, f)) = &download {
-                            tip.push_str(&trf!("
-Загрузка: {name} - {:.0}%", "\nDownloading: {name} - {:.0}%", f * 100.0));
+                            tip.push_str(&trf!("\nЗагрузка: {name} - {:.0}%", "\nDownloading: {name} - {:.0}%", f * 100.0));
                         }
                         let _ = tray.set_tooltip(Some(tip));
                     }

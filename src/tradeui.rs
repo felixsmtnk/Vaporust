@@ -269,19 +269,19 @@ fn sell_window(ctx: &egui::Context, mk: &mut MarketUi, st: &crate::invent::InvSt
             let real_pay = if receive > 0 { crate::trade::pay_for(receive, &r) } else { 0 };
             match parsed {
                 Some(p) if p < min_total => {
-                    ui.colored_label(egui::Color32::from_rgb(230, 90, 80), trf!("Слишком мало: в вашей валюте цена для покупателя не меньше {}.", "Too low: in your currency the buyer price is at least {}.", m(min_total)));
+                    ui.colored_label(crate::theme::ERROR, trf!("Слишком мало: в вашей валюте цена для покупателя не меньше {}.", "Too low: in your currency the buyer price is at least {}.", m(min_total)));
                 }
                 Some(p) => {
                     ui.label(trf!("Вы получите: {} (комиссия Steam и игры: {})", "You receive: {} (Steam and game fees: {})", m(receive), m(real_pay - receive)));
                     if real_pay != p {
                         ui.colored_label(
-                            egui::Color32::from_rgb(230, 170, 60),
+                            crate::theme::WARN,
                             trf!("Steam округлит цену по правилам вашей валюты: покупатель заплатит {}.", "Steam rounds the price by the rules of your currency: the buyer pays {}.", m(real_pay)),
                         );
                     }
                 }
                 None => {
-                    ui.colored_label(egui::Color32::from_rgb(230, 90, 80), tr!("Неверная цена: только цифры и до двух знаков после запятой, например 12,50.", "Wrong price: digits only and up to two decimals, for example 12.50."));
+                    ui.colored_label(crate::theme::ERROR, tr!("Неверная цена: только цифры и до двух знаков после запятой, например 12,50.", "Wrong price: digits only and up to two decimals, for example 12.50."));
                 }
             }
             if d.max_amount > 1 {
@@ -344,7 +344,7 @@ fn price_chart(ui: &mut egui::Ui, h: &[(i64, f64, u64)], cur: u32) {
         )
     };
     let line: Vec<egui::Pos2> = pts.iter().map(|q| to(q.0, q.1)).collect();
-    p.add(egui::Shape::line(line, egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(102, 192, 244))));
+    p.add(egui::Shape::line(line, egui::Stroke::new(1.5_f32, crate::theme::LINK)));
     let fmt = |v: f64| crate::invent::money((v * 100.0).round() as i64, cur);
     p.text(rect.left_top() + egui::vec2(4.0, 2.0), egui::Align2::LEFT_TOP, fmt(max), egui::FontId::proportional(10.0), crate::theme::WEAK);
     p.text(rect.left_bottom() + egui::vec2(4.0, -2.0), egui::Align2::LEFT_BOTTOM, fmt(min), egui::FontId::proportional(10.0), crate::theme::WEAK);
@@ -432,7 +432,7 @@ pub fn offers_tab(ui: &mut egui::Ui, st: &crate::invent::InvState, mk: &mut Mark
                 req(MarketCmd::Offers);
             }
             if ui.button(tr!("Обмены в браузере", "Trades in the browser")).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab("https://steamcommunity.com/my/tradeoffers/"));
+                crate::util::open_url(ui.ctx(), "https://steamcommunity.com/my/tradeoffers/");
             }
         });
         if let Some(msg) = &st.trade.msg {

@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.10.2-alpha"><b>Download for Windows</b></a> ·
+  <a href="../../releases/tag/v0.11.0-alpha"><b>Download for Windows</b></a> ·
   <a href="#password-and-security">Password and security</a> ·
   <a href="#features">Features</a> ·
   <a href="#faq">FAQ</a> ·
@@ -115,7 +115,7 @@ The name comes from *vapor* + *Rust*.
 
 1. You need **Windows 10 or 11** and an installed **Steam** that you have logged in to at least
    once with "Remember password" checked.
-2. Download `Vaporust-0.10.2-alpha-windows-x64.zip` from the [latest release](../../releases/tag/v0.10.2-alpha)
+2. Download `Vaporust-0.11.0-alpha-windows-x64.zip` from the [latest release](../../releases/tag/v0.11.0-alpha)
    page (for 32-bit Windows - `windows-x86`).
 3. Unpack it into any folder and run `vaporust.exe`. No installation needed.
 4. Log in to your Steam account: password and Steam Guard code, or a QR code from the Steam app.
@@ -130,9 +130,11 @@ After that Vaporust updates itself: "A new version is available" appears at the 
 - **The saved login** (a session key, not the password) is encrypted, the key is kept in the
   Windows Credential Manager. Its state is shown in "Settings -> Account". If the key storage is
   unavailable later, the login is not saved again rather than saved unencrypted.
-- **No telemetry.** Vaporust talks only to Steam servers and to GitHub (update check, can be
-  turned off in the settings). Other sites only when you ask: an image from another site in chat is
-  loaded after "Show", a link opens after a warning.
+- **No telemetry.** By itself Vaporust talks only to Steam servers and to GitHub (update check, can be
+  turned off in the settings). Other addresses only when you use the feature that needs them: an image
+  from another site in chat (after "Show"), IsThereAnyDeal price history (only with your own key),
+  `open.er-api.com` exchange rates (when you check whether a gift fits a friend's region), the game server
+  itself ("View server info"), and the sites a plugin lists and you allow. Your login is never sent there.
 - **Revoking access:** "Log out" in the "Vaporust" menu deletes the saved login; all logins at
   once - on the [Steam devices page](https://store.steampowered.com/account/authorizeddevices).
 - **Uninstalling:** first "Settings -> About -> Remove Vaporust changes in Steam" (unfinished games
@@ -189,7 +191,9 @@ the same column during a game. These are the author's measurements on two PCs; o
 
 Vaporust is unofficial and changes Steam files itself. Any third-party program that works with
 Steam carries such a risk. Games are still launched by the real Steam, and Vaporust does not
-inject into game processes. The decision is yours - see the [disclaimer](#disclaimer).
+inject into game processes. The one exception is off by default: with the experimental "own steamclient"
+a game started without Steam loads our library in place of Steam's (never for games with an anti-cheat).
+The decision is yours - see the [disclaimer](#disclaimer).
 </details>
 
 <details>
@@ -246,7 +250,7 @@ the interface and everything else are its own.
 ## How it works
 
 - **Steam network** (login, downloads, friends, chat) - the [Aurelia](https://github.com/Drackrath/Aurelia)
-  library; its modified copy is in `vendor/aurelia` (version 0.5.7), the changes are listed in
+  library; its modified copy is in `vendor/aurelia` (version 0.7.1), the changes are listed in
   [`VAPORUST_CHANGES.md`](vendor/aurelia/VAPORUST_CHANGES.md).
 - **Interface** - [egui](https://github.com/emilk/egui), no browser. Russian and English sit side by
   side in the code (`tr!("Готово.", "Done.")`), other languages are `lang/<code>.tsv` files (Ukrainian and Spanish
@@ -265,7 +269,7 @@ the interface and everything else are its own.
 
 ## Building from source
 
-You need [Rust](https://rustup.rs/) (tested with 1.90) and the Microsoft C++ Build Tools.
+You need [Rust](https://rustup.rs/) (1.100: `rust-toolchain.toml` picks it by itself) and the Microsoft C++ Build Tools.
 
 ```bash
 git clone https://github.com/felixsmtnk/Vaporust.git

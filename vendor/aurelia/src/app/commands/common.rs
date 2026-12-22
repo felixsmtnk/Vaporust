@@ -96,7 +96,7 @@ pub(crate) async fn resolve_user_ident(client: &SteamClient, input: &str) -> Res
                 let mut all = client
                     .collect_friends(std::time::Duration::from_secs(3))
                     .await?;
-                all.retain(|f| f.relationship == 3);
+                all.retain(|f| f.is_friend());
                 all
             };
             Ok(match_friend_name(&name, &friends)?.steam_id)
@@ -203,6 +203,50 @@ pub(crate) async fn load_library(client: &mut SteamClient) -> Vec<LibraryGame> {
     build_game_library(owned, installed, client.steam_id()).games
 }
 
+/// Owned apps and app types from the licence list.
+pub(crate) async fn load_licensed_library(
+    client: &mut SteamClient,
+) -> Result<(Vec<LibraryGame>, HashMap<u32, String>)> {
+    if !client.is_authenticated() || client.is_offline() {
+        bail!("--license needs an authenticated, online session");
+    }
+    tracing::info!("Reading the licence list from Steam ...");
+    let apps = client.fetch_licensed_apps().await?;
+    tracing::info!("Licence list grants {} apps", apps.len());
+    let types: HashMap<u32, String> = apps
+        .iter()
+        .filter_map(|a| a.app_type.clone().map(|t| (a.app_id, t)))
+        .collect();
+    let (own, borrowed): (Vec<_>, Vec<_>) =
+        apps.into_iter().partition(|a| a.lender_steamid.is_none());
+    let owned = own
+        .into_iter()
+        .map(|a| aurelia::core::models::OwnedGame {
+            app_id: a.app_id,
+            name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
+            playtime_forever_minutes: 0,
+            last_played: None,
+            local_manifest_ids: HashMap::new(),
+            update_available: false,
+        })
+        .collect();
+    let installed = scan_installed_app_info().await.unwrap_or_default();
+    let mut games = build_game_library(owned, installed, client.steam_id()).games;
+    merge_family_shared(
+        &mut games,
+        borrowed
+            .into_iter()
+            .map(|a| SharedApp {
+                app_id: a.app_id,
+                name: a.name.unwrap_or_else(|| format!("App {}", a.app_id)),
+                owner_steamid: a.lender_steamid,
+                last_played: None,
+            })
+            .collect(),
+    );
+    Ok((games, types))
+}
+
 /// Signed-in SteamID, else the stored session's.
 pub(crate) async fn account_steam_id(client: &SteamClient) -> Option<u64> {
     if let Some(id) = client.steam_id() {
@@ -257,6 +301,29 @@ where
             tracing::info!(appid = app_id, "no ownership ticket: {e:#}");
             None
         }
+    }
+}
+
+/// Why the installed game wants Steam.
+pub(crate) async fn steam_wanted(game: &LibraryGame) -> Option<&'static str> {
+    let dir = std::path::PathBuf::from(game.install_path.clone()?);
+    tokio::task::spawn_blocking(move || aurelia::steam_client::steam_wanted_reason(&dir))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Steam by default: wanted and installed.
+pub(crate) async fn steam_by_default(game: &LibraryGame) -> Option<&'static str> {
+    let reason = steam_wanted(game).await?;
+    aurelia::core::steam_host::host_steam_client_path().map(|_| reason)
+}
+
+/// What a want-Steam reason means.
+pub(crate) fn steam_wanted_text(reason: &str) -> &'static str {
+    match reason {
+        "steamstub" => "SteamStub DRM",
+        _ => "the Steamworks API",
     }
 }
 
@@ -316,6 +383,7 @@ pub(crate) fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<Shar
             if !existing.is_owned {
                 existing.is_family_shared = true;
             }
+            existing.last_played = existing.last_played.or(app.last_played);
             // An installed copy takes its name from the local appmanifest
             if existing.name.starts_with("App ") && !app.name.starts_with("App ") {
                 existing.name = app.name;
@@ -326,6 +394,7 @@ pub(crate) fn merge_family_shared(games: &mut Vec<LibraryGame>, shared: Vec<Shar
             app_id: app.app_id,
             name: app.name,
             playtime_forever_minutes: None,
+            last_played: app.last_played,
             is_installed: false,
             install_path: None,
             local_manifest_ids: Default::default(),

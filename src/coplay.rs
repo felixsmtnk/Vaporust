@@ -98,7 +98,13 @@ impl crate::LauncherApp {
             self.friends_page.coplay_asked = true;
             let _ = self.tx.send(crate::net::Cmd::Coplay);
         }
-        ui.weak(tr!("Люди, с которыми вы недавно играли в сетевых играх (не все игры сообщают об этом Steam).", "People you recently played online games with (not all games report this to Steam)."));
+        ui.horizontal(|ui| {
+            ui.weak(tr!("Люди, с которыми вы недавно играли в сетевых играх (не все игры сообщают об этом Steam).", "People you recently played online games with (not all games report this to Steam)."));
+            if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
+                self.net.lock().unwrap().coplay = None;
+                let _ = self.tx.send(crate::net::Cmd::Coplay);
+            }
+        });
         ui.add_space(4.0);
         let games = match &net.coplay {
             None => {
@@ -124,14 +130,7 @@ impl crate::LauncherApp {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if g.appid != 0 {
-                        ui.add(
-                            egui::Image::new(format!(
-                                "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/capsule_231x87.jpg",
-                                g.appid
-                            ))
-                            .fit_to_exact_size(egui::vec2(120.0, 45.0))
-                            .rounding(2.0),
-                        );
+                        crate::theme::game_tile(ui, egui::vec2(120.0, 45.0), &format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/capsule_231x87.jpg", g.appid), "");
                     }
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new(&g.name).size(15.0).color(egui::Color32::WHITE));

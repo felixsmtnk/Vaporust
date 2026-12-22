@@ -442,7 +442,18 @@ impl LauncherApp {
         if !self.accounts_open {
             return;
         }
-        let a = load();
+        // The window is drawn every frame: the list and the restore points are read twice a second.
+        thread_local! {
+            static SHOWN: std::cell::RefCell<Option<(std::time::Instant, Accounts, usize)>> = const { std::cell::RefCell::new(None) };
+        }
+        let (a, points) = SHOWN.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.as_ref().is_none_or(|x| x.0.elapsed().as_millis() > 500) {
+                *s = Some((std::time::Instant::now(), load(), points_dir().map_or(0, |d| list_points(&d).len())));
+            }
+            s.as_ref().map(|x| (x.1.clone(), x.2)).unwrap_or_default()
+        });
+        let running = self.steam_running();
         let mut open = true;
         let mut switch = None;
         let mut remove = None;
@@ -488,9 +499,7 @@ impl LauncherApp {
                 }
                 ui.weak(tr!("Если Steam закрыт и в нем сохранен вход того же аккаунта, Steam тоже переключится на него.", "If Steam is closed and remembers the login of the same account, Steam switches to it too."));
                 // Roll back Steam's login choice to the state before the last switch.
-                let points = points_dir().map(|d| list_points(&d).len()).unwrap_or(0);
                 if points > 0 {
-                    let running = crate::local::steam_running();
                     let r = ui
                         .add_enabled(!running, egui::Button::new(tr!("Вернуть прошлый вход Steam", "Restore the previous Steam login")))
                         .on_hover_text(if running {

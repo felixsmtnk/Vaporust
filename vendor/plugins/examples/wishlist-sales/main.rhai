@@ -3,36 +3,52 @@
 // games on sale, and notifies you about new discounts. Shows the network,
 // timer, table and game-page button APIs.
 
+// Start a check: the wishlist is asked in parts, one after another.
 fn check() {
     let ids = wishlist();
     if ids.len() == 0 { return; }
-    // Steam's store answers up to about 100 games at a time with prices only.
+    storage_set("queue", json_string(ids));
+    storage_set("found", "[]");
+    storage_set("started", now().to_string());
+    storage_set("checking", "yes");
+    next_part();
+}
+
+// Steam's store answers up to about 100 games at a time with prices only.
+fn next_part() {
+    let ids = json_parse(storage_get("queue"));
     let list = "";
-    for id in ids {
+    let n = 0;
+    while ids.len() > 0 && n < 100 {
+        let id = ids.shift();
         if list.len() > 0 { list += ","; }
         list += id.to_string();
+        n += 1;
     }
-    storage_set("checking", "yes");
+    storage_set("queue", json_string(ids));
     http_get("https://store.steampowered.com/api/appdetails?filters=price_overview&appids=" + list);
 }
 
-fn on_load() {
-    // A first look right away (then every hour, from on_tick).
-    if wishlist().len() > 0 { check(); }
+// Once an hour, counted from the last check even if the program was closed in between.
+fn check_if_due() {
+    let last = storage_get("started");
+    if last == () || now() - parse_int(last) >= 3600 { check(); }
 }
 
-fn on_tick() { check(); }
+fn on_load() { check_if_due(); }
+
+fn on_tick() { check_if_due(); }
 
 fn on_http(id, status, body) {
-    storage_set("checking", "no");
     if status != 200 {
+        storage_set("checking", "no");
         log("store answered " + status);
         return;
     }
     let data = json_parse(body);
     let seen = storage_get("seen");
     let seen = if seen == () { #{} } else { json_parse(seen) };
-    let sales = [];
+    let sales = json_parse(storage_get("found"));
     for app in data.keys() {
         let entry = data[app];
         if entry.success != true || type_of(entry.data) != "map" { continue; }
@@ -47,6 +63,12 @@ fn on_http(id, status, body) {
         }
     }
     storage_set("seen", json_string(seen));
+    if json_parse(storage_get("queue")).len() > 0 {
+        storage_set("found", json_string(sales));
+        next_part();
+        return;
+    }
+    storage_set("checking", "no");
     storage_set("sales", json_string(sales));
     storage_set("checked", now().to_string());
 }

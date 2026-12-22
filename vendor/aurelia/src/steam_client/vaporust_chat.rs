@@ -1,4 +1,4 @@
-//! vaporust: chat additions missing in Aurelia 0.2.3.
+//! vaporust: chat additions that Aurelia does not have.
 //! - own emoticons and stickers (Player.GetEmoticonList);
 //! - uploading an image to the chat (the same order as node-steamcommunity sendImageToUser:
 //!   beginfileupload -> PUT to the given URL -> commitfileupload).
@@ -92,7 +92,7 @@ impl SteamClient {
 
         // 1. Begin the upload.
         let (status, text) = web
-            .post_form(
+            .post_form_text(
                 "https://steamcommunity.com/chat/beginfileupload/?l=english",
                 &common(&[("file_size", bytes.len().to_string())]),
                 referer,
@@ -137,7 +137,7 @@ impl SteamClient {
 
         // 3. Commit.
         let (status, text) = web
-            .post_form(
+            .post_form_text(
                 "https://steamcommunity.com/chat/commitfileupload/",
                 &common(&[
                     ("success", "1".into()),

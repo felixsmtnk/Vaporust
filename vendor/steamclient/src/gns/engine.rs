@@ -204,7 +204,7 @@ pub fn fetch_cert(server: bool, me: u64, app_id: u32) {
                 c
             }
             other => {
-                crate::log!("gns: no signed cert ({other:?}); using an unsigned one (only SteamInRust players accept it)");
+                crate::log!("gns: no signed cert ({other:?}); using an unsigned one (only players on this same client accept it)");
                 LocalCert::unsigned(key, me, app_id)
             }
         };

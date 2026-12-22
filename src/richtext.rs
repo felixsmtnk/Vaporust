@@ -11,6 +11,16 @@ pub enum Item {
     Image(String),
 }
 
+/// A picture loads by itself only from Steam's servers: any other server would learn the address of
+/// everyone who reads the page.
+fn image(src: String) -> Item {
+    if crate::chatfmt::trusted_image(&src) {
+        Item::Image(src)
+    } else {
+        Item::Text(trf!("[картинка с другого сайта: {}]", "[picture from another site: {}]", crate::chatfmt::host_of(&src)))
+    }
+}
+
 fn decode(s: &str) -> String {
     crate::util::html_unescape(s)
 }
@@ -69,7 +79,7 @@ pub fn parse(html: &str) -> Vec<Item> {
             let tag = &rest[pos..end];
             if let Some(src) = tag.split("src=\"").nth(1).and_then(|s| s.split('"').next()) {
                 if src.starts_with("http") && !src.contains("trans.gif") {
-                    out.push(Item::Image(decode(src)));
+                    out.push(image(decode(src)));
                 }
             }
             rest = &rest[end..];
@@ -81,7 +91,7 @@ pub fn parse(html: &str) -> Vec<Item> {
             for im in inner.split("<img").skip(1) {
                 if let Some(src) = im.split("src=\"").nth(1).and_then(|s| s.split('"').next()) {
                     if src.starts_with("http") {
-                        out.push(Item::Image(decode(src)));
+                        out.push(image(decode(src)));
                     }
                 }
             }
@@ -101,6 +111,9 @@ pub fn parse(html: &str) -> Vec<Item> {
 
 /// Replace characters missing from the font: arrows, lines; remove the other missing ones.
 pub fn fix(ui: &egui::Ui, s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_string();
+    }
     let font = egui::TextStyle::Body.resolve(ui.style());
     ui.fonts(|f| {
         let mut out = String::with_capacity(s.len());
@@ -137,7 +150,7 @@ pub fn show(ui: &mut egui::Ui, items: &[Item]) {
             Item::Heading(t) => {
                 ui.add_space(6.0);
                 let t = fix(ui, t);
-                ui.label(egui::RichText::new(t).size(16.0).strong());
+                ui.label(egui::RichText::new(t).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
             }
             Item::Image(u) => {
                 let w = ui.available_width().min(640.0);
@@ -156,17 +169,21 @@ mod tests {
 
     #[test]
     fn parse_guide_html() {
-        let html = r#"Intro line<br><br><div class="bb_h1">1. <a href="x"><img src="https://img/a.jpg" class="s"></a><b>Price</b></div> Survive it.<br>Next &quot;line&quot;"#;
+        let html = r#"Intro line<br><br><div class="bb_h1">1. <a href="x"><img src="https://images.steamusercontent.com/ugc/a.jpg" class="s"></a><b>Price</b></div> Survive it.<br>Next &quot;line&quot;"#;
         let v = parse(html);
         assert_eq!(
             v,
             vec![
                 Item::Text("Intro line".into()),
-                Item::Image("https://img/a.jpg".into()),
+                Item::Image("https://images.steamusercontent.com/ugc/a.jpg".into()),
                 Item::Heading("1. Price".into()),
                 Item::Text("Survive it.\nNext \"line\"".into()),
             ]
         );
+        // A picture from another site is not loaded: only its address is named.
+        let v = parse(r#"a<img src="https://evil.example/p.gif?id=1">b"#);
+        assert!(v.iter().all(|i| !matches!(i, Item::Image(_))), "{v:?}");
+        assert!(format!("{v:?}").contains("evil.example"));
     }
 }
 

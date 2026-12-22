@@ -25,6 +25,7 @@ fn select_launch_entry_prefers_installed_platform() {
         install_path: Some(tmp.path().to_string_lossy().to_string()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,
@@ -122,6 +123,7 @@ fn launch_option_must_be_installed() {
         install_path: Some(tmp.path().to_string_lossy().into_owned()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,
@@ -217,6 +219,7 @@ fn select_launch_entry_matches_executable_case_insensitively() {
         install_path: Some(tmp.path().to_string_lossy().to_string()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,
@@ -277,6 +280,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
         install_path: Some(tmp.path().to_string_lossy().to_string()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,
@@ -310,6 +314,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
         ids(&targets),
         [
             "linux",
+            "linux-host",
             "windows-wine",
             "windows-host",
             "windows-standalone"
@@ -318,9 +323,21 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     assert!(targets.iter().all(|t| t.available));
     assert_eq!(default_id(&targets), Some("linux"));
     assert_eq!(
-        targets[2].flags,
+        targets[3].flags,
         ["--platform", "windows", "--steam-mode", "host"]
     );
+
+    // `--steam` picks host Steam for the native build.
+    let targets = launch_targets(
+        &options,
+        &app,
+        true,
+        true,
+        true,
+        Some(LaunchTarget::NativeLinux),
+        SteamMode::Standalone,
+    );
+    assert_eq!(default_id(&targets), Some("linux-host"));
 
     // Missing Steam installs are flagged.
     let targets = launch_targets(
@@ -334,10 +351,17 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     );
     assert_eq!(
         missing(&targets),
-        [None, Some("steam-wine"), Some("host-steam"), None]
+        [
+            None,
+            Some("host-steam"),
+            Some("steam-wine"),
+            Some("host-steam"),
+            None
+        ]
     );
     assert_eq!(default_id(&targets), Some("windows-standalone"));
-    assert_eq!(targets[0].flags, ["--platform", "linux", "--steam"]);
+    assert_eq!(targets[0].flags, ["--platform", "linux"]);
+    assert_eq!(targets[1].flags, ["--platform", "linux", "--steam"]);
 
     // Windows default follows Steam mode.
     let targets = launch_targets(
@@ -364,7 +388,7 @@ fn launch_targets_lists_installed_builds_and_steam_modes() {
     );
     assert_eq!(
         missing(&targets),
-        [Some("build"), Some("steam-wine"), None, None]
+        [Some("build"), Some("build"), Some("steam-wine"), None, None]
     );
     assert_eq!(default_id(&targets), Some("windows-host"));
 
@@ -396,6 +420,7 @@ fn launch_targets_lists_an_installed_macos_build() {
         install_path: Some(tmp.path().to_string_lossy().to_string()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,
@@ -422,15 +447,26 @@ fn launch_targets_lists_an_installed_macos_build() {
 
     assert_eq!(
         list(),
-        [LaunchTargetChoice {
-            id: "macos",
-            platform: "macos",
-            steam_mode: None,
-            flags: Vec::new(),
-            available: true,
-            missing: None,
-            default: true,
-        }]
+        [
+            LaunchTargetChoice {
+                id: "macos",
+                platform: "macos",
+                steam_mode: "none",
+                flags: Vec::new(),
+                available: true,
+                missing: None,
+                default: true,
+            },
+            LaunchTargetChoice {
+                id: "macos-host",
+                platform: "macos",
+                steam_mode: "host",
+                flags: vec!["--steam".to_string()],
+                available: false,
+                missing: Some("host-steam"),
+                default: false,
+            },
+        ]
     );
 
     // A missing build is never the default.
@@ -511,6 +547,7 @@ fn launch_selection_follows_the_installed_depots() {
             install_path: Some(install.to_string_lossy().into_owned()),
             is_installed: true,
             playtime_forever_minutes: None,
+            last_played: None,
             active_branch: "public".to_string(),
             update_available: false,
             steam_config_mismatch: false,
@@ -543,6 +580,7 @@ fn explicit_windows_needs_a_windows_build() {
         install_path: Some(tmp.path().to_string_lossy().into_owned()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,
@@ -595,6 +633,7 @@ fn pinned_build_follows_the_manifest_over_leftovers() {
         install_path: Some(tmp.path().to_string_lossy().into_owned()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,
@@ -647,6 +686,7 @@ fn url_entry_counts_as_installed_and_is_selected() {
         install_path: Some(tmp.path().to_string_lossy().into_owned()),
         is_installed: true,
         playtime_forever_minutes: None,
+        last_played: None,
         active_branch: "public".to_string(),
         update_available: false,
         steam_config_mismatch: false,
@@ -666,4 +706,33 @@ fn url_entry_counts_as_installed_and_is_selected() {
     let picked = launch::select_launch_entry(&options, &app, windows, true, false).unwrap();
     assert_eq!(picked.executable, url);
     assert_eq!(picked.target, LaunchTarget::WindowsProton);
+}
+
+#[test]
+fn only_explicit_valve_modes_drop_the_stand_in() {
+    use crate::core::models::{SteamWinePolicy, UserAppConfig};
+    use crate::steam_client::launch::asks_for_valve_steam;
+    let config = crate::core::config::LauncherConfig {
+        aureliaworks: true,
+        ..Default::default()
+    };
+    let asks = |policy, wants_host_steam, windows| {
+        let user = UserAppConfig {
+            steam_wine_policy: policy,
+            wants_host_steam,
+            ..Default::default()
+        };
+        asks_for_valve_steam(Some(&user), &config, true, windows)
+    };
+    assert!(!asks_for_valve_steam(None, &config, true, true));
+    assert!(
+        !asks(SteamWinePolicy::Auto, false, true),
+        "--steam is replaced"
+    );
+    assert!(
+        !asks(SteamWinePolicy::Disabled, false, true),
+        "stored setting"
+    );
+    let host = crate::core::steam_host::host_steam_client_path().is_some();
+    assert_eq!(asks(SteamWinePolicy::Disabled, true, true), host);
 }

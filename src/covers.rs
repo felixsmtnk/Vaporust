@@ -133,7 +133,7 @@ fn local_file(steam_dir: &Path, appid: u32, file: &str) -> Option<Vec<u8>> {
 
 fn cdn_file(appid: u32, file: &str) -> Option<Vec<u8>> {
     let url = format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{appid}/{file}");
-    let (bytes, _) = crate::util::http_get_limited(&url, 8 << 20, &|| true).ok()?;
+    let (bytes, _) = crate::http::get(&url, 8 << 20, &|| true).ok()?;
     (!bytes.is_empty()).then_some(bytes)
 }
 
@@ -270,14 +270,19 @@ static LAST_ACC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 
 /// Keep the artwork sources current: own pictures from settings (once, then on every change) and
 /// Steam's grid folder of the signed-in account. Cheap: called every frame.
-pub fn tick(steam_dir: Option<&Path>, art: &std::collections::BTreeMap<u32, [Option<String>; 4]>) {
+pub fn tick(covers: &Covers, steam_dir: Option<&Path>, art: &std::collections::BTreeMap<u32, [Option<String>; 4]>) {
     if CUSTOM.lock().unwrap().is_none() {
         sync_custom(art);
     }
     let acc = crate::launchopts::ACCOUNT.load(std::sync::atomic::Ordering::Relaxed);
     if LAST_ACC.swap(acc, std::sync::atomic::Ordering::Relaxed) != acc {
         let grid = steam_dir.and_then(crate::launchopts::find_localconfig).and_then(|p| p.parent().map(|c| c.join("grid")));
-        *GRID.lock().unwrap() = grid.filter(|g| g.is_dir());
+        let grid = grid.filter(|g| g.is_dir());
+        let old = std::mem::replace(&mut *GRID.lock().unwrap(), grid.clone());
+        if old != grid {
+            // Another account: its own artwork instead of the previous one's.
+            covers.clear();
+        }
     }
 }
 

@@ -44,6 +44,9 @@ pub fn parse_recent(v: &serde_json::Value) -> Vec<Recent> {
 pub async fn load(client: &SteamClient, friends: Vec<(u64, String)>) -> Result<Vec<FriendRecent>, String> {
     let mut set = tokio::task::JoinSet::new();
     let mut out = Vec::new();
+    if friends.is_empty() {
+        return Ok(out);
+    }
     let mut queue = friends.into_iter();
     let mut ok = 0;
     loop {
@@ -125,15 +128,7 @@ impl LauncherApp {
             self.activity_ui.feed_asked = true;
             let _ = self.tx.send(Cmd::Feed { start: 0 });
         }
-        ui.horizontal(|ui| {
-            if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
-                let _ = self.tx.send(Cmd::Feed { start: 0 });
-            }
-            if net.feed_busy {
-                crate::spin::spinner(ui);
-            }
-        });
-        ui.weak(tr!("События друзей, как на главной странице сообщества Steam.", "Friends' events, as on the Steam Community home page."));
+
         let page = match &net.feed {
             None => {
                 crate::spin::spinner(ui);
@@ -143,7 +138,7 @@ impl LauncherApp {
                 ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
                 return;
             }
-            Some(Ok(p)) => p.clone(),
+            Some(Ok(p)) => p,
         };
         let mut open_store = None;
         let mut more = None;
@@ -200,13 +195,23 @@ impl LauncherApp {
     }
 
     pub(crate) fn activity_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        let feed = self.activity_ui.tab == 0;
+        let mut refresh = false;
+        crate::theme::page_head(ui, None, tr!("Активность друзей", "Friends activity"), |ui| {
+            refresh = crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked();
+            if if feed { net.feed_busy } else { net.activity_busy } {
+                crate::spin::spinner(ui);
+            }
+        });
         ui.horizontal(|ui| {
-            crate::theme::page_title(ui, tr!("Активность друзей", "Friends activity"));
-            ui.separator();
             crate::theme::tab_value(ui, &mut self.activity_ui.tab, 0, tr!("Лента событий", "Activity feed"));
             crate::theme::tab_value(ui, &mut self.activity_ui.tab, 1, tr!("Во что играли", "What they played"));
         });
-        if self.activity_ui.tab == 0 {
+        ui.add_space(4.0);
+        if feed {
+            if refresh {
+                let _ = self.tx.send(Cmd::Feed { start: 0 });
+            }
             self.feed_contents(ui, net);
             return;
         }
@@ -214,15 +219,6 @@ impl LauncherApp {
             self.activity_ui.asked = true;
             self.ask_activity(net);
         }
-        let mut refresh = false;
-        ui.horizontal(|ui| {
-            if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
-                refresh = true;
-            }
-            if net.activity_busy {
-                crate::spin::spinner(ui);
-            }
-        });
         if refresh {
             self.ask_activity(net);
         }
@@ -236,7 +232,7 @@ impl LauncherApp {
                 ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
                 return;
             }
-            Some(Ok(v)) => v.clone(),
+            Some(Ok(v)) => v,
         };
         let mut open_store = None;
         let mut open_chat = None;
@@ -248,13 +244,11 @@ impl LauncherApp {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                 for (appid, name, count, total) in popular(&list).into_iter().take(15) {
                     ui.allocate_ui(egui::vec2(184.0, 118.0), |ui| {
-                    egui::Frame::none().fill(egui::Color32::from_rgb(32, 38, 46)).show(ui, |ui| {
+                    egui::Frame::none().fill(crate::theme::CARD()).show(ui, |ui| {
                         ui.set_width(184.0);
                         ui.vertical(|ui| {
-                            let cap = egui::Image::new(format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/capsule_184x69.jpg"))
-                                .fit_to_exact_size(egui::vec2(184.0, 69.0))
-                                .sense(egui::Sense::click());
-                            if ui.add(cap).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&name).clicked() {
+                            let cap = crate::theme::game_tile(ui, egui::vec2(184.0, 69.0), &format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/capsule_184x69.jpg"), &name);
+                            if cap.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&name).clicked() {
                                 open_store = Some(appid);
                             }
                             egui::Frame::none().inner_margin(egui::Margin::symmetric(6.0, 4.0)).show(ui, |ui| {
@@ -268,7 +262,7 @@ impl LauncherApp {
             });
             ui.add_space(10.0);
             crate::theme::caps_title(ui, tr!("По друзьям", "By friend"), None);
-            for f in &list {
+            for f in list {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui.link(egui::RichText::new(&f.name).strong()).on_hover_text(tr!("Написать", "Message")).clicked() {

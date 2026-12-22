@@ -1,5 +1,5 @@
 //! Small helpers shared by many modules: Windows folders, system programs,
-//! text pieces of web pages, numbers from JSON, URL encoding.
+//! text pieces of web pages, numbers from JSON, URL encoding, safe file names, links.
 
 use std::path::PathBuf;
 
@@ -43,6 +43,34 @@ pub fn documents() -> PathBuf {
     home_sub("Documents")
 }
 
+/// The Start menu "Programs" folder (may be moved, as by company settings).
+pub fn start_menu() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Programs);
+    #[cfg(not(windows))]
+    None
+}
+
+/// A value worked out in its own thread (folder sizes, archives): the window draws on and repaints
+/// when it is ready.
+pub struct Later<T>(std::sync::Arc<std::sync::OnceLock<T>>);
+
+impl<T: Send + Sync + 'static> Later<T> {
+    pub fn new(ctx: &eframe::egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Self {
+        let slot = std::sync::Arc::new(std::sync::OnceLock::new());
+        let (s, ctx) = (slot.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = s.set(f());
+            ctx.request_repaint();
+        });
+        Later(slot)
+    }
+
+    pub fn get(&self) -> Option<&T> {
+        self.0.get()
+    }
+}
+
 /// The "Pictures" folder.
 pub fn pictures() -> PathBuf {
     #[cfg(windows)]
@@ -65,6 +93,15 @@ pub fn system_exe(name: &str) -> PathBuf {
     win.join("System32").join(name)
 }
 
+/// The beginning of a text, at most `max` characters: cut between words, with "..." at the end.
+pub fn excerpt(text: &str, max: usize) -> String {
+    let Some((cut, _)) = text.char_indices().nth(max) else { return text.to_string() };
+    let head = &text[..cut];
+    // A text without spaces (Japanese, a long link) is cut where the limit is.
+    let head = head.rfind(char::is_whitespace).filter(|i| *i > cut / 2).map_or(head, |i| &head[..i]);
+    format!("{}...", head.trim_end_matches(|c: char| c.is_whitespace() || ",.;:-".contains(c)))
+}
+
 /// Text between two markers (first occurrence).
 pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let i = s.find(start)? + start.len();
@@ -75,6 +112,39 @@ pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
 /// A number from JSON: Steam gives numbers both as numbers and as strings.
 pub fn num(v: &serde_json::Value) -> u64 {
     v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0)
+}
+
+/// Open a web address in the browser. Addresses often come from other people's pages: Windows would
+/// just as well start a program or open a network folder for "file:", "search-ms:" and the like, so
+/// only http(s) goes through.
+pub fn open_url(ctx: &eframe::egui::Context, url: impl AsRef<str>) {
+    let url = url.as_ref();
+    if let Some(u) = web_url(url) {
+        ctx.open_url(eframe::egui::OpenUrl::new_tab(u));
+    } else if !url.is_empty() {
+        crate::errlog::write("link", "refused an address that is not http(s)");
+    }
+}
+
+fn web_url(url: &str) -> Option<String> {
+    let u = url::Url::parse(url.trim()).ok()?;
+    (matches!(u.scheme(), "http" | "https") && u.has_host()).then(|| u.to_string())
+}
+
+/// A file or folder name made from any text (a game's name): no characters Windows forbids, no dots
+/// or spaces at the end, no device names (CON, NUL, COM1...), a reasonable length.
+pub fn safe_filename(name: &str) -> String {
+    let s: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).take(120).collect();
+    let s = s.trim().trim_end_matches(['.', ' ']);
+    if s.is_empty() {
+        return "game".into();
+    }
+    let stem = s.split('.').next().unwrap_or(s).trim_end().to_ascii_uppercase();
+    let port = |p: &str| stem.strip_prefix(p).is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)));
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || port("COM") || port("LPT") {
+        return format!("_{s}");
+    }
+    s.to_string()
 }
 
 /// URL-encode a value (everything but letters, digits and -_.~).
@@ -180,158 +250,15 @@ mod tests {
         assert_eq!(html_unescape("a &amp; b &quot;c&quot; &#39;d&#39; &#x41; &unknown; &"), "a & b \"c\" 'd' A &unknown; &");
         // Russian letters right after '&': no cut inside a letter.
         assert_eq!(html_unescape("&жжжжжжжжжжжж; ж&amp;"), "&жжжжжжжжжжжж; ж&");
+        for (from, to) in [("Half-Life: Source", "Half-Life_ Source"), ("..", "game"), ("S.T.A.L.K.E.R.", "S.T.A.L.K.E.R"), ("nul", "_nul"), ("Com1.txt", "_Com1.txt"), ("Console", "Console"), ("a/b\\c", "a_b_c")] {
+            assert_eq!(safe_filename(from), to);
+        }
+        assert!(web_url("https://steamcommunity.com/x").is_some());
+        for bad in ["file:///C:/x", r"\\server\share", "ms-msdt:/id", "C:\\x.exe", "javascript:alert(1)", "/relative", ""] {
+            assert_eq!(web_url(bad), None, "{bad}");
+        }
         assert!(system_exe("cmd.exe").ends_with(r"System32\cmd.exe"));
         assert!(documents().is_absolute());
     }
 }
 
-/// Is this host safe to fetch from after a redirect: not this computer and not the
-/// local network (a page on the internet must not make Vaporust poke the router).
-pub fn public_host(u: &url::Url) -> bool {
-    match u.host() {
-        Some(url::Host::Domain(d)) => {
-            // "localhost." is localhost too: the trailing dot of a full domain name is dropped.
-            let d = d.to_ascii_lowercase();
-            let d = d.trim_end_matches('.');
-            !(d == "localhost" || d.ends_with(".localhost") || d.ends_with(".local") || d.ends_with(".lan") || !d.contains('.'))
-        }
-        Some(url::Host::Ipv4(ip)) => !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast()),
-        // An IPv4 address written as IPv6 ([::ffff:127.0.0.1]) is checked as that IPv4 address.
-        Some(url::Host::Ipv6(ip)) if ip.to_ipv4_mapped().is_some() => {
-            let v4 = ip.to_ipv4_mapped().unwrap();
-            !(v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast())
-        }
-        Some(url::Host::Ipv6(ip)) => !(ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80),
-        None => false,
-    }
-}
-
-/// A GET that never keeps more than `max` bytes in memory: the body is read in pieces and
-/// the download stops as soon as it grows past the limit, or when `keep_going` says no.
-/// Redirects are followed by hand (at most 4), and only to public http(s) addresses.
-/// Returns the body and its content type.
-pub fn http_get_limited(url: &str, max: usize, keep_going: &dyn Fn() -> bool) -> Result<(Vec<u8>, Option<String>), String> {
-    http_get_with(url, &[], max, keep_going)
-}
-
-/// [`http_get_limited`] with extra request headers.
-pub fn http_get_with(url: &str, headers: &[(&str, &str)], max: usize, keep_going: &dyn Fn() -> bool) -> Result<(Vec<u8>, Option<String>), String> {
-    use std::io::Read;
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        // The proxy from the settings (HTTP_PROXY etc., set at start by install_proxy_env).
-        .try_proxy_from_env(true)
-        .timeout_connect(std::time::Duration::from_secs(10))
-        .timeout_read(std::time::Duration::from_secs(20))
-        .user_agent(concat!("Vaporust/", env!("CARGO_PKG_VERSION")))
-        .build();
-    let mut cur = url::Url::parse(url).map_err(|e| e.to_string())?;
-    // The first address is checked like the redirects (a picture link in a chat must not reach the
-    // local network). Tests use a local server.
-    #[cfg(not(test))]
-    if !public_host(&cur) {
-        return Err("local address".into());
-    }
-    for _ in 0..5 {
-        if !matches!(cur.scheme(), "http" | "https") || !cur.username().is_empty() || cur.password().is_some() {
-            return Err("unsupported address".into());
-        }
-        let mut req = agent.request_url("GET", &cur);
-        for (k, v) in headers {
-            req = req.set(k, v);
-        }
-        let resp = match req.call() {
-            Ok(r) => r,
-            Err(ureq::Error::Status(code, _)) => return Err(format!("HTTP {code}")),
-            Err(e) => return Err(e.to_string()),
-        };
-        if (300..400).contains(&resp.status()) {
-            let loc = resp.header("location").ok_or("redirect without an address")?;
-            let next = cur.join(loc).map_err(|e| e.to_string())?;
-            if !public_host(&next) {
-                return Err("redirect to a local address".into());
-            }
-            cur = next;
-            continue;
-        }
-        if let Some(len) = resp.header("content-length").and_then(|v| v.trim().parse::<u64>().ok()) {
-            if len > max as u64 {
-                return Err("file too large".into());
-            }
-        }
-        let mime = resp.header("content-type").map(str::to_owned);
-        let mut body = Vec::new();
-        let mut reader = resp.into_reader().take(max as u64 + 1);
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            if !keep_going() {
-                return Err("cancelled".into());
-            }
-            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            body.extend_from_slice(&buf[..n]);
-            if body.len() > max {
-                return Err("file too large".into());
-            }
-        }
-        return Ok((body, mime));
-    }
-    Err("too many redirects".into())
-}
-
-#[cfg(test)]
-mod http_tests {
-    use super::*;
-
-    #[test]
-    fn local_hosts_are_not_public() {
-        for u in ["http://localhost/", "http://127.0.0.1/", "http://192.168.1.1/", "http://10.0.0.5/", "http://router/", "http://[::1]/", "http://nas.local/", "http://169.254.1.1/"] {
-            assert!(!public_host(&url::Url::parse(u).unwrap()), "{u}");
-        }
-        for u in ["https://cdn.fastly.steamstatic.com/a.png", "https://8.8.8.8/"] {
-            assert!(public_host(&url::Url::parse(u).unwrap()), "{u}");
-        }
-    }
-
-    /// A tiny local server that answers with an endless body: the download must stop at
-    /// the limit instead of reading everything.
-    #[test]
-    fn endless_body_stops_at_limit() {
-        use std::io::{Read, Write};
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            if let Ok((mut s, _)) = l.accept() {
-                let mut b = [0u8; 1024];
-                let _ = s.read(&mut b);
-                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n");
-                let chunk = [0u8; 8192];
-                for _ in 0..10_000 {
-                    if s.write_all(&chunk).is_err() {
-                        break;
-                    }
-                }
-            }
-        });
-        let r = http_get_limited(&format!("http://127.0.0.1:{port}/x.png"), 100_000, &|| true);
-        assert_eq!(r.unwrap_err(), "file too large");
-    }
-
-    #[test]
-    fn redirect_to_local_is_refused() {
-        use std::io::{Read, Write};
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            if let Ok((mut s, _)) = l.accept() {
-                let mut b = [0u8; 1024];
-                let _ = s.read(&mut b);
-                let _ = s.write_all(b"HTTP/1.1 302 Found\r\nLocation: http://192.168.0.1/admin\r\nContent-Length: 0\r\n\r\n");
-            }
-        });
-        let r = http_get_limited(&format!("http://127.0.0.1:{port}/x.png"), 100_000, &|| true);
-        assert_eq!(r.unwrap_err(), "redirect to a local address");
-    }
-}

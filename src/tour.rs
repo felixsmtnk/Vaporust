@@ -54,6 +54,11 @@ const STEPS: &[(&str, f64)] = &[
     ("profile_edit_privacy", 2.0),
     ("friends_coplay", 6.0),
     ("achievements", 6.0),
+    ("props_betas", 5.0),
+    ("props_files", 5.0),
+    ("props_dlc", 12.0),
+    ("props_cloud", 5.0),
+    ("props_workshop", 5.0),
     ("props", 6.0),
     ("music", 3.0),
     ("workshop_collections", 8.0),
@@ -224,6 +229,15 @@ impl LauncherApp {
                 self.show_friends = true;
                 self.view = View::Library;
             }
+            // Every page of the Properties window (it is a window of its own: photographed from outside).
+            _ if name.starts_with("props_") => {
+                if let Some((id, n)) = game.clone() {
+                    self.open_props(id, n);
+                    if let Some(w) = self.props.as_mut() {
+                        w.tour_tab(name);
+                    }
+                }
+            }
             "chat" => {
                 // The chat with a friend (its window is not in the screenshot: it shows the friends list).
                 self.show_friends = true;
@@ -290,12 +304,12 @@ impl LauncherApp {
             "inventory_sell" => {
                 // The first sellable item of the loaded inventory (nothing is sold - only the block is shown).
                 let inv = net.inv.lock().unwrap();
-                let pick = inv.items.iter().find_map(|((app, _), r)| {
-                    r.as_ref().ok()?.iter().find(|i| i.marketable).map(|i| (*app, i.class_id.clone()))
+                let pick = inv.items.iter().find_map(|((app, ctx), r)| {
+                    r.as_ref().ok()?.iter().find(|i| i.marketable).map(|i| (*app, *ctx, i.asset_id.clone()))
                 });
                 drop(inv);
-                if let (Some((app, class)), Some(w)) = (pick, self.inv_win.as_mut()) {
-                    w.tour_select(app, class);
+                if let (Some((app, ctx, asset)), Some(w)) = (pick, self.inv_win.as_mut()) {
+                    w.tour_select(app, ctx, &asset);
                 }
             }
             "news" => {

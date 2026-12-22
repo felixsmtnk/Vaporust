@@ -69,7 +69,7 @@ pub fn restart() -> Result<(), String> {
     // account then signed into the other one.
     // --wait-pid: the new process waits until this one has exited and written its settings
     // (otherwise it could read the settings file first and the last changes would be lost).
-    std::process::Command::new(exe)
+    crate::http::command(exe)
         .arg("--wait-pid")
         .arg(std::process::id().to_string())
         .env_remove("AURELIA_CONFIG_DIR")

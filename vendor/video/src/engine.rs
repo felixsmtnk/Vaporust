@@ -24,9 +24,10 @@ fn track_of(data: &[u8], video: bool) -> Option<Track> {
 }
 
 pub fn video_thread(sh: Arc<Shared>) {
-    if let Err(e) = codec::init_thread() {
-        return sh.fail(format!("video decoder: {e}"));
-    }
+    let _session = match codec::init_thread() {
+        Ok(s) => s,
+        Err(e) => return sh.fail(format!("video decoder: {e}")),
+    };
     let mut dec: Option<(codec::H264, String)> = None;
     let mut track: Option<(String, Track)> = None;
     let mut epoch = u64::MAX;
@@ -190,9 +191,7 @@ fn audio_off(sh: &Shared, why: &str) {
 }
 
 pub fn audio_thread(sh: Arc<Shared>) {
-    if codec::init_thread().is_err() {
-        return audio_off(&sh, "audio decoder");
-    }
+    let Ok(_session) = codec::init_thread() else { return audio_off(&sh, "audio decoder") };
     // Wait for the playlists.
     let plan = {
         let mut st = sh.lock();

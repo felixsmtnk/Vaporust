@@ -274,6 +274,8 @@ pub struct StorageWin {
     /// Which leftover deletion is being confirmed (path).
     pub confirm: Option<PathBuf>,
     pub note: Option<String>,
+    /// Moving to the Recycle Bin in its own thread (a big folder, or a question from Windows).
+    job: Option<crate::util::Later<String>>,
     /// How many games to show in each library.
     pub show_all: HashSet<PathBuf>,
 }
@@ -299,23 +301,29 @@ impl LauncherApp {
             ctx.request_repaint();
         });
         let note = self.storage_win.take().and_then(|w| w.note);
-        self.storage_win = Some(StorageWin { result, confirm: None, note, show_all: HashSet::new() });
+        self.storage_win = Some(StorageWin { result, confirm: None, note, job: None, show_all: HashSet::new() });
         self.view = crate::View::Storage;
     }
 
     pub(crate) fn storage_contents(&mut self, ui: &mut egui::Ui) {
         let steam_open = self.steam_running();
+        let ctx = ui.ctx().clone();
         let Some(w) = self.storage_win.as_mut() else { return };
+        if let Some(t) = w.job.as_ref().and_then(|j| j.get()).cloned() {
+            w.note = Some(t);
+            return self.open_storage();
+        }
         let data = w.result.lock().unwrap().clone();
         let mut rescan = false;
         let mut open_game: Option<u32> = None;
-        ui.horizontal(|ui| {
-            crate::theme::page_title(ui, tr!("Хранилище", "Storage"));
-            ui.add_space(8.0);
+        crate::theme::page_head(ui, None, tr!("Хранилище", "Storage"), |ui| {
             if crate::theme::text_link(ui, tr!("Пересчитать", "Recount")).clicked() {
                 rescan = true;
             }
         });
+        if w.job.is_some() {
+            crate::spin::spinner(ui);
+        }
         if let Some(n) = &w.note {
             ui.label(n);
         }
@@ -330,7 +338,7 @@ impl LauncherApp {
             for lib in &libs {
                 ui.add_space(8.0);
                 crate::theme::block(ui, |ui| {
-                    ui.label(egui::RichText::new(crate::local::pretty_path(&lib.path)).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
+                    ui.label(egui::RichText::new(lib.path.display().to_string()).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
                     ui.add_space(4.0);
                     let games_total: u64 = lib.games.iter().map(|g| g.size).sum();
                     let left_total: u64 = lib.leftovers.iter().map(|l| l.size).sum();
@@ -379,7 +387,7 @@ impl LauncherApp {
                         ui.add_space(8.0);
                         crate::theme::caps_title(ui, tr!("Остатки, которые можно удалить", "Leftovers that can be deleted"), None);
                         if steam_open {
-                            ui.colored_label(egui::Color32::from_rgb(230, 170, 60), tr!("Удаление - при закрытом Steam.", "Deleting works while Steam is closed."));
+                            ui.colored_label(crate::theme::WARN, tr!("Удаление - при закрытом Steam.", "Deleting works while Steam is closed."));
                         }
                         // As a table: what, folder, size, buttons - in even columns.
                         egui::Grid::new(("leftovers", lib.path.to_string_lossy().to_string())).num_columns(4).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
@@ -395,17 +403,19 @@ impl LauncherApp {
                                 }
                                 if w.confirm.as_ref() == Some(&l.path) {
                                     ui.label(tr!("В Корзину?", "To the Recycle Bin?"));
-                                    if ui.add_enabled(!steam_open, egui::Button::new(tr!("Да", "Yes"))).clicked() {
-                                        let mut paths: Vec<&Path> = vec![&l.path];
-                                        if let Some(x) = &l.extra {
-                                            paths.push(x);
-                                        }
-                                        w.note = Some(match if still_leftover(l) { to_recycle_bin(&paths) } else { Err(tr!("папка снова принадлежит игре или файл игры не прочитался - ничего не удалено", "the folder belongs to a game again or a game file could not be read - nothing deleted").into()) } {
-                                            Ok(()) => trf!("«{name}» в Корзине ({}).", "\"{name}\" is in the Recycle Bin ({}).", net::fmt_bytes(l.size)),
-                                            Err(e) => trf!("«{name}» не удален: {e}", "\"{name}\" not deleted: {e}"),
-                                        });
+                                    if ui.add_enabled(!steam_open && w.job.is_none(), egui::Button::new(tr!("Да", "Yes"))).clicked() {
+                                        let (l, name) = (l.clone(), name.clone());
+                                        w.job = Some(crate::util::Later::new(&ctx, move || {
+                                            let mut paths: Vec<&Path> = vec![&l.path];
+                                            if let Some(x) = &l.extra {
+                                                paths.push(x);
+                                            }
+                                            match if still_leftover(&l) { to_recycle_bin(&paths) } else { Err(tr!("папка снова принадлежит игре или файл игры не прочитался - ничего не удалено", "the folder belongs to a game again or a game file could not be read - nothing deleted").into()) } {
+                                                Ok(()) => trf!("«{name}» в Корзине ({}).", "\"{name}\" is in the Recycle Bin ({}).", net::fmt_bytes(l.size)),
+                                                Err(e) => trf!("«{name}» не удален: {e}", "\"{name}\" not deleted: {e}"),
+                                            }
+                                        }));
                                         w.confirm = None;
-                                        rescan = true;
                                     }
                                     if ui.button(tr!("Нет", "No")).clicked() {
                                         w.confirm = None;
@@ -555,9 +565,9 @@ fn disk_bar(ui: &mut egui::Ui, total: u64, games: u64, free: u64) {
     let other = total.saturating_sub(free).saturating_sub(games);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 14.0), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 2.0, egui::Color32::from_rgb(24, 28, 34));
+    p.rect_filled(rect, 2.0, crate::theme::BUTTON());
     let mut x = rect.left();
-    for (part, color) in [(games, crate::theme::ACCENT()), (other, egui::Color32::from_rgb(103, 112, 123))] {
+    for (part, color) in [(games, crate::theme::ACCENT()), (other, crate::theme::DIM)] {
         let w = rect.width() * part as f32 / total as f32;
         if w > 0.5 {
             p.rect_filled(egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height())), 0.0, color);
@@ -568,12 +578,12 @@ fn disk_bar(ui: &mut egui::Ui, total: u64, games: u64, free: u64) {
     ui.horizontal(|ui| {
         for (label, size, color) in [
             (tr!("Игры", "Games"), games, crate::theme::ACCENT()),
-            (tr!("Другое", "Other"), other, egui::Color32::from_rgb(103, 112, 123)),
-            (tr!("Свободно", "Free"), free, egui::Color32::from_rgb(24, 28, 34)),
+            (tr!("Другое", "Other"), other, crate::theme::DIM),
+            (tr!("Свободно", "Free"), free, crate::theme::BUTTON()),
         ] {
             let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
             ui.painter().rect_filled(r, 2.0, color);
-            ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(103, 112, 123)));
+            ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0_f32, crate::theme::DIM));
             ui.label(egui::RichText::new(format!("{label}: {}", net::fmt_bytes(size))).size(12.0).color(crate::theme::TEXT2));
             ui.add_space(10.0);
         }

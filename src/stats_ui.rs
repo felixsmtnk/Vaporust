@@ -199,7 +199,7 @@ fn bar(ui: &mut egui::Ui, frac: f32, name: &str, value: String) {
     p.rect_filled(track, 3.0, ui.visuals().faint_bg_color);
     let mut fill = track;
     fill.set_width((track.width() * frac.clamp(0.0, 1.0)).max(3.0));
-    p.rect_filled(fill, 3.0, egui::Color32::from_rgb(70, 130, 200));
+    p.rect_filled(fill, 3.0, crate::theme::ACCENT());
     p.text(egui::pos2(rect.right() - value_w + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, value, font, ui.visuals().weak_text_color());
     resp.on_hover_text(name);
 }
@@ -273,7 +273,7 @@ impl LauncherApp {
                 old.days.len()
             ));
             if !likely {
-                ui.colored_label(egui::Color32::from_rgb(230, 170, 60), tr!("Похоже, это история другого аккаунта: игры или время в ней не совпадают с этим аккаунтом.", "This looks like another account's history: its games or times do not match this account."));
+                ui.colored_label(crate::theme::WARN, tr!("Похоже, это история другого аккаунта: игры или время в ней не совпадают с этим аккаунтом.", "This looks like another account's history: its games or times do not match this account."));
             }
             ui.horizontal(|ui| {
                 if ui.button(tr!("Это моя история - перенести", "This is my history - move it")).clicked() {
@@ -308,7 +308,7 @@ impl LauncherApp {
             (Some(me), _) => self.stats_ui.history.insert(load_for(me)).clone(),
             _ => History::default(),
         };
-        crate::theme::page_title(ui, tr!("Статистика", "Statistics"));
+        crate::theme::page_head(ui, None, tr!("Статистика", "Statistics"), |_| {});
         self.legacy_offer(ui, net);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let total: u32 = net.owned.iter().map(|g| g.playtime_forever_minutes).sum();
@@ -322,7 +322,7 @@ impl LauncherApp {
                     (played.to_string(), tr!("запускали", "launched")),
                     ((net.owned.len() - played).to_string(), tr!("ни разу не запускали", "never launched")),
                 ] {
-                    egui::Frame::none().fill(egui::Color32::from_rgb(32, 38, 46)).inner_margin(egui::Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
+                    egui::Frame::none().fill(crate::theme::CARD()).inner_margin(egui::Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
                         ui.set_min_width(150.0);
                         ui.vertical(|ui| {
                             ui.label(egui::RichText::new(value).font(crate::theme::semibold(22.0)).color(egui::Color32::WHITE));
@@ -347,7 +347,7 @@ impl LauncherApp {
                 let x = rect.left() + i as f32 * w;
                 let hgt = (rect.height() - 4.0) * (*m as f32 / max as f32);
                 let r = egui::Rect::from_min_max(egui::pos2(x + 1.0, rect.bottom() - hgt), egui::pos2(x + w - 1.0, rect.bottom()));
-                p.rect_filled(r, 1.0, egui::Color32::from_rgb(70, 130, 200));
+                p.rect_filled(r, 1.0, crate::theme::ACCENT());
                 if resp.hover_pos().is_some_and(|pos| pos.x >= x && pos.x < x + w) {
                     hover_day = Some((*d, *m));
                 }
@@ -370,7 +370,7 @@ impl LauncherApp {
                 ui.weak(trf!(
                     "Vaporust записывает историю с {} (Steam хранит только общее время). Учитывается время, которое \
                      Steam засчитал, в том числе при игре на других ПК.", "Vaporust records the history since {} (Steam keeps only the total time). The time Steam counted is included, also when playing on other PCs.",
-                    h.since
+                    chrono::NaiveDate::parse_from_str(&h.since, "%Y-%m-%d").map_or(h.since.clone(), |d| d.format("%d.%m.%Y").to_string())
                 ));
             }
             ui.add_space(10.0);

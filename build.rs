@@ -57,5 +57,7 @@ END
     );
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("vaporust.rc");
     std::fs::write(&out, rc).unwrap();
-    let _ = embed_resource::compile(&out, embed_resource::NONE);
+    // The updater looks for the program name in these resources; compile() itself stops the build
+    // (panics) when the resource compiler fails, so an exe without them is never built.
+    embed_resource::compile(&out, embed_resource::NONE);
 }

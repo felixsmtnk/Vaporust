@@ -41,8 +41,7 @@ pub struct Offer {
     pub incoming: bool,
     /// ETradeOfferState: 2 active, 9 awaiting mobile confirmation, 11 in escrow.
     pub state: u32,
-    #[allow(dead_code)] // kept from the Steam answer, not shown yet
-    pub expires: u64,
+
 }
 
 #[derive(Default)]
@@ -244,7 +243,11 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
         MarketCmd::Sell { appid, hash, .. } => Some((*appid, hash.clone())),
         _ => None,
     };
-    tokio::spawn(async move {
+    if let MarketCmd::Econ(crate::economy::EconCmd::OpenBooster { .. }) = &cmd {
+        // Not the cards of the previous pack while this one opens.
+        st.lock().unwrap().trade.econ.opened = None;
+    }
+    crate::net::spawn_session(async move {
         let set_msg = |m: String| {
             let mut s = st.lock().unwrap();
             s.trade.msg = Some(m);
@@ -299,7 +302,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                     ("price", receive.to_string()),
                 ];
                 let referer = format!("https://steamcommunity.com/profiles/{}/inventory/", web.steam_id());
-                let m = match web.post_form("https://steamcommunity.com/market/sellitem/", &fields, &referer).await {
+                let m = match web.post_form_text("https://steamcommunity.com/market/sellitem/", &fields, &referer).await {
                     Ok((status, body)) => {
                         let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
                         if v["success"].as_bool() == Some(true) {
@@ -329,7 +332,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
             MarketCmd::RemoveListing { id, name } => {
                 let fields = [("sessionid", web.sessionid().to_string())];
                 let r = web
-                    .post_form(&format!("https://steamcommunity.com/market/removelisting/{id}"), &fields, "https://steamcommunity.com/market/")
+                    .post_form_text(&format!("https://steamcommunity.com/market/removelisting/{id}"), &fields, "https://steamcommunity.com/market/")
                     .await;
                 set_msg(match r {
                     Ok((s, _)) if s < 400 => trf!("Лот «{name}» снят, предмет вернулся в инвентарь.", "Listing \"{name}\" removed, the item is back in the inventory."),
@@ -342,7 +345,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
             }
             MarketCmd::CancelOrder { id, name } => {
                 let fields = [("sessionid", web.sessionid().to_string()), ("buy_orderid", id)];
-                let r = web.post_form("https://steamcommunity.com/market/cancelbuyorder/", &fields, "https://steamcommunity.com/market/").await;
+                let r = web.post_form_text("https://steamcommunity.com/market/cancelbuyorder/", &fields, "https://steamcommunity.com/market/").await;
                 set_msg(match r {
                     Ok((_, b)) if serde_json::from_str::<Value>(&b).map(|v| num(&v["success"]) == 1).unwrap_or(false) => {
                         trf!("Заявка на «{name}» отменена, деньги вернулись в кошелек.", "Buy order for \"{name}\" cancelled, the money is back in the wallet.")
@@ -355,19 +358,41 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                 }
             }
             MarketCmd::Econ(e) => {
-                let reload_inv = matches!(e, crate::economy::EconCmd::Grind { .. } | crate::economy::EconCmd::OpenBooster { .. } | crate::economy::EconCmd::BuyListing { .. });
-                let reload_listings = matches!(e, crate::economy::EconCmd::BuyOrder { .. });
-                if let Some(m) = crate::economy::run(&web, e, &st).await {
+                use crate::economy::EconCmd as E;
+                // What changes: the game whose inventory gets or loses an item, the wallet, the orders, the offers.
+                let reload_app = match &e {
+                    E::Grind { .. } | E::OpenBooster { .. } | E::MakeBooster { .. } => Some(753),
+                    E::AnswerGift { accept: true, .. } => Some(753),
+                    E::BuyListing { listing, .. } => Some(listing.appid),
+                    _ => None,
+                };
+                let reload_wallet = matches!(e, E::BuyListing { .. } | E::BuyOrder { .. });
+                let reload_listings = matches!(e, E::BuyOrder { .. });
+                let reload_offers = matches!(e, E::SendOffer { .. });
+                if let Some(m) = crate::economy::run(&web, e, &st, &ctx).await {
                     set_msg(m);
                 }
-                if reload_inv {
-                    // Steam items (gems, cards) changed: read the Steam inventory again.
-                    if let Ok(items) = aurelia::steam_client::inventory_via_lang(&web, 753, 6, crate::lang::steam()).await {
-                        st.lock().unwrap().items.insert((753, 6), Ok(items));
+                ctx.request_repaint();
+                if let Some(app) = reload_app {
+                    // The sections of that game that are loaded (and the Steam items, shown first).
+                    let mut open: Vec<(u32, u32)> = st.lock().unwrap().items.keys().filter(|k| k.0 == app).copied().collect();
+                    if app == 753 && !open.contains(&(753, 6)) {
+                        open.push((753, 6));
                     }
+                    for (app, cx) in open {
+                        if let Ok(items) = aurelia::steam_client::inventory_via_lang(&web, app, cx, crate::lang::steam()).await {
+                            st.lock().unwrap().items.insert((app, cx), Ok(items));
+                        }
+                    }
+                }
+                if reload_wallet {
                     if let Ok(w) = aurelia::steam_client::wallet_via(&web).await {
                         st.lock().unwrap().wallet = Some(Ok(w));
                     }
+                }
+                if reload_offers {
+                    let fresh = load_offers(&c).await;
+                    st.lock().unwrap().trade.offers = Some(fresh);
                 }
                 if reload_listings {
                     if let Ok(body) = web.get_text(&format!("https://steamcommunity.com/market/mylistings/?norender=1&count=100&l={}", crate::lang::steam())).await {
@@ -390,9 +415,14 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                 let mut s = st.lock().unwrap();
                 s.trade.my_history = Some(match (r, s.trade.my_history.take()) {
                     (Ok((more, total)), Some(Ok((mut old, _)))) if start > 0 => {
-                        old.extend(more);
+                        // "Show more" pressed twice asks for the same page twice.
+                        if old.len() as u32 == start {
+                            old.extend(more);
+                        }
                         Ok((old, total))
                     }
+                    // A failed "Show more" keeps what is shown.
+                    (Err(_), Some(Ok(old))) if start > 0 => Ok(old),
                     (r, _) => r,
                 });
             }
@@ -407,7 +437,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                             ("captcha", String::new()),
                         ];
                         match web
-                            .post_form(
+                            .post_form_text(
                                 &format!("https://steamcommunity.com/tradeoffer/{id}/accept"),
                                 &fields,
                                 &format!("https://steamcommunity.com/tradeoffer/{id}/"),
@@ -493,7 +523,6 @@ pub async fn load_offers(c: &SteamClient) -> Result<Vec<Offer>, String> {
                 get: items(&o["items_to_receive"]),
                 incoming,
                 state,
-                expires: num(&o["expiration_time"]) as u64,
             });
         }
     }

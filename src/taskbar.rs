@@ -26,7 +26,7 @@ pub fn set(progress: Option<f32>) {
 #[cfg(windows)]
 fn run(rx: mpsc::Receiver<Option<f32>>) {
     use windows_sys::core::GUID;
-    use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
     const CLSID_TASKBARLIST: GUID = GUID::from_u128(0x56fdf344_fd6d_11d0_958a_006097c9a090);
     const IID_ITASKBARLIST3: GUID = GUID::from_u128(0xea1afb91_9e28_4b86_90e9_9e9f8a5eefaf);
     const TBPF_NOPROGRESS: i32 = 0;
@@ -35,7 +35,8 @@ fn run(rx: mpsc::Receiver<Option<f32>>) {
     type SetValue = unsafe extern "system" fn(*mut std::ffi::c_void, isize, u64, u64) -> i32;
     type SetState = unsafe extern "system" fn(*mut std::ffi::c_void, isize, i32) -> i32;
     unsafe {
-        CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32);
+        // The taskbar object belongs to a single-threaded apartment: created and used in this thread.
+        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
         if CoCreateInstance(&CLSID_TASKBARLIST, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_ITASKBARLIST3, &mut obj) != 0 || obj.is_null() {
             return;

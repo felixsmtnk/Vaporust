@@ -192,7 +192,7 @@ extern "C" fn request_list(_t: This) -> u64 {
 }
 
 extern "C" fn lobby_by_index(_t: This, ret: *mut u64, i: i32) -> *mut u64 {
-    put(ret, lobbies().list.get(i.max(0) as usize).copied().unwrap_or(0));
+    put(ret, lobbies().list.get(i as usize).copied().unwrap_or(0));
     ret
 }
 
@@ -280,7 +280,7 @@ extern "C" fn num_members(_t: This, lobby: u64) -> i32 {
 }
 
 extern "C" fn member_by_index(_t: This, ret: *mut u64, lobby: u64, i: i32) -> *mut u64 {
-    let id = lobbies().known.get(&lobby).and_then(|x| x.members.get(i.max(0) as usize)).map(|m| m.steam_id).unwrap_or(0);
+    let id = lobbies().known.get(&lobby).and_then(|x| x.members.get(i as usize)).map(|m| m.steam_id).unwrap_or(0);
     put(ret, id);
     ret
 }
@@ -365,7 +365,7 @@ extern "C" fn data_count(_t: This, lobby: u64) -> i32 {
 }
 
 extern "C" fn data_by_index(_t: This, lobby: u64, i: i32, key: *mut c_char, key_len: i32, value: *mut c_char, value_len: i32) -> bool {
-    let Some((k, v)) = lobbies().known.get(&lobby).and_then(|x| x.data.get(i.max(0) as usize).cloned()) else { return false };
+    let Some((k, v)) = lobbies().known.get(&lobby).and_then(|x| x.data.get(i as usize).cloned()) else { return false };
     copy_out(&k, key, key_len.max(0) as usize);
     copy_out(&v, value, value_len.max(0) as usize);
     true
@@ -483,7 +483,7 @@ extern "C" fn send_chat(_t: This, lobby: u64, data: *const u8, len: i32) -> bool
 }
 
 extern "C" fn chat_entry(_t: This, lobby: u64, id: i32, user: *mut u64, data: *mut u8, cap: i32, kind: *mut i32) -> i32 {
-    let Some((sender, msg)) = lobbies().chat.get(&lobby).and_then(|c| c.get(id.max(0) as usize).cloned()) else { return 0 };
+    let Some((sender, msg)) = lobbies().chat.get(&lobby).and_then(|c| c.get(id as usize).cloned()) else { return 0 };
     put(user, sender);
     put(kind, 1); // k_EChatEntryTypeChatMsg
     let n = msg.len().min(cap.max(0) as usize);

@@ -124,7 +124,9 @@ pub fn show(ctx: &egui::Context, chat: &SharedChat, net: &Shared, tx: &Unbounded
             // Network state snapshot: copied again only when it changed.
             let gen = net.gen();
             if win.snap.is_none() || win.snap_gen != gen {
-                win.snap = Some(net.lock().unwrap().clone());
+                let mut s = net.lock().unwrap().clone();
+                crate::demo::clean(&mut s);
+                win.snap = Some(s);
                 win.snap_gen = gen;
             }
             let snapshot = win.snap.take().unwrap_or_default();
@@ -166,7 +168,7 @@ pub fn open_link(ctx: &egui::Context, url: &str) {
     };
     let host = chatfmt::host_of(url);
     if u.scheme() == "https" && chatfmt::is_steam_host(&host) {
-        ctx.open_url(egui::OpenUrl::new_tab(u.as_str()));
+        crate::util::open_url(ctx, u.as_str());
     } else if let Ok(mut p) = PENDING_LINK.lock() {
         *p = Some(u.to_string());
     }
@@ -193,7 +195,7 @@ pub(crate) fn link_warning(ctx: &egui::Context) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui.button(tr!("Открыть", "Open")).clicked() {
-                    ctx.open_url(egui::OpenUrl::new_tab(&url));
+                    crate::util::open_url(ctx, &url);
                     close = true;
                 }
                 if ui.button(tr!("Отмена", "Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -247,10 +249,10 @@ impl ChatWin {
                 });
             }
             if let Some(e) = &conv.error {
-                ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+                ui.colored_label(crate::theme::ERROR, e);
             }
             if let Some(n) = &conv.status_note {
-                ui.colored_label(egui::Color32::from_rgb(110, 200, 110), n);
+                ui.colored_label(crate::theme::GOOD, n);
             }
             // "Effects" tab open - reread own effects (may have been bought), at most once per 20 s.
             if self.picker_open
@@ -390,6 +392,25 @@ impl ChatWin {
 
         // Header, as in Steam: friend's avatar, name and status; on the right - magnifier (search, Ctrl+F).
         let friend = net.roster.read().unwrap().get(&id).cloned();
+        // A chat opened right after login has no name yet: fill it in when Steam sends the friend list.
+        let unnamed = |n: &str| n.is_empty() || n == crate::social::unknown_name();
+        if self.tabs.iter().any(|(_, n)| unnamed(n)) {
+            let roster = net.roster.read().unwrap();
+            for (tid, name) in self.tabs.iter_mut().filter(|(_, n)| unnamed(n)) {
+                if let Some(n) = roster.get(tid).and_then(|f| f.nickname.clone().or_else(|| f.persona_name.clone())).filter(|n| !n.is_empty()) {
+                    *name = n;
+                    if *tid == id {
+                        self.name = name.clone();
+                        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                } else if name.is_empty() {
+                    *name = crate::social::unknown_name();
+                    if *tid == id {
+                        self.name = name.clone();
+                    }
+                }
+            }
+        }
         let friend_avatar = friend
             .as_ref()
             .and_then(|f| f.avatar_hash.as_ref())
@@ -485,7 +506,7 @@ impl ChatWin {
                 ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(1.5_f32, status_color));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.label(egui::RichText::new(crate::richtext::fix(ui, &self.name)).size(15.0).strong());
+                    ui.label(egui::RichText::new(crate::richtext::fix(ui, &self.name)).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
                     ui.add(egui::Label::new(egui::RichText::new(&status).size(12.0).color(status_color)).truncate());
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

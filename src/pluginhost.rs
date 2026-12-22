@@ -13,10 +13,15 @@ use eframe::egui;
 use plugins::{HostEvent, MenuItem, Permission, Plugin, Request, Widget};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Events from any thread (messages come from the network thread), delivered next frame.
 static EVENTS: Mutex<Vec<HostEvent>> = Mutex::new(Vec::new());
+
+/// Web requests of plugins on their way now, and how many may run at once.
+static HTTP_NOW: AtomicUsize = AtomicUsize::new(0);
+const HTTP_MAX: usize = 8;
 
 pub fn emit(e: HostEvent) {
     let mut q = EVENTS.lock().unwrap();
@@ -99,9 +104,23 @@ pub struct Host {
     /// Answers of web requests: (plugin id, request id, status, body).
     http_rx: Option<std::sync::mpsc::Receiver<(String, u64, u16, String)>>,
     http_tx: Option<std::sync::mpsc::Sender<(String, u64, u16, String)>>,
-    /// Open plugin page (plugin id) and text fields being edited on it.
+    /// Open plugin page (plugin id) and text fields being edited on it: (plugin, field) -> what the
+    /// script gave and what is typed.
     pub page: Option<String>,
-    inputs: HashMap<(String, String), String>,
+    inputs: HashMap<(String, String), (String, String)>,
+    /// The wishlist was requested for a plugin that reads it.
+    wishlist_asked: bool,
+}
+
+/// What turning a plugin on approves, as kept in the settings: permission keys and "host:<site>".
+fn approval(m: &plugins::Manifest) -> Vec<String> {
+    m.permissions.iter().map(|p| p.key().to_string()).chain(m.hosts.iter().map(|h| format!("host:{h}"))).collect()
+}
+
+/// Plugin items in menus are asked again (a plugin started, stopped or did something).
+fn forget_menus() {
+    *GAME_MENU.lock().unwrap() = None;
+    *FRIEND_MENU.lock().unwrap() = None;
 }
 
 fn storage_path(p: &Plugin) -> PathBuf {
@@ -130,6 +149,8 @@ impl Host {
         }
         self.list.clear();
         self.broken.clear();
+        self.inputs.clear();
+        forget_menus();
         self.scanned = true;
         let Some(d) = dir() else { return };
         let _ = std::fs::create_dir_all(&d);
@@ -156,6 +177,7 @@ impl LauncherApp {
                 for l in &mut host.list {
                     l.plugin.stop();
                 }
+                forget_menus();
             }
             EVENTS.lock().unwrap().clear();
             return;
@@ -168,27 +190,53 @@ impl LauncherApp {
             host.http_tx = Some(tx);
             host.http_rx = Some(rx);
         }
-        // Start the turned-on ones (with exactly the approved permissions), stop the turned-off ones.
-        for l in &mut host.list {
-            let id = l.plugin.manifest.id.clone();
-            let wanted = self.settings.plugins_on.get(&id).map(|v| v.iter().filter_map(|k| Permission::ALL.into_iter().find(|p| p.key() == k)).collect::<BTreeSet<_>>());
-            match (wanted, l.plugin.is_running()) {
-                (Some(perms), false) if l.plugin.error.is_none() => {
-                    let st = read_storage(&l.plugin);
-                    l.plugin.start(&perms, st);
-                    l.page_dirty = true;
+        // Stop the turned-off ones; which ones have to start.
+        let mut start = Vec::new();
+        for (i, l) in host.list.iter_mut().enumerate() {
+            match (self.settings.plugins_on.get(&l.plugin.manifest.id), l.plugin.is_running()) {
+                (Some(ok), false) if l.plugin.error.is_none() => {
+                    if approval(&l.plugin.manifest).iter().all(|a| ok.contains(a)) {
+                        start.push(i);
+                    } else {
+                        // Its files changed since it was turned on.
+                        l.plugin.error = Some(tr!("Плагину нужно больше, чем вы разрешили при включении. Проверьте список ниже, затем выключите плагин и включите снова.", "The plugin wants more than you allowed when turning it on. Check the list below, then turn the plugin off and on again.").into());
+                    }
                 }
-                (None, true) => l.plugin.stop(),
+                (None, running) => {
+                    if running {
+                        l.plugin.stop();
+                        forget_menus();
+                    }
+                    // Turned on again, it gets another try.
+                    l.plugin.error = None;
+                }
                 _ => {}
             }
         }
-        // Data for the scripts, once a second.
-        if host.last_snapshot.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(1)) {
+        // Data for the scripts, once a second and before a script starts: on_load reads it already.
+        let running = host.list.iter().any(|l| l.plugin.is_running());
+        if !start.is_empty() || running && host.last_snapshot.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(1)) {
             host.last_snapshot = Some(std::time::Instant::now());
-            let snap = snapshot(self, net);
-            for l in &self.plugin_host.list {
-                if l.plugin.is_running() {
+            // Only what some plugin may read: the library list is not small.
+            let needs: BTreeSet<Permission> =
+                host.list.iter().enumerate().filter(|(i, l)| l.plugin.is_running() || start.contains(i)).flat_map(|(_, l)| l.plugin.manifest.permissions.iter().copied()).collect();
+            if needs.contains(&Permission::StoreRead) && net.account.is_some() && !host.wishlist_asked {
+                host.wishlist_asked = true;
+                if net.store.lock().unwrap().wishlist.is_none() {
+                    let _ = self.tx.send(crate::net::Cmd::Store(crate::store::StoreCmd::Wishlist));
+                }
+            }
+            let snap = snapshot(self, net, &needs);
+            for (i, l) in self.plugin_host.list.iter_mut().enumerate() {
+                if l.plugin.is_running() || start.contains(&i) {
                     l.plugin.set_snapshot(snap.clone());
+                }
+                if start.contains(&i) {
+                    let perms = l.plugin.manifest.permissions.iter().copied().collect();
+                    let st = read_storage(&l.plugin);
+                    l.plugin.start(&perms, st);
+                    l.page_dirty = true;
+                    forget_menus();
                 }
             }
         }
@@ -230,7 +278,7 @@ impl LauncherApp {
                     l.page_dirty = true;
                 }
             }
-            if l.plugin.tick(now).is_some_and(|due| due <= now + 1) {
+            if l.plugin.tick(now) {
                 l.page_dirty = true;
             }
         }
@@ -315,9 +363,17 @@ impl LauncherApp {
             Request::Http { id, method, url, body, headers } => {
                 let Some(tx) = self.plugin_host.http_tx.clone() else { return };
                 let pid = pid.to_string();
+                if HTTP_NOW.fetch_add(1, Ordering::Relaxed) >= HTTP_MAX {
+                    HTTP_NOW.fetch_sub(1, Ordering::Relaxed);
+                    let _ = tx.send((pid, id, 0, "too many requests at once".into()));
+                    return;
+                }
+                let ctx = ctx.clone();
                 std::thread::spawn(move || {
-                    let (status, text) = plugin_http(&method, &url, &body, &headers);
+                    let (status, text) = plugin_http(&method, &url, body, &headers);
+                    HTTP_NOW.fetch_sub(1, Ordering::Relaxed);
                     let _ = tx.send((pid, id, status, text));
+                    ctx.request_repaint();
                 });
             }
             Request::Launch(appid) => {
@@ -393,7 +449,7 @@ impl LauncherApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut on = self.settings.plugins_on.contains_key(&m.id);
                         if crate::theme::toggle(ui, &mut on).changed() {
-                            changed = Some((m.id.clone(), on.then(|| m.permissions.iter().map(|p| p.key().to_string()).collect())));
+                            changed = Some((m.id.clone(), on.then(|| approval(m))));
                         }
                     });
                 });
@@ -405,7 +461,7 @@ impl LauncherApp {
                     for p in &m.permissions {
                         let t = format!("- {}", permission_text(*p));
                         if p.sensitive() {
-                            ui.colored_label(egui::Color32::from_rgb(230, 190, 90), t);
+                            ui.colored_label(crate::theme::WARN, t);
                         } else {
                             ui.label(egui::RichText::new(t).size(12.5));
                         }
@@ -415,7 +471,7 @@ impl LauncherApp {
                     }
                 }
                 if let Some(e) = &l.plugin.error {
-                    ui.colored_label(egui::Color32::from_rgb(235, 110, 100), e);
+                    ui.colored_label(crate::theme::ERROR, e);
                 }
                 let logs = l.plugin.logs();
                 if !logs.is_empty() {
@@ -429,7 +485,7 @@ impl LauncherApp {
             ui.add_space(6.0);
         }
         for (folder, why) in &self.plugin_host.broken {
-            ui.colored_label(egui::Color32::from_rgb(235, 110, 100), trf!("Папка «{folder}» не загрузилась: {why}", "Folder \"{folder}\" did not load: {why}"));
+            ui.colored_label(crate::theme::ERROR, trf!("Папка «{folder}» не загрузилась: {why}", "Folder \"{folder}\" did not load: {why}"));
         }
         if let Some((id, perms)) = changed {
             match perms {
@@ -489,13 +545,14 @@ impl LauncherApp {
             l.page_dirty = false;
         }
         let widgets = l.page.clone().unwrap_or_default();
+        // Pictures: Steam's servers, and the plugin's own sites if it may use the network.
+        let sites = if l.plugin.manifest.permissions.contains(&Permission::Network) { l.plugin.manifest.hosts.clone() } else { Vec::new() };
         let title = l.plugin.manifest.page.as_ref().map(|p| p.title.clone()).unwrap_or_else(|| l.plugin.manifest.name.clone());
         let mut events: Vec<PageEvent> = Vec::new();
         egui::ScrollArea::vertical().id_salt(("plugin_page", &id)).auto_shrink([false, false]).show(ui, |ui| {
-            crate::theme::page_title(ui, &title);
-            ui.add_space(6.0);
+            crate::theme::page_head(ui, None, &title, |_| {});
             for w in &widgets {
-                draw(ui, w, &id, &mut self.plugin_host.inputs, &mut events, &rows);
+                draw(ui, w, &id, &sites, &mut self.plugin_host.inputs, &mut events, &rows);
             }
         });
         let Some(l) = self.plugin_host.find(&id) else { return };
@@ -522,11 +579,11 @@ enum PageEvent {
     Game(u32),
 }
 
-fn draw(ui: &mut egui::Ui, w: &Widget, pid: &str, inputs: &mut HashMap<(String, String), String>, ev: &mut Vec<PageEvent>, rows: &HashMap<u32, crate::Row>) {
+fn draw(ui: &mut egui::Ui, w: &Widget, pid: &str, sites: &[String], inputs: &mut HashMap<(String, String), (String, String)>, ev: &mut Vec<PageEvent>, rows: &HashMap<u32, crate::Row>) {
     match w {
         Widget::Heading(t) => {
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(t).size(17.0).strong());
+            ui.label(egui::RichText::new(t).font(crate::theme::semibold(17.0)).color(egui::Color32::WHITE));
         }
         Widget::Text(t) => {
             ui.label(t);
@@ -551,7 +608,7 @@ fn draw(ui: &mut egui::Ui, w: &Widget, pid: &str, inputs: &mut HashMap<(String, 
         Widget::Row(items) => {
             ui.horizontal_wrapped(|ui| {
                 for i in items {
-                    draw(ui, i, pid, inputs, ev, rows);
+                    draw(ui, i, pid, sites, inputs, ev, rows);
                     ui.add_space(12.0);
                 }
             });
@@ -562,7 +619,7 @@ fn draw(ui: &mut egui::Ui, w: &Widget, pid: &str, inputs: &mut HashMap<(String, 
         Widget::Game(appid) => {
             let name = rows.get(appid).map(|r| r.name.clone()).unwrap_or_else(|| appid.to_string());
             ui.horizontal(|ui| {
-                ui.add(egui::Image::new(format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/capsule_184x69.jpg")).fit_to_exact_size(egui::vec2(184.0, 69.0)));
+                crate::theme::game_tile(ui, egui::vec2(184.0, 69.0), &format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/capsule_184x69.jpg"), "");
                 if ui.link(name).clicked() {
                     ev.push(PageEvent::Game(*appid));
                 }
@@ -570,9 +627,14 @@ fn draw(ui: &mut egui::Ui, w: &Widget, pid: &str, inputs: &mut HashMap<(String, 
         }
         Widget::Input { id, value, hint } => {
             let key = (pid.to_string(), id.clone());
-            let text = inputs.entry(key).or_insert_with(|| value.clone());
+            let (given, text) = inputs.entry(key).or_insert_with(|| (value.clone(), value.clone()));
+            // The script put another value into the field.
+            if given != value {
+                (*given, *text) = (value.clone(), value.clone());
+            }
             let r = ui.add(egui::TextEdit::singleline(text).hint_text(hint.as_str()).desired_width(300.0));
-            if r.lost_focus() && r.changed() || r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if r.lost_focus() && (text != given || ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                *given = text.clone();
                 ev.push(PageEvent::Input(id.clone(), text.clone()));
             }
         }
@@ -589,7 +651,7 @@ fn draw(ui: &mut egui::Ui, w: &Widget, pid: &str, inputs: &mut HashMap<(String, 
             if ui.link(text).clicked() {
                 // Only Steam pages open in the browser; app pages are not given to plugins here.
                 if let Some(a) = arg.as_ref().filter(|a| page == "url" && (a.starts_with("https://store.steampowered.com/") || a.starts_with("https://steamcommunity.com/"))) {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(a));
+                    crate::util::open_url(ui.ctx(), a);
                 }
             }
         }
@@ -613,7 +675,8 @@ fn draw(ui: &mut egui::Ui, w: &Widget, pid: &str, inputs: &mut HashMap<(String, 
             });
         }
         Widget::Image { url, width, height } => {
-            if url.starts_with("https://") {
+            // A picture from any other server would carry what the plugin knows in its address.
+            if crate::chatfmt::trusted_image(url) || plugins::host_allowed(url, sites).is_ok() {
                 ui.add(egui::Image::new(url.as_str()).fit_to_exact_size(egui::vec2(width.clamp(8.0, 800.0), height.clamp(8.0, 800.0))));
             }
         }
@@ -639,9 +702,11 @@ fn permission_text(p: Permission) -> String {
     }
 }
 
-/// What plugins see: the account, friends, the library, downloads, the wishlist, the language.
-fn snapshot(app: &LauncherApp, net: &NetState) -> plugins::Snapshot {
-    let roster = net.roster.read().map(|r| r.clone()).unwrap_or_default();
+/// What plugins see: the account, friends, the library, downloads, the wishlist, the language
+/// (only the parts some plugin has a permission for).
+fn snapshot(app: &LauncherApp, net: &NetState, needs: &BTreeSet<Permission>) -> plugins::Snapshot {
+    let has = |p: Permission| needs.contains(&p);
+    let roster = if has(Permission::FriendsRead) { net.roster.read().map(|r| r.clone()).unwrap_or_default() } else { Default::default() };
     let me = net.my_id.map(|id| {
         let name = match net.profiles.get(&id) {
             Some(Ok(p)) => p.persona_name.clone().unwrap_or_default(),
@@ -657,10 +722,14 @@ fn snapshot(app: &LauncherApp, net: &NetState) -> plugins::Snapshot {
             (f.steam_id, f.persona_name.clone().unwrap_or_default(), status_name(f.persona_state).to_string(), game)
         })
         .collect();
-    let library = app.row_map(net).values().map(|r| (r.appid, r.name.clone(), r.installed, r.playtime_min.unwrap_or(0) as u64)).collect();
+    let library = if has(Permission::LibraryRead) {
+        app.row_map(net).values().map(|r| (r.appid, r.name.clone(), r.installed, r.playtime_min.unwrap_or(0) as u64)).collect()
+    } else {
+        Vec::new()
+    };
     let downloads = app.settings.downloads.iter().map(|d| (d.appid, d.name.clone(), 0.0, 0, d.paused, true)).collect();
     let wishlist = match &net.store.lock().unwrap().wishlist {
-        Some(Ok(w)) => w.clone(),
+        Some(Ok(w)) if has(Permission::StoreRead) => w.clone(),
         _ => Vec::new(),
     };
     plugins::Snapshot {
@@ -669,33 +738,33 @@ fn snapshot(app: &LauncherApp, net: &NetState) -> plugins::Snapshot {
         library,
         downloads,
         wishlist,
-        language: if crate::lang::en() { "en".into() } else { "ru".into() },
+        language: crate::lang::code().into(),
         currency: String::new(),
         ..Default::default()
     }
 }
 
 /// A plugin's web request (the plugin library already checked the address against its hosts).
-fn plugin_http(method: &str, url: &str, body: &str, headers: &[(String, String)]) -> (u16, String) {
-    if !url.starts_with("https://") {
-        return (0, "only https".into());
-    }
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(15)).redirects(0).build();
-    let mut req = agent.request(method, url).set("User-Agent", "Vaporust-plugin");
-    for (k, v) in headers.iter().take(20) {
-        req = req.set(k, v);
-    }
-    let res = if body.is_empty() { req.call() } else { req.send_string(body) };
-    let resp = match res {
-        Ok(r) => r,
-        Err(ureq::Error::Status(_, r)) => r,
-        Err(e) => return (0, e.to_string()),
+fn plugin_http(method: &str, url: &str, body: String, headers: &[(String, String)]) -> (u16, String) {
+    let url = match url::Url::parse(url) {
+        Ok(u) if u.scheme() == "https" => u,
+        _ => return (0, "only https".into()),
     };
-    let status = resp.status();
-    let mut text = String::new();
-    use std::io::Read;
-    let _ = resp.into_reader().take(1 << 20).read_to_string(&mut text);
-    (status, text)
+    let headers = &headers[..headers.len().min(20)];
+    let ask = crate::http::Ask {
+        method,
+        url,
+        headers,
+        body: (!body.is_empty()).then(|| body.into_bytes()),
+        agent: "Vaporust-plugin",
+        timeout: std::time::Duration::from_secs(15),
+        max: 1 << 20,
+    };
+    match crate::http::ask_public(ask) {
+        Ok(a) => (a.status, String::from_utf8_lossy(&a.body).into_owned()),
+        Err(crate::http::Fail::TimedOut) => (0, "timed out".into()),
+        Err(crate::http::Fail::Other(e)) => (0, e),
+    }
 }
 
 #[cfg(test)]
@@ -713,8 +782,24 @@ mod tests {
         assert_eq!(list.len(), 3);
         for mut p in list {
             let perms: BTreeSet<_> = p.manifest.permissions.iter().copied().collect();
+            // 150 wishlisted games: the example asks the store for them in two parts from on_load.
+            p.set_snapshot(plugins::Snapshot { wishlist: (1..=150).collect(), language: "ru".into(), ..Default::default() });
             p.start(&perms, Default::default());
             assert!(p.is_running(), "{}: {:?}", p.manifest.id, p.error);
+            if p.manifest.id == "wishlist-sales" {
+                let asked = |p: &plugins::Plugin| -> Vec<(u64, usize)> {
+                    p.drain().into_iter().filter_map(|r| if let plugins::Request::Http { id, url, .. } = r { Some((id, url.matches(',').count() + 1)) } else { None }).collect()
+                };
+                let sale = |app: u32| format!(r#"{{"{app}":{{"success":true,"data":{{"price_overview":{{"discount_percent":50,"final_formatted":"1$"}}}}}}}}"#);
+                let first = asked(&p);
+                assert_eq!(first.iter().map(|x| x.1).collect::<Vec<_>>(), [100], "{:?}", p.logs());
+                p.http_done(first[0].0, 200, sale(7));
+                let second = asked(&p);
+                assert_eq!(second.iter().map(|x| x.1).collect::<Vec<_>>(), [50], "{:?}", p.logs());
+                p.http_done(second[0].0, 200, sale(120));
+                let games: Vec<u32> = p.page().into_iter().filter_map(|w| if let plugins::Widget::Game(a) = w { Some(a) } else { None }).collect();
+                assert_eq!(games, [7, 120], "{:?}", p.logs());
+            }
             p.set_snapshot(plugins::Snapshot { library: vec![(70, "Half-Life".into(), true, 0), (10, "CS".into(), true, 600)], language: "ru".into(), ..Default::default() });
             if p.has_page() {
                 let w = p.page();

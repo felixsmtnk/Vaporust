@@ -72,17 +72,21 @@ pub async fn membership(client: &SteamClient, g: &GroupInfo, join: bool) -> Resu
     let sid = web.sessionid().to_string();
     let page = format!("https://steamcommunity.com/groups/{}", g.url);
     let r = if join {
-        web.post_form(&format!("{page}/"), &[("action", "join".into()), ("sessionID", sid)], &page).await
+        web.post_form_text(&format!("{page}/"), &[("action", "join".into()), ("sessionID", sid)], &page).await
     } else {
         let me = client.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
-        web.post_form(
+        web.post_form_text(
             &format!("https://steamcommunity.com/profiles/{me}/home_process"),
             &[("sessionID", sid), ("action", "leaveGroup".into()), ("groupId", g.id64.to_string())],
             &page,
         )
         .await
     };
-    r.map(|_| ()).map_err(|e| format!("{e:#}"))
+    match r {
+        Ok((200..=399, _)) => Ok(()),
+        Ok((code, _)) => Err(trf!("Steam ответил кодом {code}.", "Steam answered with code {code}.")),
+        Err(e) => Err(format!("{e:#}")),
+    }
 }
 
 impl LauncherApp {
@@ -139,7 +143,7 @@ impl LauncherApp {
                         match self.group_ui.confirm {
                             None => match member {
                                 Some(true) => {
-                                    if ui.button(tr!("Выйти из группы...", "Leave group...")).clicked() {
+                                    if crate::exp::button(ui, tr!("Выйти из группы...", "Leave group...")).clicked() {
                                         self.group_ui.confirm = Some(false);
                                     }
                                 }
@@ -166,7 +170,7 @@ impl LauncherApp {
                             }
                         }
                         if ui.button(tr!("Страница в браузере", "Page in browser")).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(&url));
+                            crate::util::open_url(ui.ctx(), &url);
                         }
                     });
                     if let Some(m) = net.group_msg.as_ref() {

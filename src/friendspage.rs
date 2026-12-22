@@ -24,6 +24,8 @@ struct Person {
     avatar: Option<String>,
     status: String,
     color: egui::Color32,
+    /// 0 - in game, 1 - online, 2 - offline.
+    group: u8,
 }
 
 impl LauncherApp {
@@ -78,7 +80,8 @@ impl LauncherApp {
                     _ => (tr!("в сети", "online").into(), crate::theme::ONLINE),
                 };
                 let status = if slot == 0 { status } else { String::new() };
-                lists[slot].push(Person { id: f.steam_id, name, avatar, status, color });
+                let group = if f.game_name.as_ref().is_some_and(|g| !g.is_empty()) { 0 } else if state == 0 { 2 } else { 1 };
+                lists[slot].push(Person { id: f.steam_id, name, avatar, status, color, group });
             }
         }
         for id in ask {
@@ -88,23 +91,17 @@ impl LauncherApp {
         }
         // Friends: in game, online, offline; within each - by name.
         lists[0].sort_by(|a, b| {
-            let rank = |p: &Person| if p.status.starts_with(tr!("В игре", "In game")) { 0 } else if p.status == tr!("не в сети", "offline") { 2 } else { 1 };
-            rank(a).cmp(&rank(b)).then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            a.group.cmp(&b.group).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
 
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            crate::theme::page_title(ui, tr!("Друзья", "Friends"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::theme::accent_button(ui, tr!("Добавить друга", "Add a friend")).clicked() {
-                    self.social_ui.add_open = true;
-                }
-                if self.friends_page.tab == 0 {
-                    crate::theme::search_field(ui, &mut self.friends_page.filter, tr!("Поиск друзей", "Search friends"), 200.0);
-                }
-            });
+        crate::theme::page_head(ui, None, tr!("Друзья", "Friends"), |ui| {
+            if crate::theme::accent_button(ui, tr!("Добавить друга", "Add a friend")).clicked() {
+                self.social_ui.add_open = true;
+            }
+            if self.friends_page.tab == 0 {
+                crate::theme::search_field(ui, &mut self.friends_page.filter, tr!("Поиск друзей", "Search friends"), 200.0);
+            }
         });
-        ui.add_space(10.0);
         let mut chat = None;
         let mut profile = None;
         ui.horizontal_top(|ui| {
@@ -148,12 +145,8 @@ impl LauncherApp {
                 }
                 // Friends in groups (in game, online, offline), as on the Steam page; requests in one group.
                 let groups: Vec<(String, Vec<&Person>)> = if tab == 0 {
-                    let in_game = tr!("В игре", "In game");
-                    let off = tr!("не в сети", "offline");
-                    let a: Vec<&Person> = people.iter().copied().filter(|p| p.status.starts_with(in_game)).collect();
-                    let b: Vec<&Person> = people.iter().copied().filter(|p| !p.status.starts_with(in_game) && p.status != off).collect();
-                    let c: Vec<&Person> = people.iter().copied().filter(|p| p.status == off).collect();
-                    vec![(tr!("В игре", "In game").to_string(), a), (tr!("В сети", "Online").to_string(), b), (tr!("Не в сети", "Offline").to_string(), c)]
+                    let titles = [tr!("В игре", "In game"), tr!("В сети", "Online"), tr!("Не в сети", "Offline")];
+                    (0u8..).zip(titles).map(|(g, title)| (title.to_string(), people.iter().copied().filter(|p| p.group == g).collect())).collect()
                 } else {
                     vec![(String::new(), people)]
                 };
@@ -169,7 +162,7 @@ impl LauncherApp {
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 for p in chunk {
-                                    egui::Frame::none().fill(egui::Color32::from_rgb(32, 38, 46)).inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
+                                    egui::Frame::none().fill(crate::theme::CARD()).inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
                                         ui.set_width(card_w - 12.0);
                                         ui.horizontal(|ui| {
                                             let (ar, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());

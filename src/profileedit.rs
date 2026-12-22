@@ -117,7 +117,7 @@ pub async fn save(c: &SteamClient, e: &ProfileEdit) -> Result<(), String> {
         ("json", "1".into()),
     ];
     let page = format!("https://steamcommunity.com/profiles/{me}/edit/info");
-    let (st, body) = web.post_form(&format!("https://steamcommunity.com/profiles/{me}/edit/"), &fields, &page).await.map_err(|e| format!("{e:#}"))?;
+    let (st, body) = web.post_form_text(&format!("https://steamcommunity.com/profiles/{me}/edit/"), &fields, &page).await.map_err(|e| format!("{e:#}"))?;
     check(st, &body)
 }
 
@@ -139,7 +139,7 @@ pub async fn save_privacy(c: &SteamClient, p: &Privacy) -> Result<(), String> {
         ("eCommentPermission", p.comments.to_string()),
     ];
     let page = format!("https://steamcommunity.com/profiles/{me}/edit/settings");
-    let (st, body) = web.post_form(&format!("https://steamcommunity.com/profiles/{me}/ajaxsetprivacy/"), &fields, &page).await.map_err(|e| format!("{e:#}"))?;
+    let (st, body) = web.post_form_text(&format!("https://steamcommunity.com/profiles/{me}/ajaxsetprivacy/"), &fields, &page).await.map_err(|e| format!("{e:#}"))?;
     check(st, &body)
 }
 
@@ -189,7 +189,7 @@ pub async fn set_nickname(c: &SteamClient, friend: u64, nick: &str) -> Result<()
     let fields = [("nickname", nick.to_string()), ("sessionid", web.sessionid().to_string())];
     let page = format!("https://steamcommunity.com/profiles/{friend}/");
     let (st, body) = web
-        .post_form(&format!("https://steamcommunity.com/profiles/{friend}/ajaxsetnickname/"), &fields, &page)
+        .post_form_text(&format!("https://steamcommunity.com/profiles/{friend}/ajaxsetnickname/"), &fields, &page)
         .await
         .map_err(|e| format!("{e:#}"))?;
     if st >= 400 {
@@ -208,6 +208,19 @@ pub struct EditUi {
     pub original: Option<ProfileEdit>,
     pub asked: bool,
     pub tab: u8,
+    /// Sent to Steam: which part (0 profile, 1 avatar, 2 privacy); the form waits for the answer.
+    saving: Option<u8>,
+}
+
+/// The form after saving part `part`: what was saved comes fresh from Steam, unsaved edits of the
+/// other parts (or everything, if Steam refused) stay.
+fn after_save(form: ProfileEdit, old: &ProfileEdit, fresh: &ProfileEdit, part: u8, ok: bool) -> ProfileEdit {
+    let main = |p: &ProfileEdit| ProfileEdit { privacy: Privacy::default(), avatar_hash: String::new(), ..p.clone() };
+    let keep_main = main(&form) != main(old) && !(ok && part == 0);
+    let keep_privacy = form.privacy != old.privacy && !(ok && part == 2);
+    let privacy = if keep_privacy { form.privacy.clone() } else { fresh.privacy.clone() };
+    let base = if keep_main { form } else { fresh.clone() };
+    ProfileEdit { privacy, avatar_hash: fresh.avatar_hash.clone(), ..base }
 }
 
 #[allow(non_snake_case)]
@@ -245,6 +258,10 @@ impl LauncherApp {
                 }
                 Some(Err(e)) => {
                     ui.label(trf!("Не удалось загрузить профиль: {e}", "Could not load the profile: {e}"));
+                    if ui.button(tr!("Повторить", "Try again")).clicked() {
+                        self.net.lock().unwrap().profile_edit = None;
+                        let _ = self.tx.send(Cmd::ProfileEditLoad);
+                    }
                     return;
                 }
                 None => {
@@ -254,13 +271,20 @@ impl LauncherApp {
             }
         }
         let Some(mut d) = self.edit_ui.data.take() else { return };
+        if let (Some(part), Some(answer)) = (self.edit_ui.saving, &net.profile_edit) {
+            self.edit_ui.saving = None;
+            if let Ok(fresh) = answer {
+                let old = self.edit_ui.original.take().unwrap_or_default();
+                d = after_save(d, &old, fresh, part, net.profile_edit_ok);
+                self.edit_ui.original = Some(fresh.clone());
+            }
+        }
+        let saving = self.edit_ui.saving.is_some();
         let orig = self.edit_ui.original.clone().unwrap_or_default();
         let mut cmd = None;
-        ui.add_space(8.0);
-        crate::theme::page_title(ui, tr!("Редактирование профиля", "Edit profile"));
-        ui.add_space(10.0);
+        crate::theme::page_head(ui, None, tr!("Редактирование профиля", "Edit profile"), |_| {});
         // The section menu on the left, as on the Steam profile edit page.
-        egui::SidePanel::left("pe_menu").resizable(false).exact_width(200.0).frame(egui::Frame::none().inner_margin(egui::Margin { left: 0.0, right: 14.0, top: 0.0, bottom: 0.0 })).show_inside(ui, |ui| {
+        egui::SidePanel::left("pe_menu").resizable(false).show_separator_line(false).exact_width(200.0).frame(egui::Frame::none().inner_margin(egui::Margin { left: 0.0, right: 14.0, top: 0.0, bottom: 0.0 })).show_inside(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, t) in [tr!("Основное", "General"), tr!("Аватар", "Avatar"), tr!("Настройки приватности", "Privacy Settings")].into_iter().enumerate() {
                 if crate::theme::side_item(ui, self.edit_ui.tab == i as u8, t, None).clicked() {
@@ -272,6 +296,10 @@ impl LauncherApp {
         });
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(ui.available_width().min(760.0));
+            if saving {
+                crate::spin::spinner(ui);
+                ui.disable();
+            }
             match self.edit_ui.tab {
                 0 => {
                     egui::Grid::new("pe_main").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
@@ -290,7 +318,7 @@ impl LauncherApp {
                         ui.label(tr!("Страна", "Country"));
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut d.country).desired_width(40.0).hint_text("RU"));
-                            ui.weak(if d.country_name.is_empty() { tr!("код страны из двух латинских букв, пусто - не показывать", "two-letter Latin country code, empty - do not show").to_string() } else { d.country_name.clone() });
+                            ui.weak(if d.country_name.is_empty() || d.country != orig.country { tr!("код страны из двух латинских букв, пусто - не показывать", "two-letter Latin country code, empty - do not show").to_string() } else { d.country_name.clone() });
                         });
                         ui.end_row();
                         ui.label(tr!("О себе", "Summary"));
@@ -372,19 +400,38 @@ impl LauncherApp {
             }
         });
         if let Some(c) = cmd {
-            // After saving we reread: "as it was" becomes the new state.
-            self.edit_ui.original = None;
-            self.edit_ui.data = None;
-            self.edit_ui.asked = true;
+            // The network task saves and reads the profile again; the form waits for that answer.
+            self.edit_ui.saving = Some(match c {
+                Cmd::AvatarUpload(_) => 1,
+                Cmd::PrivacySave(_) => 2,
+                _ => 0,
+            });
+            let mut n = self.net.lock().unwrap();
+            n.profile_edit = None;
+            n.profile_edit_msg = None;
+            drop(n);
             let _ = self.tx.send(c);
-        } else {
-            self.edit_ui.data = Some(d);
         }
+        self.edit_ui.data = Some(d);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saving_one_part_keeps_edits_of_the_other() {
+        use super::*;
+        let old = ProfileEdit { persona: "a".into(), avatar_hash: "1".into(), ..Default::default() };
+        let form = ProfileEdit { persona: "b".into(), privacy: Privacy { games: 2, ..Default::default() }, ..old.clone() };
+        // The profile is saved: the name is what Steam returned, the privacy edit is still there.
+        let fresh = ProfileEdit { persona: "b!".into(), avatar_hash: "2".into(), ..Default::default() };
+        let r = after_save(form.clone(), &old, &fresh, 0, true);
+        assert_eq!((r.persona.as_str(), r.privacy.games, r.avatar_hash.as_str()), ("b!", 2, "2"));
+        // Steam refused: nothing the user typed is lost.
+        let r = after_save(form, &old, &old, 0, false);
+        assert_eq!((r.persona.as_str(), r.privacy.games), ("b", 2));
+    }
+
     #[test]
     fn parse_attr() {
         let html = r#"<div id="profile_edit_config" data-profile-edit="{&quot;strPersonaName&quot;:&quot;Имя&quot;,&quot;strCustomURL&quot;:&quot;&quot;,&quot;strRealName&quot;:&quot;&quot;,&quot;strSummary&quot;:&quot;a &amp; b&quot;,&quot;strAvatarHash&quot;:&quot;ab&quot;,&quot;LocationData&quot;:{&quot;locCountry&quot;:&quot;Россия&quot;,&quot;locCountryCode&quot;:&quot;RU&quot;,&quot;locStateCode&quot;:&quot;&quot;,&quot;locCityCode&quot;:&quot;&quot;},&quot;Privacy&quot;:{&quot;PrivacySettings&quot;:{&quot;PrivacyProfile&quot;:3,&quot;PrivacyInventory&quot;:2,&quot;PrivacyInventoryGifts&quot;:1,&quot;PrivacyOwnedGames&quot;:3,&quot;PrivacyPlaytime&quot;:3,&quot;PrivacyFriendsList&quot;:3},&quot;eCommentPermission&quot;:1}}"></div>"#;

@@ -17,9 +17,8 @@ pub(crate) fn save_library_cache(st: &Shared, steam_id: Option<u64>, games: &[au
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let tmp = p.with_extension("json.tmp");
-    if serde_json::to_vec(games).ok().is_some_and(|b| std::fs::write(&tmp, b).is_ok()) {
-        let _ = std::fs::rename(&tmp, &p);
+    if let Ok(b) = serde_json::to_vec(games) {
+        let _ = crate::util::write_atomic(&p, &b);
     }
 }
 

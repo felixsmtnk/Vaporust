@@ -23,7 +23,7 @@ pub async fn post(client: &SteamClient, owner: u64, id: u64, text: &str) -> Resu
     let fields =
         [("comment", text.to_string()), ("count", "10".into()), ("sessionid", web.sessionid().to_string()), ("feature2", "-1".into())];
     let (status, body) = web
-        .post_form(
+        .post_form_text(
             &format!("https://steamcommunity.com/comment/PublishedFile_Public/post/{owner}/{id}/"),
             &fields,
             &format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"),
@@ -44,7 +44,7 @@ pub async fn vote(client: &SteamClient, id: u64, up: bool) -> Result<(), String>
     let url = if up { "https://steamcommunity.com/sharedfiles/voteup" } else { "https://steamcommunity.com/sharedfiles/votedown" };
     let fields = [("id", id.to_string()), ("sessionid", web.sessionid().to_string())];
     let (status, body) = web
-        .post_form(url, &fields, &format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"))
+        .post_form_text(url, &fields, &format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"))
         .await
         .map_err(|e| format!("{e:#}"))?;
     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
@@ -155,7 +155,7 @@ impl LauncherApp {
             let _ = self.tx.send(c);
         }
         if let Some(u) = url {
-            ctx.open_url(egui::OpenUrl::new_tab(u));
+            crate::util::open_url(ctx, u);
         }
         if open {
             self.shot_comments = Some(w);

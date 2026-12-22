@@ -85,6 +85,8 @@ pub enum SocialCmd {
     WorkshopQuery { appid: u32, text: String, sort: u32 },
     WorkshopSubscribed(u32),
     WorkshopSubscribe { appid: u32, id: u64, on: bool },
+    /// A whole collection: one by one, with a pause (Steam refuses a burst of requests).
+    WorkshopSubscribeAll { appid: u32, ids: Vec<u64> },
     /// Mod details for its page inside the program.
     WorkshopDetail(u64),
     /// Short details of many mods (names in a collection) - in batches of 100.
@@ -139,8 +141,15 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
             SocialCmd::SearchUsers { text, page } => {
                 let res = crate::friendinvite::search(&c, &text, page).await;
                 let Some(mut cur) = crate::net::lock_current(&st) else { return };
-                if cur.user_search.as_ref().is_some_and(|s| s.0 == text) || page == 1 {
+                if page == 1 {
                     cur.user_search = Some((text, page, res));
+                } else if let Some((t, p, Ok((list, _)))) = cur.user_search.as_mut().filter(|s| s.0 == text && s.1 + 1 == page) {
+                    // "Show more": added to the shown ones (a failure leaves them as they are).
+                    if let Ok((more, _)) = res {
+                        let _ = t;
+                        *p = page;
+                        list.extend(more.into_iter().filter(|m| !list.iter().any(|u| u.steamid == m.steamid)).collect::<Vec<_>>());
+                    }
                 }
             }
             SocialCmd::AddFriend(id) => {
@@ -232,6 +241,29 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                 };
                 ws.lock().unwrap().subscribed.insert(appid, res);
             }
+            SocialCmd::WorkshopSubscribeAll { appid, ids } => {
+                let ws = st.lock().unwrap().workshop.clone();
+                let total = ids.len();
+                let mut failed = 0;
+                let mut last = String::new();
+                for id in ids {
+                    if crate::net::stale_task() {
+                        return;
+                    }
+                    match c.subscribe_published_file(id, appid).await {
+                        Ok(()) => {
+                            ws.lock().unwrap().sub_ids.entry(appid).or_default().insert(id);
+                        }
+                        Err(e) => {
+                            failed += 1;
+                            last = err(e);
+                        }
+                    }
+                    ctx.request_repaint();
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                ws.lock().unwrap().error = (failed > 0).then(|| trf!("Не удалось подписаться: {failed} из {total}. {last}", "Could not subscribe: {failed} of {total}. {last}"));
+            }
             SocialCmd::WorkshopSubscribe { appid, id, on } => {
                 let ws = st.lock().unwrap().workshop.clone();
                 let res = if on {
@@ -321,7 +353,7 @@ pub async fn block_user(c: &SteamClient, id: u64, block: bool) -> Result<(), Str
         ("block", if block { "1" } else { "0" }.to_string()),
     ];
     let t = web
-        .post_form("https://steamcommunity.com/actions/BlockUserAjax", &fields, &format!("https://steamcommunity.com/profiles/{id}/"))
+        .post_form_text("https://steamcommunity.com/actions/BlockUserAjax", &fields, &format!("https://steamcommunity.com/profiles/{id}/"))
         .await
         .map_err(|e| format!("{e:#}"))?
         .1;

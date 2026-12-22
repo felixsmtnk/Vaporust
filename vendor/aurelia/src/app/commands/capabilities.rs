@@ -12,6 +12,7 @@ use crate::app::commands::common::*;
 
 /// Every `event` name in JSON output.
 pub(crate) const EVENTS: &[&str] = &[
+    "achievement",
     "awaiting_confirmation",
     "closed",
     "confirmation_methods",
@@ -19,20 +20,26 @@ pub(crate) const EVENTS: &[&str] = &[
     "error",
     "game_invite",
     "guard_required",
+    "input_dismissed",
+    "keyboard",
     "linux_runtime",
     "message",
     "not_found",
     "openid_challenge",
     "other",
-    "progress",
+    "overlay",
     "pausing",
     "platform_install",
+    "progress",
+    "purchase",
     "qr_challenge",
     "qr_scanned",
     "ready",
     "result",
     "shaders",
     "stopping",
+    "text_input",
+    "timeline",
     "typing",
     "web_token_required",
 ];
@@ -47,6 +54,8 @@ pub(crate) const FEATURES: &[&str] = &[
     "install.languages",
     // Vulkan pipelines replayed before launch.
     "play.shader_precache",
+    // `shaders --skip` ends a running replay.
+    "shaders.skip",
     // `result` lines carry `schema`.
     "result.schema",
     // `config game --platform` is enforced.
@@ -55,6 +64,16 @@ pub(crate) const FEATURES: &[&str] = &[
     "play.umu_external",
     // Steam Linux Runtime containers.
     "play.linux_runtime",
+    // `daemon --owner-pid` exits with owner.
+    "daemon.owner_pid",
+    // `overlay` streams stand-in game requests.
+    "overlay.events",
+    // `config aureliaworks --install` downloads releases.
+    "aureliaworks.install",
+    // `config aureliaworks --json` checks for updates.
+    "aureliaworks.update_check",
+    // `login --device-name` names the sign-in.
+    "login.device_name",
 ];
 
 pub(crate) fn cmd_capabilities(path: &[String], json: bool) -> Result<()> {

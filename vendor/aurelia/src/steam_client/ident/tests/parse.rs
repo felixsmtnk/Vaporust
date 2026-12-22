@@ -14,6 +14,7 @@ fn friend(id: u64, name: &str) -> Friend {
         nickname: None,    // vaporust: nickname and detailed status fields
         rich_status: None,
         join: None,
+        game_lobby_id: None,
     }
 }
 

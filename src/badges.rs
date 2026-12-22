@@ -37,7 +37,7 @@ pub struct Badges {
 use crate::util::between;
 
 fn clean(s: &str) -> String {
-    s.replace("&nbsp;", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::util::html_unescape(&s.replace("&nbsp;", " ")).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Parse the badges page (l=english).
@@ -101,7 +101,7 @@ pub async fn craft(client: &SteamClient, me: u64, appid: u32, foil: bool) -> Res
         ("sessionid", web.sessionid().to_string()),
     ];
     let (status, body) = web
-        .post_form(
+        .post_form_text(
             &format!("https://steamcommunity.com/profiles/{me}/ajaxcraftbadge/"),
             &fields,
             &format!("https://steamcommunity.com/profiles/{me}/gamecards/{appid}/"),
@@ -139,9 +139,7 @@ impl LauncherApp {
             self.badges_ui.asked = true;
             let _ = self.tx.send(Cmd::Badges);
         }
-        ui.horizontal(|ui| {
-            crate::theme::page_title(ui, tr!("Значки и карточки", "Badges and cards"));
-            ui.add_space(8.0);
+        crate::theme::page_head(ui, None, tr!("Значки и карточки", "Badges and cards"), |ui| {
             if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
                 let _ = self.tx.send(Cmd::Badges);
             }
@@ -201,11 +199,9 @@ impl LauncherApp {
             for g in games {
                 crate::theme::block(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let cap = egui::Image::new(format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/capsule_184x69.jpg", g.appid))
-                            .fit_to_exact_size(egui::vec2(150.0, 56.0))
-                            .sense(egui::Sense::click());
-                        if ui.add(cap).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Страница значка в Steam", "Badge page on Steam")).clicked() {
-                            open_url = Some(format!("https://steamcommunity.com/profiles/{me}/gamecards/{}/", g.appid));
+                        let cap = crate::theme::game_tile(ui, egui::vec2(150.0, 56.0), &format!("https://cdn.akamai.steamstatic.com/steam/apps/{}/capsule_184x69.jpg", g.appid), &g.name);
+                        if cap.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Страница значка в Steam", "Badge page on Steam")).clicked() {
+                            open_url = Some(format!("https://steamcommunity.com/profiles/{me}/gamecards/{}/{}", g.appid, if g.foil { "?border=1" } else { "" }));
                         }
                         ui.add_space(6.0);
                         ui.vertical(|ui| {
@@ -248,7 +244,7 @@ impl LauncherApp {
             }
         });
         if let Some(u) = open_url {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+            crate::util::open_url(ui.ctx(), u);
         }
     }
 }

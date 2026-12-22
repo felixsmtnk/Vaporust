@@ -14,10 +14,13 @@ pub fn nv12_to_rgba(y: &[u8], uv: &[u8], stride: usize, width: usize, height: us
     let clamp = |v: i32| (v >> 13).clamp(0, 255) as u8;
     for row in 0..height {
         let yrow = &y[row * stride..row * stride + width];
-        let crow = &uv[(row / 2) * stride..(row / 2) * stride + (width + 1) / 2 * 2];
-        for (pair, c) in yrow.chunks(2).zip(crow.chunks_exact(2)) {
-            let u = c[0] as i32 - 128;
-            let v = c[1] as i32 - 128;
+        // An odd width: the last pair may be cut off at the end of the buffer (then it is grey).
+        let start = ((row / 2) * stride).min(uv.len());
+        let crow = &uv[start..(start + width.div_ceil(2) * 2).min(uv.len())];
+        let pairs = crow.chunks(2).chain(std::iter::repeat(&[][..]));
+        for (pair, c) in yrow.chunks(2).zip(pairs) {
+            let at = |i: usize| c.get(i).map_or(0, |x| *x as i32 - 128);
+            let (u, v) = (at(0), at(1));
             let r_off = rv * v;
             let g_off = -gu * u - gv * v;
             let b_off = bu * u;
@@ -31,6 +34,14 @@ pub fn nv12_to_rgba(y: &[u8], uv: &[u8], stride: usize, width: usize, height: us
 
 #[cfg(test)]
 mod tests {
+    /// Odd width without padding: the last chroma pair does not fit in the buffer.
+    #[test]
+    fn odd_width() {
+        let mut out = Vec::new();
+        super::nv12_to_rgba(&[16; 9], &[128; 6], 3, 3, 3, &mut out);
+        assert_eq!(out, vec![egui::Color32::BLACK; 9]);
+    }
+
     #[test]
     fn grey_and_white() {
         let y = [16u8, 235, 126, 126];

@@ -24,6 +24,12 @@ pub struct Music {
     pub playing: Option<(usize, usize)>,
     pub paused: bool,
     pub volume: f32,
+    /// The volume was set once (0 is a choice too).
+    ready: bool,
+    /// The search for albums runs in its own thread: it walks through all libraries.
+    scan: Option<std::sync::mpsc::Receiver<Vec<Album>>>,
+    /// Position and length, read twice a second.
+    pos: Option<(std::time::Instant, Option<(u64, u64)>)>,
 }
 
 fn ext(p: &Path) -> String {
@@ -137,39 +143,70 @@ impl LauncherApp {
     pub(crate) fn open_music(&mut self) {
         self.close_extras(crate::View::Music);
         self.view = crate::View::Music;
-        if self.music.volume == 0.0 {
+        if !self.music.ready {
+            self.music.ready = true;
             self.music.volume = 0.8;
-        }
-        if self.music.albums.is_none() {
-            self.music.albums = Some(self.steam.as_ref().map(|s| scan(&s.dir)).unwrap_or_default());
         }
     }
 
+    /// Look for albums again (in the background).
+    fn find_music(&mut self, ctx: &egui::Context) {
+        let Some(dir) = self.steam.as_ref().map(|s| s.dir.clone()) else {
+            self.music.albums = Some(Vec::new());
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.music.scan = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(scan(&dir));
+            ctx.request_repaint();
+        });
+    }
+
     pub(crate) fn music_contents(&mut self, ui: &mut egui::Ui) {
+        if let Some(found) = self.music.scan.as_ref().and_then(|r| r.try_recv().ok()) {
+            // The playing track may have another number now.
+            let track = self.music.playing.and_then(|(a, t)| self.music.albums.as_ref()?.get(a)?.tracks.get(t).cloned());
+            self.music.playing = track.and_then(|p| found.iter().enumerate().find_map(|(a, al)| Some((a, al.tracks.iter().position(|x| *x == p)?))));
+            if self.music.playing.is_none() {
+                stop_all();
+            }
+            self.music.albums = Some(found);
+            self.music.scan = None;
+        }
+        if self.music.albums.is_none() && self.music.scan.is_none() {
+            self.find_music(ui.ctx());
+        }
+        let mut again = false;
         let m = &mut self.music;
         let albums = m.albums.clone().unwrap_or_default();
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            crate::theme::page_title(ui, tr!("Саундтреки", "Soundtracks"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::theme::text_link(ui, tr!("Найти заново", "Search again")).clicked() {
-                    m.albums = None;
-                }
-            });
+        crate::theme::page_head(ui, None, tr!("Саундтреки", "Soundtracks"), |ui| {
+            if crate::theme::text_link(ui, tr!("Найти заново", "Search again")).clicked() {
+                again = true;
+            }
+            if m.scan.is_some() {
+                crate::spin::spinner(ui);
+            }
         });
-        ui.add_space(8.0);
+        if again && m.scan.is_none() {
+            return self.find_music(ui.ctx());
+        }
+        if m.albums.is_none() {
+            return;
+        }
         if albums.is_empty() {
             ui.weak(tr!("Саундтреков не найдено. Steam ставит купленные саундтреки в папку steamapps\\music библиотеки; \
                      у некоторых игр музыка лежит в папке «Soundtrack» внутри игры.", "No soundtracks found. Steam puts purchased soundtracks into the library's steamapps\\music folder; some games keep their music in a \"Soundtrack\" folder inside the game."));
-            if m.albums.is_none() {
-                m.albums = Some(self.steam.as_ref().map(|s| scan(&s.dir)).unwrap_or_default());
-            }
             return;
         }
         // Player on top: track, position, pause, stop, volume.
         if let Some((a, t)) = m.playing {
             let name = albums.get(a).and_then(|al| al.tracks.get(t)).and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let pos = position();
+            if m.pos.is_none_or(|p| p.0.elapsed().as_millis() >= 450) {
+                m.pos = Some((std::time::Instant::now(), position()));
+            }
+            let pos = m.pos.and_then(|p| p.1);
             egui::Frame::none().fill(crate::theme::CARD()).rounding(4.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button(if m.paused { tr!("Играть", "Play") } else { tr!("Пауза", "Pause") }).clicked() {
@@ -211,7 +248,7 @@ impl LauncherApp {
         egui::CentralPanel::default().show_inside(ui, |ui| {
             let al = &albums[album];
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(crate::richtext::fix(ui, &al.name)).size(16.0).strong());
+                ui.label(egui::RichText::new(crate::richtext::fix(ui, &al.name)).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
                 if ui.small_button(tr!("Папка", "Folder")).clicked() {
                     crate::local::open_folder(&al.dir);
                 }
@@ -231,7 +268,7 @@ impl LauncherApp {
                                     m.paused = false;
                                 }
                             } else {
-                                let _ = std::process::Command::new(crate::util::system_exe("explorer.exe")).arg(p).spawn();
+                                let _ = crate::http::command(crate::util::system_exe("explorer.exe")).arg(p).spawn();
                             }
                         }
                         let text = egui::RichText::new(format!("{:>2}. {}", i + 1, crate::richtext::fix(ui, &name)));

@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::transport::{self, Listener};
-use super::{Header, proto};
+use super::{Header, proto, steamworks};
 use crate::app::output::{OutChunk, OutputCtx, Stream};
 
 /// Number of forwarded commands currently running, so the upgrade watcher only
@@ -212,13 +212,28 @@ async fn watch_for_idle() {
     }
 }
 
+/// Drain once the owner exits.
+async fn watch_owner(pid: u32) {
+    tracing::info!("daemon: exits with pid {pid}; idle timeout off");
+    let exited = tokio::task::spawn_blocking(move || super::owner::wait_for_exit(pid))
+        .await
+        .unwrap_or(false);
+    if exited {
+        tracing::info!("daemon: owner {pid} exited; shutting down");
+        begin_drain();
+    } else {
+        tracing::warn!("daemon: cannot watch pid {pid}; using idle timeout");
+        watch_for_idle().await;
+    }
+}
+
 /// Run the daemon: bind the local endpoint, then serve forwarded commands against
 /// the shared session until killed. Never returns under normal operation.
 ///
 /// Binding happens **before** the initial session restore so the daemon is reachable
 /// immediately — the (possibly slow, or failing) logon runs in the background and
 /// blocks only the first command that actually needs auth, not startup.
-pub async fn run_server() -> Result<()> {
+pub async fn run_server(owner_pid: Option<u32>) -> Result<()> {
     // Don't start a second daemon: if one is already listening, exit cleanly. This
     // also makes the thin-client auto-spawn race-safe (many clients may spawn at
     // once; the losers detect the winner and bow out).
@@ -241,10 +256,17 @@ pub async fn run_server() -> Result<()> {
         }
     };
     tracing::info!("aurelia daemon listening on {}", transport::endpoint());
+    super::publish_socket_path();
+    // Windows DLLs connect here.
+    match super::game_tcp::start().await {
+        Ok(addr) => tracing::info!("stand-in DLL listener on {addr}"),
+        Err(e) => tracing::warn!("daemon: no stand-in DLL listener: {e:#}"),
+    }
+    aurelia::launch::stand_in_dll::set_token_issuer(super::game_tcp::issue_game_token);
 
     // Record our version + pid so a differently-versioned thin client can detect the
     // mismatch and restart us instead of forwarding a command our CLI can't parse.
-    super::write_daemon_info();
+    super::write_daemon_info(owner_pid);
 
     // Establish the shared session in the background (one logon if a token exists),
     // then keep it alive: the liveness loop reconnects if the socket later dies.
@@ -260,19 +282,25 @@ pub async fn run_server() -> Result<()> {
     tokio::spawn(async move {
         state.ensure_session().await;
         auto_resume_installs().await;
+        super::stage_sweep::sweep_loop().await;
     });
     tokio::spawn(async move { state.liveness_loop().await });
 
     // Self-restart on binary upgrade so the daemon never serves stale code.
     tokio::spawn(watch_for_upgrade(exe_signature()));
     touch_activity();
-    tokio::spawn(watch_for_idle());
+    match owner_pid {
+        // Owner link replaces idle timeout
+        Some(pid) => tokio::spawn(watch_owner(pid)),
+        None => tokio::spawn(watch_for_idle()),
+    };
 
     loop {
         match listener.next().await {
             Ok(stream) => {
+                let peer_pid = transport::peer_pid(&stream);
                 tokio::spawn(async move {
-                    if let Err(e) = handle(stream).await {
+                    if let Err(e) = handle(stream, peer_pid).await {
                         tracing::warn!("daemon: request failed: {e:#}");
                     }
                 });
@@ -291,6 +319,7 @@ async fn auto_resume_installs() {
     if !auto {
         return;
     }
+    super::stage_sweep::forget_steam_finished().await;
     let ids = match backlog::load() {
         Ok(entries) => backlog::auto_resumable(&entries),
         Err(e) => {
@@ -320,18 +349,59 @@ async fn auto_resume_installs() {
 /// background stdout/stderr pump.
 use proto::SharedWriter;
 
-/// Read the opening frame and parse the argv header. The first frame on a connection
-/// must be the [`proto::C_HEADER`] frame carrying the request's argv.
-async fn read_header<R>(reader: &mut R) -> Result<Header>
-where
-    R: AsyncRead + Unpin,
-{
-    let (channel, payload) = proto::read_frame(reader)
-        .await?
-        .context("client closed before sending a request header")?;
+/// Parse the argv header frame.
+fn parse_header(channel: u8, payload: &[u8]) -> Result<Header> {
     anyhow::ensure!(channel == proto::C_HEADER, "expected a header frame first");
-    let header: Header = serde_json::from_slice(&payload).context("malformed request header")?;
+    let header: Header = serde_json::from_slice(payload).context("malformed request header")?;
     Ok(header)
+}
+
+/// Steamworks backend and push router.
+type Steamworks = (
+    std::sync::Arc<steamworks::DaemonBackend>,
+    std::sync::Arc<steamworks::Router>,
+);
+
+/// Shared backend; starts the event pump.
+fn steamworks_backend() -> &'static Steamworks {
+    static SW: std::sync::OnceLock<Steamworks> = std::sync::OnceLock::new();
+    SW.get_or_init(|| {
+        let backend = std::sync::Arc::new(steamworks::DaemonBackend);
+        let router = std::sync::Arc::new(steamworks::Router::default());
+        tokio::spawn(steamworks::pump_events(backend.clone(), router.clone()));
+        tokio::spawn(super::steamworks_link::pump_queues(backend.clone()));
+        (backend, router)
+    })
+}
+
+/// Serve one admitted game.
+pub(super) async fn serve_game<R, W>(
+    reader: R,
+    writer: SharedWriter<W>,
+    hello: &[u8],
+    admit: steamworks::Admit,
+) -> Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    // Game stays busy while connected.
+    let _inflight = InflightGuard::new();
+    let (backend, router) = steamworks_backend();
+    steamworks::serve(
+        reader,
+        writer,
+        hello,
+        admit,
+        backend.clone(),
+        router.clone(),
+    )
+    .await
+}
+
+/// Router of connected games.
+pub(crate) fn steamworks_router() -> std::sync::Arc<steamworks::Router> {
+    steamworks_backend().1.clone()
 }
 
 /// New work is refused once draining.
@@ -469,7 +539,7 @@ fn output_relay(
 
 /// Handle one forwarded command: read the header, run it with stdio routed over the
 /// socket, then send the exit code.
-async fn handle<S>(stream: S) -> Result<()>
+async fn handle<S>(stream: S, peer_pid: Option<u32>) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -478,7 +548,18 @@ where
 
     let (mut reader, writer) = proto::split_shared(stream);
 
-    let header = read_header(&mut reader).await?;
+    let (channel, payload) = proto::read_frame(&mut reader)
+        .await?
+        .context("client closed before sending a request header")?;
+    if channel == proto::C_SW_HELLO {
+        let admit = steamworks::Admit::Peer(peer_pid);
+        return serve_game(reader, writer, &payload, admit).await;
+    }
+    if channel == proto::C_SW_LEASE {
+        // Busy until the launch ends.
+        return super::game_tcp::serve_lease(reader, writer, &payload).await;
+    }
+    let header = parse_header(channel, &payload)?;
     let argv = header.argv;
     // Client path canonicalized here too.
     let client_dir = header.config_dir.as_deref().map(transport::canonical);

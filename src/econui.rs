@@ -58,8 +58,12 @@ fn ask_info(st: &crate::invent::InvState) {
     }
 }
 
+/// Currency of the sums in these dialogs: the wallet's, as the purchase details say it.
 fn cur(st: &crate::invent::InvState) -> u32 {
-    crate::invent::wallet_currency(st)
+    match &st.trade.econ.info {
+        Some(Ok(i)) if i.wallet_currency > 0 => i.wallet_currency as u32,
+        _ => crate::invent::wallet_currency(st),
+    }
 }
 
 /// Buttons under an item of the own inventory: buy another one, buy order, gems, open a booster.
@@ -114,11 +118,11 @@ fn wallet_line(ui: &mut egui::Ui, st: &crate::invent::InvState) -> Option<crate:
             None
         }
         Some(Err(e)) => {
-            ui.colored_label(egui::Color32::from_rgb(235, 110, 100), e);
+            ui.colored_label(crate::theme::ERROR, e);
             None
         }
         Some(Ok(i)) if i.requires_billing => {
-            ui.colored_label(egui::Color32::from_rgb(230, 190, 90), tr!("Steam просит указать платежный адрес: сделайте первую покупку на сайте Steam.", "Steam asks for a billing address: make the first purchase on the Steam website."));
+            ui.colored_label(crate::theme::WARN, tr!("Steam просит указать платежный адрес: сделайте первую покупку на сайте Steam.", "Steam asks for a billing address: make the first purchase on the Steam website."));
             None
         }
         Some(Ok(i)) => {
@@ -135,6 +139,17 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
     let busy = st.trade.busy;
     let m = |c: i64| crate::invent::money(c, cur(st));
 
+    // The purchase dialog is closed by now: this says why nothing has happened yet.
+    if st.trade.econ.waiting_phone {
+        window(tr!("Ждем подтверждения", "Waiting for your approval")).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                crate::spin::spinner(ui);
+                ui.label(tr!("Подтвердите покупку в мобильном приложении Steam (Подтверждения).", "Approve the purchase in the Steam Mobile app (Confirmations)."));
+            });
+            ui.weak(tr!("Передумали - отклоните ее там. Окно закроется само.", "Changed your mind - deny it there. This window closes by itself."));
+        });
+    }
+
     if let Some((appid, hash, name)) = e.buy.clone() {
         let mut keep = !esc;
         window(tr!("Купить на площадке", "Buy on the market")).show(ctx, |ui| {
@@ -145,20 +160,19 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
                     crate::spin::spinner(ui);
                 }
                 Some(Err(err)) => {
-                    ui.colored_label(egui::Color32::from_rgb(235, 110, 100), err);
+                    ui.colored_label(crate::theme::ERROR, err);
                 }
                 Some(Ok(l)) => {
                     let tax = info.as_ref().map(|i| i.tax_percent).unwrap_or(0.0);
                     let c = l.cost(tax);
+                    let m = |c: i64| crate::invent::money(c, if l.currency > 0 { l.currency as u32 } else { cur(st) });
                     ui.label(trf!("Самый дешевый лот: {} (продавец получит {}, комиссия {})", "Cheapest listing: {} (the seller gets {}, fee {})", m(c.total as i64), m(c.subtotal as i64), m((c.fee + c.tax) as i64)));
                     if let Some(i) = &info {
                         let enough = i.wallet_balance >= c.total as i64;
                         if !enough {
-                            ui.colored_label(egui::Color32::from_rgb(235, 110, 100), tr!("В кошельке не хватает денег.", "Not enough money in the wallet."));
+                            ui.colored_label(crate::theme::ERROR, tr!("В кошельке не хватает денег.", "Not enough money in the wallet."));
                         }
-                        if st.trade.econ.waiting_phone {
-                            ui.colored_label(egui::Color32::from_rgb(230, 190, 90), tr!("Подтвердите покупку в мобильном приложении Steam.", "Approve the purchase in the Steam Mobile app."));
-                        }
+
                         ui.weak(tr!("Деньги спишутся с кошелька Steam сразу. Вернуть покупку на площадке нельзя.", "The money is taken from the Steam wallet at once. Market purchases cannot be refunded."));
                         ui.horizontal(|ui| {
                             if ui.add_enabled(enough && !busy, egui::Button::new(trf!("Купить за {}", "Buy for {}", m(c.total as i64)))).clicked() {
@@ -197,24 +211,25 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
             });
             let price = crate::tradeui::parse_money(&d.price_text).map(|p| p as u64);
             if let (Some(i), Some(p)) = (&info, price) {
-                let total = p * d.quantity;
+                // Past any sum Steam knows: certainly more than the wallet has.
+                let total = crate::economy::order_total(p, d.quantity, i.tax_percent).map_or(i64::MAX as u64, |(items, tax)| items + tax);
                 if p < i.min_order_price() {
-                    ui.colored_label(egui::Color32::from_rgb(235, 110, 100), trf!("Слишком мало: не меньше {} за штуку.", "Too low: at least {} per item.", m(i.min_order_price() as i64)));
+                    ui.colored_label(crate::theme::ERROR, trf!("Слишком мало: не меньше {} за штуку.", "Too low: at least {} per item.", m(i.min_order_price() as i64)));
+                } else if total == i64::MAX as u64 {
+                    ui.colored_label(crate::theme::ERROR, tr!("В кошельке не хватает денег.", "Not enough money in the wallet."));
                 } else if total as i64 > i.wallet_balance {
-                    ui.colored_label(egui::Color32::from_rgb(235, 110, 100), trf!("Нужно {} в кошельке.", "You need {} in the wallet.", m(total as i64)));
+                    ui.colored_label(crate::theme::ERROR, trf!("Нужно {} в кошельке.", "You need {} in the wallet.", m(total as i64)));
                 } else {
                     ui.label(trf!("Будет зарезервировано: {}", "Will be held: {}", m(total as i64)));
                     ui.weak(tr!("Steam купит предмет сам, когда кто-то выставит его по этой цене или дешевле. Заявку можно отменить во вкладке «Мои лоты».", "Steam buys the item by itself when someone lists it at this price or cheaper. The order can be cancelled on the \"My listings\" tab."));
-                    if st.trade.econ.waiting_phone {
-                        ui.colored_label(egui::Color32::from_rgb(230, 190, 90), tr!("Подтвердите заявку в мобильном приложении Steam.", "Approve the order in the Steam Mobile app."));
-                    }
+
                     if ui.add_enabled(!busy, egui::Button::new(trf!("Создать заявку на {}", "Place an order for {}", m(total as i64)))).clicked() {
                         req(EconCmd::BuyOrder { appid: d.appid, hash: d.hash.clone(), name: d.name.clone(), price: p, quantity: d.quantity, info: i.clone() });
                         keep = false;
                     }
                 }
             } else if price.is_none() && !d.price_text.is_empty() {
-                ui.colored_label(egui::Color32::from_rgb(235, 110, 100), tr!("Неверная цена: например 12,50.", "Wrong price: for example 12.50."));
+                ui.colored_label(crate::theme::ERROR, tr!("Неверная цена: например 12,50.", "Wrong price: for example 12.50."));
             }
             if ui.button(tr!("Отмена", "Cancel")).clicked() {
                 keep = false;
@@ -234,11 +249,11 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
                     crate::spin::spinner(ui);
                 }
                 Some(Err(err)) => {
-                    ui.colored_label(egui::Color32::from_rgb(235, 110, 100), err);
+                    ui.colored_label(crate::theme::ERROR, err);
                 }
                 Some(Ok(n)) => {
                     ui.label(trf!("Вы получите {n} самоцветов.", "You get {n} gems."));
-                    ui.colored_label(egui::Color32::from_rgb(230, 190, 90), tr!("Предмет исчезнет навсегда, вернуть его нельзя.", "The item is gone for good, it cannot be undone."));
+                    ui.colored_label(crate::theme::WARN, tr!("Предмет исчезнет навсегда, вернуть его нельзя.", "The item is gone for good, it cannot be undone."));
                     if ui.add_enabled(!busy, egui::Button::new(trf!("Превратить в {n} самоцветов", "Turn into {n} gems"))).clicked() {
                         req(EconCmd::Grind { game, ctx: cx, asset: asset.clone(), expected: *n, name: name.clone() });
                         keep = false;
@@ -283,7 +298,7 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
                     crate::spin::spinner(ui);
                 }
                 Some(Err(err)) => {
-                    ui.colored_label(egui::Color32::from_rgb(235, 110, 100), err);
+                    ui.colored_label(crate::theme::ERROR, err);
                 }
                 Some(Ok(cards)) => {
                     ui.horizontal(|ui| {
@@ -366,7 +381,7 @@ pub fn extras_tab(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &cra
     egui::CentralPanel::default().show_inside(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if let Some(msg) = &st.trade.msg {
-                ui.label(egui::RichText::new(msg).color(egui::Color32::from_rgb(230, 190, 90)));
+                ui.label(egui::RichText::new(msg).color(crate::theme::WARN));
             }
             crate::theme::caps_title(ui, tr!("Подарки в ожидании", "Pending gifts"), None);
             match &st.trade.econ.gifts {
@@ -431,7 +446,7 @@ pub fn extras_tab(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &cra
                     if b.games.is_empty() {
                         ui.weak(tr!("Нет игр, для которых можно создать набор.", "No games to make a pack for."));
                     }
-                    ui.add(egui::TextEdit::singleline(&mut e.booster_filter).hint_text(tr!("Поиск игры", "Find a game")).desired_width(240.0));
+                    crate::theme::search_field(ui, &mut e.booster_filter, tr!("Поиск игры", "Find a game"), 240.0);
                     let q = e.booster_filter.to_lowercase();
                     egui::Grid::new("boosters").num_columns(3).striped(true).show(ui, |ui| {
                         for g in b.games.iter().filter(|g| q.is_empty() || g.name.to_lowercase().contains(&q)).take(300) {
@@ -451,7 +466,7 @@ pub fn extras_tab(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &cra
                                 }
                                 BoosterChoice::UseSteam => {
                                     if ui.small_button(tr!("на сайте Steam", "on the Steam website")).clicked() {
-                                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://steamcommunity.com/tradingcards/boostercreator/#{}", g.appid)));
+                                        crate::util::open_url(ui.ctx(), format!("https://steamcommunity.com/tradingcards/boostercreator/#{}", g.appid));
                                     }
                                 }
                             }
@@ -499,7 +514,7 @@ pub fn offer_window(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: 
             }
             let Some((partner, token)) = d.partner.clone() else {
                 if !d.target.trim().is_empty() {
-                    ui.colored_label(egui::Color32::from_rgb(235, 110, 100), tr!("Не похоже на ссылку на обмен или SteamID.", "This does not look like a trade URL or a SteamID."));
+                    ui.colored_label(crate::theme::ERROR, tr!("Не похоже на ссылку на обмен или SteamID.", "This does not look like a trade URL or a SteamID."));
                 }
                 if ui.button(tr!("Отмена", "Cancel")).clicked() {
                     keep = false;
@@ -528,7 +543,7 @@ pub fn offer_window(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: 
             if theirs.is_none() && e.partner_asked.insert((partner, d.appid, d.ctx)) {
                 req(EconCmd::PartnerInventory { partner, appid: d.appid, ctx: d.ctx });
             }
-            ui.add(egui::TextEdit::singleline(&mut d.filter).hint_text(tr!("Поиск предмета", "Find an item")).desired_width(240.0));
+            crate::theme::search_field(ui, &mut d.filter, tr!("Поиск предмета", "Find an item"), 240.0);
             let q = d.filter.to_lowercase();
             ui.columns(2, |cols| {
                 cols[0].strong(tr!("Вы отдаете", "You give"));
@@ -544,7 +559,7 @@ pub fn offer_window(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: 
             };
             ui.horizontal(|ui| {
                 if d.confirm {
-                    ui.colored_label(egui::Color32::from_rgb(230, 190, 90), trf!("Отправить: отдаете {}, получаете {}?", "Send: you give {}, you get {}?", d.give.len(), d.get.len()));
+                    ui.colored_label(crate::theme::WARN, trf!("Отправить: отдаете {}, получаете {}?", "Send: you give {}, you get {}?", d.give.len(), d.get.len()));
                     if ui.add_enabled(!st.trade.busy, egui::Button::new(tr!("Отправить", "Send"))).clicked() {
                         req(EconCmd::SendOffer { partner, token: token.clone(), give: to_assets(&d.give), get: to_assets(&d.get), message: d.message.clone() });
                         keep = false;

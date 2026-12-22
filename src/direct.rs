@@ -176,7 +176,7 @@ pub fn scan_drm(dir: &Path) -> DrmReport {
 /// Store notes about protection: (third-party DRM, third-party account). Public store API.
 pub fn store_drm_notes(appid: u32) -> (Option<String>, Option<String>) {
     let url = format!("https://store.steampowered.com/api/appdetails?appids={appid}&l={lang}&filters=basic", lang = crate::lang::steam());
-    let Ok((body, _)) = crate::util::http_get_limited(&url, 4 << 20, &|| true) else { return (None, None) };
+    let Ok((body, _)) = crate::http::get(&url, 4 << 20, &|| true) else { return (None, None) };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) else { return (None, None) };
     let data = v.get(appid.to_string()).and_then(|x| x.get("data"));
     let get = |k: &str| {
@@ -192,6 +192,30 @@ pub fn check_drm(appid: u32, dir: &Path) -> DrmReport {
     r.drm_notice = drm;
     r.account_notice = acc;
     r
+}
+
+/// Prepare a launch with Vaporust's own steamclient. Err - why the game starts without it.
+fn own_steamclient(cmd: &mut std::process::Command, appid: u32, dir: &Path, exe: &Path, me: Option<u64>, account: &str) -> Result<crate::steamdll::Finish, String> {
+    let me = me.ok_or(tr!("нужен вход в аккаунт", "sign in first"))?;
+    if let Some(why) = crate::steamdll::unsuitable(dir, exe) {
+        return Err(why);
+    }
+    let (env, token) = crate::steamdll::register(appid, dir);
+    // From here on a failure forgets the token too.
+    let finish = crate::steamdll::Finish(token.clone());
+    let dll = crate::steamdll::dll_path().unwrap_or_default();
+    crate::steamdll::swap_begin(&token, &dll, (me & 0xFFFF_FFFF) as u32).map_err(|e| {
+        crate::errlog::write("steamclient", &format!("registry: {e}"));
+        trf!("нет доступа к реестру: {e}", "no access to the registry: {e}")
+    })?;
+    cmd.env(crate::steamdll::protocol::ENV_IPC, env)
+        .env("SteamOverlayGameId", appid.to_string())
+        .env("SteamClientLaunch", "1")
+        .env("SteamEnv", "1")
+        .env("SteamAppUser", account)
+        .env("SteamUser", account);
+    crate::steamdll::watchdog(token);
+    Ok(finish)
 }
 
 impl LauncherApp {
@@ -232,37 +256,15 @@ impl LauncherApp {
             .and_then(|p| launchopts::read(&p, appid).ok())
             .unwrap_or_default();
         let args = build_args(&spec.args, &user);
-        let mut cmd = std::process::Command::new(&exe);
+        let mut cmd = crate::http::command(&exe);
         cmd.args(&args).current_dir(&cwd);
         // Many games without Steam look for steam_appid.txt; the variable is for those that read it.
         cmd.env("SteamAppId", appid.to_string()).env("SteamGameId", appid.to_string());
         // Experimental: Vaporust's own steamclient (account, achievements, stats, playtime) for this launch.
-        let mut dll_token: Option<String> = None;
-        let me = self.net.lock().unwrap().my_id;
-        if crate::exp::on() && self.settings.own_steamclient {
-            match (me, crate::steamdll::unsuitable(&game.dir, &exe)) {
-                (None, _) => *self.launch_status.lock().unwrap() = tr!("Свой steamclient: нужен вход в аккаунт, игра запускается без него.", "Own steamclient: sign in first; the game starts without it.").into(),
-                (Some(_), Some(why)) => *self.launch_status.lock().unwrap() = trf!("Свой steamclient не используется: {why}.", "The own steamclient is not used: {why}."),
-                (Some(me), None) => {
-                    let (env, token) = crate::steamdll::register(appid, &game.dir);
-                    let dll = crate::steamdll::dll_path().unwrap_or_default();
-                    match crate::steamdll::swap_begin(&token, &dll, (me & 0xFFFF_FFFF) as u32) {
-                        Ok(()) => {
-                            let account = self.net.lock().unwrap().account.clone().unwrap_or_default();
-                            cmd.env(crate::steamdll::protocol::ENV_IPC, env)
-                                .env("SteamOverlayGameId", appid.to_string())
-                                .env("SteamClientLaunch", "1")
-                                .env("SteamEnv", "1")
-                                .env("SteamAppUser", &account)
-                                .env("SteamUser", &account);
-                            crate::steamdll::watchdog(token.clone());
-                            dll_token = Some(token);
-                        }
-                        Err(e) => crate::errlog::write("steamclient", &format!("registry: {e}")),
-                    }
-                }
-            }
-        }
+        let own = (crate::exp::on() && self.settings.own_steamclient).then(|| {
+            let n = self.net.lock().unwrap();
+            (n.my_id, n.account.clone().unwrap_or_default())
+        });
         let script = self.settings.scripts.get(&appid).cloned().unwrap_or_default();
         let (status, launching, rescan) = (self.launch_status.clone(), self.launching.clone(), self.rescan_needed.clone());
         let cancel = self.cancel.clone();
@@ -273,12 +275,27 @@ impl LauncherApp {
             if !script.before.trim().is_empty() {
                 *status.lock().unwrap() = tr!("Выполняю команду перед запуском...", "Running the pre-launch command...").into();
             }
-            let warn = crate::scripts::run_before(&script, appid, &game.name, &game.dir);
-            // The own steamclient: the registry goes back and "playing" stops when this thread ends.
-            let _dll = dll_token.map(|t| crate::steamdll::Finish(t, appid));
+            let warn = crate::scripts::run_before(&script, appid, &game.name, &game.dir, &cancel);
+            if cancel.load(Ordering::Relaxed) {
+                // Cancelled while the command ran: the game is not started.
+                *status.lock().unwrap() = tr!("Запуск отменен.", "Launch cancelled.").into();
+                launching.store(false, Ordering::Relaxed);
+                return;
+            }
+            // Right before the start: the command above may take minutes, and other games must not find
+            // our DLL in the registry meanwhile. It goes back and "playing" stops when `dll` is dropped.
+            let (dll, note) = match own.map(|(me, account)| own_steamclient(&mut cmd, appid, &game.dir, &exe, me, &account)) {
+                Some(Ok(f)) => (Some(f), None),
+                Some(Err(why)) => (None, Some(trf!("Свой steamclient не используется: {why}.", "The own steamclient is not used: {why}."))),
+                None => (None, None),
+            };
             match cmd.spawn() {
                 Ok(mut child) => {
-                    *status.lock().unwrap() = trf!("Игра запущена без Steam: {}", "Game started without Steam: {}", game.name);
+                    let started = trf!("Игра запущена без Steam: {}", "Game started without Steam: {}", game.name);
+                    *status.lock().unwrap() = match note {
+                        Some(n) => format!("{started}. {n}"),
+                        None => started,
+                    };
                     {
                         let _running = crate::local::RunningGuard::set(appid, &game.name, &game.dir);
                         // "Stop tracking the game" ends the wait (the game itself keeps running).
@@ -292,6 +309,16 @@ impl LauncherApp {
                             std::thread::sleep(std::time::Duration::from_secs(2));
                         }
                         if stop() {
+                            // The game is still answered (achievements, stats) until it closes.
+                            if let Some(dll) = dll {
+                                std::thread::spawn(move || {
+                                    let _ = child.wait();
+                                    while crate::local::game_alive(&game.dir) {
+                                        std::thread::sleep(std::time::Duration::from_secs(5));
+                                    }
+                                    drop(dll);
+                                });
+                            }
                             *status.lock().unwrap() = tr!("Лаунчер больше не следит за игрой.", "The launcher no longer follows the game.").into();
                             launching.store(false, Ordering::Relaxed);
                             rescan.store(true, Ordering::Relaxed);

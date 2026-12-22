@@ -27,20 +27,102 @@ pub fn name_for(id: u64) -> String {
     format!("{} {}", NAMES[n % NAMES.len()], n % 90 + 10)
 }
 
-/// Every frame in demo mode: friends get made-up names and no avatars (Steam's own updates are
-/// rewritten again on the next frame), the own profile name becomes "Vaporust".
-pub fn tick(net: &crate::net::NetState) {
+/// Demo mode: everything personal in the interface's own copy of the network state is replaced before
+/// it is drawn. The shared state is not touched, except the friend list (it is one object for both).
+pub fn clean(s: &mut crate::net::NetState) {
     if !on() {
         return;
     }
-    let needs = net.roster.read().unwrap().values().any(|f| f.avatar_hash.is_some() || f.persona_name.as_ref().is_some_and(|n| *n != name_for(f.steam_id)) || f.nickname.is_some());
-    if needs {
-        let mut r = net.roster.write().unwrap();
+    use std::sync::Arc;
+    {
+        let mut r = s.roster.write().unwrap();
         for f in r.values_mut() {
             f.persona_name = Some(name_for(f.steam_id));
             f.nickname = None;
             f.avatar_hash = None;
         }
+    }
+    let me = s.my_id;
+    let name = |id: u64| if Some(id) == me { "Vaporust".to_string() } else { name_for(id) };
+    if s.account.is_some() {
+        s.account = Some("vaporust".into());
+    }
+    for (id, p) in s.profiles.iter_mut() {
+        if let Ok(p) = p {
+            p.persona_name = Some(name(*id));
+            p.avatar_url = None;
+            p.profile_url = String::new();
+            p.real_name = None;
+            p.location = None;
+            p.headline = None;
+            p.summary = None;
+        }
+    }
+    for x in s.profile_extra.values_mut().flatten() {
+        x.frame = None;
+        x.animated_avatar = None;
+        x.groups.clear();
+        x.comments.clear();
+        x.comments_total = 0;
+        x.showcases.clear();
+        x.page.friends.clear();
+    }
+    for c in Arc::make_mut(&mut s.chats).values_mut() {
+        c.lines.clear();
+    }
+    if let Some(d) = s.account_data.as_mut() {
+        d.account_name = "vaporust".into();
+        d.persona_name = None;
+        d.email = String::new();
+    }
+    for g in s.chat_groups.iter_mut().flatten().flatten() {
+        g.name = name_for(g.group_id);
+        g.tagline = String::new();
+        g.avatar_url = String::new();
+        g.top_members.clear();
+    }
+    s.group_messages.clear();
+    if let Some(Ok(v)) = s.activity.as_mut() {
+        v.iter_mut().for_each(|f| f.name = name(f.steamid));
+    }
+    for g in s.coplay.iter_mut().flatten().flatten() {
+        for p in &mut g.players {
+            p.name = name(p.steamid);
+            p.avatar = String::new();
+        }
+    }
+    if let Some(Ok(f)) = s.family_group.as_mut() {
+        f.name = "Vaporust".into();
+    }
+    if let Some((_, _, Ok((v, _)))) = s.user_search.as_mut() {
+        for u in v {
+            u.name = name(u.steamid);
+            u.avatar = String::new();
+            u.details = String::new();
+        }
+    }
+    // Nothing useful is left of these without the personal part.
+    if s.feed.is_some() {
+        s.feed = Some(Ok(Default::default()));
+    }
+    if s.wallet_history.is_some() {
+        s.wallet_history = Some(Ok(Vec::new()));
+    }
+    if s.sessions.is_some() {
+        s.sessions = Some(Ok(Vec::new()));
+    }
+    if s.support_tickets.is_some() {
+        s.support_tickets = Some(Ok(Vec::new()));
+    }
+    s.support_messages.clear();
+    if s.steam_notifs.is_some() {
+        s.steam_notifs = Some(Ok(Default::default()));
+    }
+    if let Some(Ok(p)) = s.profile_edit.as_mut() {
+        *p = crate::profileedit::ProfileEdit { persona: "Vaporust".into(), privacy: p.privacy.clone(), ..Default::default() };
+    }
+    if s.invite_link.is_some() {
+        s.invite_link = None;
     }
 }
 

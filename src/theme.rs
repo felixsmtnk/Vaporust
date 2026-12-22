@@ -22,6 +22,14 @@ const STEAM: [[u8; 3]; 10] = [
     [71, 191, 255],  // ACCENT_HOVER
     [61, 68, 80],    // MENU: menus and pop-ups
 ];
+/// An error, a warning, a good result, a link and the empty part of a progress bar: one color each
+/// in the whole program.
+pub const ERROR: Color32 = Color32::from_rgb(232, 110, 104);
+pub const WARN: Color32 = Color32::from_rgb(230, 185, 85);
+pub const GOOD: Color32 = Color32::from_rgb(110, 200, 110);
+pub const LINK: Color32 = Color32::from_rgb(102, 192, 244);
+pub const TRACK: Color32 = Color32::from_rgb(14, 20, 27);
+
 /// Black backgrounds (OLED screens, night).
 const OLED: [[u8; 3]; 7] = [[0, 0, 0], [6, 6, 8], [10, 10, 12], [20, 21, 24], [44, 46, 52], [64, 67, 74], [40, 52, 72]];
 /// The classic Steam blue-grey (as the old client).
@@ -67,7 +75,8 @@ pub fn set_palette(theme: &str, accent: &str) {
     }
     if let Some((_, a)) = ACCENTS.iter().find(|(id, _)| *id == accent).filter(|(id, _)| *id != "blue") {
         p[7] = *a;
-        p[8] = [a[0].saturating_add(45), a[1].saturating_add(32), a[2].saturating_add(0)];
+        // Lighter, the same hue.
+        p[8] = a.map(|c| c + (255 - c) / 5);
     }
     for (i, c) in p.iter().enumerate() {
         PAL[i].store(pack(*c), Ordering::Relaxed);
@@ -146,15 +155,16 @@ pub fn apply(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG();
     v.window_fill = MENU();
-    v.extreme_bg_color = Color32::from_rgb(24, 28, 35);
-    v.faint_bg_color = Color32::from_rgb(37, 42, 50);
-    v.code_bg_color = Color32::from_rgb(24, 28, 35);
+    v.extreme_bg_color = TOP();
+    v.faint_bg_color = CARD();
+    v.code_bg_color = TOP();
     v.hyperlink_color = ACCENT();
-    v.selection.bg_fill = Color32::from_rgb(35, 98, 160);
-    v.selection.stroke = egui::Stroke::new(1.0_f32, ACCENT());
+    v.selection.bg_fill = lerp_color(BG(), ACCENT(), 0.55);
+    // The text of a selected item: white (blue on a blue plate could hardly be read). No outline.
+    v.selection.stroke = egui::Stroke::new(0.0_f32, Color32::WHITE);
     v.override_text_color = None;
-    v.warn_fg_color = Color32::from_rgb(230, 190, 90);
-    v.error_fg_color = Color32::from_rgb(235, 110, 100);
+    v.warn_fg_color = WARN;
+    v.error_fg_color = ERROR;
     v.window_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(28, 32, 38));
     v.window_rounding = egui::Rounding::same(3.0);
     v.menu_rounding = egui::Rounding::same(3.0);
@@ -163,7 +173,7 @@ pub fn apply(ctx: &egui::Context) {
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = BG();
     w.noninteractive.weak_bg_fill = BG();
-    w.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(52, 58, 68));
+    w.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, lerp_color(BG(), BUTTON(), 0.6));
     w.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
     // Buttons, as in Steam: a flat slate plate (#3d4450), lighter on hover, blue when pressed or open.
     w.inactive.bg_fill = BUTTON();
@@ -175,8 +185,8 @@ pub fn apply(ctx: &egui::Context) {
     w.active.bg_fill = ACCENT();
     w.active.weak_bg_fill = ACCENT();
     w.active.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
-    w.open.bg_fill = Color32::from_rgb(73, 81, 95);
-    w.open.weak_bg_fill = Color32::from_rgb(73, 81, 95);
+    w.open.bg_fill = BUTTON_HOVER();
+    w.open.weak_bg_fill = BUTTON_HOVER();
     for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
         s.rounding = egui::Rounding::same(2.0);
         s.bg_stroke = egui::Stroke::NONE;
@@ -201,13 +211,6 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(8.0, 5.0);
         s.spacing.menu_margin = egui::Margin::same(4.0);
     });
-}
-
-/// A large colored button (like "Play" / "Install" in Steam).
-pub fn big_button(ui: &mut egui::Ui, text: &str, fill: Color32, enabled: bool) -> egui::Response {
-    let t = egui::RichText::new(text).size(16.0).strong().color(Color32::WHITE);
-    let b = egui::Button::new(t).fill(fill).min_size(egui::vec2(150.0, 40.0)).rounding(3.0);
-    ui.add_enabled(enabled, b)
 }
 
 /// A column no wider than `max`, centered (like Steam pages on a large screen).
@@ -324,9 +327,9 @@ pub fn icon_home(p: &egui::Painter, r: egui::Rect, c: Color32) {
 /// A search field: a dark plate with a magnifier, like the fields of the sign-in page.
 pub fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> egui::Response {
     let mut out = None;
-    egui::Frame::none().fill(CARD()).rounding(4.0).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }).show(ui, |ui| {
+    egui::Frame::none().fill(TOP()).rounding(2.0).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 0.0, bottom: 0.0 }).show(ui, |ui| {
         ui.set_width(width - 16.0);
-        ui.set_height(28.0);
+        ui.set_height(26.0);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
@@ -593,7 +596,7 @@ pub fn bare_icon(ui: &mut egui::Ui, icon: Icon, size: f32, enabled: bool, on: bo
 pub fn progress(ui: &mut egui::Ui, frac: f32, width: f32, text: Option<String>) -> egui::Response {
     ui.horizontal(|ui| {
         let (bar, resp) = ui.allocate_exact_size(egui::vec2(width.max(20.0), 6.0), egui::Sense::hover());
-        ui.painter().rect_filled(bar, 3.0, Color32::from_rgb(14, 20, 27));
+        ui.painter().rect_filled(bar, 3.0, TRACK);
         let mut f = bar;
         f.set_width(bar.width() * frac.clamp(0.0, 1.0));
         ui.painter().rect_filled(f, 3.0, ACCENT());
@@ -608,10 +611,19 @@ pub fn progress(ui: &mut egui::Ui, frac: f32, width: f32, text: Option<String>) 
 /// A Steam switch with a caption that can be turned off (`enabled` false - greyed, not clickable).
 /// The caption click switches too. Returns the switch response (`changed()` after a switch).
 pub fn switch(ui: &mut egui::Ui, enabled: bool, on: &mut bool, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let text: egui::WidgetText = text.into();
+    // In a wrapped row a switch that does not fit goes to the next line whole: a nested row does not
+    // wrap by itself, it stretched the page past its right edge.
+    if ui.layout().main_wrap() && ui.layout().is_horizontal() && ui.cursor().left() > ui.max_rect().left() + 1.0 {
+        let need = 34.0 + ui.spacing().item_spacing.x + text.clone().into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+        if need > ui.available_size_before_wrap().x {
+            ui.end_row();
+        }
+    }
     ui.add_enabled_ui(enabled, |ui| {
         ui.horizontal(|ui| {
             let mut r = toggle(ui, on);
-            let l = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+            let l = ui.add(egui::Label::new(text).selectable(false).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
             if l.clicked() {
                 *on = !*on;
                 r.mark_changed();
@@ -651,9 +663,65 @@ pub fn tab_value<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V, tex
 
 // ---------- Page building blocks (store, community, library subpages) ----------
 
-/// A page title as in the Steam client ("YOUR SHOPPING CART", "Manage Downloads"): light, large, capitals.
-pub fn page_title(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add(egui::Label::new(spaced(&text.to_uppercase(), egui::FontId::proportional(24.0), Color32::WHITE, 1.2)).selectable(false))
+/// The top of every page ("YOUR SHOPPING CART": light, large, capitals): an optional "< Back" link, the title, and the page's own controls on the
+/// right (added right to left). A long title is cut, the controls always stay visible.
+/// Returns true when "back" was clicked.
+pub fn page_head(ui: &mut egui::Ui, back: Option<&str>, title: &str, right: impl FnOnce(&mut egui::Ui)) -> bool {
+    ui.add_space(6.0);
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.set_min_height(32.0);
+        if let Some(t) = back {
+            clicked = text_link(ui, t).clicked();
+            ui.add_space(4.0);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            right(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let job = spaced(&title.to_uppercase(), egui::FontId::proportional(24.0), Color32::WHITE, 1.2);
+                ui.add(egui::Label::new(job).selectable(false).truncate());
+            });
+        });
+    });
+    ui.add_space(6.0);
+    clicked
+}
+
+/// A game picture: until it loads and when the game has none (new games keep theirs at other
+/// addresses) - a plate with the name instead of egui's red warning sign.
+pub fn game_pic(ui: &egui::Ui, rect: egui::Rect, url: &str, name: &str) {
+    let img = egui::Image::new(url).rounding(2.0);
+    match img.load_for_size(ui.ctx(), rect.size()) {
+        Ok(egui::load::TexturePoll::Ready { .. }) => img.paint_at(ui, rect),
+        state => {
+            ui.painter().rect_filled(rect, 2.0, CARD());
+            if state.is_err() {
+                let p = ui.painter_at(rect);
+                let mut job = egui::text::LayoutJob::simple(name.to_string(), egui::FontId::proportional(12.0), TEXT2, rect.width() - 12.0);
+                job.wrap.max_rows = 3;
+                job.halign = egui::Align::Center;
+                let g = p.layout_job(job);
+                p.galley(egui::pos2(rect.center().x, rect.center().y - g.size().y / 2.0), g, TEXT2);
+            }
+        }
+    }
+}
+
+/// A small tag plate (not clickable).
+pub fn plate(ui: &mut egui::Ui, text: &str) {
+    let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(11.5), TEXT2);
+    let (r, _) = ui.allocate_exact_size(g.size() + egui::vec2(14.0, 6.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 2.0, CARD());
+    ui.painter().galley(r.center() - g.size() / 2.0, g, TEXT2);
+}
+
+/// The same as a widget of its own: a clickable game picture.
+pub fn game_tile(ui: &mut egui::Ui, size: egui::Vec2, url: &str, name: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        game_pic(ui, rect, url, name);
+    }
+    resp
 }
 
 /// A dark block of a page (the Steam "panel"): slightly lighter than the page, square corners.

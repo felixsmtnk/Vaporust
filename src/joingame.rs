@@ -53,14 +53,16 @@ pub fn query(addr: &str) -> Result<ServerInfo, String> {
     let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
     socket.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
     socket.connect(addr).map_err(|e| e.to_string())?;
-    let start = Instant::now();
+    let mut start = Instant::now();
     socket.send(INFO).map_err(|e| e.to_string())?;
     let mut buf = [0u8; 1400];
     let mut n = socket.recv(&mut buf).map_err(|_| no_answer())?;
     // Newer servers answer with a challenge first: repeat with it appended.
-    if n >= 9 && buf[4] == b'A' {
+    if n >= 9 && buf[..4] == [0xFF; 4] && buf[4] == b'A' {
         let mut req = INFO.to_vec();
         req.extend_from_slice(&buf[5..9]);
+        // The ping is one round trip, not both.
+        start = Instant::now();
         socket.send(&req).map_err(|e| e.to_string())?;
         n = socket.recv(&mut buf).map_err(|_| no_answer())?;
     }

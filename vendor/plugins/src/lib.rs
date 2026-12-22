@@ -621,21 +621,18 @@ impl Plugin {
         self.call("on_http", (id.to_string(), status as i64, body));
     }
 
-    /// Call `on_tick` if it's due (`now` in seconds since the epoch).
-    /// Returns when it's due next.
-    pub fn tick(&mut self, now: u64) -> Option<u64> {
-        let every = self.manifest.tick?;
-        if !self.running {
-            return None;
-        }
-        if self.last_tick == 0 {
-            // The first tick comes one period after start.
+    /// Call `on_tick` if it's due (`now` in seconds since the epoch). Returns whether it ran.
+    pub fn tick(&mut self, now: u64) -> bool {
+        let Some(every) = self.manifest.tick.filter(|_| self.running) else { return false };
+        // The first tick comes one period after start; a clock set back starts the period again.
+        if self.last_tick == 0 || now < self.last_tick {
             self.last_tick = now;
         } else if now >= self.last_tick + every {
             self.last_tick = now;
             self.call("on_tick", ());
+            return true;
         }
-        Some(self.last_tick + every)
+        false
     }
 
     /// Buttons for a game's page in the library.
@@ -696,7 +693,7 @@ fn menu_items(d: Dynamic) -> Vec<MenuItem> {
 }
 
 /// Whether `url` may be reached: https, to one of the plugin's hosts.
-fn host_allowed(url: &str, hosts: &[String]) -> Result<(), String> {
+pub fn host_allowed(url: &str, hosts: &[String]) -> Result<(), String> {
     if url.contains('\\') || url.chars().any(char::is_control) {
         return Err("invalid URL".into());
     }
@@ -1336,8 +1333,10 @@ mod tests {
         p.start(&BTreeSet::from([Permission::Storage]), Default::default());
         assert!(p.error.is_none(), "{:?}", p.error);
         p.http_done(7, 200, r#"{"name":"Ferris"}"#.into());
-        assert_eq!(p.tick(1000), Some(1030));
-        assert_eq!(p.tick(1031), Some(1061));
+        assert!(!p.tick(1000));
+        assert!(!p.tick(1029));
+        assert!(p.tick(1031));
+        assert!(!p.tick(1032));
         assert_eq!(p.game_actions(440), vec![MenuItem { id: "a".into(), text: "Look up 440".into() }]);
         p.game_action("a", 440);
         assert_eq!(p.friend_menu(76561198000000000).len(), 1);

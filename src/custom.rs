@@ -180,7 +180,7 @@ impl LauncherApp {
         let exe = std::path::PathBuf::from(&g.exe);
         let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         let args: Vec<String> = crate::direct::split_args(&g.args);
-        match std::process::Command::new(&exe).args(&args).current_dir(&dir).spawn() {
+        match crate::http::command(&exe).args(&args).current_dir(&dir).spawn() {
             Ok(mut child) => {
                 g.last_played = chrono::Utc::now().timestamp() as u64;
                 let name = g.name.clone();
@@ -217,9 +217,17 @@ impl LauncherApp {
     pub(crate) fn custom_tick(&mut self, ctx: &egui::Context) {
         // Identical games (same exe and the same launch options) - one entry, playtime is summed.
         // One emulator or launcher with different arguments is different games.
+        // Looked for once a second: with many games comparing all of them on every frame adds up.
+        thread_local! {
+            static CHECKED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+        }
+        let due = CHECKED.with(|c| c.get().is_none_or(|t| t.elapsed().as_millis() > 1000));
+        if due {
+            CHECKED.with(|c| c.set(Some(std::time::Instant::now())));
+        }
         let mut seen: Vec<(String, u32)> = Vec::new();
         let mut merged: Vec<(u32, u32, u64)> = Vec::new();
-        for g in &self.settings.custom_games {
+        for g in self.settings.custom_games.iter().filter(|_| due) {
             let key = format!("{}|{}", norm_path(&g.exe), g.args.trim());
             match seen.iter().find(|(k, _)| *k == key) {
                 Some((_, first)) => merged.push((*first, g.minutes, g.last_played)),
@@ -241,8 +249,8 @@ impl LauncherApp {
             PENDING_CHECK.with(|t| t.set(Some(std::time::Instant::now())));
             if !crate::local::steam_running() {
                 for id in std::mem::take(&mut self.settings.pending_shortcuts) {
-                    let msg = self.export_to_steam(id);
-                    if !msg.is_empty() && !msg.contains(tr!("уже есть", "already added")) {
+                    let (news, msg) = self.export_to_steam(id);
+                    if news {
                         crate::popup::push(crate::popup::Kind::Info, tr!("Сторонние игры", "Non-Steam games"), msg);
                     }
                 }
@@ -286,10 +294,10 @@ impl LauncherApp {
                     ui.end_row();
                 });
                 if e.id.is_none() {
-                    ui.checkbox(&mut e.to_steam, tr!("Добавить и в Steam", "Add to Steam too"))
+                    crate::theme::switch(ui, true, &mut e.to_steam, tr!("Добавить и в Steam", "Add to Steam too"))
                         .on_hover_text(tr!("Игра появится и в настоящем Steam. Если Steam открыт - добавится, когда вы его закроете.", "The game also appears in the real Steam. If Steam is open, it is added when you close Steam."));
                     if e.to_steam && steam_open {
-                        ui.colored_label(egui::Color32::from_rgb(230, 190, 90), tr!("Steam открыт: в Steam игра появится, когда вы его закроете.", "Steam is open: the game appears in Steam when you close it."));
+                        ui.colored_label(crate::theme::WARN, tr!("Steam открыт: в Steam игра появится, когда вы его закроете.", "Steam is open: the game appears in Steam when you close it."));
                     }
                 }
                 ui.add_space(6.0);
@@ -319,7 +327,7 @@ impl LauncherApp {
                     }
                     if let Some(id) = e.id {
                         if steam_open {
-                            ui.colored_label(egui::Color32::from_rgb(230, 190, 90), tr!("Steam открыт", "Steam is open"));
+                            ui.colored_label(crate::theme::WARN, tr!("Steam открыт", "Steam is open"));
                         }
                         if ui
                             .button(tr!("Добавить в Steam", "Add to Steam"))
@@ -333,7 +341,7 @@ impl LauncherApp {
                                 }
                                 tr!("Игра появится в Steam, когда вы его закроете.", "The game appears in Steam when you close it.").to_string()
                             } else {
-                                self.export_to_steam(id)
+                                self.export_to_steam(id).1
                             };
                             if !msg.is_empty() {
                                 crate::popup::push(crate::popup::Kind::Info, tr!("Сторонние игры", "Non-Steam games"), msg);
@@ -355,7 +363,7 @@ impl LauncherApp {
                     }
                 });
                 if !e.exe.trim().is_empty() && !std::path::Path::new(e.exe.trim()).exists() {
-                    ui.colored_label(egui::Color32::from_rgb(230, 110, 110), tr!("Такого файла нет.", "No such file."));
+                    ui.colored_label(crate::theme::ERROR, tr!("Такого файла нет.", "No such file."));
                 }
             });
         if keep {
@@ -398,19 +406,23 @@ impl LauncherApp {
     }
 
     /// Add a Vaporust non-Steam game to the real Steam (only while Steam is closed).
-    pub(crate) fn export_to_steam(&mut self, id: u32) -> String {
+    /// (worth telling when done in the background, the text).
+    pub(crate) fn export_to_steam(&mut self, id: u32) -> (bool, String) {
         if crate::local::steam_running() {
-            return tr!("Сначала закройте Steam: иначе он перезапишет список своих сторонних игр.", "Close Steam first: otherwise it overwrites its list of non-Steam games.").into();
+            return (true, tr!("Сначала закройте Steam: иначе он перезапишет список своих сторонних игр.", "Close Steam first: otherwise it overwrites its list of non-Steam games.").into());
         }
-        let Some(g) = self.settings.custom_games.iter().find(|g| g.id == id).cloned() else { return String::new() };
-        match self.steam.as_ref().and_then(|s| crate::shortcuts::path(&s.dir)) {
+        let Some(g) = self.settings.custom_games.iter().find(|g| g.id == id).cloned() else { return (false, String::new()) };
+        let r = self.steam.as_ref().and_then(|s| crate::shortcuts::path(&s.dir)).map(|p| crate::shortcuts::add(&p, &g.name, &g.exe, &g.args));
+        let news = !matches!(r, Some(Ok(false)));
+        let text = match r {
             None => tr!("Не найдена папка аккаунта Steam.", "Steam account folder not found.").into(),
-            Some(p) => match crate::shortcuts::add(&p, &g.name, &g.exe, &g.args) {
+            Some(r) => match r {
                 Ok(true) => trf!("«{}» добавлена в Steam. Появится там при следующем запуске Steam.", "\"{}\" added to Steam. It appears there the next time Steam starts.", g.name),
                 Ok(false) => tr!("Эта игра уже есть в Steam.", "This game is already in Steam.").into(),
                 Err(e) => trf!("Не удалось: {e}", "Failed: {e}"),
             },
-        }
+        };
+        (news, text)
     }
 
     /// Open the edit window of a non-Steam game.

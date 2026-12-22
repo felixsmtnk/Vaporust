@@ -6,8 +6,10 @@
 //! by default); other pads work through the keyboard or Steam Input's keyboard mapping.
 
 use crate::net::NetState;
-use crate::{theme, LauncherApp};
+use crate::{theme, LauncherApp, Row};
 use eframe::egui;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct BigPicture {
@@ -17,6 +19,9 @@ pub struct BigPicture {
     /// Buttons held in the last poll and when a held direction last repeated.
     held: u16,
     repeat_at: f64,
+    /// The shown games and what they were made from (the library map, "all"): 20 frames a second must
+    /// not sort the whole library each time.
+    rows: Option<(Arc<HashMap<u32, Row>>, bool, Arc<Vec<Row>>)>,
 }
 
 // XInput buttons (XINPUT_GAMEPAD_*).
@@ -70,8 +75,18 @@ impl LauncherApp {
     pub(crate) fn big_picture_ui(&mut self, ctx: &egui::Context, net: &NetState) {
         // The games: installed ones first (by last launch), or all of them.
         let map = self.row_map(net);
-        let mut rows: Vec<_> = map.values().filter(|r| self.bp.all || r.installed).cloned().collect();
-        rows.sort_by(|a, b| b.installed.cmp(&a.installed).then(b.last_played.cmp(&a.last_played)).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        let rows = match &self.bp.rows {
+            Some((m, all, rows)) if Arc::ptr_eq(m, &map) && *all == self.bp.all => rows.clone(),
+            _ => {
+                let mut rows: Vec<_> = map.values().filter(|r| self.bp.all || r.installed).cloned().collect();
+                rows.sort_by_cached_key(|r| (!r.installed, std::cmp::Reverse(r.last_played), r.name.to_lowercase()));
+                let rows = Arc::new(rows);
+                self.bp.rows = Some((map, self.bp.all, rows.clone()));
+                rows
+            }
+        };
+        // "Install game?" is open: the keys belong to it.
+        let asking = self.install_asked();
         let now = ctx.input(|i| i.time);
         // Input: controller and keyboard, a held direction repeats every 0.18 s.
         let buttons = pad();
@@ -98,14 +113,23 @@ impl LauncherApp {
         if key(egui::Key::ArrowDown) {
             dir |= DOWN;
         }
-        let play = pressed & A != 0 || key(egui::Key::Enter);
-        let back = pressed & B != 0 || key(egui::Key::Escape) || key(egui::Key::Backspace);
-        let toggle_all = pressed & Y != 0 || key(egui::Key::Tab);
+        let mut play = pressed & A != 0 || key(egui::Key::Enter);
+        let mut back = pressed & B != 0 || key(egui::Key::Escape) || key(egui::Key::Backspace);
+        let mut toggle_all = pressed & Y != 0 || key(egui::Key::Tab);
+        if asking {
+            if play || back {
+                self.answer_install(play, net);
+            }
+            (dir, play, back, toggle_all) = (0, false, false, false);
+        }
         // The controller is polled while Big Picture is open.
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
 
         let screen = ctx.screen_rect();
-        let cols = ((screen.width() - 80.0) / 230.0).floor().max(2.0) as usize;
+        // Whole columns over the full width: the covers grow or shrink a little to fit.
+        let (gap, wide) = (30.0, screen.width() - 80.0);
+        let cols = ((wide + gap) / (200.0 + gap)).round().max(2.0) as usize;
+        let tile_w = (wide - gap * (cols - 1) as f32) / cols as f32;
         if !rows.is_empty() {
             let n = rows.len();
             let s = self.bp.sel.min(n - 1);
@@ -131,12 +155,22 @@ impl LauncherApp {
                 if r.ready {
                     self.start(r.appid, ctx);
                 } else if !r.installed {
-                    self.enqueue(r.appid, r.name.clone(), net);
+                    self.ask_install(r.appid, r.name.clone());
                 }
             }
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(40.0, 24.0))).show(ctx, |ui| {
+        // Hints at the bottom, as Steam's Big Picture: on their own strip, not over the covers.
+        egui::TopBottomPanel::bottom("bp_hints").show_separator_line(false).frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(40.0, 12.0))).show(ctx, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(tr!("A / Enter - играть    Y / Tab - все игры    B / Esc - выйти", "A / Enter - play    Y / Tab - all games    B / Esc - exit"))
+                        .size(16.0)
+                        .color(theme::TEXT2),
+                );
+            });
+        });
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin { left: 40.0, right: 40.0, top: 24.0, bottom: 0.0 })).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("VAPORUST").font(theme::semibold(28.0)).color(egui::Color32::WHITE));
                 ui.add_space(16.0);
@@ -164,19 +198,23 @@ impl LauncherApp {
                 ui.label(egui::RichText::new(line).size(18.0).color(theme::TEXT2));
             }
             ui.add_space(12.0);
-            let tile = egui::vec2(200.0, 300.0);
+            let tile = egui::vec2(tile_w, tile_w * 1.5);
             let rows_n = rows.len().div_ceil(cols);
             let sel_row = self.bp.sel / cols;
             egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 for row in 0..rows_n {
                     let line = ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 30.0;
+                        ui.spacing_mut().item_spacing.x = gap;
                         for c in 0..cols {
                             let i = row * cols + c;
                             let Some(r) = rows.get(i) else { break };
                             let sel = i == self.bp.sel;
                             let (rect, resp) = ui.allocate_exact_size(tile, egui::Sense::click());
                             let rect = if sel { rect } else { rect.shrink(6.0) };
+                            // Rows outside the screen: no covers are loaded for them.
+                            if !ui.is_rect_visible(rect) {
+                                continue;
+                            }
                             match self.covers.get(r.appid) {
                                 crate::covers::Cover::Ready(t) => {
                                     let tint = if r.installed { egui::Color32::WHITE } else { egui::Color32::from_gray(140) };
@@ -207,13 +245,6 @@ impl LauncherApp {
             });
             ui.add_space(4.0);
         });
-        // Hints at the bottom, as Steam's Big Picture.
-        egui::Area::new(egui::Id::new("bp_hints")).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-30.0, -18.0)).show(ctx, |ui| {
-            ui.label(
-                egui::RichText::new(tr!("A / Enter - играть    Y / Tab - все игры    B / Esc - выйти", "A / Enter - play    Y / Tab - all games    B / Esc - exit"))
-                    .size(16.0)
-                    .color(theme::TEXT2),
-            );
-        });
+
     }
 }

@@ -102,7 +102,8 @@ impl LauncherApp {
                 ui.add(egui::Label::new(job).selectable(false));
             });
             ui.add_space(3.0);
-            ui.add(egui::TextEdit::singleline(&mut self.friend_filter).hint_text(tr!("поиск друзей", "search friends")).desired_width(f32::INFINITY));
+            let w = ui.available_width();
+            theme::search_field(ui, &mut self.friend_filter, tr!("Поиск друзей", "Search friends"), w);
         });
         ui.add_space(4.0);
         let filter = self.friend_filter.to_lowercase();
@@ -167,7 +168,7 @@ impl LauncherApp {
                     (_, Some(g)) => (theme::IN_GAME, g.clone()),
                     (0, _) => (theme::OFFLINE, tr!("не в сети", "Offline").into()),
                     (1, _) => (theme::ONLINE, tr!("в сети", "Online").into()),
-                    (2, _) => (egui::Color32::from_rgb(220, 120, 110), tr!("не беспокоить", "do not disturb").into()),
+                    (2, _) => (crate::theme::ERROR, tr!("не беспокоить", "do not disturb").into()),
                     (3 | 4, _) => (egui::Color32::from_rgb(110, 140, 170), tr!("отошел", "away").into()),
                     _ => (theme::ONLINE, tr!("в сети", "Online").into()),
                 };
@@ -193,7 +194,7 @@ impl LauncherApp {
                         ui.horizontal(|ui| {
                             ui.add(egui::Label::new(title).truncate());
                             if favs.contains(id) {
-                                ui.label(egui::RichText::new(tr!("избранный", "favorite")).small().color(egui::Color32::from_rgb(230, 190, 80)));
+                                ui.label(egui::RichText::new(tr!("избранный", "favorite")).small().color(crate::theme::WARN));
                             }
                             if *unread > 0 {
                                 ui.colored_label(egui::Color32::from_rgb(240, 200, 80), format!("● {unread}"));
@@ -227,7 +228,7 @@ impl LauncherApp {
                             }
                             ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(2.0_f32, if *state == 0 { egui::Color32::from_gray(90) } else { color }));
                             ui.vertical(|ui| {
-                                ui.label(egui::RichText::new(crate::richtext::fix(ui, name)).size(15.0).strong());
+                                ui.label(egui::RichText::new(crate::richtext::fix(ui, name)).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
                                 ui.label(egui::RichText::new(&status).color(color));
                                 if !note.is_empty() {
                                     ui.label(egui::RichText::new(&note).italics().weak());
@@ -337,6 +338,11 @@ impl LauncherApp {
         }
         if close {
             self.show_friends = false;
+            if docked {
+                // The chat is a part of this window: it closes too, not moves into its own.
+                *self.chat.lock().unwrap() = None;
+                crate::notify::set_open_chat(0);
+            }
         }
     }
 }

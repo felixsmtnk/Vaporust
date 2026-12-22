@@ -155,18 +155,16 @@ impl LauncherApp {
             }
         }
 
-        egui::TopBottomPanel::top("inv_top").frame(egui::Frame::none().inner_margin(egui::Margin { left: 4.0, right: 4.0, top: 6.0, bottom: 4.0 })).show_inside(ui, |ui| {
-            crate::theme::page_title(ui, tr!("Инвентарь", "Inventory"));
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                for (tab, label) in [(Tab::Items, tr!("Инвентарь", "Inventory")), (Tab::Listings, tr!("Мои лоты", "My listings")), (Tab::Market, tr!("Торговая площадка", "Community Market")), (Tab::Offers, tr!("Обмены", "Trades")), (Tab::Extras, tr!("Самоцветы и подарки", "Gems and gifts"))] {
-                    crate::theme::tab_value(ui, &mut w.tab, tab, label);
-                }
-                ui.separator();
+        egui::TopBottomPanel::top("inv_top").frame(egui::Frame::none()).show_inside(ui, |ui| {
+            let mut refresh = false;
+            crate::theme::page_head(ui, None, tr!("Инвентарь", "Inventory"), |ui| {
+                refresh = crate::theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать кошелек, лоты и предметы", "Reload the wallet, listings and items")).clicked();
+                ui.add_space(8.0);
                 match &st.wallet {
                     None => {
                         crate::spin::spinner(ui);
                     }
+                    Some(Ok(_)) if crate::demo::on() => {}
                     Some(Ok(wl)) => {
                         ui.label(trf!("Кошелек: {}", "Wallet: {}", crate::invent::money(wl.balance_cents, wl.currency)));
                     }
@@ -174,14 +172,19 @@ impl LauncherApp {
                         ui.weak(tr!("Кошелек: нет данных", "Wallet: no data")).on_hover_text(e);
                     }
                 }
-                if ui.small_button(tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать кошелек, лоты и предметы", "Reload the wallet, listings and items")).clicked() {
-                    cmds.push(InvCmd::Wallet);
-                    cmds.push(InvCmd::Listings);
-                    if let Some(appid) = w.app {
-                        for cx in app_ctxs(&st, appid) {
-                            cmds.push(InvCmd::Items { appid, ctx: cx });
-                        }
+            });
+            if refresh {
+                cmds.push(InvCmd::Wallet);
+                cmds.push(InvCmd::Listings);
+                if let Some(appid) = w.app {
+                    for cx in app_ctxs(&st, appid) {
+                        cmds.push(InvCmd::Items { appid, ctx: cx });
                     }
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (tab, label) in [(Tab::Items, tr!("Инвентарь", "Inventory")), (Tab::Listings, tr!("Мои лоты", "My listings")), (Tab::Market, tr!("Торговая площадка", "Community Market")), (Tab::Offers, tr!("Обмены", "Trades")), (Tab::Extras, tr!("Самоцветы и подарки", "Gems and gifts"))] {
+                    crate::theme::tab_value(ui, &mut w.tab, tab, label);
                 }
             });
             ui.add_space(4.0);
@@ -246,7 +249,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                     } else if resp.hovered() {
                         egui::Color32::from_rgb(45, 52, 62)
                     } else {
-                        egui::Color32::from_rgb(32, 38, 46)
+                        crate::theme::CARD()
                     };
                     ui.painter().rect_filled(rect, 3.0, fill);
                     if sel {
@@ -302,7 +305,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
     let list = stacks(&parts, &w.filter, w.app == Some(753));
 
     // On the right - the selected item.
-    let chosen = w.selected.as_ref().and_then(|id| list.iter().find(|s| &sel_key(s) == id).or_else(|| list.iter().find(|s| &s.item.class_id == id)));
+    let chosen = w.selected.as_ref().and_then(|id| list.iter().find(|s| &sel_key(s) == id));
     if let Some(s) = chosen {
         let it = s.item;
         egui::SidePanel::right("inv_item").resizable(false).exact_width(320.0).frame(egui::Frame::none().fill(egui::Color32::from_rgb(29, 34, 41)).inner_margin(egui::Margin::same(12.0))).show_inside(ui, |ui| {
@@ -363,7 +366,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                     }
                     crate::trade::market_block(ui, &mut w.mk, st, appid, s.ctx, it);
                     if ui.button(tr!("Страница на площадке", "Market page")).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(invent::listing_url(appid, &it.market_hash_name)));
+                        crate::util::open_url(ui.ctx(), invent::listing_url(appid, &it.market_hash_name));
                     }
                 }
                 ui.separator();
@@ -373,7 +376,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                     .clicked()
                 {
                     let url = format!("https://steamcommunity.com/profiles/{my_id}/inventory/#{appid}_{}_{}", s.ctx, it.asset_id);
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    crate::util::open_url(ui.ctx(), url);
                 }
             });
         });
@@ -383,12 +386,17 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
         // Search width fits the space (little when an item is open on the right), the count wraps.
         ui.horizontal_wrapped(|ui| {
             let fw = (ui.available_width() - 110.0).clamp(90.0, 220.0);
-            ui.add(egui::TextEdit::singleline(&mut w.filter).hint_text(tr!("Поиск по предметам", "Search items")).desired_width(fw));
+            crate::theme::search_field(ui, &mut w.filter, tr!("Поиск по предметам", "Search items"), fw);
             ui.weak(trf!("Предметов: {}", "Items: {}", list.len()));
             if loading {
                 crate::spin::spinner(ui);
             }
         });
+        // One section of the game failed: without this line its items just seemed to be gone.
+        if let Some(e) = error {
+            ui.colored_label(crate::theme::WARN, trf!("Часть предметов не загрузилась: {e}", "Some items did not load: {e}"))
+                .on_hover_text(tr!("Steam ограничивает частые запросы инвентаря - попробуйте «Обновить» через минуту.", "Steam limits frequent inventory requests - try \"Refresh\" in a minute."));
+        }
         ui.add_space(4.0);
         if list.is_empty() {
             ui.weak(if total == 0 { tr!("Здесь пусто.", "Nothing here.") } else { tr!("Ничего не найдено.", "Nothing found.") });
@@ -485,7 +493,7 @@ fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketU
             }
             ui.add_space(12.0);
             if ui.button(tr!("Торговая площадка в браузере", "Community Market in the browser")).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab("https://steamcommunity.com/market/"));
+                crate::util::open_url(ui.ctx(), "https://steamcommunity.com/market/");
             }
         });
         ui.data_mut(|d| d.insert_temp(hist_key, hist));
@@ -551,11 +559,7 @@ fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketU
 fn market_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, cmds: &mut Vec<InvCmd>) {
     egui::CentralPanel::default().show_inside(ui, |ui| {
         ui.horizontal(|ui| {
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut w.query)
-                    .hint_text(tr!("Название предмета, Enter - искать", "Item name, Enter - search"))
-                    .desired_width(300.0),
-            );
+            let edit = crate::theme::search_field(ui, &mut w.query, tr!("Название предмета, Enter - искать", "Item name, Enter - search"), 300.0);
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (enter || ui.button(tr!("Искать", "Search")).clicked()) && !w.query.trim().is_empty() {
                 cmds.push(InvCmd::Search { query: w.query.trim().to_string(), start: 0 });
@@ -620,10 +624,10 @@ fn market_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, cmds: &mut Vec<I
 
 impl InvWin {
     /// Section tour (tour.rs): select a game and an item.
-    pub(crate) fn tour_select(&mut self, app: u32, class: String) {
+    pub(crate) fn tour_select(&mut self, app: u32, ctx: u32, asset: &str) {
         self.tab = Tab::Items;
         self.app = Some(app);
-        self.selected = Some(class);
+        self.selected = Some(format!("{ctx}:{asset}"));
     }
 }
 

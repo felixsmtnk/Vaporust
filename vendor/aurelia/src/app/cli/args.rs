@@ -57,6 +57,38 @@ pub(crate) enum OnOffArg {
     Off,
 }
 
+/// Steam install for stand-in launches.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum StandInInstallArg {
+    /// Host Steam compatdata and root.
+    Host,
+    /// Aurelia's in-Wine Steam prefix.
+    InWine,
+    /// In-Wine if installed, else host.
+    Auto,
+}
+
+impl From<StandInInstallArg> for aurelia::core::models::StandInSteamInstall {
+    fn from(value: StandInInstallArg) -> Self {
+        match value {
+            StandInInstallArg::Host => Self::Host,
+            StandInInstallArg::InWine => Self::InWine,
+            StandInInstallArg::Auto => Self::Auto,
+        }
+    }
+}
+
+/// `aureliaworks` modes.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum StandInModeArg {
+    /// Always use the stand-in.
+    On,
+    /// Never use the stand-in.
+    Off,
+    /// Stand-in only while Steam is down.
+    Auto,
+}
+
 /// `config shader-precache` choices.
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum ShaderPrecacheArg {
@@ -135,6 +167,27 @@ impl From<InstallResumeArg> for aurelia::library::backlog::InstallResume {
         match value {
             InstallResumeArg::Manual => Self::Manual,
             InstallResumeArg::Auto => Self::Auto,
+        }
+    }
+}
+
+/// `config update-staging` choices.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum UpdateStagingArg {
+    /// Stage; in place when out of room.
+    Auto,
+    /// Always stage beside the install.
+    Stage,
+    /// Overwrite the install, Steam closed.
+    InPlace,
+}
+
+impl From<UpdateStagingArg> for aurelia::core::config::UpdateStaging {
+    fn from(value: UpdateStagingArg) -> Self {
+        match value {
+            UpdateStagingArg::Auto => Self::Auto,
+            UpdateStagingArg::Stage => Self::Stage,
+            UpdateStagingArg::InPlace => Self::InPlace,
         }
     }
 }
@@ -282,6 +335,27 @@ pub(crate) enum WorkshopSort {
     Subscriptions,
     /// Best text-search relevance (use with `--search`).
     Text,
+}
+
+/// Who may see a Workshop item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum VisibilityArg {
+    Public,
+    Friends,
+    Private,
+    Unlisted,
+}
+
+impl VisibilityArg {
+    /// Steam's number for it.
+    pub(crate) fn number(self) -> u32 {
+        match self {
+            VisibilityArg::Public => 0,
+            VisibilityArg::Friends => 1,
+            VisibilityArg::Private => 2,
+            VisibilityArg::Unlisted => 3,
+        }
+    }
 }
 
 impl WorkshopSort {

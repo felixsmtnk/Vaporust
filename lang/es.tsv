@@ -1,11 +1,8 @@
 #name=Español
 #steam=spanish
-\nDownloading: {name} - {:.0}%	\nDescargando: {name} - {:.0}%
-\nLast log entries:\n	\nÚltimas entradas del registro:\n
   (family)	  (familia)
   ({} free)	  ({} libres)
   ·  ~{} left	  ·  quedan ~{}
- (alpha)	 (alfa)
  (foil)	 (brillante)
  (since {})	 (desde {})
  ({free} free)	 ({free} libres)
@@ -110,7 +107,7 @@ A version number has digits only.	Un número de versión solo tiene dígitos.
 About	Acerca de
 About Vaporust	Acerca de Vaporust
 About a message - unless the chat with exactly this friend is open. Discounts are checked at login and every 6 hours, about each discount - once.	Sobre un mensaje, salvo que esté abierto el chat con ese mismo amigo. Los descuentos se comprueban al iniciar sesión y cada 6 horas, y se avisa de cada descuento una sola vez.
-Accent:	Acento:
+Accent	Acento
 Accept	Aceptar
 Accept and keep it in the inventory?	¿Aceptar y guardarlo en el inventario?
 Accept invite	Aceptar invitación
@@ -199,16 +196,14 @@ Another game is downloading now - this one will be queued.	Ahora se está descar
 Any	Cualquiera
 Any program or game not from Steam. It appears in the Vaporust library and is launched directly.	Cualquier programa o juego que no sea de Steam. Aparece en la biblioteca de Vaporust y se inicia directamente.
 Apply	Aplicar
-Approve the order in the Steam Mobile app.	Aprueba el pedido en la app Steam Mobile.
-Approve the purchase in the Steam Mobile app.	Aprueba la compra en la app Steam Mobile.
+Approve the purchase in the Steam Mobile app (Confirmations).	Aprueba la compra en la app móvil de Steam (Confirmaciones).
 Apr	abr
 Arabic	Árabe
 Archive not created: too many copies within one second.	Archivo no creado: demasiadas copias en un mismo segundo.
 Archive not created: {e}	Archivo no creado: {e}
 Archive not opened: {e}	Archivo no abierto: {e}
-Argentina - Buenos Aires	Argentina - Buenos Aires
 Artwork	Ilustraciones
-As in Steam (No. {c})	Como en Steam (n.º {c})
+As in Steam ({})	Como en Steam ({})
 As in Windows	Como en Windows
 As in the game	Como en el juego
 As in the normal client	Como en el cliente normal
@@ -219,9 +214,6 @@ Asks the game to close, like the window's close button or Alt+F4. The game may a
 At the highest buy order: the item sells at once	Al precio de la orden de compra más alta: el objeto se vende al instante
 Aug	ago
 Aurelia error: {e:#}	Error de Aurelia: {e:#}
-Australia - Melbourne	Australia - Melbourne
-Australia - Sydney	Australia - Sídney
-Austria - Vienna	Austria - Viena
 Auto	Auto
 Automatic	Automático
 Autostart	Inicio automático
@@ -244,6 +236,7 @@ Backup made: {} (files: {n}).	Copia hecha: {} (archivos: {n}).
 Backups	Copias de seguridad
 Badge crafted.	Insignia fabricada.
 Badge page on Steam	Página de la insignia en Steam
+Badges	Insignias
 Badges and cards	Insignias y cromos
 Badges: {}	Insignias: {}
 Before every launch Vaporust tells Steam that the game is already up to date. File verification and updates are unavailable while the version is pinned.	Antes de cada inicio, Vaporust le dice a Steam que el juego ya está actualizado. La verificación de archivos y las actualizaciones no están disponibles mientras la versión está fijada.
@@ -259,7 +252,6 @@ Block?	¿Bloquear?
 Booster pack "{name}" made, it is in the Steam inventory.	Sobre de cromos "{name}" creado, está en el inventario de Steam.
 Booster pack creator	Creador de sobres de cromos
 Bought: "{}". The item will appear in the inventory.	Comprado: "{}". El objeto aparecerá en el inventario.
-Brazil - Sao Paulo	Brasil - São Paulo
 Bring it back - Settings, "Library" section	Recuperarlo: Ajustes, sección "Biblioteca"
 Bring the game back into store recommendations	Devolver el juego a las recomendaciones de la tienda
 Browse Files	Explorar archivos
@@ -290,7 +282,6 @@ CREATE A COLLECTION	CREAR UNA COLECCIÓN
 CSV table	Tabla CSV
 CURRENT SPEED	VELOCIDAD ACTUAL
 Can be switched later too, right above the game list.	También se puede cambiar después, justo encima de la lista de juegos.
-Canada - Toronto	Canadá - Toronto
 Cancel	Cancelar
 Cancel invite	Cancelar invitación
 Cancel reply	Cancelar respuesta
@@ -300,11 +291,13 @@ Cancel your offer?	¿Cancelar tu oferta?
 Cancel...	Cancelar...
 Cards drop while the game runs through Steam (the normal "Play" in Vaporust). When launched without Steam they do not drop.	Los cromos caen mientras el juego se ejecuta a través de Steam (el "Jugar" normal de Vaporust). Al iniciarlo sin Steam no caen.
 Cards from the pack	Cromos del sobre
+Cart	Carrito
 Cart ({cart_n})	Carro ({cart_n})
 Change account...	Cambiar de cuenta...
 Change status. "Invisible": you see friends, they do not see you.	Cambia el estado. "Invisible": tú ves a tus amigos, ellos no te ven.
 Change the key	Cambiar la clave
 Change your online status	Cambiar tu estado en línea
+Changed your mind - deny it there. This window closes by itself.	Si cambias de idea, recházala allí. Esta ventana se cierra sola.
 Changes right away. Steam texts (descriptions, news) come in the chosen language after the section reloads.	Cambia al instante. Los textos de Steam (descripciones, noticias) llegan en el idioma elegido cuando la sección se recarga.
 Charts	Listas
 Chat	Chat
@@ -326,7 +319,6 @@ Checking the price...	Comprobando el precio...
 Checking the wallet...	Comprobando el monedero...
 Checking whether you already reviewed this game...	Comprobando si ya reseñaste este juego...
 Child	Niños
-Chile - Santiago	Chile - Santiago
 Chinese	Chino
 Chinese (Simplified)	Chino (simplificado)
 Chinese (Traditional)	Chino (tradicional)
@@ -342,11 +334,13 @@ Close "{name}"	Cerrar "{name}"
 Close Steam	Cerrar Steam
 Close Steam and the game first	Cierra primero Steam y el juego
 Close Steam first	Cierra primero Steam
+Close Steam first ("Vaporust" menu - "Close Steam"), then press "Update" again.	Primero cierra Steam (menú «Vaporust» - «Cerrar Steam») y luego pulsa «Actualizar» otra vez.
 Close Steam first (and the game if it is running), then press "Install" again.	Cierra primero Steam (y el juego si está en marcha) y vuelve a pulsar "Instalar".
-Close Steam first (the "Close Steam" button at the bottom), then press "Update" again.	Cierra primero Steam (el botón "Cerrar Steam" de abajo) y vuelve a pulsar "Actualizar".
 Close Steam first.	Cierra primero Steam.
+Close Steam first: it would overwrite the game file.	Cierra Steam primero: sobrescribiría el archivo del juego.
 Close Steam first: otherwise it overwrites its list of non-Steam games.	Cierra primero Steam: si no, sobrescribe su lista de juegos que no son de Steam.
-Close Steam to add the game (the "Close Steam" button at the bottom).	Cierra Steam para añadir el juego (el botón "Cerrar Steam" de abajo).
+Close Steam to add the game ("Vaporust" menu - "Close Steam").	Cierra Steam para añadir el juego (menú «Vaporust» - «Cerrar Steam»).
+Close Vaporust after freezing (experimental)	Cerrar Vaporust tras congelar (experimental)
 Close button minimizes to the tray	El botón de cerrar minimiza a la bandeja
 Close conversation	Cerrar conversación
 Closes Steam (forcibly if it hangs)	Cierra Steam (a la fuerza si se cuelga)
@@ -358,7 +352,6 @@ Collections are still loading...	Las colecciones aún se están cargando...
 Collections are stored in the Steam account: sign in to see them.	Las colecciones se guardan en la cuenta de Steam: inicia sesión para verlas.
 Collections from Steam. To add a game, right-click it. "Hidden" are not shown in "All games".	Colecciones de Steam. Para añadir un juego, haz clic derecho sobre él. Los "Ocultos" no se muestran en "Todos los juegos".
 Collections: {e}	Colecciones: {e}
-Colombia - Bogota	Colombia - Bogotá
 Coming soon	Próximamente
 Coming soon{}	Próximamente{}
 Commands as in cmd.exe, run in the game folder. The game starts when the "before launch" command finishes (at most 2 minutes). Variables: %VAPORUST_APPID%, %VAPORUST_GAME_NAME%, %VAPORUST_GAME_DIR%. Put them in quotes: "%VAPORUST_GAME_NAME%" (otherwise an & in the game name runs as a command).	Comandos como en cmd.exe, se ejecutan en la carpeta del juego. El juego empieza cuando termina el comando "antes de iniciar" (como máximo 2 minutos). Variables: %VAPORUST_APPID%, %VAPORUST_GAME_NAME%, %VAPORUST_GAME_DIR%. Ponlas entre comillas: "%VAPORUST_GAME_NAME%" (si no, un & en el nombre del juego se ejecuta como comando).
@@ -463,10 +456,11 @@ Could not start the network: {e}	No se pudo iniciar la red: {e}
 Could not start the rollback: {e:#}	No se pudo iniciar la reversión: {e:#}
 Could not start the update: {e:#}	No se pudo iniciar la actualización: {e:#}
 Could not start the verification: {e:#}	No se pudo iniciar la verificación: {e:#}
+Could not subscribe: {failed} of {total}. {last}	No se pudo suscribir: {failed} de {total}. {last}
 Could not switch Steam, will retry later: {e}	No se pudo cambiar Steam, se reintentará más tarde: {e}
 Could not uninstall "{name}": {e}	No se pudo desinstalar "{name}": {e}
 Could not uninstall (nothing deleted): {e}	No se pudo desinstalar (no se eliminó nada): {e}
-Could not uninstall: {e:#}	No se pudo desinstalar: {e:#}
+Could not uninstall: {e}	No se pudo desinstalar: {e}
 Could not write appmanifest: {e}	No se pudo escribir el appmanifest: {e}
 Could not write loginusers.vdf: {e}	No se pudo escribir loginusers.vdf: {e}
 Could not write the game file: {err}	No se pudo escribir el archivo del juego: {err}
@@ -496,7 +490,6 @@ Custom artwork...	Ilustraciones propias...
 Custom artwork: {name}	Ilustraciones propias: {name}
 Cut	Cortar
 Czech	Checo
-Czechia - Prague	Chequia - Praga
 DLC	DLC
 DLC ({id})	DLC ({id})
 DLC not switched: {e}	DLC no cambiado: {e}
@@ -640,7 +633,6 @@ Filters ({active})	Filtros ({active})
 Find	Buscar
 Find a game	Buscar un juego
 Find an item	Buscar un objeto
-Finland - Helsinki	Finlandia - Helsinki
 Finnish	Finés
 First seen: {}	Visto por primera vez: {}
 Folder	Carpeta
@@ -665,11 +657,11 @@ Forward	Adelante
 Found: {n} (among {} loaded messages)	Encontrados: {n} (entre {} mensajes cargados)
 Found: {total}, shown {}	Encontrados: {total}, mostrados {}
 Found: {}	Encontrados: {}
-France - Paris	Francia - París
 Free	Gratis
 Free only	Solo gratis
 Free slots: {}	Huecos libres: {}
 Free up	Liberar
+Freeze and exit	Congelar y salir
 Freeze steamwebhelper	Congelar steamwebhelper
 Freeze the Steam interface during games	Congelar la interfaz de Steam durante las partidas
 French	Francés
@@ -693,7 +685,6 @@ Friends get invitations; the chat appears in "Group chats".	Los amigos reciben i
 Friends list	Lista de amigos
 Friends only	Solo amigos
 Friends who play	Amigos que lo juegan
-Friends' events, as on the Steam Community home page.	Eventos de amigos, como en la página principal de la Comunidad de Steam.
 From a full card set: a badge, Steam XP, a background and an emoticon of the game	Con una colección completa de cromos: una insignia, XP de Steam, un fondo y un emoticono del juego
 From your wishlist.	De tu lista de deseados.
 From your wishlist. Now {}.	De tu lista de deseados. Ahora {}.
@@ -757,7 +748,6 @@ Genres	Géneros
 Georgia ($)	Georgia ($)
 German	Alemán
 Germany (€)	Alemania (€)
-Germany - Frankfurt	Alemania - Fráncfort
 Get a key	Obtener una clave
 Get the link	Obtener el enlace
 Getting a QR code...	Obteniendo un código QR...
@@ -773,7 +763,7 @@ Give memory back to the system in the tray and during games	Devolver memoria al 
 Go back to the previous version	Volver a la versión anterior
 Greek	Griego
 Grid	Cuadrícula
-Grid - game covers, list - compact rows.	Cuadrícula: portadas de juegos; lista: filas compactas.
+Grid - game covers, table - compact rows.	Cuadrícula - portadas de los juegos, tabla - filas compactas.
 Group chat	Chat de grupo
 Group chat "{name}" created, invitations sent.	Chat de grupo "{name}" creado, invitaciones enviadas.
 Group chats	Chats de grupo
@@ -795,12 +785,10 @@ Hide the store, community, profile and friends	Ocultar la tienda, la comunidad, 
 High priority (update before others)	Prioridad alta (actualizar antes que otros)
 History	Historial
 Home	Inicio
-Hong Kong	Hong Kong
 How much space games take on each drive and what is left of removed games	Cuánto espacio ocupan los juegos en cada disco y qué queda de juegos eliminados
 How to freeze	Cómo congelar
 How to show the library	Cómo mostrar la biblioteca
 Hungarian	Húngaro
-Hungary - Budapest	Hungría - Budapest
 INTERFACE SCALE	ESCALA DE LA INTERFAZ
 Icon	Icono
 If Steam is closed and remembers the login of the same account, Steam switches to it too.	Si Steam está cerrado y recuerda el inicio de sesión de esa misma cuenta, Steam también cambia a ella.
@@ -820,9 +808,9 @@ Import non-Steam games from Steam	Importar desde Steam los juegos que no son de 
 In a separate window	En una ventana aparte
 In browser	En el navegador
 In game	En el juego
-In game\n{g}	En el juego\n{g}
 In game: {g}	En el juego: {g}
 In game: {}	En el juego: {}
+In game\n{g}	En el juego\n{g}
 In library	En la biblioteca
 In the Steam cloud	En la nube de Steam
 In the Steam cloud ({total})	En la nube de Steam ({total})
@@ -832,8 +820,6 @@ In the same window, beside the friends list (as in Steam)	En la misma ventana, j
 In the wallet: {}	En el monedero: {}
 In-Game	En el juego
 In-game event	Evento dentro del juego
-India - Chennai	India - Chennai
-India - Mumbai	India - Bombay
 Indonesian	Indonesio
 Information	Información
 Informational	Informativo
@@ -868,7 +854,6 @@ Inventory	Inventario
 Inventory - Vaporust	Inventario - Vaporust
 Invisible	Invisible
 Invitation cancelled.	Invitación cancelada.
-Invitation sent.	Invitación enviada.
 Invite friends:	Invitar a amigos:
 Invite link	Enlace de invitación
 Invite...	Invitar...
@@ -878,12 +863,10 @@ IsThereAnyDeal key	Clave de IsThereAnyDeal
 It did not work: {e}	No funcionó: {e}
 It is not mine	No es mío
 Italian	Italiano
-Italy - Milan	Italia - Milán
 Item name, Enter - search	Nombre del objeto, Enter: buscar
 Items included	Artículos incluidos
 Items: {}	Objetos: {}
 Jan	ene
-Japan - Tokyo	Japón - Tokio
 Japanese	Japonés
 Join	Unirse
 Join game	Unirse a la partida
@@ -897,7 +880,6 @@ Keep mine	Conservar los míos
 Keep the default settings	Mantener los ajustes predeterminados
 Kept since {}, days with records: {}. It used to be shared by all accounts on this PC, so Vaporust does not know whose it is.	Guardado desde {}, días con registros: {}. Antes lo compartían todas las cuentas de este PC, así que Vaporust no sabe de quién es.
 Kept until the next start after an update. Vaporust restarts.	Se guarda hasta el siguiente inicio tras una actualización. Vaporust se reinicia.
-Korea - Seoul	Corea - Seúl
 Korean	Coreano
 LAST PLAYED	JUGADO POR ÚLTIMA VEZ
 LEFT TO DOWNLOAD	QUEDA POR DESCARGAR
@@ -910,6 +892,7 @@ Language: {}. Press "Update now" (or Steam downloads the files at the next "Play
 Last played	Jugado por última vez
 Last two weeks (Steam data)	Últimas dos semanas (datos de Steam)
 Later	Más tarde
+Launch cancelled.	Inicio cancelado.
 Launch options	Opciones de inicio
 Launch options saved.	Opciones de inicio guardadas.
 Launch scripts	Scripts de inicio
@@ -951,7 +934,6 @@ Loading the conversation...	Cargando la conversación...
 Loading the game list...	Cargando la lista de juegos...
 Loading the library...	Cargando la biblioteca...
 Loading the list...	Cargando la lista...
-Loading the region list...	Cargando la lista de regiones...
 Loading your effects...	Cargando tus efectos...
 Loading your emoticons and stickers...	Cargando tus emoticonos y pegatinas...
 Loading...	Cargando...
@@ -1009,6 +991,7 @@ Messages from friends	Mensajes de amigos
 Messages, friends in game, wishlist sales, downloaded games.	Mensajes, amigos jugando, rebajas de la lista de deseados, juegos descargados.
 Mini profile backgrounds	Fondos de miniperfil
 Minimizes Vaporust to the tray	Minimiza Vaporust a la bandeja
+Mixed	Variadas
 Mobile authenticator: {}{}	Autenticador móvil: {}{}
 Mod sets collected by players	Conjuntos de mods reunidos por jugadores
 Moderator message	Mensaje del moderador
@@ -1028,6 +1011,8 @@ Most helpful this week	Las más útiles de esta semana
 Most helpful this year	Las más útiles de este año
 Most hours	Más horas
 Most played	Más jugado
+Mostly Negative	Mayormente negativas
+Mostly Positive	Mayormente positivas
 Move	Mover
 Move down	Bajar
 Move to:	Mover a:
@@ -1050,13 +1035,11 @@ Name:	Nombre:
 Need help?	¿Necesitas ayuda?
 Needed for the list of all games, playtime, friends, the store and downloads.	Hace falta para la lista de todos los juegos, el tiempo de juego, los amigos, la tienda y las descargas.
 Negative	Negativas
-Netherlands - Amsterdam	Países Bajos - Ámsterdam
 Network	Red
 Never launched	Nunca iniciados
 Never launched ({unplayed_n})	Nunca iniciados ({unplayed_n})
 New	Nuevo
 New Steam notifications: {}	Notificaciones nuevas de Steam: {}
-New Zealand - Auckland	Nueva Zelanda - Auckland
 New account (not logged in yet)	Cuenta nueva (aún sin iniciar sesión)
 New collection	Colección nueva
 New comment	Comentario nuevo
@@ -1191,6 +1174,7 @@ On Wishlist ✓	En la lista de deseados ✓
 On disk	En disco
 On the right of the main window	A la derecha de la ventana principal
 On this PC ({})	En este PC ({})
+Once steamwebhelper is frozen (about 40 s after the game starts), Vaporust closes itself and takes no memory. But after the game nobody unfreezes Steam or closes it: Steam stays open with a frozen interface. Its window, overlay and tray icon may not respond. To put everything back, start Vaporust again: it unfreezes Steam, then "Vaporust" -> "Close Steam". Playtime, achievements and cloud saves are handled by steam.exe itself, but after the game check that the saves reached the cloud. Only the "Fully" mode; Vaporust does not close during a download. Friends, chat and notifications do not work until the next start.	Cuando steamwebhelper está congelado (unos 40 s después de iniciar el juego), Vaporust se cierra solo y no ocupa memoria. Pero después del juego nadie descongela Steam ni lo cierra: Steam se queda abierto con la interfaz congelada. Puede que su ventana, la superposición y el icono de la bandeja no respondan. Para dejarlo todo como estaba, vuelve a iniciar Vaporust: descongela Steam; luego "Vaporust" -> "Cerrar Steam". El tiempo de juego, los logros y las partidas en la nube los gestiona el propio steam.exe, pero después del juego comprueba que las partidas llegaron a la nube. Solo el modo "Por completo"; Vaporust no se cierra durante una descarga. Los amigos, el chat y las notificaciones no funcionan hasta el siguiente inicio.
 Online	En línea
 Online Friends	Amigos en línea
 Only update when I launch it	Actualizar solo cuando lo inicie
@@ -1225,10 +1209,11 @@ Opening the topic...	Abriendo el tema...
 Order:	Orden:
 Other	Otro
 Other games	Otros juegos
+Overwhelmingly Negative	Extremadamente negativas
+Overwhelmingly Positive	Extremadamente positivas
 Own (Vaporust)	Propio (Vaporust)
 Own frame - a dark title bar in the program's style. Normal - the standard Windows frame. Changes right away.	Marco propio: una barra de título oscura al estilo del programa. Normal: el marco estándar de Windows. Cambia al instante.
 Own steamclient	steamclient propio
-Own steamclient: sign in first; the game starts without it.	steamclient propio: inicia sesión primero; el juego arranca sin él.
 Owned	Tuyos
 Owned games with 0 minutes played	Juegos tuyos con 0 minutos jugados
 Owner	Propietario
@@ -1260,7 +1245,6 @@ Pending invites ({})	Invitaciones pendientes ({})
 People you recently played online games with (not all games report this to Steam).	Gente con la que jugaste en línea hace poco (no todos los juegos se lo comunican a Steam).
 Performance	Rendimiento
 Permissions (given when turned on):	Permisos (se conceden al activarlo):
-Peru - Lima	Perú - Lima
 Phone: added and verified	Teléfono: añadido y verificado
 Phone: not added	Teléfono: no añadido
 Pictures	Imágenes
@@ -1290,7 +1274,6 @@ Points Shop	Tienda de puntos
 Points Shop on the website	Tienda de puntos en el sitio web
 Points are earned for purchases on Steam (100 points for every dollar). Purchases appear in the profile and in chat.	Los puntos se ganan con las compras en Steam (100 puntos por cada dólar). Las compras aparecen en el perfil y en el chat.
 Poland (zł)	Polonia (zł)
-Poland - Warsaw	Polonia - Varsovia
 Polish	Polaco
 Pop-up notifications	Notificaciones emergentes
 Popular discounted	Populares con descuento
@@ -1299,7 +1282,6 @@ Popular user-defined tags for this product:	Etiquetas populares definidas por us
 Popular with friends	Popular entre amigos
 Portable copy (portable.txt): not installed.	Copia portátil (portable.txt): no se instala.
 Portable mode	Modo portátil
-Portuguese	Portugués
 Portuguese (Brazil)	Portugués (Brasil)
 Portuguese (Portugal)	Portugués (Portugal)
 Positive	Positivas
@@ -1340,7 +1322,7 @@ Purchase and wallet history	Historial de compras y del monedero
 Purchased: {}.	Comprado: {}.
 Purchases	Compras
 Purchases and refunds	Compras y reembolsos
-Put the saves from this PC into a zip archive (Documents\\Vaporust\\Сохранения)	Guardar las partidas de este PC en un archivo zip (Documentos\\Vaporust\\Сохранения)
+Put the saves from this PC into a zip archive ({})	Guardar las partidas de este PC en un archivo zip ({})
 QR login failed: {e:#}	Error al iniciar sesión con QR: {e:#}
 Quantity:	Cantidad:
 Quantity: {}	Cantidad: {}
@@ -1444,13 +1426,11 @@ Right click - group menu	Clic derecho: menú del grupo
 Roll back to an older version	Volver a una versión anterior
 Rollback cancelled.	Reversión cancelada.
 Rollback started - the download progress is at the bottom of the main window.	Reversión iniciada: el progreso de la descarga está abajo en la ventana principal.
-Romania - Bucharest	Rumanía - Bucarest
 Romanian	Rumano
 Rosentti and contributors: an open Steam client, one of the inspirations	Rosentti y colaboradores: un cliente de Steam abierto, una de las inspiraciones
 Rounded square	Cuadrado redondeado
 Running the pre-launch command...	Ejecutando el comando antes de iniciar...
 Russia (₽)	Rusia (₽)
-Russia - Moscow	Rusia - Moscú
 Russian	Ruso
 Rust and libraries	Rust y bibliotecas
 SETTINGS	AJUSTES
@@ -1549,7 +1529,6 @@ Sign in without a password: with the Steam mobile app	Iniciar sesión sin contra
 Sign out	Cerrar sesión
 Signing in...	Iniciando sesión...
 Similar games	Juegos similares
-Singapore	Singapur
 Size	Tamaño
 Size and position	Tamaño y posición
 Size of text and buttons in all windows. Also Ctrl+plus / Ctrl+minus, Ctrl+0 - back to 100%.	Tamaño del texto y de los botones en todas las ventanas. También Ctrl+más / Ctrl+menos, Ctrl+0: volver al 100%.
@@ -1564,13 +1543,12 @@ Smart collection: games are picked by rules	Colección inteligente: los juegos s
 Softly	Suavemente
 Sold in 24 hours	Vendidos en 24 horas
 Some files stayed in place (used by another program?).	Algunos archivos se quedaron en su sitio (¿los usa otro programa?).
+Some items did not load: {e}	Algunos objetos no se cargaron: {e}
 Sort and filters	Orden y filtros
 Sort by	Ordenar por
 Sort: {}	Orden: {}
 Sound	Sonido
 Soundtracks	Bandas sonoras
-South Africa - Johannesburg	Sudáfrica - Johannesburgo
-Spain - Madrid	España - Madrid
 Spanish	Español
 Spanish (Latin America)	Español (Latinoamérica)
 Spanish (Spain)	Español (España)
@@ -1600,6 +1578,7 @@ Steam Support page for this game	Página del Soporte de Steam para este juego
 Steam account folder not found.	No se encontró la carpeta de la cuenta de Steam.
 Steam and games	Steam y juegos
 Steam answered unexpectedly	Steam respondió de forma inesperada
+Steam answered with code {code}.	Steam respondió con el código {code}.
 Steam answered with code {status}	Steam respondió con el código {status}
 Steam answered with code {status} (log in again?).	Steam respondió con el código {status} (¿volver a iniciar sesión?).
 Steam answered with code {status}.	Steam respondió con el código {status}.
@@ -1625,7 +1604,6 @@ Steam did not accept the login (log in again).	Steam no aceptó el inicio de ses
 Steam did not accept the new order ({})	Steam no aceptó la orden nueva ({})
 Steam did not accept the vote (code {status})	Steam no aceptó el voto (código {status})
 Steam did not add the item ({})	Steam no añadió el objeto ({})
-Steam did not answer	Steam no respondió
 Steam did not answer (no connection?).	Steam no respondió (¿sin conexión?).
 Steam did not answer, so this may or may not have gone through. Check your market history and wallet before trying again.	Steam no respondió, así que puede que se haya hecho o no. Revisa tu historial del mercado y tu monedero antes de volver a intentarlo.
 Steam did not answer, try again.	Steam no respondió, inténtalo de nuevo.
@@ -1668,6 +1646,7 @@ Steam is not running. Vaporust: {:.0} MB.	Steam no está en marcha. Vaporust: {:
 Steam is open	Steam está abierto
 Steam is open: game settings and files can be changed when it is closed.	Steam está abierto: los ajustes y archivos del juego se pueden cambiar cuando esté cerrado.
 Steam is open: it notices the removal after a restart.	Steam está abierto: notará la eliminación tras reiniciarse.
+Steam is open: it would overwrite the game file.	Steam está abierto: sobrescribiría el archivo del juego.
 Steam is open: the game appears in Steam when you close it.	Steam está abierto: el juego aparecerá en Steam cuando lo cierres.
 Steam is still busy (cloud or update), waiting...	Steam sigue ocupado (nube o actualización), esperando...
 Steam is switched too: it signs into this account at the next start.	Steam también se cambia: inicia sesión en esta cuenta en el siguiente inicio.
@@ -1739,7 +1718,6 @@ Subscription not changed: {}	Suscripción no cambiada: {}
 Summary	Resumen
 Summary:	Resumen:
 Support	Soporte
-Sweden - Stockholm	Suecia - Estocolmo
 Swedish	Sueco
 Switch	Cambiar
 Sync	Sincronizar
@@ -1810,6 +1788,7 @@ The game is added, but the verification did not start: {e:#}	El juego se añadi�
 The game is already up to date.	El juego ya está actualizado.
 The game is downloading now: press "Pause" or "Cancel" in "Downloads" first.	El juego se está descargando ahora: primero pulsa "Pausa" o "Cancelar" en "Descargas".
 The game is in two libraries at once - because of this Steam may update it endlessly. Delete the extra copy (the steamapps\\common\\<game> folder and the appmanifest_<number>.acf file) while Steam is closed.	El juego está en dos bibliotecas a la vez: por eso Steam puede actualizarlo sin fin. Elimina la copia sobrante (la carpeta steamapps\\common\\<juego> y el archivo appmanifest_<número>.acf) con Steam cerrado.
+The game is installed in two libraries at once. Verifying and moving are unavailable until the extra copy is uninstalled.	El juego está instalado en dos bibliotecas a la vez. No se puede verificar ni mover hasta desinstalar la copia sobrante.
 The game is not finished, and an open Steam may download it itself: close Steam first.	El juego no está terminado y un Steam abierto podría descargarlo por sí mismo: cierra primero Steam.
 The game is not installed.	El juego no está instalado.
 The game is not installed. Vaporust downloads it to the library:	El juego no está instalado. Vaporust lo descarga en la biblioteca:
@@ -1844,6 +1823,7 @@ The money is taken from the Steam wallet at once. Market purchases cannot be ref
 The new version is installed	La versión nueva está instalada
 The offer was not sent: {e}	La oferta no se envió: {e}
 The operation stopped without a result.	La operación se detuvo sin resultado.
+The order sum is too large.	El importe de la orden es demasiado grande.
 The own steamclient is not used: {why}.	No se usa el steamclient propio: {why}.
 The pack appears in the Steam inventory. One pack per game a day.	El sobre aparece en el inventario de Steam. Un sobre por juego al día.
 The pack goes away, 3 cards appear in the inventory instead.	El sobre desaparece y en su lugar aparecen 3 cromos en el inventario.
@@ -1853,6 +1833,7 @@ The page for "{name}" may contain content that is not appropriate for all ages o
 The password goes only to Steam servers. Vaporust does not keep it: only a login key encrypted with a Windows key stays on disk.	La contraseña solo va a los servidores de Steam. Vaporust no la guarda: en el disco solo queda una clave de inicio de sesión cifrada con una clave de Windows.
 The plugin is not found.	No se encontró el complemento.
 The plugin is off.	El complemento está desactivado.
+The plugin wants more than you allowed when turning it on. Check the list below, then turn the plugin off and on again.	El complemento necesita más de lo que permitiste al activarlo. Revisa la lista de abajo y luego desactívalo y vuelve a activarlo.
 The pre-launch command did not run: {e}	El comando antes de iniciar no se ejecutó: {e}
 The pre-launch command ended with code {}	El comando antes de iniciar terminó con el código {}
 The pre-launch command takes longer than 2 minutes: starting the game without waiting for it.	El comando antes de iniciar tarda más de 2 minutos: iniciando el juego sin esperarlo.
@@ -1927,6 +1908,7 @@ Top sellers	Más vendidos
 Top sellers released in the last 3 months.	Los más vendidos lanzados en los últimos 3 meses.
 Topic created: {url}	Tema creado: {url}
 Total mods: {t}	Mods en total: {t}
+Total: {total}	Total: {total}
 Tradable	Intercambiable
 Trade URL (Steam -> Inventory -> Trade offers -> Who can send me trade offers) or a friend's SteamID:	URL de intercambio (Steam -> Inventario -> Ofertas de intercambio -> Quién puede enviarme ofertas de intercambio) o el SteamID de un amigo:
 Trade accepted.	Intercambio aceptado.
@@ -1944,24 +1926,13 @@ Trailers	Tráileres
 Translations folder	Carpeta de traducciones
 Try again	Intentar de nuevo
 Turkey ($)	Turquía ($)
-Turkey - Istanbul	Turquía - Estambul
 Turkish	Turco
 Turn into gems	Convertir en gemas
 Turn into gems...	Convertir en gemas...
 Turn into {n} gems	Convertir en {n} gemas
 Turns on the store, friends and chat, game downloads and updates without Steam	Activa la tienda, los amigos y el chat, la descarga y actualización de juegos sin Steam
-UAE - Dubai	EAU - Dubái
 USA ($)	EE. UU. ($)
-USA - Atlanta	EE. UU. - Atlanta
-USA - Chicago	EE. UU. - Chicago
-USA - Dallas	EE. UU. - Dallas
-USA - Los Angeles	EE. UU. - Los Ángeles
-USA - Miami	EE. UU. - Miami
-USA - New York	EE. UU. - Nueva York
-USA - Seattle	EE. UU. - Seattle
-USA - Washington	EE. UU. - Washington
 Ukraine (₴)	Ucrania (₴)
-Ukraine - Kyiv	Ucrania - Kiev
 Ukrainian	Ucraniano
 Unavailable while a launch or installation is in progress	No disponible mientras haya un inicio o una instalación en curso
 Unblock "{name}"?	¿Desbloquear a "{name}"?
@@ -1975,8 +1946,8 @@ Uninstall game...	Desinstalar juego...
 Uninstall...	Desinstalar...
 Uninstalling "{name}"...	Desinstalando "{name}"...
 Uninstalling: {name}	Desinstalando: {name}
+Uninstalling: {}	Desinstalando: {}
 United Kingdom (£)	Reino Unido (£)
-United Kingdom - London	Reino Unido - Londres
 Unload images and give memory back to the system	Descargar imágenes de la memoria y devolver memoria al sistema
 Unlocked	Desbloqueado
 Unlocked {}	Desbloqueado {}
@@ -2004,6 +1975,7 @@ User unblocked.	Usuario desbloqueado.
 Using {:.0} MB (as in Task Manager), images {:.0} MB of it	Usando {:.0} MB (como en el Administrador de tareas), de ellos imágenes {:.0} MB
 Vaporust - my games.csv	Vaporust - mis juegos.csv
 Vaporust - new messages	Vaporust - mensajes nuevos
+Vaporust closed, steamwebhelper left frozen (it is unfrozen at the next start).	Vaporust se cerró, steamwebhelper se dejó congelado (se descongela en el siguiente inicio).
 Vaporust errors (without login and SteamID)	Errores de Vaporust (sin usuario ni SteamID)
 Vaporust is possible thanks to the work of these people and projects. Thank you!	Vaporust es posible gracias al trabajo de estas personas y proyectos. ¡Gracias!
 Vaporust now runs from the archive folder.	Vaporust ahora se ejecuta desde la carpeta del archivo comprimido.
@@ -2033,6 +2005,8 @@ Version {} did not start on this PC, and Vaporust put the previous one back. It 
 Version, Windows, window size and scale, memory and the last log entries - for a bug report. Without login, SteamID and login keys.	Versión, Windows, tamaño y escala de la ventana, memoria y las últimas entradas del registro, para un informe de error. Sin usuario, SteamID ni claves de inicio de sesión.
 Version: {} ({})%0A%0AWhat happened:%0A%0AWhat you did before:%0A%0A(paste the diagnostics: Settings -> About -> Copy diagnostics)	Versión: {} ({})%0A%0AQué pasó:%0A%0AQué hiciste antes:%0A%0A(pega el diagnóstico: Ajustes -> Acerca de -> Copiar diagnóstico)
 Versions and betas	Versiones y betas
+Very Negative	Muy negativas
+Very Positive	Muy positivas
 Via Steam	A través de Steam
 Vietnamese	Vietnamita
 View	Ver
@@ -2051,12 +2025,12 @@ Vote sent.	Voto enviado.
 WISHLIST DISCOUNT	DESCUENTO EN LA LISTA DE DESEADOS
 WISHLIST DISCOUNTS	DESCUENTOS EN LA LISTA DE DESEADOS
 WORKING WITH FILES	TRABAJANDO CON ARCHIVOS
-WORKSHOP	WORKSHOP
 Wait until the game closes first.	Primero espera a que el juego se cierre.
 Wait until the running game closes first.	Primero espera a que se cierre el juego en marcha.
 Waiting for Steam to close	Esperando a que Steam se cierre
 Waiting for Steam to start the update...	Esperando a que Steam empiece la actualización...
 Waiting for confirmation in the Steam mobile app: {}	Esperando confirmación en la app móvil de Steam: {}
+Waiting for your approval	Esperando tu confirmación
 Wallet: no data	Monedero: sin datos
 Wallet: {}	Monedero: {}
 Wanted version	Versión deseada
@@ -2099,15 +2073,15 @@ Wishlist: {name}	Lista de deseados: {name}
 With sound	Con sonido
 Without Steam	Sin Steam
 Without Steam - Vaporust downloads updates, files of another language or beta (chosen in "Properties") itself; Steam is not started - lighter for an old PC. Game settings are kept. Via Steam - as before: a hidden Steam updates the game and closes.	Sin Steam: Vaporust descarga por sí mismo las actualizaciones y los archivos de otro idioma o beta (elegidos en "Propiedades"); Steam no se inicia, más ligero para un PC antiguo. Los ajustes del juego se conservan. A través de Steam: como antes, un Steam oculto actualiza el juego y se cierra.
-Without Steam, achievements, cloud saves, the overlay and playtime tracking do not work.	Sin Steam no funcionan los logros, las partidas en la nube, la superposición ni el registro del tiempo de juego.
+Without Steam, cloud saves and the overlay do not work. Achievements and playtime - only with our own steamclient (an experimental feature in "Settings").	Sin Steam no funcionan las partidas en la nube ni la superposición. Los logros y el tiempo de juego, solo con nuestro propio steamclient (función experimental en "Ajustes").
 Without a trade URL the offer reaches only a friend.	Sin una URL de intercambio, la oferta solo llega a un amigo.
 Without animations stickers and GIFs show their first frame, chat effects do not start by themselves. Less work for the graphics card.	Sin animaciones, las pegatinas y los GIF muestran su primer fotograma y los efectos de chat no empiezan solos. Menos trabajo para la tarjeta gráfica.
 Without covers the library is a simple list, and the game page has no big background. This uses the least memory.	Sin portadas, la biblioteca es una lista sencilla y la página del juego no tiene fondo grande. Es lo que menos memoria usa.
 Without signing in, only games installed in Steam folders are visible. Sign in to see all owned games, or add a library folder.	Sin iniciar sesión solo se ven los juegos instalados en las carpetas de Steam. Inicia sesión para ver todos tus juegos o añade una carpeta de biblioteca.
 Workshop	Workshop
-Workshop  ·  {name}	Workshop  ·  {name}
 Workshop favorites in your profile	Favoritos del Workshop en tu perfil
 Workshop mods of a removed game	Mods del Workshop de un juego eliminado
+Workshop: {name}	Workshop: {name}
 Workshop: {name} - Vaporust	Workshop: {name} - Vaporust
 Write a review	Escribir una reseña
 Wrong number.	Número incorrecto.
@@ -2174,9 +2148,12 @@ Your turn in a game	Tu turno en un juego
 [flipped a coin: {side}]	[lanzó una moneda: {side}]
 [game invite]	[invitación a una partida]
 [image]	[imagen]
+[picture from another site: {}]	[imagen de otro sitio: {}]
 [random number from {min} to {max}: {result}]	[número al azar de {min} a {max}: {result}]
 [spoiler]	[spoiler]
 [sticker {n}]	[pegatina {n}]
+\nDownloading: {name} - {:.0}%	\nDescargando: {name} - {:.0}%
+\nLast log entries:\n	\nÚltimas entradas del registro:\n
 a folder cannot be added inside another library	no se puede añadir una carpeta dentro de otra biblioteca
 a friend	un amigo
 a full folder path is needed	hace falta la ruta completa de la carpeta
@@ -2185,7 +2162,6 @@ accounts	cuentas
 added and verified.	añadido y verificado.
 adult	adultos
 already a friend	ya es amigo
-already added	ya añadido
 already made today	ya creado hoy
 already released	ya lanzado
 an old piece in the temporary folder: {e}	un trozo antiguo en la carpeta temporal: {e}
@@ -2194,6 +2170,7 @@ and {more} more	y {more} más
 answer {status}	respuesta {status}
 answer {s}	respuesta {s}
 any	cualquiera
+appid;Name;Installed;Size, GB;Hours played;Family library;Collections	appid;Nombre;Instalado;Tamaño, GB;Horas jugadas;Biblioteca familiar;Colecciones
 as Steam picks	como elija Steam
 as in Steam	como en Steam
 as the wallet	como el monedero
@@ -2249,6 +2226,7 @@ family	familia
 favorite	favorito
 file cut off	archivo cortado
 file list of depot {depot}: {e:#}	lista de archivos del depósito {depot}: {e:#}
+file {} is already in the library	el archivo {} ya está en la biblioteca
 folder {} is already in the library	la carpeta {} ya está en la biblioteca
 for example: -novid -high -w 1280 -h 720	por ejemplo: -novid -high -w 1280 -h 720
 for example: start "" "C:\\Tools\\mod.exe"	por ejemplo: start "" "C:\\Tools\\mod.exe"
@@ -2257,6 +2235,7 @@ found: {}	encontrados: {}
 frame {}, style {style:08x}, ex style {ex:08x}, window {}x{} ({},{}), client area {}x{}, program {:.0}x{:.0} at scale {:.2}, maximized {}	marco {}, estilo {style:08x}, estilo ext. {ex:08x}, ventana {}x{} ({},{}), área cliente {}x{}, programa {:.0}x{:.0} con escala {:.2}, maximizada {}
 free	gratis
 free weekend	fin de semana gratuito
+freeze	congelación
 friend	amigo
 friends: {count} · {}	amigos: {count} · {}
 from	desde
@@ -2320,6 +2299,7 @@ newest	más recientes
 newest first	los más recientes primero
 no	no
 no Vaporust data folder	no hay carpeta de datos de Vaporust
+no access to the registry: {e}	sin acceso al registro: {e}
 no connection to GitHub: {e}	sin conexión con GitHub: {e}
 no connection to Steam: {e:#}	sin conexión con Steam: {e:#}
 no connection to Steam: {why}	sin conexión con Steam: {why}
@@ -2390,11 +2370,11 @@ rolled back and pinned.	revertido y fijado.
 room effect: {}	efecto de sala: {}
 sale	rebaja
 search	buscar
-search friends	buscar amigos
 search the store	buscar en la tienda
 secured	protegido
 shared games: {}	juegos compartidos: {}
 shortcut	acceso directo
+sign in first	inicia sesión primero
 since {}	desde {}
 snowfall	nevada
 softly	suavemente
@@ -2402,6 +2382,7 @@ spoiler - click to show	spoiler: haz clic para mostrarlo
 square	cuadrado
 started a game	empezó a jugar
 statistics	estadísticas
+steamwebhelper is frozen, Vaporust is closing...	steamwebhelper está congelado, Vaporust se cierra...
 steamwebhelper takes no memory while you play. The Steam overlay (Shift+Tab) may not open at that time.	steamwebhelper no ocupa memoria mientras juegas. Puede que la superposición de Steam (Shift+Tab) no se abra entonces.
 sticker	pegatina
 strange game folder name	nombre de carpeta de juego extraño
@@ -2424,6 +2405,7 @@ the folder belongs to a game again or a game file could not be read - nothing de
 the friend does not have it	el amigo no lo tiene
 the friend has it	el amigo lo tiene
 the friend's profile shows no country	el perfil del amigo no muestra país
+the game "{name}" is in the same folder	el juego "{name}" está en la misma carpeta
 the game folder looks wrong: {}	la carpeta del juego parece incorrecta: {}
 the game has an anti-cheat	el juego tiene antitrampas
 the game has no appmanifest	el juego no tiene appmanifest
@@ -2454,6 +2436,7 @@ today	hoy
 tokio, image, windows-rs and others - the full list is in the README	tokio, image, windows-rs y otros: la lista completa está en el README
 total play time	tiempo de juego total
 trade	intercambio
+trailer	tráiler
 transparent PNG	PNG transparente
 trending	en tendencia
 two-letter Latin country code, empty - do not show	código de país de dos letras latinas; vacío: no mostrar
@@ -2512,8 +2495,17 @@ you receive {}	recibes {}
 {own} on the account	{own} en la cuenta
 {secs} s	{secs} s
 {sender}: room effect "{name}"	{sender}: efecto de sala "{name}"
+{verdict} ({p}% positive, {n} reviews)	{verdict} ({p}% positivas, {n} reseñas)
 {what} is an experimental feature and is turned off now. Turn on: "Settings -> Account -> Experimental features".	{what} es una función experimental y ahora está desactivada. Para activarla: "Ajustes -> Cuenta -> Funciones experimentales".
 {what} is open in a separate window.	{what} está abierto en una ventana aparte.
+{who} changed the chat's avatar	{who} cambió el icono del chat
+{who} changed the chat's tagline	{who} cambió la descripción del chat
+{who} dismissed the invite to {whom}	{who} canceló la invitación de {whom}
+{who} invited {whom} to the chat	{who} invitó a {whom} al chat
+{who} joined the chat	{who} entró en el chat
+{who} kicked {whom} from the chat	{who} expulsó a {whom} del chat
+{who} left the chat	{who} salió del chat
+{who} renamed the chat to {text}	{who} cambió el nombre del chat a {text}
 {} (does not work in Vaporust yet)	{} (aún no funciona en Vaporust)
 {} (foil)	{} (brillante)
 {} (login active)	{} (sesión activa)
@@ -2554,9 +2546,3 @@ you receive {}	recibes {}
 {}/s	{}/s
 {}: could not unpin: {e}	{}: no se pudo liberar: {e}
 {}: version unpinned.	{}: versión liberada.
-﻿appid;Name;Installed;Size, GB;Hours played;Family library;Collections\r\n	﻿appid;Nombre;Instalado;Tamaño, GB;Horas jugadas;Biblioteca familiar;Colecciones\r\n
-Close Vaporust after freezing (experimental)	Cerrar Vaporust tras congelar (experimental)
-Freeze and exit	Congelar y salir
-Once steamwebhelper is frozen (about 40 s after the game starts), Vaporust closes itself and takes no memory. But after the game nobody unfreezes Steam or closes it: Steam stays open with a frozen interface. Its window, overlay and tray icon may not respond. To put everything back, start Vaporust again: it unfreezes Steam, then "Vaporust" -> "Close Steam". Playtime, achievements and cloud saves are handled by steam.exe itself, but after the game check that the saves reached the cloud. Only the "Fully" mode; Vaporust does not close during a download. Friends, chat and notifications do not work until the next start.	Cuando steamwebhelper está congelado (unos 40 s después de iniciar el juego), Vaporust se cierra solo y no ocupa memoria. Pero después del juego nadie descongela Steam ni lo cierra: Steam se queda abierto con la interfaz congelada. Puede que su ventana, la superposición y el icono de la bandeja no respondan. Para dejarlo todo como estaba, vuelve a iniciar Vaporust: descongela Steam; luego "Vaporust" -> "Cerrar Steam". El tiempo de juego, los logros y las partidas en la nube los gestiona el propio steam.exe, pero después del juego comprueba que las partidas llegaron a la nube. Solo el modo "Por completo"; Vaporust no se cierra durante una descarga. Los amigos, el chat y las notificaciones no funcionan hasta el siguiente inicio.
-Vaporust closed, steamwebhelper left frozen (it is unfrozen at the next start).	Vaporust se cerró, steamwebhelper se dejó congelado (se descongela en el siguiente inicio).
-freeze	congelación

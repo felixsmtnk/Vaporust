@@ -97,7 +97,7 @@ pub fn compare(a: &str, b: &str) -> Ordering {
 fn get(url: &str) -> Result<Vec<u8>, String> {
     // An archive of Vaporust is ~10 MB; anything far larger is not ours.
     let headers = [("User-Agent", "Vaporust-updater"), ("Accept", "application/vnd.github+json")];
-    crate::util::http_get_with(url, &headers, 200 << 20, &|| true).map(|(b, _)| b).map_err(|e| {
+    crate::http::get_with(url, &headers, 200 << 20, &|| true).map(|(b, _)| b).map_err(|e| {
         if e.starts_with("HTTP ") {
             trf!("GitHub ответил {}", "GitHub answered {}", e)
         } else {
@@ -226,9 +226,10 @@ fn verify_sha(data: &[u8], expected: &str) -> Result<(), String> {
 }
 
 /// Exe bitness from the PE header: Some(true) - 64 bit (x64), Some(false) - 32 bit (x86).
-/// Only for a whole executable: an executable image (not a DLL), an optional header that matches
-/// the machine, sections that lie inside the file. 70 bytes with the right start are not a program.
-pub(crate) fn pe_is_64(data: &[u8]) -> Option<bool> {
+/// Only for a whole executable: an executable image (a DLL only when `dll` says so), an optional
+/// header that matches the machine, sections that lie inside the file. 70 bytes with the right start
+/// are not a program.
+pub(crate) fn pe_is_64(data: &[u8], dll: bool) -> Option<bool> {
     let u16_at = |o: usize| data.get(o..o.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]));
     let u32_at = |o: usize| data.get(o..o.checked_add(4)?).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     if data.get(..2)? != b"MZ" {
@@ -246,8 +247,8 @@ pub(crate) fn pe_is_64(data: &[u8]) -> Option<bool> {
     let sections = u16_at(pe + 6)? as usize;
     let opt_size = u16_at(pe + 20)? as usize;
     let characteristics = u16_at(pe + 22)?;
-    // IMAGE_FILE_EXECUTABLE_IMAGE set, IMAGE_FILE_DLL not.
-    if characteristics & 0x0002 == 0 || characteristics & 0x2000 != 0 || sections == 0 || sections > 96 {
+    // IMAGE_FILE_EXECUTABLE_IMAGE set, IMAGE_FILE_DLL as expected.
+    if characteristics & 0x0002 == 0 || (characteristics & 0x2000 != 0) != dll || sections == 0 || sections > 96 {
         return None;
     }
     let opt = pe + 24;
@@ -273,21 +274,35 @@ fn is_vaporust(data: &[u8]) -> bool {
     data.windows(needle.len()).any(|w| w == needle.as_slice())
 }
 
+/// Is this program 64-bit: only the start of the file is read (a game's exe may take hundreds of MB).
+pub(crate) fn exe_is_x64(exe: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    if std::fs::File::open(exe).and_then(|f| f.take(8192).read_to_end(&mut head)).is_err() || head.get(..2) != Some(b"MZ") {
+        return false;
+    }
+    let Some(pe) = head.get(0x3c..0x40).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize) else { return false };
+    pe < head.len() && head[pe..].starts_with(b"PE\0\0\x64\x86")
+}
+
+/// Position of a file in the archive by the end of its name.
+fn find_in<R: std::io::Read + std::io::Seek>(z: &mut zip::ZipArchive<R>, name: &str) -> Option<usize> {
+    (0..z.len()).find(|&i| z.by_index(i).is_ok_and(|f| f.name().is_ok_and(|n| n.to_ascii_lowercase().ends_with(name))))
+}
+
 /// Unpack the archive and replace the exe (the running file is renamed to .old).
 pub fn replace_exe(exe: &Path, zip: &[u8]) -> Result<(), String> {
     use std::io::Read;
     // We unpack ourselves (zip crate): the system tar.exe does not understand non-Latin letters in
     // paths (for example "C:\Users\Иван\...") on Windows with a different language.
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| trf!("не удалось открыть архив: {e}", "could not open the archive: {e}"))?;
-    let idx = (0..z.len())
-        .find(|&i| z.by_index(i).map(|f| f.name().to_ascii_lowercase().ends_with("vaporust.exe")).unwrap_or(false))
-        .ok_or(tr!("в архиве нет vaporust.exe", "the archive has no vaporust.exe"))?;
+    let idx = find_in(&mut z, "vaporust.exe").ok_or(tr!("в архиве нет vaporust.exe", "the archive has no vaporust.exe"))?;
     let mut data = Vec::new();
     z.by_index(idx)
         .map_err(|e| trf!("не удалось распаковать архив: {e}", "could not unpack the archive: {e}"))?
         .read_to_end(&mut data)
         .map_err(|e| trf!("не удалось распаковать архив: {e}", "could not unpack the archive: {e}"))?;
-    match pe_is_64(&data) {
+    match pe_is_64(&data, false) {
         Some(is64) if is64 == cfg!(target_pointer_width = "64") => {}
         Some(_) => return Err(tr!("в архиве программа другой разрядности (x64/x86), обновление не установлено", "the archive has a program of a different bitness (x64/x86), the update was not installed").into()),
         None => return Err(tr!("в архиве не программа Windows, обновление не установлено", "the archive has no Windows program, the update was not installed").into()),
@@ -295,7 +310,7 @@ pub fn replace_exe(exe: &Path, zip: &[u8]) -> Result<(), String> {
     if !is_vaporust(&data) {
         return Err(tr!("программа в архиве - не Vaporust, обновление не установлено", "the program in the archive is not Vaporust, the update was not installed").into());
     }
-    let tmp =std::env::temp_dir().join(format!("vaporust-update-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("vaporust-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let new_exe = tmp.join("vaporust.exe");
@@ -310,9 +325,9 @@ pub fn replace_exe(exe: &Path, zip: &[u8]) -> Result<(), String> {
     }
     // The experimental steamclient DLL from the same (checksum-verified) archive, if it has one.
     // A DLL a running game still holds cannot be replaced: then the old one stays, no error.
-    if let Some(i) = (0..z.len()).find(|&i| z.by_index(i).map(|f| f.name().to_ascii_lowercase().ends_with(crate::steamdll::DLL_NAME)).unwrap_or(false)) {
+    if let Some(i) = find_in(&mut z, crate::steamdll::DLL_NAME) {
         let mut dll = Vec::new();
-        if z.by_index(i).map(|mut f| f.read_to_end(&mut dll).is_ok()).unwrap_or(false) && pe_is_64(&dll) == Some(true) {
+        if z.by_index(i).map(|mut f| f.read_to_end(&mut dll).is_ok()).unwrap_or(false) && pe_is_64(&dll, true) == Some(true) {
             if let Some(dir) = exe.parent() {
                 let _ = crate::util::write_atomic(&dir.join(crate::steamdll::DLL_NAME), &dll);
             }
@@ -350,15 +365,15 @@ pub fn startup_guard() {
         Ok(()) => {
             let _ = std::fs::remove_file(&marker);
             let _ = std::fs::write(exe.with_extension("exe.failed-version"), &version);
-            crate::errlog::write("обновление", &format!("version {version} did not start twice, the previous version is back"));
+            crate::errlog::write("update", &format!("version {version} did not start twice, the previous version is back"));
             let mut args: Vec<String> = std::env::args().skip(1).collect();
             if let Some(i) = args.iter().position(|a| a == "--wait-pid") {
                 args.drain(i..(i + 2).min(args.len()));
             }
-            let _ = std::process::Command::new(&exe).arg("--wait-pid").arg(std::process::id().to_string()).args(args).spawn();
+            let _ = crate::http::command(&exe).arg("--wait-pid").arg(std::process::id().to_string()).args(args).spawn();
             std::process::exit(0);
         }
-        Err(e) => crate::errlog::write("обновление", &format!("rollback failed: {e}")),
+        Err(e) => crate::errlog::write("update", &format!("rollback failed: {e}")),
     }
 }
 
@@ -453,7 +468,7 @@ impl crate::LauncherApp {
                         }
                         let notes: String = r.notes.lines().take(25).collect::<Vec<_>>().join("\n");
                         if !r.page.is_empty() && quiet(ui, tr!("Что нового", "What's new")).on_hover_text(notes).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(&r.page));
+                            crate::util::open_url(ui.ctx(), &r.page);
                         }
                         if r.asset_url.is_some() {
                             if primary(ui, tr!("Обновить", "Update")).on_hover_text(tr!("Скачать и установить, затем перезапустить Vaporust", "Download and install, then restart Vaporust")).clicked() {
@@ -566,15 +581,21 @@ mod tests {
     #[test]
     fn exe_arch() {
         let me = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        assert_eq!(pe_is_64(&me), Some(cfg!(target_pointer_width = "64")));
-        assert_eq!(pe_is_64(b"old exe"), None);
+        assert_eq!(pe_is_64(&me, false), Some(cfg!(target_pointer_width = "64")));
+        assert_eq!(pe_is_64(&me, true), None);
+        assert_eq!(exe_is_x64(&std::env::current_exe().unwrap()), cfg!(target_pointer_width = "64"));
+        assert_eq!(pe_is_64(b"old exe", false), None);
+        // A Windows DLL is accepted only where a DLL is expected.
+        let dll = std::fs::read(crate::util::system_exe("version.dll")).unwrap();
+        assert_eq!(pe_is_64(&dll, false), None);
+        assert_eq!(pe_is_64(&dll, true), Some(cfg!(target_pointer_width = "64")));
         // Only the first bytes right ("MZ", "PE", x64): not a program.
         let mut fake = vec![0u8; 70];
         fake[..2].copy_from_slice(b"MZ");
         fake[0x3c] = 0x40;
         fake[0x40..0x44].copy_from_slice(b"PE\0\0");
         fake[0x44..0x46].copy_from_slice(&0x8664u16.to_le_bytes());
-        assert_eq!(pe_is_64(&fake), None);
+        assert_eq!(pe_is_64(&fake, false), None);
         assert!(is_vaporust(&me), "the test program carries the Vaporust version resource");
     }
 

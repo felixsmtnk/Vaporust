@@ -27,9 +27,61 @@ pub fn hand_over_run() -> bool {
     let Some(appid) = run_arg() else { return false };
     if let Some(p) = request_path() {
         let _ = std::fs::create_dir_all(p.parent().unwrap_or(&p));
-        let _ = std::fs::write(&p, appid.to_string());
+        let _ = crate::util::write_atomic(&p, appid.to_string().as_bytes());
     }
-    another_instance()
+    let running = another_instance();
+    if running {
+        run_event(true);
+    }
+    running
+}
+
+/// The running Vaporust sleeps when nothing happens (up to 15 s in light mode): the second one wakes
+/// it with a named event. `signal` - wake; otherwise wait for a wake-up call (blocks its thread).
+#[cfg(windows)]
+fn run_event(signal: bool) {
+    use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
+    let name: Vec<u16> = format!("Local\\Vaporust-run-{}", instance_tag()).encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        // Resets itself; never closed: used until the process exits.
+        let h = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+        if h.is_null() {
+            return;
+        }
+        if signal {
+            SetEvent(h);
+        } else {
+            static WAIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+            WaitForSingleObject(*WAIT.get_or_init(|| h as usize) as _, INFINITE);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn run_event(_signal: bool) {
+    std::thread::sleep(std::time::Duration::from_secs(3600));
+}
+
+/// Wake the window when a shortcut asks to start a game.
+pub fn watch_requests(ctx: &egui::Context) {
+    let ctx = ctx.clone();
+    std::thread::spawn(move || loop {
+        run_event(false);
+        ctx.request_repaint();
+    });
+}
+
+/// One name per data folder: a portable copy has its own run_request.txt, so it must not hand a
+/// shortcut request to a normal copy that reads another folder (and the other way round).
+fn instance_tag() -> String {
+    crate::errlog::path()
+        .map(|p| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            p.to_string_lossy().to_lowercase().hash(&mut h);
+            format!("{:x}", h.finish())
+        })
+        .unwrap_or_default()
 }
 
 /// Whether another Vaporust is already running (named mutex per user session).
@@ -37,17 +89,7 @@ pub fn hand_over_run() -> bool {
 fn another_instance() -> bool {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    // One name per data folder: a portable copy has its own run_request.txt, so it must not hand a
-    // shortcut request to a normal copy that reads another folder (and the other way round).
-    let tag = crate::errlog::path()
-        .map(|p| {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            p.to_string_lossy().to_lowercase().hash(&mut h);
-            format!("{:x}", h.finish())
-        })
-        .unwrap_or_default();
-    let name: Vec<u16> = format!("Local\\Vaporust-running-{tag}").encode_utf16().chain(Some(0)).collect();
+    let name: Vec<u16> = format!("Local\\Vaporust-running-{}", instance_tag()).encode_utf16().chain(Some(0)).collect();
     // The mutex lives until the process exits: we do not close it.
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     !h.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS
@@ -66,7 +108,11 @@ pub fn mark_running() {
 impl LauncherApp {
     /// Once per second: there is a request to launch a game (from a shortcut) - show the window and launch.
     pub(crate) fn run_request_tick(&mut self, ctx: &egui::Context) {
-        let due = self.run_check.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1));
+        let due = self.run_check.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(300));
+        if !due {
+            // A wake-up call may have come right after the last look.
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
         // Waits for the first scan of Steam games; with none at all, non-Steam shortcuts work anyway.
         if !due || (self.games.is_empty() && self.settings.custom_games.is_empty()) {
             return;
@@ -193,21 +239,19 @@ impl LauncherApp {
             self.games.iter().find(|g| g.appid == appid).and_then(|g| first_exe(&g.dir))
         }
         .unwrap_or_else(|| exe.clone());
-        let file_name: String = name
-            .chars()
-            .map(|c| if "\\/:*?\"<>|".contains(c) { ' ' } else { c })
-            .collect::<String>()
-            .trim()
-            .to_string();
-        let text = match create_lnk(&exe, &format!("{RUN_ARG} {appid}"), &icon, &file_name) {
-            Ok(()) => trf!("Ярлык «{file_name}» создан на рабочем столе.", "Shortcut \"{file_name}\" created on the desktop."),
-            Err(e) => {
-                crate::errlog::write(tr!("ярлык", "shortcut"), &e);
-                trf!("Не удалось создать ярлык: {e}", "Could not create the shortcut: {e}")
-            }
-        };
-        // Right away (also while a game runs, when the status line is launch progress).
-        crate::popup::push(crate::popup::Kind::Info, "Vaporust", text);
+        let file_name = crate::util::safe_filename(name);
+        // PowerShell takes a second or more to start: not in the window's thread.
+        std::thread::spawn(move || {
+            let text = match create_lnk(&exe, &format!("{RUN_ARG} {appid}"), &icon, &file_name) {
+                Ok(()) => trf!("Ярлык «{file_name}» создан на рабочем столе.", "Shortcut \"{file_name}\" created on the desktop."),
+                Err(e) => {
+                    crate::errlog::write(tr!("ярлык", "shortcut"), &e);
+                    trf!("Не удалось создать ярлык: {e}", "Could not create the shortcut: {e}")
+                }
+            };
+            // Right away (also while a game runs, when the status line is launch progress).
+            crate::popup::push(crate::popup::Kind::Info, "Vaporust", text);
+        });
     }
 }
 
@@ -236,9 +280,10 @@ fn create_lnk(target: &std::path::Path, args: &str, icon: &std::path::Path, name
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let script = "$d=[Environment]::GetFolderPath('Desktop'); \
                   $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d ($env:VP_NAME + '.lnk'))); \
-                  $s.TargetPath=$env:VP_TARGET; $s.Arguments=$env:VP_ARGS; $s.IconLocation=$env:VP_ICON + ',0'; \
+                  $s.TargetPath=$env:VP_TARGET; $s.Arguments=$env:VP_ARGS; \
+                  if (-not $env:VP_ICON.Contains(',')) { $s.IconLocation=$env:VP_ICON + ',0' }; \
                   $s.WorkingDirectory=(Split-Path $env:VP_TARGET); $s.Save()";
-    let out = std::process::Command::new(crate::util::system_exe("powershell.exe"))
+    let out = crate::http::command(crate::util::system_exe("powershell.exe"))
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
         .env("VP_NAME", name)
         .env("VP_TARGET", target)

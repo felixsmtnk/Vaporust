@@ -38,6 +38,18 @@ pub struct GroupMessage {
     pub ordinal: u32,
     pub text: String,
     pub deleted: bool,
+    /// A line written by Steam itself (joined, left, invited...): the text is empty then.
+    pub event: Option<GroupEvent>,
+}
+
+/// A service line of a channel (EChatRoomServerMessage).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupEvent {
+    /// 1 renamed, 2 joined, 3 left, 4 kicked, 5 invited, 8 invite dismissed, 9 tagline, 10 avatar.
+    pub kind: i32,
+    pub text: String,
+    /// Whom it is about (kicked, invited), 0 if nobody.
+    pub account: u32,
 }
 
 impl SteamClient {
@@ -107,6 +119,11 @@ impl SteamClient {
                 ordinal: m.ordinal(),
                 text: m.message().to_string(),
                 deleted: m.deleted(),
+                event: m.server_message.as_ref().map(|s| GroupEvent {
+                    kind: s.message() as i32,
+                    text: s.string_param().to_string(),
+                    account: s.accountid_param(),
+                }),
             })
             .collect();
         v.sort_by_key(|m| (m.time, m.ordinal));

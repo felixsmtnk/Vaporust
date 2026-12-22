@@ -1,13 +1,13 @@
 id = "wishlist-sales"
 name = "Wishlist Sales"
-version = "1.0.0"
+version = "1.1.0"
 author = "SteamInRust"
 description = "Checks your wishlist's prices every hour and tells you when a game goes on sale."
 permissions = ["store.read", "network", "notifications", "storage", "clipboard"]
 # The only website it talks to: Steam's store (for prices).
 hosts = ["store.steampowered.com"]
-# Seconds between checks.
-tick = 3600
+# Seconds between looks at the clock: the store itself is asked once an hour.
+tick = 60
 
 [page]
 title = "Wishlist Sales"

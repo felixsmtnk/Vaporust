@@ -77,13 +77,15 @@ impl Listing {
     }
 }
 
+/// What a buy order holds in the wallet: the items and the tax. None - more than Steam has numbers for.
+pub fn order_total(price: u64, quantity: u64, tax_percent: f64) -> Option<(u64, u64)> {
+    let items = price.checked_mul(quantity).filter(|t| *t <= 1 << 40)?;
+    Some((items, order_tax(items, tax_percent)))
+}
+
 /// Tax on a buy order, the way Steam's order dialog works it out.
-pub fn order_tax(price: u64, quantity: u64, tax_percent: f64) -> u64 {
-    if tax_percent <= 0.0 {
-        return 0;
-    }
-    let total = price * quantity;
-    if total < 3 {
+fn order_tax(total: u64, tax_percent: f64) -> u64 {
+    if tax_percent <= 0.0 || total < 3 {
         return 0;
     }
     let mut fee = 0;
@@ -256,7 +258,7 @@ pub fn listing_url(appid: u32, hash: &str) -> String {
 }
 
 async fn post(web: &WebSession, url: &str, referer: &str, form: &Form) -> Result<(bool, Value), String> {
-    let (status, body) = web.post_form(url, form, referer).await.map_err(|e| format!("{e:#}"))?;
+    let (status, body) = web.post_form_text(url, form, referer).await.map_err(|e| format!("{e:#}"))?;
     Ok((status < 400, serde_json::from_str(&body).unwrap_or(Value::Null)))
 }
 
@@ -358,18 +360,20 @@ pub fn buy_listing_form(session: &str, l: &Listing, info: &PurchaseInfo) -> Form
     f
 }
 
-pub fn buy_order_form(session: &str, appid: u32, hash: &str, price: u64, quantity: u64, info: &PurchaseInfo) -> Form {
+/// None - the sum does not fit (order_total).
+pub fn buy_order_form(session: &str, appid: u32, hash: &str, price: u64, quantity: u64, info: &PurchaseInfo) -> Option<Form> {
+    let (total, tax) = order_total(price, quantity, info.tax_percent)?;
     let mut f: Form = vec![
         ("sessionid", session.to_string()),
         ("currency", info.wallet_currency.to_string()),
         ("appid", appid.to_string()),
         ("market_hash_name", hash.to_string()),
-        ("price_total", (price * quantity).to_string()),
-        ("tradefee_tax", order_tax(price, quantity, info.tax_percent).to_string()),
+        ("price_total", total.to_string()),
+        ("tradefee_tax", tax.to_string()),
         ("quantity", quantity.to_string()),
     ];
     f.extend(billing_fields(info));
-    f
+    Some(f)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -414,7 +418,7 @@ pub fn purchase_step(ok: bool, v: &Value, is_order: bool, waiting: bool) -> Step
     }))
 }
 
-async fn submit_purchase(web: &WebSession, url: &str, referer: &str, form: Form, is_order: bool, st: &crate::invent::SharedInv) -> Result<Value, String> {
+async fn submit_purchase(web: &WebSession, url: &str, referer: &str, form: Form, is_order: bool, st: &crate::invent::SharedInv, ctx: &eframe::egui::Context) -> Result<Value, String> {
     let started = Instant::now();
     let mut confirmation: Option<String> = None;
     loop {
@@ -426,6 +430,7 @@ async fn submit_purchase(web: &WebSession, url: &str, referer: &str, form: Form,
             Step::Failed(e) => return Err(e),
             Step::Confirm(id) => {
                 st.lock().unwrap().trade.econ.waiting_phone = true;
+                ctx.request_repaint();
                 confirmation = Some(id);
                 if started.elapsed() > PHONE_WAIT {
                     return Err(tr!(
@@ -615,7 +620,7 @@ pub fn parse_trade_url(s: &str) -> Option<(u64, String)> {
 
 // ---------- Running ----------
 
-pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv) -> Option<String> {
+pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, ctx: &eframe::egui::Context) -> Option<String> {
     let session = web.sessionid().to_string();
     let inv_url = format!("{}/inventory/", profile(web));
     match cmd {
@@ -641,10 +646,12 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv) 
                 return Some(tr!("Цена лота не в валюте кошелька. Откройте предмет еще раз, чтобы получить свежую цену.", "This listing's price is not in your wallet currency. Open it again to get a fresh price.").into());
             }
             let url = format!("{COMMUNITY}/market/buylisting/{}", listing.listing_id);
-            let r = submit_purchase(web, &url, &listing_url(listing.appid, &listing.hash), buy_listing_form(&session, &listing, &info), false, st).await;
+            let r = submit_purchase(web, &url, &listing_url(listing.appid, &listing.hash), buy_listing_form(&session, &listing, &info), false, st, ctx).await;
             let mut s = st.lock().unwrap();
             s.trade.econ.waiting_phone = false;
             s.trade.econ.listings.clear();
+            // The balance changed: the next purchase asks for it again.
+            s.trade.econ.info = None;
             Some(match r {
                 Ok(_) => trf!("Куплено: «{}». Предмет появится в инвентаре.", "Bought: \"{}\". The item will appear in the inventory.", listing.name),
                 Err(e) => trf!("Не куплено: {e}", "Not bought: {e}"),
@@ -652,8 +659,15 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv) 
         }
         EconCmd::BuyOrder { appid, hash, name, price, quantity, info } => {
             let url = format!("{COMMUNITY}/market/createbuyorder/");
-            let r = submit_purchase(web, &url, &listing_url(appid, &hash), buy_order_form(&session, appid, &hash, price, quantity, &info), true, st).await;
-            st.lock().unwrap().trade.econ.waiting_phone = false;
+            let Some(form) = buy_order_form(&session, appid, &hash, price, quantity, &info) else {
+                return Some(tr!("Слишком большая сумма заявки.", "The order sum is too large.").into());
+            };
+            let r = submit_purchase(web, &url, &listing_url(appid, &hash), form, true, st, ctx).await;
+            {
+                let mut s = st.lock().unwrap();
+                s.trade.econ.waiting_phone = false;
+                s.trade.econ.info = None;
+            }
             Some(match r {
                 Ok(v) => {
                     if v.get("buy_orderid").and_then(num).is_some() {
@@ -826,7 +840,10 @@ mod tests {
         for (k, v) in [("subtotal", "53"), ("fee", "7"), ("total", "60"), ("quantity", "1"), ("currency", "3"), ("billing_country", "DE")] {
             assert_eq!(get(&f, k), v, "{k}");
         }
-        let f = buy_order_form("s", 730, "Chroma Case", 25, 4, &info);
+        assert!(buy_order_form("s", 730, "Chroma Case", u64::MAX / 2, 4, &info).is_none());
+        assert_eq!(order_total(1000, 1000, 0.0), Some((1_000_000, 0)));
+        assert!(order_total(1000, 2, 10.0).unwrap().1 > 0);
+        let f = buy_order_form("s", 730, "Chroma Case", 25, 4, &info).unwrap();
         for (k, v) in [("price_total", "100"), ("quantity", "4"), ("tradefee_tax", "0")] {
             assert_eq!(get(&f, k), v, "{k}");
         }

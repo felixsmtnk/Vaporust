@@ -30,6 +30,8 @@ pub struct ShotsWin {
     /// Only this game (None - all).
     pub filter: Option<u32>,
     local: Option<Vec<LocalShot>>,
+    /// Looking for screenshots on the disk (its own thread).
+    scan: Option<crate::util::Later<Vec<LocalShot>>>,
     /// For which filter cloud ones were already requested: (whose, game) - so we do not ask every frame.
     cloud_asked: Option<(u64, u32)>,
     /// A friend's screenshots (SteamID64, name); None - own.
@@ -48,6 +50,7 @@ impl ShotsWin {
             tab: 0,
             filter,
             local: None,
+            scan: None,
             cloud_asked: None,
             user: None,
             status: Default::default(),
@@ -135,25 +138,24 @@ fn file_uri(p: &Path) -> String {
 
 /// Folder for downloaded screenshots: Pictures\Vaporust\<game>.
 fn download_dir(game: &str) -> PathBuf {
-    let safe: String = game.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
-    let pics = crate::util::pictures();
-    pics.join("Vaporust").join(safe.trim())
+    let dir = crate::util::pictures().join("Vaporust");
+    if game.is_empty() { dir } else { dir.join(crate::util::safe_filename(game)) }
 }
 
 /// Open a file with the default program (photo viewer).
 fn open_file(p: &Path) {
-    let _ = std::process::Command::new(crate::util::system_exe("explorer.exe")).arg(p).spawn();
+    let _ = crate::http::command(crate::util::system_exe("explorer.exe")).arg(p).spawn();
 }
 
 /// Show a file in Explorer (selected).
 fn show_in_folder(p: &Path) {
     // Explorer understands only /select,"path" - with quotes around the path, not the whole argument,
     // so we build the string ourselves (otherwise a path with spaces opens "Documents").
-    let mut cmd = std::process::Command::new(crate::util::system_exe("explorer.exe"));
+    let mut cmd = crate::http::command(crate::util::system_exe("explorer.exe"));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.raw_arg(format!("/select,\"{}\"", p.display()));
+        cmd.raw_arg(format!("/select,\"{}\"", p.display().to_string().replace('/', "\\")));
     }
     let _ = cmd.spawn();
 }
@@ -211,10 +213,19 @@ impl LauncherApp {
         }
         if w.local.is_none() {
             // Steam screenshot folder + those downloaded by Vaporust from the cloud; newest first.
-            let mut v = self.steam.as_ref().map(|s| scan_local(&s.dir)).unwrap_or_default();
-            v.extend(scan_downloads());
-            v.sort_by(|a, b| b.time.cmp(&a.time));
-            w.local = Some(v);
+            let dir = self.steam.as_ref().map(|s| s.dir.clone());
+            let scan = w.scan.get_or_insert_with(|| {
+                crate::util::Later::new(ui.ctx(), move || {
+                    let mut v = dir.map(|d| scan_local(&d)).unwrap_or_default();
+                    v.extend(scan_downloads());
+                    v.sort_by(|a, b| b.time.cmp(&a.time));
+                    v
+                })
+            });
+            if let Some(v) = scan.get().cloned() {
+                w.local = Some(v);
+                w.scan = None;
+            }
         }
         // Games from cloud screenshots go into the filter (remembered while the section is open).
         if let Some(Ok((_, _, list))) = &net.cloud_shots {
@@ -231,11 +242,12 @@ impl LauncherApp {
             w.cloud_asked = Some((uid, w.filter.unwrap_or(0)));
             let _ = self.tx.send(Cmd::CloudShots { user: uid, appid: w.filter.unwrap_or(0), page: 1 });
         }
+        // None while the folders are being read (in a thread).
+        let scanning = w.local.is_none();
         let local: Vec<LocalShot> = w
             .local
-            .as_ref()
-            .unwrap()
             .iter()
+            .flatten()
             .filter(|s| w.filter.map_or(true, |f| s.appid == f as u64))
             .cloned()
             .collect();
@@ -244,15 +256,23 @@ impl LauncherApp {
             _ => None,
         };
 
-        ui.horizontal(|ui| {
-            if let Some((_, name)) = &w.user {
-                crate::theme::page_title(ui, &trf!("Скриншоты: {name}", "Screenshots: {name}"));
+        let title = match &w.user {
+            Some((_, name)) => trf!("Скриншоты: {name}", "Screenshots: {name}"),
+            None => tr!("Скриншоты", "Screenshots").to_string(),
+        };
+        let mut again = false;
+        crate::theme::page_head(ui, None, &title, |ui| {
+            again = w.tab == 0 && crate::theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать папку скриншотов", "Reread the screenshot folder")).clicked();
+        });
+        if again {
+            w.local = None;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if w.user.is_some() {
                 if let Some((total, _)) = &cloud_all {
-                    ui.weak(format!("({total})"));
+                    ui.weak(trf!("Всего: {total}", "Total: {total}"));
                 }
             } else {
-                crate::theme::page_title(ui, tr!("Скриншоты", "Screenshots"));
-                ui.separator();
                 crate::theme::tab_value(ui, &mut w.tab, 0, trf!("На этом ПК ({})", "On this PC ({})", local.len()));
                 let cloud_label = match &cloud_all {
                     Some((total, _)) => trf!("В облаке Steam ({total})", "In the Steam cloud ({total})"),
@@ -260,13 +280,11 @@ impl LauncherApp {
                 };
                 crate::theme::tab_value(ui, &mut w.tab, 1, cloud_label);
             }
-            ui.separator();
             // Game filter: games that have screenshots on the PC, plus the current filter.
             let mut games: Vec<(u32, String)> = w
                 .local
-                .as_ref()
-                .unwrap()
                 .iter()
+                .flatten()
                 .filter(|s| s.appid <= u32::MAX as u64)
                 .map(|s| s.appid as u32)
                 .chain(w.filter)
@@ -286,18 +304,17 @@ impl LauncherApp {
                     ui.selectable_value(&mut w.filter, Some(*a), n);
                 }
             });
-            if w.tab == 0 && crate::theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать папку скриншотов", "Reread the screenshot folder")).clicked() {
-                w.local = None;
-            }
         });
         let status = w.status.lock().unwrap().clone();
         if !status.is_empty() {
             ui.weak(status);
         }
-        ui.separator();
+        ui.add_space(6.0);
 
         if w.tab == 0 {
-            if local.is_empty() {
+            if scanning {
+                crate::spin::spinner(ui);
+            } else if local.is_empty() {
                 ui.weak(
                     tr!("Скриншотов на этом ПК нет. Steam сохраняет их по клавише F12 в игре (папка Steam\\userdata\\…\\760). \
                      Загруженные в облако - на вкладке «В облаке Steam»; скачанные оттуда появятся и здесь.", "There are no screenshots on this PC. Steam saves them with the F12 key in a game (folder Steam\\userdata\\…\\760). Uploaded ones are on the \"In the Steam cloud\" tab; downloaded from there, they appear here too."),
@@ -362,16 +379,16 @@ impl LauncherApp {
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .on_hover_text(if s.caption.is_empty() { tr!("Открыть в полном размере", "Open full size").to_string() } else { s.caption.clone() });
                             if resp.clicked() {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(&s.file_url));
+                                crate::util::open_url(ui.ctx(), &s.file_url);
                             }
                             resp.context_menu(|ui| {
                                 if ui.button(tr!("Открыть в браузере", "Open in browser")).clicked() {
-                                    ui.ctx().open_url(egui::OpenUrl::new_tab(&s.file_url));
+                                    crate::util::open_url(ui.ctx(), &s.file_url);
                                     ui.close_menu();
                                 }
                                 if ui.button(tr!("Страница в Steam", "Page on Steam")).clicked() {
                                     let url = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", s.id);
-                                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                                    crate::util::open_url(ui.ctx(), url);
                                     ui.close_menu();
                                 }
                                 if ui.button(tr!("Скачать на компьютер", "Download to the computer")).clicked() {
@@ -423,7 +440,7 @@ impl LauncherApp {
                     }
                 }
                 (Some(Err(e)), _) => {
-                    ui.colored_label(egui::Color32::from_rgb(230, 110, 110), trf!("Не удалось получить список: {e}", "Could not get the list: {e}"));
+                    ui.colored_label(crate::theme::ERROR, trf!("Не удалось получить список: {e}", "Could not get the list: {e}"));
                 }
                 _ if net.account.is_none() => {
                     ui.weak(tr!("Нужен вход в аккаунт.", "An account login is needed."));
@@ -472,13 +489,13 @@ fn download(
         let file = dir.join(format!("{}_{}.jpg", s.appid, s.id));
         // A thumbnail for the grid - into the Vaporust data folder.
         if let Some(td) = thumbs_dir() {
-            if let Ok((bytes, _)) = crate::util::http_get_limited(&s.preview_url, 8 << 20, &|| true) {
+            if let Ok((bytes, _)) = crate::http::get(&s.preview_url, 8 << 20, &|| true) {
                 if std::fs::create_dir_all(&td).is_ok() {
                     let _ = std::fs::write(td.join(format!("{}.jpg", s.id)), &bytes);
                 }
             }
         }
-        let msg = match crate::util::http_get_limited(&s.file_url, 100 << 20, &|| true) {
+        let msg = match crate::http::get(&s.file_url, 100 << 20, &|| true) {
             Ok((bytes, _)) => match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, &bytes)) {
                 Ok(()) => {
                     show_in_folder(&file);
@@ -545,6 +562,12 @@ mod friend_live {
 static SHOT_DELETE: std::sync::Mutex<Option<(u64, u32, String)>> = std::sync::Mutex::new(None);
 /// "Edit the caption" being typed: (file id, game, text).
 static SHOT_CAPTION: std::sync::Mutex<Option<(u64, u32, String)>> = std::sync::Mutex::new(None);
+/// Another account: questions about the previous one's screenshots are closed.
+pub fn forget_dialogs() {
+    *SHOT_DELETE.lock().unwrap() = None;
+    *SHOT_CAPTION.lock().unwrap() = None;
+}
+
 /// The local screenshots changed (deleted): read the folders again.
 static SHOTS_RESCAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

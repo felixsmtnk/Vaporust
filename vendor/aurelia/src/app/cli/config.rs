@@ -96,6 +96,15 @@ pub(crate) enum ConfigCommand {
         /// `play` or `switch`. Omit to print the current setting.
         mode: Option<PlatformSwitchInstallArg>,
     },
+    /// View or set where game updates download. `auto` (default) stages the
+    /// changed files beside the install while Steam runs, and updates in place
+    /// when the drive lacks room for that; `stage` always stages; `in-place`
+    /// overwrites the install directly, which needs no extra space but keeps
+    /// Steam closed for the whole download.
+    UpdateStaging {
+        /// `auto`, `stage` or `in-place`. Omit to print the current setting.
+        mode: Option<UpdateStagingArg>,
+    },
     /// View or set the global download limit.
     ///
     /// Caps all game downloads together, in kbit/s (8000 = 1 MB/s). `0` or `off`
@@ -104,6 +113,19 @@ pub(crate) enum ConfigCommand {
         /// kbit/s, or `off`. Omit to print.
         #[arg(value_parser = parse_download_limit)]
         kbit: Option<u64>,
+    },
+    /// View or set the region games download from.
+    ///
+    /// Same list as Steam's "Download region" setting. `auto` (default) uses the
+    /// region Steam picks for your connection. Applies to the next download.
+    DownloadRegion {
+        /// Key such as `de_hamburg`, a city, a cell id, or `auto`.
+        /// Omit to print the current setting.
+        #[arg(num_args = 0.., conflicts_with = "list")]
+        region: Vec<String>,
+        /// List every region.
+        #[arg(long)]
+        list: bool,
     },
     /// View or set the daemon idle timeout.
     ///
@@ -130,6 +152,117 @@ pub(crate) enum ConfigCommand {
     HideUninstalledLaunchOptions {
         /// `on` or `off`. Omit to print the current setting.
         mode: Option<OnOffArg>,
+    },
+    /// View or set the stand-in steamclient.so.
+    #[command(long_about = "View or set the stand-in steamclient.so.\n\n\
+        When on (Linux or macOS, off by default), `play` runs native and Proton games in a \
+        private mount namespace (bubblewrap) where `~/.steam/sdk64/steamclient.so` \
+        is Aurelia's stand-in, which answers Steamworks calls through the daemon. \
+        The real `~/.steam` is never written. Games under plain Wine (Linux) and \
+        every Wine game on macOS get the Windows stand-in DLL instead: it is \
+        copied into the prefix's C:\\aureliaworks, registered under \
+        HKCU\\Software\\Valve\\Steam\\ActiveProcess for the launch, and \
+        reaches the daemon over 127.0.0.1 with a per-launch token. Experimental.")]
+    // Old name kept hidden.
+    #[command(alias = "steamworks-client")]
+    Aureliaworks {
+        /// on, off or auto; omit prints.
+        mode: Option<StandInModeArg>,
+        /// Install a built stand-in library.
+        #[arg(
+            long,
+            value_name = "PATH",
+            long_help = "Install a built stand-in into Aurelia's own directory. \
+                PATH is a libsteamclient.so of any name (its ELF header picks \
+                sdk64 or sdk32), a steamclient DLL (its PE machine picks \
+                win64/steamclient64.dll or win32/steamclient.dll), the \
+                aureliaworks-host.exe helper, a directory in that layout, or an \
+                aureliaworks checkout or its target directory (Linux and \
+                x86_64/i686-pc-windows-gnu release builds are taken when built). \
+                Libraries must export CreateInterface. They are copied, so later \
+                rebuilds need --path again. Does not turn the stand-in on. \
+                Pass \"\" to drop a custom directory from older versions."
+        )]
+        path: Option<String>,
+        /// Download and install the latest release.
+        #[arg(
+            long,
+            conflicts_with = "path",
+            long_help = "Download the latest aureliaworks release from GitHub and install \
+                it into Aurelia's own directory: the 64-bit and 32-bit .so files (Linux \
+                only), the 64-bit Wine DLL and its helper. Every file is checked against \
+                the release's SHA256SUMS before any is installed. Run it again to \
+                update. Does not turn the stand-in on; add `on` or `auto` for that. \
+                Set GITHUB_TOKEN if GitHub's rate limit refuses the lookup."
+        )]
+        install: bool,
+        /// Steam install stand-in launches use.
+        #[arg(
+            long,
+            value_name = "host|in-wine|auto",
+            long_help = "Which Steam install stand-in launches pair with. `in-wine`: \
+                Aurelia's in-Wine Steam prefix (its steamclient DLLs are shadowed with \
+                Proton-ready ones for the launch). `host`: the host Steam's compatdata \
+                prefix, with Proton installing Valve's steamclient files from the host \
+                Steam. `auto` (default): in-wine if installed, else host."
+        )]
+        steam_install: Option<StandInInstallArg>,
+        /// Refuse launches without a ticket.
+        #[arg(
+            long,
+            value_name = "on|off",
+            long_help = "Before a stand-in launch, report the game as playing and ask \
+                Steam for its app ownership ticket; refuse the launch when Steam issues \
+                none. On by default; keep it on. For a game that runs without Steam \
+                auth, use `play --no-ticket-check` once."
+        )]
+        ticket_check: Option<OnOffArg>,
+        /// Let games write stats and achievements.
+        #[arg(
+            long,
+            value_name = "on|off",
+            long_help = "Let games store stats and unlock achievements on the \
+                account through the stand-in (StoreStats, SetAchievement, \
+                ResetAllStats). On by default. Off: games read stats but writes fail, \
+                which can make them unstable."
+        )]
+        stats_writes: Option<OnOffArg>,
+        /// Allow one anti-cheat game anyway.
+        #[arg(
+            long,
+            value_name = "APPID",
+            long_help = "Allow the stand-in for one VAC, EasyAntiCheat or BattlEye \
+                game. Anti-cheat may ban the real account; asks for confirmation."
+        )]
+        allow: Option<u32>,
+        /// Remove a game from the allow-list.
+        #[arg(long, value_name = "APPID")]
+        disallow: Option<u32>,
+        /// Let games write Steam Cloud files.
+        #[arg(
+            long,
+            value_name = "MODE",
+            long_help = "Let stand-in games write and delete Steam Cloud files \
+                (ISteamRemoteStorage). On by default. Written files reach Steam \
+                with the after-exit Cloud sync, or at once when the game shares \
+                or publishes them; deleted files are removed from Steam Cloud too. \
+                Off: games can only read their Cloud files, which can make them \
+                unstable or lose progress."
+        )]
+        cloud_write: Option<OnOffArg>,
+        /// Let games publish Workshop items.
+        #[arg(
+            long,
+            value_name = "on|off",
+            long_help = "Let stand-in games create Workshop items, upload their \
+                content and previews, and change their details (ISteamUGC \
+                CreateItem, SubmitItemUpdate). On by default. Off: these calls fail, \
+                which can make games unstable."
+        )]
+        workshop_publish: Option<OnOffArg>,
+        /// Skip the confirmation prompt.
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
     /// Steam Cloud sync around `play`.
     CloudSync {
@@ -274,4 +407,7 @@ pub(crate) struct GameConfigArgs {
     /// only `none` changes anything; Proton picks its own runtime.
     #[arg(long, value_name = "RUNTIME")]
     pub(crate) linux_runtime: Option<LinuxRuntimeArg>,
+    /// Stand-in Steam install for this game.
+    #[arg(long, value_name = "host|in-wine|auto")]
+    pub(crate) steam_install: Option<StandInInstallArg>,
 }

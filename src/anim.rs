@@ -23,8 +23,29 @@ pub enum State {
     Static,
 }
 
+/// How many unpacked stickers are kept (each up to about 5.5 MB): the longest unseen one goes first.
+const KEEP_ANIMS: usize = 24;
+
+/// Frames unpacked in another thread: image, duration in seconds.
+type Frames = Option<Vec<(egui::ColorImage, f64)>>;
+
 #[derive(Default)]
-pub struct Cache(HashMap<String, State>);
+pub struct Cache {
+    map: HashMap<String, State>,
+    /// When each one was last drawn (egui time).
+    seen: HashMap<String, f64>,
+    work: HashMap<String, crate::util::Later<Frames>>,
+}
+
+impl Cache {
+    fn trim(&mut self) {
+        while self.map.len() > KEEP_ANIMS {
+            let Some(old) = self.map.keys().min_by(|a, b| self.seen.get(*a).unwrap_or(&0.0).total_cmp(self.seen.get(*b).unwrap_or(&0.0))).cloned() else { return };
+            self.map.remove(&old);
+            self.seen.remove(&old);
+        }
+    }
+}
 
 impl Cache {
     /// Draw the image at the URL with size `size`, animated if it is an APNG.
@@ -33,13 +54,25 @@ impl Cache {
         if !crate::imgload::animations() {
             return ui.add(egui::Image::new(url).fit_to_exact_size(size));
         }
-        if !self.0.contains_key(url) {
-            match ui.ctx().try_load_bytes(url) {
+        self.seen.insert(url.to_string(), ui.input(|i| i.time));
+        if let Some(frames) = self.work.get(url).and_then(|w| w.get()).cloned() {
+            self.work.remove(url);
+            let st = frames.map_or(State::Static, |f| State::Ready(textures(ui.ctx(), url, f)));
+            self.map.insert(url.to_string(), st);
+            self.trim();
+        }
+        if !self.map.contains_key(url) {
+            let bytes = if self.work.contains_key(url) { Ok(egui::load::BytesPoll::Pending { size: None }) } else { ui.ctx().try_load_bytes(url) };
+            let bytes = match bytes {
                 Ok(egui::load::BytesPoll::Ready { bytes, .. }) => {
-                    let st = decode(ui.ctx(), url, &bytes).map_or(State::Static, State::Ready);
-                    self.0.insert(url.to_string(), st);
+                    // Unpacking a sticker takes tens of milliseconds: the window does not wait.
+                    self.work.insert(url.to_string(), crate::util::Later::new(ui.ctx(), move || decode(&bytes)));
+                    Ok(egui::load::BytesPoll::Pending { size: None })
                 }
-                Ok(egui::load::BytesPoll::Pending { .. }) => {
+                other => other,
+            };
+            match bytes {
+                Ok(_) => {
                     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
                     ui.painter().circle_stroke(rect.center(), size.x * 0.15, ui.visuals().widgets.noninteractive.fg_stroke);
                     // The loader wakes only the main window, so the chat window checks by itself.
@@ -47,11 +80,11 @@ impl Cache {
                     return resp;
                 }
                 Err(_) => {
-                    self.0.insert(url.to_string(), State::Static);
+                    self.map.insert(url.to_string(), State::Static);
                 }
             }
         }
-        match self.0.get(url) {
+        match self.map.get(url) {
             Some(State::Ready(a)) => {
                 let t = ui.input(|i| i.time) % a.total;
                 let mut acc = 0.0;
@@ -78,7 +111,13 @@ impl Cache {
     }
 }
 
-fn decode(ctx: &egui::Context, url: &str, bytes: &[u8]) -> Option<Anim> {
+fn textures(ctx: &egui::Context, url: &str, frames: Vec<(egui::ColorImage, f64)>) -> Anim {
+    let total = frames.iter().map(|f| f.1).sum();
+    let frames = frames.into_iter().enumerate().map(|(i, (img, secs))| (ctx.load_texture(format!("{url}#{i}"), img, Default::default()), secs)).collect();
+    Anim { frames, total }
+}
+
+fn decode(bytes: &[u8]) -> Frames {
     use image::codecs::png::PngDecoder;
     use image::AnimationDecoder;
     let dec = PngDecoder::new(std::io::Cursor::new(bytes)).ok()?;
@@ -108,18 +147,16 @@ fn decode(ctx: &egui::Context, url: &str, bytes: &[u8]) -> Option<Anim> {
     // At most KEEP_FRAMES frames: skipped frames add their time to the kept one.
     let step = raw.len().div_ceil(KEEP_FRAMES);
     let mut frames = Vec::new();
-    let mut total = 0.0;
-    for (i, chunk) in raw.chunks(step).enumerate() {
+    for chunk in raw.chunks(step) {
         let secs: f64 = chunk.iter().map(|(_, s)| s).sum();
         let buf = &chunk[0].0;
         let img = egui::ColorImage::from_rgba_unmultiplied(
             [buf.width() as usize, buf.height() as usize],
             buf.as_raw(),
         );
-        frames.push((ctx.load_texture(format!("{url}#{i}"), img, Default::default()), secs));
-        total += secs;
+        frames.push((img, secs));
     }
-    Some(Anim { frames, total })
+    Some(frames)
 }
 
 #[cfg(test)]
@@ -129,8 +166,7 @@ mod tests {
     #[ignore]
     fn apng_frames() {
         let bytes = std::fs::read(std::env::var("VAPORUST_APNG").unwrap()).unwrap();
-        let ctx = eframe::egui::Context::default();
-        let a = super::decode(&ctx, "test", &bytes).expect("must be an animation");
-        println!("frames={} total={:.2}s", a.frames.len(), a.total);
+        let a = super::decode(&bytes).expect("must be an animation");
+        println!("frames={}", a.len());
     }
 }

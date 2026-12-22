@@ -14,6 +14,8 @@ pub struct Dialogs {
     pub topic: Option<(u32, String, String, String)>,
     /// Last shown action message (a new one becomes a popup notification).
     pub last_msg: Option<String>,
+    /// A review or a topic is on its way: a second click must not send it twice.
+    sending: bool,
 }
 
 fn window(title: &str) -> egui::Window<'_> {
@@ -41,6 +43,9 @@ impl LauncherApp {
 
     pub(crate) fn second_plan_dialogs(&mut self, ctx: &egui::Context, net: &NetState) {
         self.drain_ui_req();
+        if net.action_msg.is_some() {
+            self.dialogs.sending = false;
+        }
         if net.action_msg != self.dialogs.last_msg {
             if let Some(m) = &net.action_msg {
                 crate::popup::push(crate::popup::Kind::Info, "Vaporust", m.clone());
@@ -207,10 +212,12 @@ impl LauncherApp {
                     ui.radio_value(&mut r.up, false, tr!("Не рекомендую", "Not recommended"));
                 });
                 ui.add(egui::TextEdit::multiline(&mut r.text).desired_rows(8).desired_width(460.0).hint_text(tr!("Что понравилось, что нет", "What you liked and what you did not")));
-                ui.checkbox(&mut r.public, tr!("Виден всем (иначе - только друзьям)", "Visible to everyone (otherwise only to friends)"));
+                crate::theme::switch(ui, true, &mut r.public, tr!("Виден всем (иначе - только друзьям)", "Visible to everyone (otherwise only to friends)"));
                 ui.weak(tr!("Обзор появится на странице игры в магазине и в вашем профиле.", "The review appears on the game's store page and in your profile."));
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!r.text.trim().is_empty(), egui::Button::new(tr!("Опубликовать", "Publish"))).clicked() {
+                    if ui.add_enabled(!self.dialogs.sending && !r.text.trim().is_empty(), egui::Button::new(tr!("Опубликовать", "Publish"))).clicked() {
+                        self.net.lock().unwrap().action_msg = None;
+                        self.dialogs.sending = true;
                         let _ = self.tx.send(Cmd::ReviewSave { appid, review: MyReview { text: r.text.trim().to_string(), ..r.clone() } });
                     }
                     if ui.button(tr!("Закрыть", "Close")).clicked() {
@@ -235,7 +242,9 @@ impl LauncherApp {
                 ui.weak(tr!("Тема появится в «Общем обсуждении» игры, ее увидят все.", "The topic appears in the game's \"General Discussions\", everyone can see it."));
                 ui.horizontal(|ui| {
                     let ok = !title.trim().is_empty() && !text.trim().is_empty();
-                    if ui.add_enabled(ok, egui::Button::new(tr!("Создать тему", "Create topic"))).clicked() {
+                    if ui.add_enabled(ok && !self.dialogs.sending, egui::Button::new(tr!("Создать тему", "Create topic"))).clicked() {
+                        self.net.lock().unwrap().action_msg = None;
+                        self.dialogs.sending = true;
                         let _ = self.tx.send(Cmd::CreateTopic { appid, title: title.trim().to_string(), text: text.trim().to_string() });
                     }
                     if ui.button(tr!("Закрыть", "Close")).clicked() {

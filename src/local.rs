@@ -7,7 +7,6 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::{atomic::{AtomicBool, Ordering}, Mutex},
     thread,
     time::{Duration, Instant},
@@ -185,12 +184,22 @@ pub fn library_dirs(steam_dir: &Path) -> Vec<PathBuf> {
 pub fn free_space(dir: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    // Shown on pages that are drawn every frame: a sleeping disk or a network drive must not be
+    // asked each time.
+    static SEEN: Mutex<Vec<(PathBuf, std::time::Instant, Option<u64>)>> = Mutex::new(Vec::new());
+    if let Some((_, _, v)) = SEEN.lock().unwrap().iter().find(|(p, t, _)| p == dir && t.elapsed().as_secs() < 3) {
+        return *v;
+    }
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut free = 0u64;
     let ok = unsafe {
         GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut())
     };
-    (ok != 0).then_some(free)
+    let v = (ok != 0).then_some(free);
+    let mut seen = SEEN.lock().unwrap();
+    seen.retain(|(p, _, _)| p != dir);
+    seen.push((dir.to_path_buf(), std::time::Instant::now(), v));
+    v
 }
 
 #[cfg(not(windows))]
@@ -644,9 +653,7 @@ pub fn write_depot_versions(
     }
     let mut body = out.join("\n");
     body.push('\n');
-    let tmp = path.with_extension("acf.tmp");
-    fs::write(&tmp, body).map_err(|e| trf!("Не удалось записать файл игры: {e}", "Could not write the game file: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| trf!("Не удалось записать файл игры: {e}", "Could not write the game file: {e}"))
+    crate::util::write_atomic(path, body.as_bytes()).map_err(|e| trf!("Не удалось записать файл игры: {e}", "Could not write the game file: {e}"))
 }
 
 /// Open a folder in Explorer.
@@ -654,7 +661,7 @@ pub fn open_folder(dir: &Path) {
     // Explorer does not understand paths with "/" (that is how Steam writes its folder to the registry)
     // and opens "Documents" instead - convert to backslashes.
     let p = PathBuf::from(dir.to_string_lossy().replace('/', "\\"));
-    let _ = Command::new(crate::util::system_exe("explorer.exe")).arg(p).spawn();
+    let _ = crate::http::command(crate::util::system_exe("explorer.exe")).arg(p).spawn();
 }
 
 // ---------- Processes ----------
@@ -717,7 +724,7 @@ struct Procs {
 
 impl Procs {
     fn new() -> Self {
-        Self { sys: System::new() }
+        Self { sys: System::new().expect("process list") }
     }
 
     fn refresh(&mut self) {
@@ -908,7 +915,17 @@ mod freeze {
 /// File with the processes Vaporust froze: if Vaporust is closed or crashes during a game, the next
 /// start (or the exit itself) unfreezes them, otherwise Steam would stay hidden and "hung".
 fn frozen_file() -> Option<PathBuf> {
-    crate::errlog::path().map(|p| p.with_file_name("frozen_webhelper.txt"))
+    state_dir().map(|d| d.join("frozen_webhelper.txt"))
+}
+
+/// The data folder: notes of what has to be put back after a crash live there.
+pub fn state_dir() -> Option<PathBuf> {
+    crate::errlog::path().and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+/// When a process started (0 - no such process): with its number it names one process for good.
+pub fn process_started(pid: u32) -> u64 {
+    freeze::started(pid)
 }
 
 fn write_frozen(list: &[(u32, u64, bool)]) {
@@ -966,10 +983,15 @@ impl Frozen {
     fn freeze_new(&mut self, pids: Vec<u32>) {
         for pid in pids {
             let t = freeze::started(pid);
+            // Without the start time nobody could tell later that this is the same process, and it would
+            // stay frozen: left alone.
+            if t == 0 {
+                continue;
+            }
             // The same process = the same number AND start time; a new process with a reused number
             // is a different one (the old record is dropped: that process is gone).
             if let Some(i) = self.list.iter().position(|(p, _, _)| *p == pid) {
-                if self.list[i].1 == t && t != 0 {
+                if self.list[i].1 == t {
                     if self.soft {
                         freeze::trim(pid);
                     }
@@ -1052,7 +1074,7 @@ fn steam_busy(steam: &SteamInfo, secs: u64) -> bool {
 
 fn shutdown_steam(steam: &SteamInfo, procs: &mut Procs, set: &dyn Fn(&str)) {
     set(tr!("Закрываю Steam...", "Closing Steam..."));
-    let _ = Command::new(&steam.exe).arg("-shutdown").spawn();
+    let _ = crate::http::command(&steam.exe).arg("-shutdown").spawn();
     let never = AtomicBool::new(false);
     let mut closed = wait_until(Duration::from_secs(30), &never, || !procs.steam_running());
     // Still sending saves to the cloud or updating itself: wait up to 3 more minutes while it is busy.
@@ -1090,7 +1112,7 @@ fn start_hidden_steam(
     }
     reset_active_user();
     set(tr!("Запускаю Steam в урезанном режиме...", "Starting Steam in reduced mode..."));
-    Command::new(&steam.exe)
+    crate::http::command(&steam.exe)
         .args(if args.trim().is_empty() { DEFAULT_STEAM_ARGS } else { args }.split_whitespace())
         .spawn()
         .map_err(|e| trf!("Не удалось запустить Steam: {e}", "Could not start Steam: {e}"))?;
@@ -1173,7 +1195,7 @@ pub fn update_via_steam(
             if !nudged && started.elapsed() > Duration::from_secs(45) && info.bytes_downloaded == 0 {
                 nudged = true;
                 set(tr!("Steam не начал обновление сам - запускаю проверку файлов игры...", "Steam did not start the update itself - starting a file verification..."));
-                let _ = Command::new(&steam.exe)
+                let _ = crate::http::command(&steam.exe)
                     .arg(format!("steam://validate/{}", game.appid))
                     .spawn();
             }
@@ -1241,7 +1263,7 @@ pub fn run_chain(
     };
 
     set(tr!("Запускаю игру...", "Starting the game..."));
-    Command::new(&steam.exe)
+    crate::http::command(&steam.exe)
         .arg(opts.url.clone().unwrap_or_else(|| format!("steam://rungameid/{}", game.appid)))
         .spawn()
         .map_err(|e| trf!("Не удалось отправить команду запуска: {e}", "Could not send the launch command: {e}"))?;
@@ -1281,7 +1303,7 @@ pub fn run_chain(
             // The game may wait for a Steam window that is hidden (an agreement, a launch option,
             // a cloud conflict) or start through its own launcher from another folder. Closing Steam
             // would break both, so the Steam window is shown instead.
-            let _ = Command::new(&steam.exe).arg("steam://open/main").spawn();
+            let _ = crate::http::command(&steam.exe).arg("steam://open/main").spawn();
             return Err(tr!(
                 "Игра не появилась за 120 с. Открыл окно Steam: возможно, он что-то спрашивает. Steam оставлен открытым - закройте его кнопкой «Закрыть Steam», когда закончите.",
                 "The game did not appear within 120 s. The Steam window is opened: it may be asking something. Steam is left open - close it with the \"Close Steam\" button when you are done."
@@ -1333,10 +1355,12 @@ pub fn run_chain(
             // "Freeze and exit": only a full freeze survives without Vaporust (the soft one needs
             // its memory trimmed every 10 s). Asked once the list has not grown for two checks in
             // a row (Steam sometimes starts new webhelper processes right after the first freeze).
-            if frozen.len() == before && !frozen.list.is_empty() {
+            if fresh.is_empty() && !frozen.list.is_empty() {
                 stable_checks += 1;
-                if opts.freeze_exit && !opts.freeze_soft && stable_checks >= 2 {
+                if opts.freeze_exit && !opts.freeze_soft && stable_checks == 2 {
                     DETACH_ASK.store(true, Ordering::Relaxed);
+                    // Wakes the window (it may be idle or in the tray): it closes the program.
+                    set(tr!("steamwebhelper заморожен, Vaporust закрывается...", "steamwebhelper is frozen, Vaporust is closing..."));
                 }
             } else {
                 stable_checks = 0;
@@ -1348,6 +1372,11 @@ pub fn run_chain(
                 ));
             }
         }
+    }
+    // "Freeze and exit": the program is closing and leaves the browser frozen. A frozen Steam cannot
+    // shut down, so it is left alone (the next start unfreezes it).
+    if KEEP_FROZEN.load(Ordering::Relaxed) {
+        return Ok(String::new());
     }
     // The result of freezing for "Settings": what the browser took before and while frozen.
     if web_before > 0 {
@@ -1606,9 +1635,7 @@ pub fn edit_depot_lists(path: &Path, e: &DepotEdit) -> Result<(), String> {
     }
     let mut body = out.join("\n");
     body.push('\n');
-    let tmp = path.with_extension("acf.tmp");
-    fs::write(&tmp, body).map_err(|err| trf!("Не удалось записать файл игры: {err}", "Could not write the game file: {err}"))?;
-    fs::rename(&tmp, path).map_err(|err| trf!("Не удалось записать файл игры: {err}", "Could not write the game file: {err}"))
+    crate::util::write_atomic(path, body.as_bytes()).map_err(|err| trf!("Не удалось записать файл игры: {err}", "Could not write the game file: {err}"))
 }
 
 #[cfg(test)]
@@ -1716,9 +1743,7 @@ pub fn set_steam_offline(steam_dir: &Path, on: bool) -> Result<bool, String> {
     }
     let mut body = out.join("\n");
     body.push('\n');
-    let tmp = path.with_extension("vdf.tmp");
-    fs::write(&tmp, body).map_err(|e| trf!("Не удалось записать loginusers.vdf: {e}", "Could not write loginusers.vdf: {e}"))?;
-    fs::rename(&tmp, &path).map_err(|e| trf!("Не удалось записать loginusers.vdf: {e}", "Could not write loginusers.vdf: {e}"))?;
+    crate::util::write_atomic(&path, body.as_bytes()).map_err(|e| trf!("Не удалось записать loginusers.vdf: {e}", "Could not write loginusers.vdf: {e}"))?;
     Ok(true)
 }
 
@@ -1865,7 +1890,8 @@ pub fn game_alive(dir: &Path) -> bool {
 
 #[cfg(windows)]
 fn close_windows_of(pids: &[u32]) {
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
     };
@@ -1909,7 +1935,7 @@ mod stop_tests {
                 }
             }
         }
-        let mut a = Command::new(dir.join("notepad.exe")).spawn().unwrap();
+        let mut a = crate::http::command(dir.join("notepad.exe")).spawn().unwrap();
         thread::sleep(Duration::from_secs(2));
         assert_eq!(stop_game(&dir, false), 1);
         thread::sleep(Duration::from_secs(2));
@@ -1917,7 +1943,7 @@ mod stop_tests {
         let mut b = {
             use std::os::windows::process::CommandExt;
             // CREATE_NO_WINDOW: the process has no windows at all.
-            Command::new(dir.join("cmd.exe")).args(["/c", "ping -n 60 127.0.0.1 >nul"]).creation_flags(0x0800_0000).spawn().unwrap()
+            crate::http::command(dir.join("cmd.exe")).args(["/c", "ping -n 60 127.0.0.1 >nul"]).creation_flags(0x0800_0000).spawn().unwrap()
         };
         thread::sleep(Duration::from_secs(2));
         stop_game(&dir, false);
@@ -1960,10 +1986,12 @@ pub fn relink_game(steam_dir: &Path, game: &Game, dest_lib: &Path) -> Result<Pat
     if dest.exists() {
         return Err(tr!("В той библиотеке у игры уже есть свой appmanifest.", "The game already has its own appmanifest in that library.").into());
     }
-    let tmp = dest.with_extension("acf.tmp");
-    fs::copy(&src, &tmp).map_err(|e| trf!("Не удалось записать appmanifest: {e}", "Could not write appmanifest: {e}"))?;
-    fs::rename(&tmp, &dest).map_err(|e| trf!("Не удалось записать appmanifest: {e}", "Could not write appmanifest: {e}"))?;
-    fs::remove_file(&src).map_err(|e| trf!("Не удалось убрать старый appmanifest: {e}", "Could not remove the old appmanifest: {e}"))?;
+    crate::util::copy_atomic(&src, &dest).map_err(|e| trf!("Не удалось записать appmanifest: {e}", "Could not write appmanifest: {e}"))?;
+    if let Err(e) = fs::remove_file(&src) {
+        // Never two records of one game: the new one goes away.
+        let _ = fs::remove_file(&dest);
+        return Err(trf!("Не удалось убрать старый appmanifest: {e}", "Could not remove the old appmanifest: {e}"));
+    }
     // Library game lists: Steam will recount them anyway, but let them be right from the start.
     let _ = move_app_in_libraryfolders(steam_dir, game.appid, dest_lib);
     Ok(dest_common)
@@ -2021,9 +2049,7 @@ fn move_app_in_libraryfolders(steam_dir: &Path, appid: u32, dest_lib: &Path) -> 
     if !backup.exists() {
         let _ = fs::copy(&path, &backup);
     }
-    let tmp = path.with_extension("vdf.tmp");
-    fs::write(&tmp, out.join("\n") + "\n").map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    crate::util::write_atomic(&path, (out.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -2150,7 +2176,8 @@ fn other_owner(steamapps: &Path, appid: u32, installdir: &str) -> Option<String>
         if !f.starts_with("appmanifest_") || !(f.ends_with(".acf") || f.ends_with(STASH_EXT)) {
             continue;
         }
-        let Ok(text) = fs::read_to_string(e.path()) else { continue };
+        // A record that cannot be read may belong to a game in the same folder: better not to delete.
+        let Ok(text) = fs::read_to_string(e.path()) else { return Some(f) };
         let (mut id, mut dir, mut name) = (None, None, None);
         for (k, v) in text.lines().filter_map(kv) {
             match k.as_str() {
@@ -2269,9 +2296,7 @@ pub fn set_acf_top(path: &Path, key: &str, value: &str) -> Result<(), String> {
     }
     let mut body = out.join("\n");
     body.push('\n');
-    let tmp = path.with_extension("acf.tmp");
-    fs::write(&tmp, body).map_err(|e| trf!("Не удалось записать файл игры: {e}", "Could not write the game file: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| trf!("Не удалось записать файл игры: {e}", "Could not write the game file: {e}"))
+    crate::util::write_atomic(path, body.as_bytes()).map_err(|e| trf!("Не удалось записать файл игры: {e}", "Could not write the game file: {e}"))
 }
 
 #[cfg(test)]
@@ -2365,9 +2390,7 @@ pub fn add_library(steam_dir: &Path, folder: &Path) -> Result<PathBuf, String> {
     if !backup.exists() {
         let _ = fs::copy(&vdf, &backup);
     }
-    let tmp = vdf.with_extension("vdf.tmp");
-    fs::write(&tmp, body).map_err(|e| trf!("не удалось записать libraryfolders.vdf: {e}", "could not write libraryfolders.vdf: {e}"))?;
-    fs::rename(&tmp, &vdf).map_err(|e| trf!("не удалось записать libraryfolders.vdf: {e}", "could not write libraryfolders.vdf: {e}"))?;
+    crate::util::write_atomic(&vdf, body.as_bytes()).map_err(|e| trf!("не удалось записать libraryfolders.vdf: {e}", "could not write libraryfolders.vdf: {e}"))?;
     Ok(folder.to_path_buf())
 }
 
@@ -2450,15 +2473,25 @@ pub fn unstage(library: &Path, appid: u32) -> Result<(), String> {
     }
     let from = staging.join("steamapps").join("common").join(&installdir);
     let to = library.join("steamapps").join("common").join(&installdir);
-    if to.exists() {
+    let moving = from.exists();
+    if moving && to.exists() {
         return Err(trf!("папка {} уже есть в библиотеке", "folder {} is already in the library", to.display()));
     }
+    let acf_to = library.join("steamapps").join(format!("appmanifest_{appid}.acf"));
+    if acf_to.exists() {
+        return Err(trf!("файл {} уже есть в библиотеке", "file {} is already in the library", acf_to.display()));
+    }
     fs::create_dir_all(library.join("steamapps").join("common")).map_err(|e| e.to_string())?;
-    if from.exists() {
+    if moving {
         fs::rename(&from, &to).map_err(|e| trf!("перенос папки игры: {e}", "moving the game folder: {e}"))?;
     }
-    let acf_to = library.join("steamapps").join(format!("appmanifest_{appid}.acf"));
-    fs::rename(&acf, &acf_to).map_err(|e| trf!("перенос appmanifest: {e}", "moving appmanifest: {e}"))?;
+    if let Err(e) = fs::rename(&acf, &acf_to) {
+        // Back as it was, so the next try starts from the same place.
+        if moving {
+            let _ = fs::rename(&to, &from);
+        }
+        return Err(trf!("перенос appmanifest: {e}", "moving appmanifest: {e}"));
+    }
     let _ = fs::remove_dir_all(staging.join("steamapps").join("downloading").join(appid.to_string()));
     // An empty temporary library is no longer needed.
     let left = fs::read_dir(staging.join("steamapps").join("common")).map(|mut d| d.next().is_none()).unwrap_or(true);
@@ -2502,9 +2535,14 @@ pub fn to_staging(library: &Path, appid: u32) -> Result<(), String> {
     if installdir.is_empty() || installdir.contains("..") || installdir.contains(['\\', '/']) {
         return Err(tr!("странное имя папки игры", "strange game folder name").into());
     }
+    // Several games in one folder (Half-Life and its expansions): the others would lose their files.
+    if let Some(name) = other_owner(&apps, appid, &installdir) {
+        return Err(trf!("в этой же папке стоит игра «{name}»", "the game \"{name}\" is in the same folder"));
+    }
     let from = apps.join("common").join(&installdir);
     let to = st.join("common").join(&installdir);
-    if from.exists() {
+    let moving = from.exists();
+    if moving {
         if to.exists() {
             // A piece of an earlier attempt. If the temporary folder has no appmanifest of this game, the
             // piece belongs to nothing: it is moved aside (VaporustStaging\old), not deleted, and the
@@ -2520,12 +2558,17 @@ pub fn to_staging(library: &Path, appid: u32) -> Result<(), String> {
         }
         fs::rename(&from, &to).map_err(|e| trf!("перенос папки игры: {e}", "moving the game folder: {e}"))?;
     }
+    if let Err(e) = fs::rename(&src, st.join(format!("appmanifest_{appid}.acf"))) {
+        if moving {
+            let _ = fs::rename(&to, &from);
+        }
+        return Err(trf!("перенос appmanifest: {e}", "moving appmanifest: {e}"));
+    }
     let dl = apps.join("downloading").join(appid.to_string());
     if dl.exists() {
         let _ = fs::create_dir_all(st.join("downloading"));
         let _ = fs::rename(&dl, st.join("downloading").join(appid.to_string()));
     }
-    fs::rename(&src, st.join(format!("appmanifest_{appid}.acf"))).map_err(|e| trf!("перенос appmanifest: {e}", "moving appmanifest: {e}"))?;
     Ok(())
 }
 

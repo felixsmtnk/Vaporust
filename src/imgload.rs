@@ -70,10 +70,15 @@ fn max_from(uri: &str) -> Option<u32> {
     uri[i + MAX.len()..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
+/// A GIF by its address, also with a query after it ("a.gif?t=1").
+fn is_gif(url: &str) -> bool {
+    url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase().ends_with(".gif")
+}
+
 /// URL of a GIF that is always shown still (item grids: dozens of animations at once
 /// would take hundreds of megabytes).
 pub fn still(url: &str) -> String {
-    if url.to_ascii_lowercase().ends_with(".gif") {
+    if is_gif(url) && !url.contains(STILL) {
         format!("{url}{STILL}")
     } else {
         url.to_string()
@@ -82,7 +87,7 @@ pub fn still(url: &str) -> String {
 
 /// Image URL with the animation setting applied: with animations off a GIF is shown still.
 pub fn still_if_needed(url: &str) -> String {
-    if !animations() && url.to_ascii_lowercase().ends_with(".gif") {
+    if !animations() && is_gif(url) && !url.contains(STILL) {
         format!("{url}{STILL}")
     } else {
         url.to_string()
@@ -132,7 +137,7 @@ fn pump(st: &Arc<Mutex<HttpState>>, ctx: &egui::Context) {
         std::thread::spawn(move || {
             // Stop early when the section was closed and the picture is no longer wanted.
             let alive = || matches!(st2.lock().cache.get(&uri), Some(Http::Running));
-            let entry = match crate::util::http_get_limited(&fetch, MAX_DOWNLOAD, &alive) {
+            let entry = match crate::http::get(&fetch, MAX_DOWNLOAD, &alive) {
                 Ok((bytes, mime)) => Http::Ready(bytes.into(), mime),
                 Err(e) => Http::Failed(e),
             };

@@ -76,6 +76,11 @@ impl Ctx<'_> {
     fn needs_update(&self, r: &Row) -> bool {
         r.needs_update || self.net.updates.as_ref().is_some_and(|u| u.contains(&r.appid))
     }
+    /// Whether "Play" works now: a download holds back Steam games only (their files may be written).
+    fn can_play(&self, r: &Row) -> bool {
+        r.ready && !self.launching && (!self.installing || crate::custom::is_custom(r.appid))
+    }
+
     fn installing_now(&self, appid: u32) -> bool {
         self.net.install.as_ref().is_some_and(|i| i.active() && i.appid == appid)
     }
@@ -165,7 +170,7 @@ pub fn list(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, sort: &mu
             } else if c.queued.contains(&r.appid) {
                 (tr!("в очереди", "queued"), theme::ACCENT())
             } else if r.ready && c.needs_update(r) {
-                (tr!("есть обновление", "update available"), egui::Color32::from_rgb(230, 170, 60))
+                (tr!("есть обновление", "update available"), crate::theme::WARN)
             } else if r.ready {
                 (tr!("установлена", "installed"), egui::Color32::from_rgb(120, 190, 80))
             } else if r.installed {
@@ -182,7 +187,7 @@ pub fn list(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, sort: &mu
             cell(&p, rect.left() + xs[4] + 6.0, size_w - 10.0, size, small.clone(), theme::WEAK);
             collections_menu(&resp, r, c, &mut out);
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if resp.double_clicked() && r.ready && !c.launching && !c.installing {
+            if resp.double_clicked() && c.can_play(r) {
                 out = Some(Action::Play(r.appid));
             } else if resp.double_clicked() && !r.ready && c.logged_in && !c.installing_now(r.appid) && !crate::custom::is_custom(r.appid) {
                 // As in Steam: double click on a non-installed game - offer to install.
@@ -282,7 +287,8 @@ pub fn grid(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, shelves: 
             if !kinds.is_empty() {
                 let text = tr!("+ Добавить полку", "+ Add shelf");
                 let g = lab.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.5), theme::TEXT2);
-                let r = egui::Rect::from_min_size(egui::pos2(right - g.size().x - 6.0, lab.max_rect().top() + 3.0), egui::vec2(g.size().x + 6.0, 20.0));
+                // On one line with "ALL GAMES".
+                let r = egui::Rect::from_min_size(egui::pos2(right - g.size().x - 6.0, lab.max_rect().top() - 2.0), egui::vec2(g.size().x + 6.0, 20.0));
                 let resp = lab.interact(r, lab.id().with("add_shelf"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let col = if resp.hovered() { egui::Color32::WHITE } else { theme::TEXT2 };
                 lab.painter().galley_with_override_text_color(egui::pos2(r.left() + 3.0, r.center().y - g.size().y / 2.0), g, col);
@@ -360,7 +366,7 @@ fn tile_ui(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, tile: egui::Vec
     // clicking the rest of the cover - the game page.
     let hover = resp.hovered();
     let mut button_hit: Option<Action> = None;
-    let can_play = r.ready && !c.launching && !c.installing;
+    let can_play = c.can_play(r);
     let can_install = !r.installed && c.logged_in && !c.installing_now(r.appid) && !crate::custom::is_custom(r.appid);
     if hover && (can_play || can_install) {
         let s = 34.0 * (1.0 + 0.03 * t);
@@ -421,7 +427,7 @@ fn collections_menu(resp: &egui::Response, r: &Row, c: &Ctx, out: &mut Option<Ac
         };
         let custom = crate::custom::is_custom(r.appid);
         if r.installed {
-            item(ui, r.ready && !c.launching, tr!("Играть", "Play"), Action::Play(r.appid));
+            item(ui, c.can_play(r), tr!("Играть", "Play"), Action::Play(r.appid));
         } else if c.logged_in && !custom {
             item(ui, !c.installing_now(r.appid), tr!("Установить", "Install"), Action::Install(r.appid, r.name.clone()));
         }
@@ -548,7 +554,7 @@ pub fn sidebar(ui: &mut egui::Ui, rows: &[Row], c: &Ctx, covers: &Covers, select
             collections_menu(&resp, r, c, &mut out);
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             let resp = if cut { resp.on_hover_text(&r.name) } else { resp };
-            if resp.double_clicked() && r.ready && !c.launching && !c.installing {
+            if resp.double_clicked() && c.can_play(r) {
                 out = Some(Action::Play(r.appid));
             } else if resp.double_clicked() && !r.ready && c.logged_in && !c.installing_now(r.appid) && !crate::custom::is_custom(r.appid) {
                 // As in Steam: double click on a non-installed game - offer to install.
@@ -574,7 +580,7 @@ fn big_main_button(ui: &mut egui::Ui, r: &Row, c: &Ctx, out: &mut Option<Action>
     } else if r.ready && c.launching && c.status_app == Some(r.appid) {
         theme::action_button(ui, tr!("Запуск...", "Starting..."), theme::PLAY, theme::PLAY_DARK, Some(theme::icon_play), false);
     } else if r.ready {
-        let ok = !c.launching && !c.installing;
+        let ok = c.can_play(r);
         let b = theme::action_button(ui, tr!("Играть", "Play"), theme::PLAY, theme::PLAY_DARK, Some(theme::icon_play), ok)
             .on_disabled_hover_text(tr!("Недоступно, пока идет запуск или установка", "Unavailable while a launch or installation is in progress"));
         if b.clicked() {
@@ -616,27 +622,27 @@ fn big_main_button(ui: &mut egui::Ui, r: &Row, c: &Ctx, out: &mut Option<Action>
 
 /// A stat of the play bar: an icon, a capital label and the value under it; optionally a small bar.
 fn stat(ui: &mut egui::Ui, icon: Option<theme::Icon>, label: &str, value: String, progress: Option<f32>) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 7.0;
-        if let Some(f) = icon {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-            f(ui.painter(), r, theme::WEAK);
-        }
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(egui::Label::new(theme::spaced(&label.to_uppercase(), theme::semibold(12.0), theme::TEXT2, 0.8)).selectable(false));
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(value).size(12.0).color(theme::WEAK));
-                if let Some(f) = progress {
-                    let (rr, _) = ui.allocate_exact_size(egui::vec2(56.0, 4.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rr, 2.0, egui::Color32::from_rgb(14, 20, 27));
-                    let mut done = rr;
-                    done.set_width(rr.width() * f.clamp(0.0, 1.0));
-                    ui.painter().rect_filled(done, 2.0, theme::ACCENT());
-                }
-            });
-        });
-    });
+    // Painted in a plate of a fixed height: nested rows and columns put each stat at its own height.
+    let head = ui.painter().layout_job(theme::spaced(&label.to_uppercase(), theme::semibold(12.0), theme::TEXT2, 0.8));
+    let val = ui.painter().layout_no_wrap(value, egui::FontId::proportional(12.0), theme::WEAK);
+    let icon_w = if icon.is_some() { 25.0 } else { 0.0 };
+    let bar_w = if progress.is_some() { 64.0 } else { 0.0 };
+    let w = icon_w + head.size().x.max(val.size().x + bar_w);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::hover());
+    let p = ui.painter();
+    if let Some(f) = icon {
+        f(p, egui::Rect::from_center_size(egui::pos2(r.left() + 9.0, r.center().y), egui::vec2(18.0, 18.0)), theme::WEAK);
+    }
+    let x = r.left() + icon_w;
+    let (hh, vh, vw) = (head.size().y, val.size().y, val.size().x);
+    let top = r.center().y - (hh + vh + 1.0) / 2.0;
+    p.galley(egui::pos2(x, top), head, theme::TEXT2);
+    p.galley(egui::pos2(x, top + hh + 1.0), val, theme::WEAK);
+    if let Some(f) = progress {
+        let bar = egui::Rect::from_min_size(egui::pos2(x + vw + 8.0, top + hh + vh / 2.0 - 1.0), egui::vec2(56.0, 4.0));
+        p.rect_filled(bar, 2.0, theme::TRACK);
+        p.rect_filled(bar.with_max_x(bar.left() + bar.width() * f.clamp(0.0, 1.0)), 2.0, theme::ACCENT());
+    }
 }
 
 /// A box of the right column of the game page: a capital title and a plate.
@@ -802,7 +808,7 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
         ui.horizontal(|ui| {
             ui.add_space(pad);
             egui::Frame::none().fill(egui::Color32::from_rgb(38, 45, 54)).rounding(2.0).inner_margin(egui::Margin::symmetric(6.0, 0.0)).show(ui, |ui| {
-                ui.set_width(ui.available_width() - pad - 12.0);
+                ui.set_width(ui.available_width() - pad);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
                     let mut link = |ui: &mut egui::Ui, text: &str, hint: &str, act: Action| {
@@ -837,7 +843,7 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                         if steam_game {
                             let support = d.support.map(str::to_string).unwrap_or_else(|| format!("https://help.steampowered.com/wizard/HelpWithGame/?appid={}", r.appid));
                             if ui.button(tr!("Поддержка", "Support")).on_hover_text(tr!("Поддержка игры: сайт разработчика или помощь Steam", "Game support: the developer's website or Steam Support")).clicked() {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(support));
+                                crate::util::open_url(ui.ctx(), support);
                                 ui.close_menu();
                             }
                             if let Some(t) = d.trailer {
@@ -871,10 +877,11 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
         let right_w = if two { (total * 0.36).clamp(260.0, 380.0) } else { total };
         let left_w = if two { total - right_w - 18.0 } else { total };
         ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(pad);
             ui.vertical(|ui| {
                 ui.set_width(left_w);
-                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
                 left_column(ui, r, c, d, &mut out);
                 if !two {
                     ui.add_space(10.0);
@@ -885,7 +892,7 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                 ui.add_space(18.0);
                 ui.vertical(|ui| {
                     ui.set_width(right_w);
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
                     right_column(ui, r, c, d, &mut out);
                 });
             }
@@ -966,7 +973,7 @@ fn left_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opti
                     ui.add(egui::Label::new(egui::RichText::new(&n.title).font(theme::semibold(14.0)).color(theme::TEXT)).wrap());
                     let text = crate::store::unglue(&crate::store::plain_text(&n.contents));
                     if !text.is_empty() {
-                        let short: String = text.chars().take(260).collect();
+                        let short = crate::util::excerpt(&text, 260);
                         ui.add(egui::Label::new(egui::RichText::new(short).size(12.0).color(theme::WEAK)).wrap());
                     }
                 });
@@ -975,7 +982,7 @@ fn left_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opti
                     ui.painter().rect_stroke(card.response.rect, 2.0, egui::Stroke::new(1.0_f32, theme::BUTTON_HOVER()));
                 }
                 if resp.clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(&n.url));
+                    crate::util::open_url(ui.ctx(), &n.url);
                 }
                 ui.add_space(10.0);
             }
@@ -995,9 +1002,9 @@ fn left_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opti
         ui.label(egui::RichText::new(trf!("Получена {when} ({how})", "Acquired {when} ({how})")).size(12.0).color(theme::DIM));
         if let Some(h) = crate::refund::hint(lic, r.playtime_min.unwrap_or(0), chrono::Utc::now().timestamp()) {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(egui::Color32::from_rgb(230, 170, 60), h);
+                ui.colored_label(crate::theme::WARN, h);
                 if ui.small_button(tr!("Оформить возврат", "Request a refund")).on_hover_text(tr!("Страница поддержки Steam для этой игры", "Steam Support page for this game")).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://help.steampowered.com/wizard/HelpWithGame/?appid={}", r.appid)));
+                    crate::util::open_url(ui.ctx(), format!("https://help.steampowered.com/wizard/HelpWithGame/?appid={}", r.appid));
                 }
             });
         }
@@ -1055,7 +1062,7 @@ fn right_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opt
             ui.label(egui::RichText::new(trf!("Получено {done}/{} ({:.0}%)", "You've unlocked {done}/{} ({:.0}%)", list.len(), pct * 100.0)).size(12.5).color(theme::TEXT));
             ui.add_space(4.0);
             let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
-            ui.painter().rect_filled(bar, 3.0, egui::Color32::from_rgb(14, 20, 27));
+            ui.painter().rect_filled(bar, 3.0, crate::theme::TRACK);
             let mut f = bar;
             f.set_width(bar.width() * pct);
             ui.painter().rect_filled(f, 3.0, theme::ACCENT());
@@ -1173,8 +1180,8 @@ pub enum ShelfEdit {
 /// A shelf caption as in Steam: the title with a caret opens the choice of what the shelf shows,
 /// the menu also moves and removes it; the "x" on the right removes the shelf.
 fn shelf_header(ui: &mut egui::Ui, i: usize, n: usize, shelf: &Shelf, kinds: &[(String, String)], out: &mut Option<Action>) {
-    let font = theme::semibold(15.0);
-    let g = ui.painter().layout_no_wrap(shelf.title.clone(), font, theme::SECTION);
+    // The same small capitals as "ALL GAMES" under the shelves.
+    let g = ui.painter().layout_job(theme::spaced(&shelf.title.to_uppercase(), theme::semibold(12.5), theme::SECTION, 1.0));
     let top = ui.max_rect().top();
     let left = ui.max_rect().left();
     let right = ui.max_rect().right();

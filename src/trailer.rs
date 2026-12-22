@@ -15,7 +15,7 @@ pub fn open(ctx: &egui::Context, url: &str, title: &str) {
         *REQ.lock().unwrap() = Some((url.to_string(), title.to_string()));
         ctx.request_repaint();
     } else {
-        ctx.open_url(egui::OpenUrl::new_tab(url));
+        crate::util::open_url(ctx, url);
     }
 }
 
@@ -51,6 +51,8 @@ pub struct TrailerWin {
     title: String,
     /// The slider is being dragged: the position it shows (seek on release).
     drag: Option<f64>,
+    /// The failure is already in the log.
+    logged: bool,
 }
 
 fn clock(t: f64) -> String {
@@ -62,7 +64,7 @@ fn clock(t: f64) -> String {
 pub fn tick(ctx: &egui::Context, win: &mut Option<TrailerWin>, volume: &mut f32) {
     if let Some((url, title)) = REQ.lock().unwrap().take() {
         let opts = video::Options { autoplay: true, muted: false, volume: *volume, looping: false, width: 854 };
-        *win = Some(TrailerWin { player: video::Player::new(runtime().handle(), ctx, source(&url), opts), url, title, drag: None });
+        *win = Some(TrailerWin { player: video::Player::new(runtime().handle(), ctx, source(&url), opts), url, title, drag: None, logged: false });
     }
     let Some(w) = win.as_mut() else { return };
     let mut close = false;
@@ -94,12 +96,12 @@ pub fn tick(ctx: &egui::Context, win: &mut Option<TrailerWin>, volume: &mut f32)
                         egui::FontId::proportional(13.0),
                         crate::theme::WEAK,
                     );
-                    if !why.is_empty() {
-                        crate::errlog::write("трейлер", &why);
+                    if !why.is_empty() && !std::mem::replace(&mut w.logged, true) {
+                        crate::errlog::write(tr!("трейлер", "trailer"), &why);
                     }
                 }
                 _ => {
-                    if let Some((tex, size)) = w.player.texture() {
+                    if let Some((tex, size)) = w.player.texture().filter(|(_, s)| s.x > 0.0 && s.y > 0.0) {
                         // Keep the picture's proportions inside the window.
                         let scale = (area.width() / size.x).min(area.height() / size.y);
                         let r = egui::Rect::from_center_size(area.center(), size * scale);
@@ -119,7 +121,6 @@ pub fn tick(ctx: &egui::Context, win: &mut Option<TrailerWin>, volume: &mut f32)
     if close {
         // Dropping the player stops the download, the decoders and the sound.
         *win = None;
-        ctx.forget_all_images();
     }
 }
 
@@ -141,7 +142,7 @@ fn controls(ui: &mut egui::Ui, w: &mut TrailerWin, volume: &mut f32) {
         // Right side first, then the slider fills what is left.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button(tr!("В браузере", "In the browser")).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(&w.url));
+                crate::util::open_url(ui.ctx(), &w.url);
             }
             let q = w.player.qualities();
             if q.len() > 1 {

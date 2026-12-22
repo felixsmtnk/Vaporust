@@ -27,7 +27,7 @@ impl GameScripts {
 }
 
 fn command(text: &str, appid: u32, name: &str, dir: &Path) -> Command {
-    let mut c = Command::new(crate::util::system_exe("cmd.exe"));
+    let mut c = crate::http::command(crate::util::system_exe("cmd.exe"));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -48,7 +48,7 @@ fn command(text: &str, appid: u32, name: &str, dir: &Path) -> Command {
 
 /// Run the "before launch" command and wait for it (at most 2 minutes).
 /// Ok(None) - all good, Ok(Some(text)) - a warning (the launch continues).
-pub fn run_before(s: &GameScripts, appid: u32, name: &str, dir: &Path) -> Option<String> {
+pub fn run_before(s: &GameScripts, appid: u32, name: &str, dir: &Path, cancel: &std::sync::atomic::AtomicBool) -> Option<String> {
     let text = s.before.trim();
     if text.is_empty() {
         return None;
@@ -67,6 +67,7 @@ pub fn run_before(s: &GameScripts, appid: u32, name: &str, dir: &Path) -> Option
             Ok(None) if start.elapsed() > Duration::from_secs(120) => {
                 return Some(tr!("Команда перед запуском идет дольше 2 минут: запускаю игру, не дожидаясь ее.", "The pre-launch command takes longer than 2 minutes: starting the game without waiting for it.").into())
             }
+            Ok(None) if cancel.load(std::sync::atomic::Ordering::Relaxed) => return None, // "Stop watching": no more waiting
             Ok(None) => std::thread::sleep(Duration::from_millis(200)),
             Err(e) => return Some(trf!("Команда перед запуском: {e}", "Pre-launch command: {e}")),
         }
@@ -94,7 +95,8 @@ mod tests {
             before: "echo %VAPORUST_APPID% %VAPORUST_GAME_NAME%> before.txt".into(),
             after: "echo done> \"after file.txt\"".into(),
         };
-        assert_eq!(run_before(&s, 70, "Half-Life", &dir), None);
+        let go = std::sync::atomic::AtomicBool::new(false);
+        assert_eq!(run_before(&s, 70, "Half-Life", &dir, &go), None);
         assert_eq!(std::fs::read_to_string(dir.join("before.txt")).unwrap().trim(), "70 Half-Life");
         assert_eq!(run_after(&s, 70, "Half-Life", &dir), None);
         let t = Instant::now();
@@ -103,7 +105,7 @@ mod tests {
         }
         assert!(dir.join("after file.txt").exists());
         let bad = GameScripts { before: "exit 3".into(), ..Default::default() };
-        assert!(run_before(&bad, 70, "x", &dir).unwrap().contains("кодом 3"));
+        assert!(run_before(&bad, 70, "x", &dir, &go).unwrap().contains("кодом 3"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

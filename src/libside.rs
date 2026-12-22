@@ -145,11 +145,8 @@ impl LauncherApp {
                                 }
                                 ui.separator();
                                 for c in colls {
-                                    ui.selectable_value(
-                                        &mut self.collection,
-                                        Some(c.id.clone()),
-                                        format!("{} ({})", c.name, c.apps.len()),
-                                    );
+                                    let text = format!("{} ({})", c.name, self.coll_len(c, net));
+                                    ui.selectable_value(&mut self.collection, Some(c.id.clone()), text);
                                 }
                             })
                             .response
@@ -220,9 +217,9 @@ impl LauncherApp {
             });
         }
         self.genre_combo(ui, net, toolbar);
-        ui.checkbox(&mut self.only_installed, tr!("Только установленные", "Installed only"));
+        theme::switch(ui, true, &mut self.only_installed, tr!("Только установленные", "Installed only"));
         if let Some(e) = &net.collections_error {
-            ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+            ui.colored_label(crate::theme::ERROR, e);
         }
     }
 
@@ -230,7 +227,11 @@ impl LauncherApp {
     /// all library games are requested (50 per request).
     pub(crate) fn genre_combo(&mut self, ui: &mut egui::Ui, net: &NetState, toolbar: bool) {
         let ids: Vec<u32> = self.row_map(net).keys().copied().filter(|id| *id < crate::custom::BASE).collect();
-        let (genres, loaded) = {
+        // Counted only while the list is open (and once when it opens).
+        let open = ui.memory(|m| m.is_popup_open(ui.make_persistent_id("genre").with("popup")));
+        let (genres, loaded) = if !open {
+            (Vec::new(), 0)
+        } else {
             let st = net.store.lock().unwrap();
             let mut count: std::collections::HashMap<String, usize> = Default::default();
             let mut loaded = 0;
@@ -335,12 +336,12 @@ impl LauncherApp {
                     }
                     ui.separator();
                     theme::caps_title(ui, tr!("Фильтры", "Filters"), None);
-                    ui.checkbox(&mut self.only_installed, tr!("Только установленные", "Installed only"));
+                    theme::switch(ui, true, &mut self.only_installed, tr!("Только установленные", "Installed only"));
                     self.genre_combo(ui, net, false);
                 });
             });
             if let Some(e) = &net.collections_error {
-                ui.colored_label(egui::Color32::from_rgb(230, 110, 110), e);
+                ui.colored_label(crate::theme::ERROR, e);
             }
         });
         // In the table view games are already shown as the table on the right - a second list is not needed.

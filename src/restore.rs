@@ -115,20 +115,34 @@ impl LauncherApp {
         }
 
         // 4. Temporary download folders - to the Recycle Bin (recoverable).
+        let mut kept = Vec::new();
         for (dir, _) in &plan.staging {
-            match crate::storage::to_recycle_bin(&[dir.as_path()]) {
+            let gone = crate::storage::to_recycle_bin(&[dir.as_path()]);
+            if gone.is_err() || dir.exists() {
+                kept.push(dir.clone());
+            }
+            match gone {
                 Ok(()) => report.push(trf!("Папка {} перемещена в Корзину.", "Folder {} moved to the Recycle Bin.", local::pretty_path(dir))),
                 Err(e) => errors.push(trf!("Папку {} убрать не удалось: {e}", "Could not remove folder {}: {e}", local::pretty_path(dir))),
             }
         }
         if !plan.staging.is_empty() {
-            for (appid, _) in std::mem::take(&mut self.settings.staged) {
+            for (appid, lib) in std::mem::take(&mut self.settings.staged) {
+                // The folder is still there: Vaporust keeps knowing whose files are in it.
+                if kept.contains(&local::staging_dir(std::path::Path::new(&lib))) {
+                    self.settings.staged.insert(appid, lib);
+                    continue;
+                }
                 self.settings.downloads.retain(|q| q.appid != appid);
                 if self.settings.current_download.as_ref().is_some_and(|q| q.appid == appid) {
                     self.settings.current_download = None;
                 }
             }
         }
+
+        // 5. Leftovers of a crash: Steam's registry entry changed for our own steamclient, frozen windows.
+        crate::steamdll::repair_registry();
+        local::thaw_leftovers();
 
         self.rescan();
         if report.is_empty() && errors.is_empty() {
@@ -232,7 +246,7 @@ impl LauncherApp {
                         }
                     }
                     Err(e) => {
-                        ui.colored_label(egui::Color32::from_rgb(230, 190, 90), e);
+                        ui.colored_label(crate::theme::WARN, e);
                     }
                 }
                 if ui.small_button(tr!("Скрыть", "Hide")).clicked() {

@@ -365,8 +365,8 @@ fn as_u64_loose(v: &Value) -> Option<u64> {
 
 fn parse_inventory(body: &str) -> Result<Vec<InventoryItem>> {
     let v: Value = serde_json::from_str(body).context(
-        "could not parse the inventory response (the web session may be invalid — try \
-         `aurelia login --reconnect`)",
+        "could not parse the inventory response (the web session may be invalid - \
+         try again or sign in again)",
     )?;
     // An explicit failure (e.g. private inventory) comes back as success:0 + error.
     if v.get("success").and_then(Value::as_i64) == Some(0) {
@@ -486,8 +486,8 @@ fn vaporust_strip_tags(s: &str) -> String {
 
 fn parse_my_listings(body: &str) -> Result<MyMarketState> {
     let v: Value = serde_json::from_str(body).context(
-        "could not parse your market listings (the web session may be invalid — try \
-         `aurelia login --reconnect`)",
+        "could not parse your market listings (the web session may be invalid - \
+         try again or sign in again)",
     )?;
     // `success:false` means the request wasn't authenticated (vs. an authed account
     // that simply has no listings, which returns `success:true` + empty arrays).
@@ -495,8 +495,8 @@ fn parse_my_listings(body: &str) -> Result<MyMarketState> {
         || matches!(v.get("success").and_then(Value::as_i64), Some(0))
     {
         bail!(
-            "the market session was rejected (no authenticated response). Run \
-             `aurelia login --reconnect`."
+            "the market session was rejected (no authenticated response). Try again, \
+             or sign in again."
         );
     }
     let listings = parse_json_array(&v, "listings", parse_my_listing);

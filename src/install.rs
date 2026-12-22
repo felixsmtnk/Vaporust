@@ -23,24 +23,57 @@ pub fn installed_exe() -> Option<PathBuf> {
     install_dir().map(|d| d.join("vaporust.exe")).filter(|p| p.is_file())
 }
 
-/// Copy this exe to the install folder, add the Start menu shortcut and the uninstall entry.
-/// Returns the installed exe (the caller restarts from it).
+/// Copy this exe (and the experimental steamclient DLL next to it) to the install folder, add the
+/// Start menu shortcut and the uninstall entry. Returns the installed exe (the caller restarts from it).
 #[cfg(windows)]
 pub fn install() -> Result<PathBuf, String> {
     let dir = install_dir().ok_or_else(|| tr!("Нет папки LOCALAPPDATA", "No LOCALAPPDATA folder").to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let target = dir.join("vaporust.exe");
-    // The running exe of an installed copy can be replaced by renaming it first (as the updater does).
-    if target.exists() {
-        let old = dir.join("vaporust.exe.old");
-        let _ = std::fs::remove_file(&old);
-        std::fs::rename(&target, &old).map_err(|e| e.to_string())?;
+    put(&me, &target).map_err(|e| trf!("Не удалось скопировать: {e}", "Could not copy: {e}"))?;
+    let dll = crate::steamdll::DLL_NAME;
+    if let Some(from) = me.parent().map(|p| p.join(dll)).filter(|p| p.is_file()) {
+        // A running game may hold the old one: the program works without it.
+        if let Err(e) = put(&from, &dir.join(dll)) {
+            crate::errlog::write("install", &format!("{dll}: {e}"));
+        }
     }
-    std::fs::copy(&me, &target).map_err(|e| trf!("Не удалось скопировать: {e}", "Could not copy: {e}"))?;
     start_menu_shortcut(&target)?;
     register(&target, &dir)?;
+    // Start with Windows pointed at the archive copy: now at the installed one.
+    if crate::autostart::enabled() {
+        crate::autostart::set_exe(Some(&target))?;
+    }
     Ok(target)
+}
+
+/// Replace `to` with a copy of `from`: the copy is made first, so a full disk leaves the old file in
+/// place. A running exe can be renamed but not overwritten (as the updater does).
+#[cfg(windows)]
+fn put(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let with = |ext: &str| PathBuf::from(format!("{}.{ext}", to.display()));
+    let (new, old) = (with("new"), with("old"));
+    if let Err(e) = std::fs::copy(from, &new) {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    let had = to.exists();
+    if had {
+        let _ = std::fs::remove_file(&old);
+        if let Err(e) = std::fs::rename(to, &old) {
+            let _ = std::fs::remove_file(&new);
+            return Err(e);
+        }
+    }
+    if let Err(e) = std::fs::rename(&new, to) {
+        if had {
+            let _ = std::fs::rename(&old, to);
+        }
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -51,7 +84,7 @@ fn start_menu_shortcut(target: &std::path::Path) -> Result<(), String> {
                   $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Vaporust.lnk')); \
                   $s.TargetPath=$env:VP_TARGET; $s.IconLocation=$env:VP_TARGET + ',0'; \
                   $s.WorkingDirectory=(Split-Path $env:VP_TARGET); $s.Save()";
-    let out = std::process::Command::new(crate::util::system_exe("powershell.exe"))
+    let out = crate::http::command(crate::util::system_exe("powershell.exe"))
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
         .env("VP_TARGET", target)
         .creation_flags(CREATE_NO_WINDOW)
@@ -82,21 +115,31 @@ fn register(exe: &std::path::Path, dir: &std::path::Path) -> Result<(), String> 
     Ok(())
 }
 
-/// `vaporust.exe --uninstall` (from "Settings -> Apps"): remove the shortcut and the entry, then the
-/// folder (after this process exits). Settings and logins in %APPDATA%\Vaporust stay.
+/// `vaporust.exe --uninstall` (from "Settings -> Apps"): remove the shortcut, the start with Windows
+/// and the entry, then our files (after this process exits). Settings and logins in
+/// %APPDATA%\Vaporust stay, and so does anything else found in the folder.
 #[cfg(windows)]
 pub fn uninstall() {
     use std::os::windows::process::CommandExt;
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
-    if let Some(p) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\Vaporust.lnk")) {
+    if let Some(p) = crate::util::start_menu().map(|a| a.join("Vaporust.lnk")) {
         let _ = std::fs::remove_file(p);
     }
-    // The folder is removed by cmd after a short wait (the exe cannot delete itself while it runs).
-    if let Some(dir) = install_dir().filter(|d| d.join("vaporust.exe").exists() || d.exists()) {
+    if crate::autostart::enabled() {
+        let _ = crate::autostart::set(false);
+    }
+    // The files are removed by cmd: the exe cannot delete itself while it runs. Tried for a minute,
+    // in case Vaporust is still closing. rmdir without /S only takes an empty folder.
+    if let Some(dir) = install_dir().filter(|d| d.is_dir()) {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new(crate::util::system_exe("cmd.exe"))
-            .raw_arg(format!("/D /C ping -n 3 127.0.0.1 >nul & rmdir /S /Q \"{}\"", dir.display()))
+        let _ = crate::http::command(crate::util::system_exe("cmd.exe"))
+            .raw_arg(format!(
+                "/D /C for /L %i in (1,1,30) do (ping -n 3 127.0.0.1 >nul & del /F /Q vaporust.exe vaporust.exe.* {dll} {dll}.* 2>nul & if not exist vaporust.exe (cd .. & rmdir \"{name}\" & exit))",
+                dll = crate::steamdll::DLL_NAME,
+                name = dir.file_name().unwrap_or_default().to_string_lossy(),
+            ))
+            .current_dir(&dir)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }

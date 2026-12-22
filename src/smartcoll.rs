@@ -183,8 +183,39 @@ impl LauncherApp {
 
 impl LauncherApp {
     /// The genre rule of the chosen smart collection, if any.
-    pub(crate) fn smart_genre(&self) -> Option<&str> {
-        let i: usize = self.collection.as_deref()?.strip_prefix(PREFIX)?.parse().ok()?;
-        self.settings.smart.get(i)?.genre.as_deref()
+    /// The chosen list or a home shelf picks games by store tags (a smart collection with a genre, a
+    /// Steam dynamic collection).
+    pub(crate) fn tags_needed(&self, net: &crate::net::NetState) -> bool {
+        let by_tags = |id: &str| match id.strip_prefix(PREFIX) {
+            Some(i) => i.parse::<usize>().ok().and_then(|i| self.settings.smart.get(i)).is_some_and(|s| s.genre.is_some()),
+            None => net.collections.as_deref().unwrap_or(&[]).iter().any(|c| c.id == id && c.filter.is_some()),
+        };
+        self.collection.as_deref().is_some_and(by_tags) || self.settings.shelves.iter().filter_map(|k| k.strip_prefix("coll:")).any(by_tags)
+    }
+
+    /// Delete a smart collection: the chosen list and the home shelves name them by number, and the
+    /// later ones move down by one.
+    pub(crate) fn delete_smart(&mut self, i: usize) {
+        if i >= self.settings.smart.len() {
+            return;
+        }
+        self.settings.smart.remove(i);
+        let moved = |id: &str| -> Option<String> {
+            match id.strip_prefix(PREFIX).and_then(|n| n.parse::<usize>().ok()) {
+                Some(j) if j == i => None,
+                Some(j) if j > i => Some(format!("{PREFIX}{}", j - 1)),
+                _ => Some(id.to_string()),
+            }
+        };
+        self.collection = self.collection.as_deref().and_then(moved);
+        self.settings.shelves = self
+            .settings
+            .shelves
+            .iter()
+            .filter_map(|k| match k.strip_prefix("coll:") {
+                Some(id) => moved(id).map(|id| format!("coll:{id}")),
+                None => Some(k.clone()),
+            })
+            .collect();
     }
 }

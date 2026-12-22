@@ -86,10 +86,7 @@ pub fn decrypt(envelope: &EncryptedSession, password: &str) -> Result<Vec<u8>> {
     let ciphertext =
         hex::decode(&envelope.ciphertext).context("bad ciphertext in encrypted session")?;
 
-    // vaporust: a damaged file with a nonce of another length is an error, not a crash.
-    if nonce.len() != 12 {
-        return Err(anyhow!("bad nonce length in encrypted session"));
-    }
+
     let key = derive_key(password, &salt)?;
     let cipher = ChaCha20Poly1305::new(&Key::from(key));
     // Wrong length: error, not panic.
