@@ -77,7 +77,8 @@ The name comes from *vapor* + *Rust*.
 
 **Games**
 - Owned, installed and **family-shared** Steam games, as a cover grid or a table; collections,
-  search, genres, "Recent games" and "What's new" shelves.
+  search, genres, smart collections, and shelves you arrange yourself, as in Steam ("Recent Games",
+  "Play Next", your collections and more).
 - "PLAY": Steam starts hidden and closes after the game. DRM-free games can run directly.
 - Properties as in Steam: launch options, language, betas, **version rollback and pinning**, file
   verification, moving, DLC, cloud, Workshop. Non-Steam games, shortcuts, scripts before and after launch.
@@ -92,11 +93,16 @@ The name comes from *vapor* + *Rust*.
 - Light pop-up notifications of its own: a message, a friend started a game, a wishlist discount.
 
 **Store and community**
-- A home page with shelves, specials, charts, wishlist, reviews, system requirements, cart.
+- A home page with shelves, specials, charts, curators, wishlist, reviews, system requirements, cart,
+  gifts with a region check. Trailers play right in the program.
 - A Steam-like profile, discussions and guides, Workshop with mods and collections, screenshots,
   badges and cards, Points Shop, Steam Family.
 - Inventory and Community Market: prices and a chart; quick and instant sale and trades are
   among the experimental features.
+
+**Your own look**
+- Color themes and accent colors, custom covers, **Big Picture** for a gamepad.
+- **Plugins** in the Rhai scripting language: each one asks for the permissions it needs.
 
 **For weak PCs**
 - **Light mode**: less background work - fewer repaints, rarer network polling, no optional loads.
@@ -153,7 +159,7 @@ including an old laptop, but bugs are quite likely.
   off by default: turn it on with "Settings -> Account -> Experimental features". If something is
   wrong - [open an issue](../../issues).
 - **Not yet:** private betas with a password (turn them on in Steam itself).
-- **Automated tests** (over 100) on every build: parsing Steam pages, damaged Steam files,
+- **Automated tests** (over 180) on every build: parsing Steam pages, damaged Steam files,
   restoring saves, market prices. A weekly job also downloads fresh public Steam pages and
   checks that the parsers still understand them. Details - in [TESTING.md](TESTING.md).
 - **Found a bug?** "Settings -> About -> Copy diagnostics" and paste the text into an

@@ -78,7 +78,7 @@ El nombre viene de *vapor* + *Rust*.
 
 **Juegos**
 - Juegos de Steam tuyos, instalados y **compartidos por la familia**, en cuadrícula de portadas o en
-  tabla; colecciones, búsqueda, géneros, estantes editables como en Steam ("Juegos recientes",
+  tabla; colecciones (también inteligentes), búsqueda, géneros, estantes editables como en Steam ("Juegos recientes",
   "Para jugar después", colecciones y más) y "Novedades".
 - "JUGAR": Steam se inicia oculto y se cierra después del juego. Los juegos sin DRM pueden iniciarse directamente.
 - Propiedades como en Steam: opciones de inicio, idioma, betas, **reversión y fijación de versiones**,
@@ -96,12 +96,16 @@ El nombre viene de *vapor* + *Rust*.
   lista de deseados.
 
 **Tienda y comunidad**
-- Una página de inicio con estantes, ofertas especiales, listas, lista de deseados, reseñas,
-  requisitos del sistema y carro.
+- Una página de inicio con estantes, ofertas especiales, listas, mentores, lista de deseados, reseñas,
+  requisitos del sistema, carro y regalos con comprobación de región. Los tráileres se ven en el propio programa.
 - Un perfil como el de Steam, discusiones y guías, Workshop con mods y colecciones, capturas,
   insignias y cromos, Tienda de puntos, Familia Steam.
 - Inventario y Mercado de la comunidad: precios y gráfico; la venta rápida e instantánea y los
   intercambios están entre las funciones experimentales.
+
+**A tu gusto**
+- Temas y colores de acento, portadas propias, **Big Picture** para mando.
+- **Plugins** en el lenguaje Rhai: cada uno pide los permisos que necesita.
 
 **Para PC poco potentes**
 - **Modo ligero**: menos trabajo en segundo plano: menos redibujados, consultas de red más
@@ -166,7 +170,7 @@ portátil antiguo, pero es bastante probable que haya errores.
   (comentarios, valoraciones, unirse a grupos, bloqueos). La mayoría está desactivada por defecto:
   actívala en "Ajustes -> Cuenta -> Funciones experimentales". Si algo falla, [abre un issue](../../issues).
 - **Todavía no:** betas privadas con contraseña (actívalas en el propio Steam).
-- **Pruebas automáticas** (más de 100) en cada compilación: análisis de páginas de Steam, archivos de
+- **Pruebas automáticas** (más de 180) en cada compilación: análisis de páginas de Steam, archivos de
   Steam dañados, restauración de partidas guardadas, precios del mercado. Además, una tarea semanal
   descarga páginas públicas recientes de Steam y comprueba que los analizadores las siguen
   entendiendo. Detalles en [TESTING.md](TESTING.md).
