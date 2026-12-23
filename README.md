@@ -3,15 +3,16 @@
 <h1 align="center">Vaporust</h1>
 
 <p align="center">
-  Your Steam library, store, friends and chat in a light window using 30-80 MB of RAM - made for weak PCs.<br>
-  Games still run through the real Steam, so achievements and cloud saves work as usual.
+  A light Steam client for weak Windows PCs, written in Rust. No built-in browser.<br>
+  Library, store, community, friends and chat in one window. Games still run through the real Steam.
 </p>
 
 <p align="center">
   <a href="../../releases/tag/v0.13.0-alpha"><b>Download for Windows</b></a> ·
-  <a href="#password-and-security">Password and security</a> ·
   <a href="#features">Features</a> ·
+  <a href="#password-and-security">Security</a> ·
   <a href="#faq">FAQ</a> ·
+  <a href="CHANGELOG.md">What's new</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.es.md">Español</a>
@@ -24,258 +25,181 @@
   <img src="https://img.shields.io/badge/status-alpha-red.svg" alt="alpha">
 </p>
 
-<p align="center"><img src="assets/screenshots/en/library.jpg" width="860" alt="Vaporust library"></p>
+<p align="center"><img src="assets/screenshots/en/library.jpg" width="860" alt="Library"></p>
 
 <table>
   <tr>
-    <td width="33%"><img src="assets/screenshots/en/game.jpg" alt="Game page"></td>
-    <td width="33%"><img src="assets/screenshots/en/table.jpg" alt="Compact table view"></td>
-    <td width="33%"><img src="assets/screenshots/en/settings.jpg" alt="Performance settings"></td>
+    <td width="50%"><img src="assets/screenshots/en/game.jpg" alt="Game page"></td>
+    <td width="50%"><img src="assets/screenshots/en/store.jpg" alt="Store"></td>
   </tr>
   <tr>
     <td align="center">Game page</td>
-    <td align="center">Compact table view</td>
-    <td align="center">Settings for weak PCs</td>
+    <td align="center">Store</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/en/downloads.jpg" alt="Downloads"></td>
+    <td><img src="assets/screenshots/en/market.jpg" alt="Community Market"></td>
+  </tr>
+  <tr>
+    <td align="center">Downloads</td>
+    <td align="center">Community Market</td>
   </tr>
 </table>
 
 > [!WARNING]
-> **An unofficial project**, not affiliated with Valve or Steam. Vaporust changes Steam files and
-> talks to the Steam network without the official client; it is provided "as is", without any
-> warranty. Use it at your own risk. Details - in the [Disclaimer](#disclaimer).
-
-The interface is available in **English, Russian, Ukrainian and Spanish** (Settings -> Window -> Interface language;
-by default it follows the Windows language). Your own translation: a file like [`lang/template.tsv`](lang/template.tsv).
-
----
+> **An unofficial project**, not affiliated with Valve or Steam. Vaporust changes Steam files and talks to the
+> Steam network without the official client. It is an alpha, provided "as is", without any warranty. Use it at
+> your own risk: see the [Disclaimer](#disclaimer).
 
 ## Why
 
-The official Steam client is built on an embedded browser: steamwebhelper alone easily takes
-hundreds of megabytes, and an old laptop slows down before the game even starts. Vaporust draws
-the same familiar interface itself, without a browser, and starts Steam unnoticed and only for
-the time you play.
+The official client draws its interface in an embedded browser. That browser alone takes hundreds of megabytes, and
+an old laptop slows down before the game even starts. Vaporust draws the same familiar pages itself and starts
+Steam unnoticed, only for the time you play.
 
 |   | Regular Steam | **Vaporust** |
 |---|---|---|
-| Memory when idle* | hundreds of MB | **30-80 MB** for Vaporust itself on the author's PCs (more while many images are open); Steam is not running |
-| While playing | client + steamwebhelper | Steam in the background: steamwebhelper is frozen and paged out, the rest is 10-20 MB |
+| Interface | embedded browser | its own, no browser |
+| Memory when idle | hundreds of MB | **about 30 MB** on an old laptop with Intel graphics ([more below](#faq)) |
+| While you play | the client and its browser | Steam in the background, its browser frozen and moved out of RAM |
 | Installing and updating games | through the client | **without starting Steam** |
-| Changing language and beta | through the client | **without starting Steam** |
-| Launching games | Steam | through a hidden Steam; DRM-free games - without Steam at all |
-| Login | password or QR code | password or QR code; **"Without login" mode** runs installed games with no login in Vaporust at all |
-| Open source | no | yes, GPL-3.0 |
-
-\* By the "Memory" column of the Windows Task Manager (private working set). Other counters
-(for example "Committed memory") show more; see "How much memory does it use?" below.
-
-Similar light Steam clients ([Aurelia](https://github.com/Drackrath/Aurelia),
-[SteamFlow](https://github.com/weter11/SteamFlow)) are made for Linux; Vaporust is for Windows.
-The name comes from *vapor* + *Rust*.
+| Launching games | Steam | through a hidden Steam, DRM-free games also without it |
+| Source code | closed | open, GPL-3.0 |
 
 ## Features
 
-**Games**
-- Owned, installed and **family-shared** Steam games, as a cover grid or a table; collections,
-  search, genres, smart collections, and shelves you arrange yourself, as in Steam ("Recent Games",
-  "Play Next", your collections and more).
-- "PLAY": Steam starts hidden and closes after the game. DRM-free games can run directly.
-- Properties as in Steam: launch options, language, betas, **version rollback and pinning**, file
-  verification, moving, DLC, cloud, Workshop. Non-Steam games, shortcuts, scripts before and after launch.
+**Library and games**
+- Own, installed and family-shared games as covers or a table, with shelves, collections, genres and filters.
+- "PLAY" starts Steam hidden and closes it after the game. Achievements, playtime and cloud saves work as usual.
+- Properties as in Steam: launch options, language, betas, version rollback and pinning, file check, moving, DLC,
+  cloud, Workshop. Plus non-Steam games, desktop shortcuts, scripts before and after a launch.
 
 **Downloads**
-- Install and update without Steam: a queue with pause, speed limit, schedule ("download at
-  night"), download region, resuming after a lost connection.
-
-**Friends and chat**
-- Friend statuses and games, requests, profiles. Chat with tabs, history, search, emoticons,
-  animated stickers, images (including Ctrl+V), reactions and room effects.
-- Light pop-up notifications of its own: a message, a friend started a game, a wishlist discount.
+- A queue with pause, a speed limit, a schedule, a choice of region, and resuming after a lost connection.
 
 **Store and community**
-- A home page with shelves, specials, charts, curators, wishlist, reviews, system requirements, cart,
-  gifts with a region check. Trailers play right in the program.
-- A Steam-like profile, discussions and guides, Workshop with mods and collections, screenshots,
-  badges and cards, Points Shop, Steam Family.
-- Inventory and Community Market: prices and a chart; quick and instant sale and trades are
-  among the experimental features.
+- Home page, search, charts, discounts, wishlist, cart, reviews, curators. Trailers play on the game page.
+- News with comments, discussions, guides, Workshop, screenshots, profiles, groups, badges, Points Shop, Steam Family.
+- Inventory and Community Market with price charts. Selling and trading are experimental and off by default.
 
-**Your own look**
-- Color themes and accent colors, custom covers, **Big Picture** for a gamepad.
-- **Plugins** in the Rhai scripting language: each one asks for the permissions it needs.
+**Friends and chat**
+- Statuses, games, requests and nicknames. Chat with tabs, history, search, emoticons, animated stickers, pictures and
+  reactions, group chats. Its own light notifications.
 
 **For weak PCs**
-- **Light mode**: less background work - fewer repaints, rarer network polling, no optional loads.
-- "Settings -> Performance": no animations or covers, memory saving, giving memory back to the
-  system in the tray and during games. Tested on a ThinkPad E330 with Intel graphics: about 30 MB.
+- Light mode, no animations or covers if you want, giving memory back to Windows in the tray and while you play.
 
-**Convenience and safety**
-- **Without login mode**: installed games only, launched through Steam, no password needed.
-- Several accounts, tray, autostart, 75-200% scale, first-run wizard, interface in English, Russian, Ukrainian and Spanish.
-- The saved login is encrypted with a Windows key (if the key storage is unavailable, Vaporust
-  warns you); Vaporust updates install with one button and are checked by a checksum.
-- Market prices follow the rules of your currency, as on the Steam website (minimum price,
-  price step, fees).
+**Your own look**
+- Color themes, 75-200% scale, custom covers, Big Picture for a gamepad, plugins in the Rhai language.
+- **English, Russian, Ukrainian and Spanish.** Another language is one file: [`lang/template.tsv`](lang/template.tsv).
 
 ## Installation
 
-1. You need **Windows 10 or 11** and an installed **Steam** that you have logged in to at least
-   once with "Remember password" checked.
-2. Download `Vaporust-0.13.0-alpha-windows-x64.zip` from the [latest release](../../releases/tag/v0.13.0-alpha)
-   page (for 32-bit Windows - `windows-x86`).
-3. Unpack it into any folder and run `vaporust.exe`. No installation needed.
-4. Log in to your Steam account: password and Steam Guard code, or a QR code from the Steam app.
-   Or press "Without login": then only installed games are shown, and they launch through Steam as usual.
+1. You need **Windows 10 or 11** and **Steam**, where you have logged in at least once with "Remember password".
+2. Download `Vaporust-0.13.0-alpha-windows-x64.zip` from the [release page](../../releases/tag/v0.13.0-alpha)
+   (`windows-x86` for 32-bit Windows).
+3. Unpack it into any folder and run `vaporust.exe`.
+4. Log in with a QR code from the Steam app or with a password. Or press "Without login": installed games are shown and
+   launch through Steam as usual.
 
-After that Vaporust updates itself: "A new version is available" appears at the top.
+Vaporust offers its new versions itself, at the top of the window.
 
 ## Password and security
 
-- **The password is not stored.** It only goes to Steam servers at login, as in the normal client.
-  You may not enter it at all: log in with a QR code from the Steam app, or use "Without login".
-- **The saved login** (a session key, not the password) is encrypted, the key is kept in the
-  Windows Credential Manager. Its state is shown in "Settings -> Account". If the key storage is
-  unavailable later, the login is not saved again rather than saved unencrypted.
-- **No telemetry.** By itself Vaporust talks only to Steam servers and to GitHub (update check, can be
-  turned off in the settings). Other addresses only when you use the feature that needs them: an image
-  from another site in chat (after "Show"), IsThereAnyDeal price history (only with your own key),
-  `open.er-api.com` or `allratestoday.com` exchange rates (when you check whether a gift fits a friend's region), the game server
-  itself ("View server info"), and the sites a plugin lists and you allow. Your login is never sent there.
-- **Revoking access:** "Log out" in the "Vaporust" menu deletes the saved login; all logins at
-  once - on the [Steam devices page](https://store.steampowered.com/account/authorizeddevices).
-- **Uninstalling:** first "Settings -> About -> Remove Vaporust changes in Steam" (unfinished games
-  become visible to Steam again, pinned versions are unpinned, temporary folders go to the Recycle
-  Bin), then simply delete the Vaporust folder.
-- **Archives** are built by GitHub Actions from this code, each has a `.sha256` checksum and a
-  provenance attestation. How to verify and how to report a vulnerability - in [SECURITY.md](SECURITY.md).
+- **The password is not stored** and goes only to Steam. With a QR code or "Without login" you do not enter it at all.
+- **The saved login** (a session key) is encrypted before it is written to the disk; the key is in the Windows
+  Credential Manager. If Windows cannot keep the key, the login is not saved.
+- **No telemetry.** Vaporust talks to Steam and to GitHub (update check, can be turned off). Other sites are
+  contacted only by the features that need them, and your login is never sent there: pictures from other sites in the
+  chat (after "Show"), IsThereAnyDeal prices (with your own key), exchange rates for the gift check, game servers,
+  and sites you allow a plugin.
+- **Archives** are built by GitHub Actions from this code, with a `.sha256` checksum and a provenance attestation.
+  How to check them and how to report a vulnerability: [SECURITY.md](SECURITY.md).
+- **To remove it:** "Settings -> About -> Remove Vaporust changes in Steam", then delete the folder.
 
-## What is tested
+## How ready it is
 
-Vaporust is an **alpha**. Everything important was tested by hand on two Windows 10 PCs,
-including an old laptop, but bugs are quite likely.
+This is an **alpha**. The main things are checked by hand on two Windows 10 PCs, one of them an old laptop, and over 400
+automated tests run on every build ([TESTING.md](TESTING.md)).
 
-- **Little tested:** selling on the market and trades, version rollback, manual cloud sync, working
-  offline, public community actions (comments, ratings, joining groups, blocking). Most of this is
-  off by default: turn it on with "Settings -> Account -> Experimental features". If something is
-  wrong - [open an issue](../../issues).
-- **Not yet:** private betas with a password (turn them on in Steam itself).
-- **Automated tests** (over 200) on every build: parsing Steam pages, damaged Steam files,
-  restoring saves, market prices. A weekly job also downloads fresh public Steam pages and
-  checks that the parsers still understand them. Details - in [TESTING.md](TESTING.md).
-- **Found a bug?** "Settings -> About -> Copy diagnostics" and paste the text into an
-  [issue](../../issues) (no login and no login keys in it).
-
-What is next - in [ROADMAP.md](ROADMAP.md), what has shipped - in [CHANGELOG.md](CHANGELOG.md).
+- **Little tested:** buying, selling and trading, version rollback, sending saves to the cloud, public actions in the
+  community. Most of it is off until you turn on "Settings -> Experimental".
+- **Not there:** private betas with a password, voice chat, Steam Input setup, Remote Play, broadcasts. These stay
+  in Steam itself; the plans are in the [roadmap](ROADMAP.md).
+- **Found a bug?** "Settings -> About -> Copy diagnostics" and open an [issue](../../issues). There is no login or key in it.
 
 ## FAQ
 
 <details>
 <summary><b>Is the official Steam needed?</b></summary>
 
-For most games - yes. Vaporust deliberately launches games through the real Steam so that
-achievements, cloud saves, copy protection and playtime tracking work. The client opens
-unnoticed and only for the time you play. DRM-free games can be launched directly ("Launch this
-game without Steam" in the game properties) - then Steam is not needed, but there are no
-achievements or cloud saves.
+For most games, yes. Vaporust deliberately launches games through the real Steam, so achievements, cloud saves, copy
+protection and playtime work. Games without protection can be started directly ("Launch without Steam" in the
+properties), then without achievements and cloud saves.
 </details>
 
 <details>
-<summary><b>How much memory does it use?</b></summary>
+<summary><b>How much memory does it really use?</b></summary>
 
-Vaporust itself takes about 30-80 MB by the "Memory" column of the Task Manager (private working
-set), depending on the PC and the open sections (on a PC with NVIDIA about 34 MB of it is the
-graphics driver). In the tray and during games it gives memory back to the system. While a game
-runs, Steam runs too. Its steamwebhelper (the heaviest part) is suspended by Vaporust and moved
-out of RAM: the Task Manager shows 0 MB for it. The data does not disappear but goes to the page
-file on disk and comes back when the game closes. The other parts of Steam take about 10-20 MB by
-the same column during a game. These are the author's measurements on two PCs; other counters
-(committed memory, full working set) give other numbers.
+By the "Memory" column of the Task Manager:
+
+- ThinkPad E330 with Intel graphics: about 30 MB with the window open, about 5 MB in the tray.
+- A new PC with an NVIDIA RTX 50 card: 110-150 MB, of which about 90 MB is taken by the graphics driver even for an
+  empty window.
+
+While you play, Steam runs too. Vaporust suspends its browser (steamwebhelper) and Windows moves it to the page file: it shows
+0 MB and comes back when the game closes. The other Steam processes take about 10-20 MB. These are the author's
+measurements; other counters give other numbers.
 </details>
 
 <details>
 <summary><b>Can my account get banned?</b></summary>
 
-Vaporust is unofficial and changes Steam files itself. Any third-party program that works with
-Steam carries such a risk. Games are still launched by the real Steam, and Vaporust does not
-inject into game processes. The one exception is off by default: with the experimental "own steamclient"
-a game started without Steam loads our library in place of Steam's (never for games with an anti-cheat).
-The decision is yours - see the [disclaimer](#disclaimer).
+Any third-party program that works with Steam carries such a risk, and Vaporust is unofficial. Games are launched by
+the real Steam, and Vaporust does not inject anything into them. One exception is off by default: with the experimental
+"own steamclient" a game started without Steam loads our library in place of Steam's, never for games with an anti-cheat.
+The decision is yours.
 </details>
 
 <details>
-<summary><b>Does it work on 32-bit Windows, Windows 7, Linux, macOS?</b></summary>
+<summary><b>Does freezing Steam's browser break anything?</b></summary>
 
-32-bit Windows - yes, there is a `windows-x86` archive. Windows 7 - not yet: Vaporust is built for
-Windows 10 and newer (support for Windows 7 is in the [roadmap](ROADMAP.md)). Linux and macOS - no;
-on Linux try [Aurelia](https://github.com/Drackrath/Aurelia).
-
-What works where. Steam itself stopped supporting Windows 7 in 2024 and 32-bit Windows on
-January 1, 2026, so launching through Steam there depends on an old Steam client that Valve may
-switch off at any time.
-
-| | Windows 10/11, 64-bit | Windows 10, 32-bit | Windows 7 |
-|---|---|---|---|
-| Library, store, friends, chat | yes | yes | not yet |
-| Installing and updating games | yes | yes | not yet |
-| Launching through Steam | yes | only with an old Steam client | only with an old Steam client |
-| Launching without Steam (games without Steam protection) | yes | yes | not yet |
+While it is frozen, the Steam overlay (Shift+Tab), gamepad setup through Steam Input and purchase windows inside games
+may not open. If a game needs them, turn off "Settings -> Launching games -> Freeze steamwebhelper". Achievements and
+cloud saves do not depend on it.
 </details>
 
 <details>
-<summary><b>How is it better than Steam's compact mode or Playnite?</b></summary>
+<summary><b>How is it different from Steam's Small Mode or Playnite?</b></summary>
 
-| | Steam compact mode | Playnite | **Vaporust** |
-|---|---|---|---|
-| Steam in the background | entirely, with steamwebhelper | entirely, with steamwebhelper | only while playing, steamwebhelper frozen |
-| Installing and updating Steam games | through Steam | through Steam | itself, without starting Steam |
-| Friends and chat | Steam window (browser) | no | its own, light |
-| Store, profile, market | Steam windows (browser) | no | its own |
-| Games from other stores | no | yes | only as "non-Steam games" |
-
-Compact mode and Playnite only change how the game list looks: Steam with its embedded browser
-keeps running in the background. Vaporust starts Steam only while you play.
+They change how the game list looks, while Steam with its browser keeps running. Vaporust installs and updates games
+by itself, has its own store, friends and chat, and starts Steam only while you play. Playnite is better if you want
+games from many stores in one list.
 </details>
 
 <details>
-<summary><b>Does freezing steamwebhelper break the overlay or gamepads?</b></summary>
+<summary><b>32-bit Windows, Windows 7, Linux, macOS?</b></summary>
 
-While steamwebhelper is frozen, the Steam overlay (Shift+Tab), gamepad setup through Steam Input
-and in-game purchase windows may not open: they work through the same Steam browser. If you need
-them in a game, turn off "Settings -> Launching games -> Freeze steamwebhelper". Games themselves,
-achievements and cloud saves do not depend on the freeze.
-</details>
-
-<details>
-<summary><b>How is it different from Aurelia?</b></summary>
-
-[Aurelia](https://github.com/Drackrath/Aurelia) is a command-line Steam client, mainly for Linux.
-Vaporust is a windowed client for Windows. It started on Aurelia's code; its Steam library is now
-Vaporust's own, written on the base of Aurelia, and so are the interface and everything else.
+32-bit Windows 10 has its own archive, but Steam itself stopped supporting it on January 1, 2026, so launching through
+Steam there depends on an old client. Windows 7 is not supported yet. Linux and macOS are not planned; on Linux
+look at [Aurelia](https://github.com/Drackrath/Aurelia).
 </details>
 
 ## How it works
 
-- **Steam network** (login, downloads, friends, chat, the website) - `crates/steam`, Vaporust's own library.
-  It grew out of [Aurelia](https://github.com/Drackrath/Aurelia) and was rewritten for Windows and for what
-  Vaporust needs: about 10 thousand lines instead of 85.
-- **Interface** - [egui](https://github.com/emilk/egui), no browser. Russian and English sit side by
-  side in the code (`tr!("Готово.", "Done.")`), other languages are `lang/<code>.tsv` files (Ukrainian and Spanish
-  are bundled), see `src/lang.rs`.
-- **Launching** - the real Steam, hidden (`-silent`). Modern Steam ignores the `-no-browser`
-  flag, so it is not what saves memory: 20 seconds after a game starts Vaporust suspends the
-  steamwebhelper processes and moves them out of RAM, and unfreezes them before closing Steam.
-  Vaporust watches the game processes and closes Steam after the game.
-- **Update, language, beta** - Vaporust downloads the files and writes only the new versions into
-  the game file (appmanifest), the rest stays as Steam had it, so Steam considers the game updated.
-- **Version pinning** - the latest versions are written into the game file, and the real ones are
-  kept by Vaporust: Steam leaves the game alone, unpinning puts everything back.
-- **Launch options** are stored where Steam keeps them (`localconfig.vdf`) and are visible in the client.
-- **The code** was written with AI assistance (Claude by Anthropic) to the author's design and
-  under the author's review: every change is checked by hand in the program and by automated tests.
+- **Interface:** [egui](https://github.com/emilk/egui), drawn by the graphics card.
+- **Our own libraries** in [`crates/`](crates): `steam` (login, downloads, friends, chat, cloud, the website), `video`
+  (trailers through Windows itself), `plugins`, `steamclient` (experimental).
+- **Launching:** the real Steam starts hidden. 20 seconds after the game starts its browser is suspended; after the
+  game it is resumed and Steam closes.
+- **Updates, language, betas:** Vaporust downloads the files and writes the new versions where Steam expects them, so Steam
+  considers the game up to date.
+- **The code** is written with AI assistance (Claude by Anthropic), to the author's design and with checks by hand and
+  by tests.
 
 ## Building from source
 
-You need [Rust](https://rustup.rs/) (1.100: `rust-toolchain.toml` picks it by itself) and the Microsoft C++ Build Tools.
+You need [Rust](https://rustup.rs/) (the version is picked by `rust-toolchain.toml`) and the Microsoft C++ Build Tools.
 
 ```bash
 git clone https://github.com/felixsmtnk/Vaporust.git
@@ -283,65 +207,38 @@ cd Vaporust
 cargo build --release
 ```
 
-The program appears in `target\release\vaporust.exe`. The 32-bit version also needs
-[NASM](https://www.nasm.us/) in `PATH` and the C11 standard:
+The program appears in `target\release\vaporust.exe`. How the 32-bit version and the archives are built:
+[`build.yml`](.github/workflows/build.yml).
 
-```bash
-rustup target add i686-pc-windows-msvc
-set AWS_LC_SYS_C_STD=11
-set CFLAGS_i686_pc_windows_msvc=/std:c11
-cargo build --release --target i686-pc-windows-msvc
-```
+## Thanks
 
-GitHub Actions ([`build.yml`](.github/workflows/build.yml)) builds both versions and attaches the
-archives to a draft release for `v*` tags.
+Vaporust is an independent project with its own code. It would not exist without the people who opened the way:
 
-## Credits
+- **[Aurelia](https://github.com/Drackrath/Aurelia)** by Drackrath - the inspiration and the starting point of our Steam
+  library.
+- **[SteamInRust](https://github.com/madonchik123/SteamInRust)** by madonchik123 and contributors - many ideas, the
+  trailer player, plugins and the steamclient DLL among them.
+- **[steam-vent](https://codeberg.org/steam-vent/steam-vent)** and [steam-cdn](https://github.com/OccamyLab/steam-cdn) - the
+  Steam protocol and game downloads; Vaporust uses them through Aurelia's versions.
+- [SteamFlow](https://github.com/weter11/SteamFlow), [OpenSteamClient](https://github.com/OpenSteamClient/OpenSteamClient),
+  [SteamKit2](https://github.com/SteamRE/SteamKit), [SteamDatabase](https://github.com/SteamDatabase/Protobufs),
+  [node-steam-user](https://github.com/DoctorMcKay/node-steam-user) and
+  [node-steamcommunity](https://github.com/DoctorMcKay/node-steamcommunity) - knowledge of how Steam works.
+- [Steam Shadow Launcher](https://github.com/Shightrox/steam-shadow-launcher) and
+  [TcNo Account Switcher](https://github.com/TCNOco/TcNo-Acc-Switcher) - switching Steam accounts.
 
-Vaporust is inspired by **[Aurelia](https://github.com/Drackrath/Aurelia)** by **Drackrath** and grew on its
-code: the way the Steam login, game downloads, achievements, friends and chat work comes from there, although
-the library was rewritten since. Huge thanks - without Aurelia this project would not exist.
-
-Aurelia grew out of **[SteamFlow](https://github.com/weter11/SteamFlow)** and stands on
-**[steam-vent](https://codeberg.org/steam-vent/steam-vent)**, which did a huge amount of work
-analysing the Steam protocol. Thanks also to **[OpenSteamClient](https://github.com/OpenSteamClient/OpenSteamClient)**
-(Rosentti and contributors) - it showed that an open Steam client is a real task.
-
-Many features follow **[SteamInRust](https://github.com/madonchik123/SteamInRust)** (madonchik123 and
-contributors, MIT license): store search suggestions, gifts with the region check, IsThereAnyDeal price
-history, bundle and curator pages, custom artwork, Quick Invite links, people search, join game and
-server info, dynamic collections, the Friends & Chat window, themes, Big Picture, the installer, market buying, gems and booster packs, new trade offers, Steam Support
-requests and more. The trailer player, the Rhai plugins and the experimental steamclient DLL for games
-without Steam (`crates/video`, `crates/plugins`, `crates/steamclient`) follow SteamInRust too, rewritten for
-Vaporust. Their MIT notice is in [THIRD_PARTY.md](THIRD_PARTY.md).
-
-<details>
-<summary>All projects used</summary>
-
-- [Aurelia](https://github.com/Drackrath/Aurelia) - a command-line Steam client in Rust, the project Vaporust grew from
-- [SteamFlow](https://github.com/weter11/SteamFlow) - the project Aurelia grew from
-- [steam-vent](https://codeberg.org/steam-vent/steam-vent) and [steam-vent-chat](https://codeberg.org/steam-vent/chat) (Aurelia uses the fork [aurelia-steam-vent-chat](https://codeberg.org/Drackrath/aurelia-steam-vent-chat)) - the Steam and chat protocol
-- [steam-cdn](https://github.com/OccamyLab/steam-cdn) (Aurelia uses the fork [aurelia-steam-cdn](https://github.com/Drackrath/aurelia-steam-cdn)) - game downloads
-- [egui / eframe](https://github.com/emilk/egui), [ehttp](https://github.com/emilk/ehttp) - the interface and image loading
-- [tokio](https://tokio.rs/), [sysinfo](https://github.com/GuillaumeGomez/sysinfo), [winreg](https://github.com/gentoo90/winreg-rs), [windows-sys](https://github.com/microsoft/windows-rs), [image](https://github.com/image-rs/image), [arboard](https://github.com/1Password/arboard), [rfd](https://github.com/PolyMeilex/rfd), [chrono](https://github.com/chronotope/chrono), [qrcode](https://github.com/kennytm/qrcode-rust), [zip](https://github.com/zip-rs/zip2)
-- [SteamDatabase/Protobufs](https://github.com/SteamDatabase/Protobufs), [SteamKit2](https://github.com/SteamRE/SteamKit), [node-steamcommunity](https://github.com/DoctorMcKay/node-steamcommunity), [node-steam-user](https://github.com/DoctorMcKay/node-steam-user) - descriptions of the Steam protocols and website
-- [Steam Shadow Launcher](https://github.com/Shightrox/steam-shadow-launcher) and [TcNo Account Switcher](https://github.com/TCNOco/TcNo-Acc-Switcher) - how to switch the Steam account through loginusers.vdf
-- Similar projects: [OpenSteamClient](https://github.com/OpenSteamClient/OpenSteamClient), [SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD)
-</details>
+License notices of the code we built upon are in [THIRD_PARTY.md](THIRD_PARTY.md); all libraries are listed in
+[`Cargo.toml`](Cargo.toml).
 
 ## Disclaimer
 
-- Vaporust is an **independent, unofficial project**. It is **not affiliated with Valve
-  Corporation or Steam**, and is not endorsed, sponsored or supported by them.
-- "Steam", "Valve", the Steam logos and game names are trademarks and property of Valve
-  Corporation and their respective owners.
-- The program **directly changes Steam files** (launch settings, game files) and talks to the
-  Steam network without the official client. This may damage the Steam or game installation, and
-  Valve may restrict an account for using unofficial programs.
-- The program is provided **"as is", without any warranty**. The authors are **not liable** for
-  any consequences of its use: data loss, damaged installations, account restrictions and so on.
+- Vaporust is **not affiliated with Valve Corporation or Steam** and is not endorsed, sponsored or supported by them.
+  "Steam", "Valve", the logos and game names belong to their owners.
+- The program **changes Steam files** and talks to the Steam network without the official client. This may damage the
+  Steam or game installation, and Valve may restrict an account for using unofficial programs.
+- It is provided **"as is", without any warranty**. The authors are **not liable** for lost data, damaged
+  installations, account restrictions or other consequences.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE), the same as Aurelia. The history of Aurelia's license is in
-[`crates/steam/LICENSE`](crates/steam/LICENSE).
+[GPL-3.0-or-later](LICENSE).

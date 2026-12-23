@@ -7,8 +7,6 @@ already shipped - in [CHANGELOG.md](CHANGELOG.md).
 
 Icons: 📋 planned · ⏸ postponed · ⛔ not possible for now · 💭 idea for the future.
 
-Much here started from [Aurelia](https://github.com/Drackrath/Aurelia), on which Vaporust grew.
-
 **Contents**
 - [Plans](#plans): [measurements](#-next-measurements-on-a-weak-laptop), [new design](#-now-new-design)
 - [Postponed](#-postponed), [Not possible for now](#-not-possible-for-now), [Ideas for the future](#-ideas-for-the-future)
