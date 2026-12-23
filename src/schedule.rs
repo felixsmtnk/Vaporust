@@ -55,7 +55,7 @@ impl LauncherApp {
         self.sched_check = Some(std::time::Instant::now());
 
         if net.account.is_some() && self.sent_limit != Some(effective_limit_kb(&self.settings)) {
-            self.send_aurelia_config();
+            self.send_net_config();
         }
 
         if may_download(&self.settings) {

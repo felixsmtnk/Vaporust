@@ -120,13 +120,7 @@ pub(crate) fn apply_summaries(roster: &mut Roster, v: &serde_json::Value) {
         }
         // A number over 32 bits is a mod or a game added by hand.
         let app = text("gameid").and_then(|g| g.parse::<u64>().ok()).and_then(|g| u32::try_from(g).ok()).filter(|g| *g != 0);
-        if f.game_app_id != app {
-            f.game_app_id = app;
-            f.game_name = None;
-            f.rich_status = None;
-            f.join = None;
-            f.game_lobby_id = None;
-        }
+        f.set_game(app);
         if app.is_some() {
             f.game_name = text("gameextrainfo").or(f.game_name.take());
         }
@@ -137,7 +131,7 @@ pub(crate) fn apply_summaries(roster: &mut Roster, v: &serde_json::Value) {
 /// Both end by themselves when the connection closes (logout).
 pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st: &Shared, ctx: &egui::Context) {
     let names = roster.clone(); // sender names for notifications
-    // Friends: Aurelia announces the status itself ("invisible" by default) and watches for changes.
+    // Friends: the watcher shows the status, "invisible" by default, and waits for changes.
     {
         let (client, ctx) = (client.clone(), ctx.clone());
         let gen = SESSION_GEN.load(Ordering::Relaxed);
@@ -214,7 +208,7 @@ pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st
     // Bound to this login (TASK_SESSION): a message that arrives while the account changes is checked
     // under the state lock and dropped, not only by the check at the top of the loop.
     tokio::spawn(TASK_SESSION.scope(gen, async move {
-        use aurelia::steam_client::RawChatKind;
+        use steam::steam_client::RawChatKind;
         use tokio_stream::StreamExt;
         let mut events = std::pin::pin!(events);
         while let Some(m) = events.next().await {
@@ -299,18 +293,10 @@ mod summaries {
     #[test]
     fn summaries_fill_the_list() {
         let id = 76561198000000001u64;
-        let friend = aurelia::steam_client::Friend {
+        let friend = steam::steam_client::Friend {
             steam_id: id,
             relationship: 3,
-            persona_name: None,
-            persona_state: None,
-            game_app_id: None,
-            game_name: None,
-            avatar_hash: None,
-            game_lobby_id: None,
-            nickname: None,
-            rich_status: None,
-            join: None,
+            ..Default::default()
         };
         let mut r = Roster::from([(id, friend)]);
         let v = serde_json::json!({ "players": [

@@ -6,7 +6,7 @@ impl LauncherApp {
     /// The library shows no games: tell apart "Steam not found", "filters hide everything",
     /// "still loading", "no connection" and "really no games", and offer the next step.
     pub(crate) fn empty_library(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        let filtered = !self.filter.trim().is_empty() || self.collection.is_some() || self.genre.is_some() || self.only_installed;
+        let filtered = !self.filter.trim().is_empty() || self.collection.is_some() || self.genre.is_some() || self.only_installed || self.want.any();
         let any_games = !self.games.is_empty() || !net.owned.is_empty() || !self.settings.custom_games.is_empty();
         let (title, text) = if self.steam.is_none() {
             (
@@ -57,6 +57,7 @@ impl LauncherApp {
                         self.filter.clear();
                         self.collection = None;
                         self.genre = None;
+                        self.want = Default::default();
                         self.only_installed = false;
                     }
                 } else {
@@ -220,6 +221,18 @@ impl LauncherApp {
         }
         self.genre_combo(ui, net, toolbar.then_some(170.0 * k));
         theme::switch(ui, true, &mut self.only_installed, tr!("Только установленные", "Installed only"));
+        if toolbar {
+            let id = ui.make_persistent_id("table_filters");
+            let f = theme::bare_icon(ui, theme::icon_filter, 22.0, true, self.want.any()).on_hover_text(tr!("Сортировка и фильтры", "Sort and filters"));
+            if f.clicked() {
+                ui.memory_mut(|m| m.toggle_popup(id));
+            }
+            egui::popup::popup_below_widget(ui, id, &f, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                ui.set_min_width(260.0);
+                let h = (ui.ctx().screen_rect().bottom() - ui.cursor().top() - 20.0).max(120.0);
+                egui::ScrollArea::vertical().id_salt("want_table").max_height(h).show(ui, |ui| self.want_filters(ui, net));
+            });
+        }
         if let Some(e) = &net.collections_error {
             ui.colored_label(crate::theme::ERROR, e);
         }
@@ -324,7 +337,7 @@ impl LauncherApp {
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 28.0;
                 theme::search_field(ui, &mut self.filter, tr!("Поиск по названию", "Search by name"), w);
-                let active = self.only_installed || self.genre.is_some() || self.settings.sort != settings::Sort::Name;
+                let active = self.want.any() || self.only_installed || self.genre.is_some() || self.settings.sort != settings::Sort::Name;
                 let fid = ui.make_persistent_id("lib_filters");
                 let f = theme::bare_icon(ui, theme::icon_filter, 22.0, true, active).on_hover_text(tr!("Сортировка и фильтры", "Sort and filters"));
                 if f.clicked() {
@@ -344,7 +357,11 @@ impl LauncherApp {
                     ui.separator();
                     theme::caps_title(ui, tr!("Фильтры", "Filters"), None);
                     theme::switch(ui, true, &mut self.only_installed, tr!("Только установленные", "Installed only"));
+                    theme::switch(ui, true, &mut self.settings.group_colls, tr!("Делить по коллекциям", "Group by collection"));
                     self.genre_combo(ui, net, None);
+                    ui.add_space(4.0);
+                    let h = (ui.ctx().screen_rect().bottom() - ui.cursor().top() - 50.0).max(120.0);
+                    egui::ScrollArea::vertical().id_salt("want_filters").max_height(h).show(ui, |ui| self.want_filters(ui, net));
                 });
             });
             if let Some(e) = &net.collections_error {
@@ -365,12 +382,88 @@ impl LauncherApp {
             Some(id) if id.starts_with(smartcoll::PREFIX) => id.strip_prefix(smartcoll::PREFIX).and_then(|i| i.parse::<usize>().ok()).and_then(|i| self.settings.smart.get(i)).map(|s| s.name.clone()).unwrap_or_default(),
             Some(id) => net.collections.as_ref().and_then(|c| c.iter().find(|c| c.id == id)).map(|c| c.name.clone()).unwrap_or_default(),
         };
-        let groups = if self.settings.sort == settings::Sort::LastPlayed { date_groups(rows) } else { vec![(0, title)] };
+        let mut grouped = None;
+        let groups = if self.settings.sort == settings::Sort::LastPlayed {
+            date_groups(rows)
+        } else if self.collection.is_none() && self.settings.group_colls {
+            let g = self.coll_groups(net, rows);
+            let heads = g.1.clone();
+            grouped = Some(g);
+            heads
+        } else {
+            vec![(0, title)]
+        };
+        let rows = grouped.as_ref().map_or(rows, |g| g.0.as_slice());
         ui.add_space(4.0);
         if let Some(a) = libview::sidebar(ui, rows, &groups, vc, &self.covers, self.lib_page, self.settings.covers) {
             out = Some(a);
         }
         out
+    }
+}
+
+/// The list split by collections: the rows in the order of the groups and the group headers.
+type Grouped = std::sync::Arc<(Vec<Row>, Vec<(usize, String)>)>;
+
+impl LauncherApp {
+    /// "All games" split as in Steam: favorites, own collections by name, then the games that are in
+    /// none. A game of several collections stands in each of them. Built once per change of the list.
+    fn coll_groups(&self, net: &NetState, rows: &[Row]) -> Grouped {
+        thread_local! {
+            static LAST: std::cell::RefCell<((usize, usize, u64), Grouped)> = Default::default();
+        }
+        let key = (rows.as_ptr() as usize, rows.len(), self.snap_count);
+        if let Some(g) = LAST.with(|l| l.borrow().0 == key && !l.borrow().1 .1.is_empty()).then(|| LAST.with(|l| l.borrow().1.clone())) {
+            return g;
+        }
+        let mut colls: Vec<&colls::Coll> = net.collections.as_deref().unwrap_or(&[]).iter().filter(|c| c.id != "hidden").collect();
+        colls.sort_by_key(|c| (c.id != "favorite", c.name.to_lowercase()));
+        let parts = colls.iter().map(|c| (c.name.clone(), self.coll_pred(Some(&c.id), net))).collect();
+        let (out, heads) = split(rows, parts);
+        let g = std::sync::Arc::new((out, heads));
+        LAST.with(|l| *l.borrow_mut() = (key, g.clone()));
+        g
+    }
+}
+
+type Fits<'a> = Box<dyn Fn(&Row) -> bool + 'a>;
+
+/// The rows group after group and where each group starts; empty groups are left out.
+fn split(rows: &[Row], parts: Vec<(String, Fits)>) -> (Vec<Row>, Vec<(usize, String)>) {
+    let (mut out, mut heads) = (Vec::new(), Vec::new());
+    let mut left: Vec<&Row> = rows.iter().collect();
+    for (name, fits) in parts {
+        let from = out.len();
+        out.extend(rows.iter().filter(|r| fits(r)).cloned());
+        if out.len() > from {
+            heads.push((from, name));
+            left.retain(|r| !fits(r));
+        }
+    }
+    if !left.is_empty() || heads.is_empty() {
+        heads.push((out.len(), if heads.is_empty() { tr!("Все игры", "All games") } else { tr!("Без категории", "Uncategorized") }.to_string()));
+        out.extend(left.into_iter().cloned());
+    }
+    (out, heads)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_of_collections() {
+        let row = |id| Row { appid: id, name: id.to_string(), installed: false, ready: false, needs_update: false, playtime_min: None, size: 0, last_played: 0, family: false, owner: None };
+        let rows = [row(1), row(2), row(3), row(4)];
+        let ids = |r: &[Row]| r.iter().map(|r| r.appid).collect::<Vec<_>>();
+        let of = |l: &'static [u32]| -> Fits { Box::new(move |r: &Row| l.contains(&r.appid)) };
+        let (out, heads) = split(&rows, vec![("A".into(), of(&[2, 4])), ("Empty".into(), of(&[9])), ("B".into(), of(&[1, 2]))]);
+        assert_eq!(ids(&out), [2, 4, 1, 2, 3]);
+        assert_eq!(heads.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 2, 4]);
+        assert_eq!((heads[0].1.as_str(), heads[1].1.as_str()), ("A", "B"));
+        // Without collections - one group with everything.
+        let (out, heads) = split(&rows, Vec::new());
+        assert_eq!((ids(&out).len(), heads.len()), (4, 1));
     }
 }
 

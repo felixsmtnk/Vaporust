@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Own game list cache - a separate file per account (Aurelia has one for everybody).
+/// Own game list cache - a separate file per account.
 /// The library is taken from it when there is no connection to Steam.
 pub(crate) fn library_cache_file(steam_id: u64) -> Option<std::path::PathBuf> {
     let base = if crate::portable::enabled() { crate::portable::data_dir() } else { crate::portable::normal_dir() };
@@ -11,7 +11,7 @@ pub(crate) fn library_cache_file(steam_id: u64) -> Option<std::path::PathBuf> {
 
 /// Write the cache only while the response belongs to the current login (under the state lock):
 /// a late response for the previous account must not get into the new one's cache.
-pub(crate) fn save_library_cache(st: &Shared, steam_id: Option<u64>, games: &[aurelia::core::models::OwnedGame]) {
+pub(crate) fn save_library_cache(st: &Shared, steam_id: Option<u64>, games: &[steam::core::models::OwnedGame]) {
     let Some(p) = steam_id.and_then(library_cache_file) else { return };
     let Some(_guard) = lock_current(st) else { return };
     if let Some(d) = p.parent() {
@@ -23,7 +23,7 @@ pub(crate) fn save_library_cache(st: &Shared, steam_id: Option<u64>, games: &[au
 }
 
 /// The account's game list cache (for working offline).
-pub(crate) fn load_library_cache(steam_id: Option<u64>) -> Vec<aurelia::core::models::OwnedGame> {
+pub(crate) fn load_library_cache(steam_id: Option<u64>) -> Vec<steam::core::models::OwnedGame> {
     steam_id
         .and_then(library_cache_file)
         .and_then(|p| std::fs::read(p).ok())
@@ -35,7 +35,7 @@ pub(crate) async fn load_owned(client: &mut SteamClient, st: &Shared, ctx: &egui
     upd(st, ctx, |s| s.message = tr!("Загружаю библиотеку...", "Loading the library...").into());
     match client.fetch_owned_games().await {
         Ok(games) => {
-            save_library_cache(st, client.my_steam_id(), &games);
+            save_library_cache(st, client.steam_id(), &games);
             upd(st, ctx, |s| {
                 s.message.clear();
                 s.owned = Arc::new(games);
@@ -53,35 +53,6 @@ pub(crate) async fn load_owned(client: &mut SteamClient, st: &Shared, ctx: &egui
     }
 }
 
-/// Keep the saved login (Aurelia's session.json) encrypted: it holds the key with which
-/// Steam lets you in without a password. Aurelia writes it in plain text by default (encryption
-/// is enabled only by its console command secure-session), so after every login
-/// we turn on encrypt_session and save the file again. The key lives in the Windows Credential
-/// Manager (for this Windows user only). Ok(false) - the key store is unavailable
-/// (or disabled by AURELIA_DISABLE_KEYRING), the file stayed open.
-pub(crate) async fn secure_session() -> anyhow::Result<bool> {
-    use aurelia::core::config::{load_launcher_config, load_session, save_launcher_config, save_session, session_path};
-    use aurelia::core::session_crypto::{keyring_secret_or_create, EncryptedSession};
-    let key = tokio::task::spawn_blocking(keyring_secret_or_create).await.ok().flatten();
-    if key.is_none() {
-        return Ok(false);
-    }
-    let mut cfg = load_launcher_config().await?;
-    if !cfg.encrypt_session {
-        cfg.encrypt_session = true;
-        save_launcher_config(&cfg).await?;
-    }
-    let path = session_path()?;
-    let raw = tokio::fs::read_to_string(&path).await.unwrap_or_default();
-    if raw.is_empty() || EncryptedSession::from_json(&raw).is_some() {
-        return Ok(true);
-    }
-    let session = load_session().await?;
-    save_session(&session).await?;
-    let raw = tokio::fs::read_to_string(&path).await.unwrap_or_default();
-    Ok(EncryptedSession::from_json(&raw).is_some())
-}
-
 /// Every 20 s check whether Steam is reachable (a connection to steamcommunity.com:443). Two
 /// failures in a row - offline mode, as when starting without network: the "No connection to Steam" bar,
 /// and offline_tick in the UI tries to log in again once a minute. Previously Vaporust noticed
@@ -97,7 +68,7 @@ pub(crate) fn start_link_probe(st: &Shared, ctx: &egui::Context) {
                 return;
             }
             // Behind a proxy a direct connection says nothing about Steam: no check then.
-            if aurelia::core::config::load_launcher_config().await.is_ok_and(|c| c.proxy.url.as_deref().is_some_and(|u| !u.trim().is_empty())) {
+            if steam::core::config::LauncherConfig::load().await.is_ok_and(|c| c.proxy.url.as_deref().is_some_and(|u| !u.trim().is_empty())) {
                 continue;
             }
             // Several Steam addresses: one blocked site (a firewall, a provider) is not "no connection".
@@ -133,22 +104,30 @@ pub(crate) fn start_link_probe(st: &Shared, ctx: &egui::Context) {
     });
 }
 
-/// Did the login fail because of the network, not the login itself? Aurelia does not always tell them apart
-/// (without internet it has a fallback server list, and the error may be a "timeout" of kind Unknown).
-/// With a saved login, any error counts as a network one unless it is a login refusal.
+/// Did the login fail because of the network, not the login itself? With a saved login, any error of an
+/// unknown kind counts as a network one unless its words say that Steam refused.
 pub(crate) async fn network_failure(e: &anyhow::Error) -> bool {
-    use aurelia::core::error::ErrorKind as K;
-    let kind = aurelia::core::error::classify(e).kind;
+    use steam::core::error::ErrorKind as K;
+    let kind = steam::core::error::classify(e).kind;
     if matches!(kind, K::Offline | K::NetworkTimeout | K::Timeout) {
         return true;
     }
     if matches!(kind, K::AuthRequired | K::LoginDenied | K::LoginExpired | K::AccessDenied) {
         return false;
     }
-    let has_session = aurelia::core::config::load_session()
+    let has_session = steam::core::config::load_session()
         .await
         .is_ok_and(|s| s.account_name.is_some() && s.refresh_token.is_some());
     let text = format!("{e:#}").to_lowercase();
-    let auth_text = ["invalid", "expired", "revoked", "denied", "access", "no persisted"].iter().any(|w| text.contains(w));
+    let auth_text = ["invalid", "expired", "revoked", "denied", "access"].iter().any(|w| text.contains(w));
     has_session && !auth_text
+}
+
+/// Learn what the apps are called.
+pub(crate) async fn add_names(client: &SteamClient, ids: Vec<u32>, st: &Shared, ctx: &egui::Context) {
+    let Ok(infos) = client.app_infos(&ids).await else { return };
+    let names: Vec<_> = infos.into_iter().filter_map(|(id, info)| Some((id, info.name()?))).collect();
+    if !names.is_empty() {
+        upd(st, ctx, |s| Arc::make_mut(&mut s.app_names).extend(names));
+    }
 }

@@ -1,7 +1,7 @@
 //! Steam Web API methods with the login token (access_token) - the way the Steam client itself
 //! and the site call them: notifications, badges, Steam Points, family. The token lives about a day, we cache it for an hour.
 
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -19,10 +19,10 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 }
 
 async fn token(client: &SteamClient) -> Result<String, String> {
-    let me = client.my_steam_id().ok_or_else(|| tr!("Нет входа в Steam.", "Not logged in to Steam.").to_string())?;
+    let me = client.steam_id().ok_or_else(|| tr!("Нет входа в Steam.", "Not logged in to Steam.").to_string())?;
     // The site refused the login since then (revoked, expired): a new token, at most once a minute
     // (some pages answer 403 for their own reasons).
-    if aurelia::web::web_session::take_rejected() {
+    if steam::web::take_rejected() {
         let mut t = TOKEN.lock().unwrap();
         if t.as_ref().is_some_and(|(.., at)| at.elapsed() > Duration::from_secs(60)) {
             *t = None;
@@ -48,7 +48,7 @@ async fn token(client: &SteamClient) -> Result<String, String> {
 /// GET method: `iface/method/v1` and parameters. The answer is the "response" field.
 pub async fn get(client: &SteamClient, method: &str, params: &[(&str, String)]) -> Result<serde_json::Value, String> {
     let t = token(client).await?;
-    let http = aurelia::core::net::steam_web_client().map_err(err)?;
+    let http = steam::core::net::steam_web_client().map_err(err)?;
     let mut url = format!("https://api.steampowered.com/{method}/?access_token={t}");
     for (k, v) in params {
         url.push('&');
@@ -75,7 +75,7 @@ pub async fn get(client: &SteamClient, method: &str, params: &[(&str, String)]) 
 /// POST method (actions: mark as read, buy for points and the like).
 pub async fn post(client: &SteamClient, method: &str, params: &[(&str, String)]) -> Result<serde_json::Value, String> {
     let t = token(client).await?;
-    let http = aurelia::core::net::steam_web_client().map_err(err)?;
+    let http = steam::core::net::steam_web_client().map_err(err)?;
     let mut body = format!("access_token={t}");
     for (k, v) in params {
         body.push('&');
@@ -118,9 +118,9 @@ mod live {
         let list = std::fs::read_to_string(list).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap_or(0).to_string();
+            let me = c.steam_id().unwrap_or(0).to_string();
             for line in list.lines().filter(|l| l.contains('/')) {
                 let line = line.replace("{me}", &me);
                 let mut p = line.split('|');
@@ -146,9 +146,9 @@ mod live {
     fn webapi_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap_or(0).to_string();
+            let me = c.steam_id().unwrap_or(0).to_string();
             for (m, p) in [
                 ("ISteamNotificationService/GetSteamNotifications/v1", vec![("language", "russian".to_string()), ("include_read", "true".into())]),
                 ("IPlayerService/GetBadges/v1", vec![("steamid", me.clone())]),
@@ -173,14 +173,44 @@ mod live {
 
 /// Steam site web session on the cached token (do not beg for a new token on every request:
 /// with frequent requests Steam stops issuing them - "Response timed out").
-pub async fn web_session(client: &SteamClient) -> Result<aurelia::web::web_session::WebSession, String> {
+pub async fn web_session(client: &SteamClient) -> Result<steam::web::WebSession, String> {
     let t = token(client).await?;
-    let me = client.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
-    let cc = client.store_country();
-    aurelia::web::web_session::WebSession::new(me, &t, Some(cc.as_str()).filter(|c| !c.is_empty())).map_err(err)
+    let me = client.steam_id().ok_or(tr!("нет входа", "not logged in"))?;
+    steam::web::WebSession::new(me, &t, client.ip_country()).map_err(err)
 }
 
 
 
 
 
+
+#[cfg(test)]
+mod page_dump {
+    /// VAPORUST_URL=<page> VAPORUST_DUMP=<folder> cargo test page_dump_live -- --ignored: a page of Steam
+    /// as the signed-in account sees it, without scripts (they hold tokens), to compare the look.
+    #[tokio::test]
+    #[ignore]
+    async fn page_dump_live() {
+        let mut c = steam::steam_client::SteamClient::new();
+        c.restore_session().await.unwrap();
+        let web = super::web_session(&c).await.unwrap();
+        let dir = std::path::PathBuf::from(std::env::var("VAPORUST_DUMP").unwrap());
+        for (i, url) in std::env::var("VAPORUST_URL").unwrap().split_whitespace().enumerate() {
+            let html = web.get_text(url).await.unwrap();
+            let mut out = String::new();
+            for (n, part) in html.split("<script").enumerate() {
+                out.push_str(if n == 0 { part } else { part.split_once("</script>").map_or("", |p| p.1) });
+            }
+            std::fs::write(dir.join(format!("page_{i}.html")), out).unwrap();
+            // The addresses of the scripts and the page's own code with requests, without anything like a key.
+            let js: Vec<String> = html
+                .split("<script")
+                .skip(1)
+                .filter_map(|p| p.split_once("</script>"))
+                .filter(|p| p.0.contains("src=") || p.0.contains(".post(") || p.0.contains("ajax"))
+                .map(|p| crate::errlog::hide_keys(p.0.trim()))
+                .collect();
+            std::fs::write(dir.join(format!("page_{i}.js.txt")), js.join("\n")).unwrap();
+        }
+    }
+}

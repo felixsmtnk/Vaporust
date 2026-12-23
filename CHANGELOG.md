@@ -5,6 +5,54 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## ✅ 0.13.0-alpha: our own Steam library, a safer program, the store as in Steam
+
+**Our own Steam library instead of Aurelia**
+- The code for login, downloads, friends, chat, the cloud and the website is rewritten as `crates/steam`: about
+  10 thousand lines instead of 85, only what a Windows client needs.
+- The trailer player, plugins and the experimental steamclient DLL, which came from SteamInRust, are rewritten too:
+  about 9.5 thousand lines instead of 24.
+- Your login, settings, library cache and unfinished downloads stay as they were.
+
+**Safer**
+- The login is encrypted before it is written to the disk for the first time. If Windows cannot keep the key, the
+  login is not saved at all and Vaporust says so.
+- The cloud, chat pictures and trailers go only over an encrypted connection.
+- Cloud saves are replaced as a whole or not at all; a save changed on this PC is no longer silently replaced.
+- A single game that shares its folder with others can no longer be moved away from them.
+- Plugins have a time limit: a script that hangs is turned off and the program goes on.
+
+**Store**
+- The game page is laid out as in Steam: media and facts, the library band, purchase boxes, reviews.
+- Trailers play right on the page, with autoplay, sound and quality remembered; full screen as before.
+- "Add to Cart" opens the window from Steam; the cart looks as in Steam and can hold a gift.
+- Reviews: the "Negative" filter works; a review opens on its own page with comments.
+- Store preferences: kinds of products, hidden tags, sensitive content, platforms.
+
+**Community and library**
+- News open with likes, comments and replies.
+- Forums: Steam's own forums, sub forums, search and pages.
+- The Community Market has a home page, search with filters, a watchlist and pages of items.
+- "Game Servers", "Small Mode", "System Information" and legal documents in the menus.
+- More library filters: kind, players, controller, Steam Deck, release date, reviews.
+- Several games can be moved or uninstalled at once; game files can be backed up to a folder and restored.
+- The purchase history is a page with search; games can be marked as private.
+
+**Look**
+- Notifications are redrawn as in Steam and have their own sound.
+- Animated avatars, frames, profile backgrounds and mini profiles move, as in Steam. They can be turned off in
+  Settings; the light mode turns them off by itself.
+
+**Fixed**
+- A download of a game on a beta branch continued with the public version.
+- An update reset the "automatic updates" choice of the game.
+- Turning a DLC off did nothing for some games.
+- The game a friend plays was missing on the "Friends" page and in the chat if it is not in your library.
+- The price region of the store was one for all accounts; now each account has its own, by default that of its wallet.
+- Nicknames given to friends were read only once, at login.
+- "The disk is full" was not recognized in non-English Windows.
+- A cancelled picture download could hold a place until the server answered.
+
 ## ✅ 0.12.0-alpha: every page as in Steam, community hub, profiles
 
 **A new look: every page, menu and button as in Steam, but compact**

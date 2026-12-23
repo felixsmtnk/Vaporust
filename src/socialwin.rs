@@ -2,7 +2,6 @@
 //! the friend right-click menu.
 
 use crate::net::{Cmd, NetState};
-use crate::theme::QuietImage;
 use crate::social::{self, SocialCmd};
 use crate::LauncherApp;
 use eframe::egui;
@@ -73,7 +72,7 @@ pub enum FriendAction {
 }
 
 /// Right-click menu on a friend.
-pub fn friend_menu(resp: &egui::Response, id: u64, name: &str, fav: bool, join: Option<(u32, aurelia::steam_client::JoinInfo)>, out: &mut Option<FriendAction>) {
+pub fn friend_menu(resp: &egui::Response, id: u64, name: &str, fav: bool, join: Option<(u32, steam::steam_client::JoinInfo)>, out: &mut Option<FriendAction>) {
     resp.context_menu(|ui| {
         use crate::theme::{menu_item, menu_sep, menu_style};
         menu_style(ui);
@@ -206,14 +205,13 @@ impl LauncherApp {
         ui.horizontal(|ui| {
             let (ar, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());
             match me.and_then(|p| p.avatar_url.clone()) {
-                Some(u) => {
-                    egui::Image::new(u).rounding(3.0).paint_quiet(ui, ar);
-                }
+                Some(u) => crate::looks::face(ui, ar, net.my_id.unwrap_or(0), &u),
                 None => {
                     ui.painter().rect_filled(ar, 3.0, crate::theme::CARD());
                 }
             }
             ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(2.0_f32, color));
+            crate::looks::frame(ui, ar, net.my_id.unwrap_or(0));
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Мой профиль", "My profile")).clicked() {
                 open_profile = true;
             }

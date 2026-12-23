@@ -5,7 +5,7 @@
 use crate::net::{Cmd, NetState};
 use crate::theme::{self, QuietImage};
 use crate::webapi;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 use serde_json::Value;
 
@@ -103,7 +103,7 @@ fn parse_badges(v: &Value) -> Vec<BadgeId> {
 }
 
 pub async fn load(c: &SteamClient) -> Result<Look, String> {
-    let me = c.my_steam_id().ok_or_else(|| tr!("нет входа", "not logged in").to_string())?.to_string();
+    let me = c.steam_id().ok_or_else(|| tr!("нет входа", "not logged in").to_string())?.to_string();
     let lang = [("language", crate::lang::steam().to_string())];
     let who = [("steamid", me.clone()), ("language", crate::lang::steam().to_string())];
     let (owned, worn, themes, badges, fav) = tokio::join!(
@@ -304,7 +304,7 @@ mod tests {
     fn look_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
             let l = load(&c).await.unwrap();
             println!("{:?} themes {:?} now {:?} badges {} favorite {}", l.slots.each_ref().map(|s| (s.0.len(), s.1 != 0)), l.themes, l.theme, l.badges.len(), l.favorite.is_some());

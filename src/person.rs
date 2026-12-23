@@ -7,7 +7,7 @@ use crate::theme::QuietImage;
 use crate::storewin::{ask, UiReq};
 use crate::util::{between, html_unescape};
 use crate::{theme, webapi, LauncherApp};
-use aurelia::steam_client::{InventoryItem, SteamClient};
+use steam::steam_client::{InventoryItem, SteamClient};
 use eframe::egui::{self, Color32};
 use std::sync::Arc;
 
@@ -203,6 +203,40 @@ pub fn parse_groups(html: &str) -> Vec<Group> {
         .collect()
 }
 
+/// The search of groups: the text, the page, what came (None - on its way): groups and how many there are.
+pub type GroupsFound = Option<(String, u32, Option<Result<(Vec<Group>, u32), String>>)>;
+
+/// Groups on a page of the search.
+pub const GROUPS_PAGE: u32 = 20;
+
+fn parse_found_groups(html: &str) -> Vec<Group> {
+    html.split("class=\"search_row group\"")
+        .skip(1)
+        .filter_map(|b| {
+            let name = b.split_once("class=\"searchPersonaName\"")?.1;
+            let members: u64 = between(b, "whitesmoke\">", "<").map(|n| n.chars().filter(char::is_ascii_digit).collect::<String>()).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let about = between(b, "search_group_summary_text\">", "</div>").map(text).unwrap_or_default();
+            Some(Group {
+                url: between(name, "href=\"", "\"").filter(|u| u.starts_with("https://steamcommunity.com/groups/"))?.to_string(),
+                name: between(name, ">", "</a>").map(text)?,
+                avatar: between(b, "<img src=\"", "\"").unwrap_or("").replace("_full.", "_medium."),
+                info: [trf!("Участников: {}", "{} members", crate::store::group_digits(members)), about.replace('\n', " ")].into_iter().filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join(" · "),
+            })
+        })
+        .collect()
+}
+
+pub async fn find_groups(client: &SteamClient, q: &str, page: u32) -> Result<(Vec<Group>, u32), String> {
+    let web = webapi::web_session(client).await?;
+    let url = format!("https://steamcommunity.com/search/SearchCommunityAjax?text={}&filter=groups&sessionid={}&steamid_user=false&page={}&l={}", crate::util::urlencode(q), web.sessionid(), page + 1, crate::lang::steam());
+    let body = web.get_text(&url).await.map_err(|e| format!("{e:#}"))?;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    if crate::util::num(&v["success"]) != 1 {
+        return Err(tr!("Поиск сейчас недоступен", "Search is not available right now").into());
+    }
+    Ok((parse_found_groups(v["html"].as_str().unwrap_or("")), crate::util::num(&v["search_result_count"]).max(0) as u32))
+}
+
 pub fn parse_works(html: &str, tab: Tab) -> Vec<Work> {
     match tab {
         // The picture is the background of the tile, or an <img> of the video.
@@ -297,7 +331,7 @@ pub async fn items(client: &SteamClient, id: u64, app: u32, contexts: &[u32]) ->
     let web = webapi::web_session(client).await?;
     let mut out = Vec::new();
     for c in contexts {
-        out.extend(aurelia::steam_client::inventory_of(&web, id, app, *c, crate::lang::steam()).await.map_err(|e| format!("{e:#}"))?);
+        out.extend(steam::steam_client::inventory_of(&web, id, app, *c, crate::lang::steam()).await.map_err(|e| format!("{e:#}"))?);
     }
     Ok(out)
 }
@@ -353,10 +387,7 @@ impl LauncherApp {
                 // The head as on Steam: the avatar, "Name > Section", the sections under it.
                 ui.horizontal(|ui| {
                     let (r, resp) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::click());
-                    ui.painter().rect_filled(r, 2.0, theme::CARD());
-                    if let Some(a) = profile.and_then(|p| p.avatar_url.as_ref()) {
-                        egui::Image::new(a.as_str()).rounding(2.0).paint_quiet(ui, r);
-                    }
+                    crate::looks::person(ui, r.shrink(2.0), id, profile.and_then(|p| p.avatar_url.as_deref()).unwrap_or(""));
                     ui.add_space(4.0);
                     let n = ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &name)).size(21.0).color(Color32::WHITE)).truncate().sense(egui::Sense::click()));
                     to_profile = resp.union(n).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("К профилю", "To the profile")).clicked();
@@ -459,7 +490,7 @@ impl LauncherApp {
                     nothing(ui, theme::icon_news);
                 }
                 for (i, r) in list.iter().enumerate() {
-                    review(ui, i, r, &mut st.review);
+                    review(ui, id, i, r, &mut st.review);
                 }
             }
             Data::Friends(list) => {
@@ -610,7 +641,7 @@ fn item_card(ui: &mut egui::Ui, i: &InventoryItem) {
     });
 }
 
-fn review(ui: &mut egui::Ui, n: usize, r: &Review, open: &mut Option<usize>) {
+fn review(ui: &mut egui::Ui, who: u64, n: usize, r: &Review, open: &mut Option<usize>) {
     theme::block(ui, |ui| {
         ui.set_width(ui.available_width());
         if !r.note.is_empty() {
@@ -638,6 +669,9 @@ fn review(ui: &mut egui::Ui, n: usize, r: &Review, open: &mut Option<usize>) {
                 ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &t)).size(13.0).color(theme::TEXT)).wrap());
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&r.posted).size(11.5).color(theme::DIM));
+                    if theme::text_link(ui, tr!("Комментарии", "Comments")).clicked() {
+                        crate::reviewpage::open(&format!("https://steamcommunity.com/profiles/{who}/recommended/{}", r.appid));
+                    }
                     if long && theme::text_link(ui, if full { tr!("Свернуть", "Collapse") } else { tr!("Читать целиком", "Read it all") }).clicked() {
                         *open = if full { None } else { Some(n) };
                     }
@@ -674,7 +708,7 @@ fn friends(ui: &mut egui::Ui, list: &[Friend], filter: &mut String) {
                     if ui.is_rect_visible(r) {
                         ui.painter().rect_filled(r, 2.0, if resp.hovered() { theme::BUTTON() } else { theme::CARD() });
                         let a = egui::Rect::from_min_size(r.min + egui::vec2(5.0, 5.0), egui::vec2(38.0, 38.0));
-                        egui::Image::new(f.avatar.as_str()).paint_quiet(ui, a);
+                        crate::looks::person(ui, a, f.id, &f.avatar);
                         ui.painter().rect_filled(egui::Rect::from_min_size(a.right_top(), egui::vec2(2.0, 38.0)), 0.0, color);
                         line(ui, egui::pos2(a.right() + 10.0, r.top() + 7.0), w - 62.0, &f.name, egui::FontId::proportional(13.5), color);
                         line(ui, egui::pos2(a.right() + 10.0, r.top() + 26.0), w - 62.0, &f.status, egui::FontId::proportional(11.5), theme::WEAK);

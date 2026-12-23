@@ -82,7 +82,7 @@ fn signed_out(body: &str) -> bool {
     body.contains("login_form") || body.contains("/login/home") && !body.contains("help_request")
 }
 
-pub async fn load_tickets(client: &aurelia::steam_client::SteamClient) -> Result<Vec<Ticket>, String> {
+pub async fn load_tickets(client: &steam::steam_client::SteamClient) -> Result<Vec<Ticket>, String> {
     let web = crate::webapi::web_session(client).await?;
     let body = web.get_text(&format!("https://help.steampowered.com/{}/wizard/HelpRequests", crate::lang::site())).await.map_err(|e| format!("{e:#}"))?;
     if signed_out(&body) {
@@ -91,7 +91,7 @@ pub async fn load_tickets(client: &aurelia::steam_client::SteamClient) -> Result
     Ok(parse_tickets(&body))
 }
 
-pub async fn load_messages(client: &aurelia::steam_client::SteamClient, url: &str) -> Result<Vec<Message>, String> {
+pub async fn load_messages(client: &steam::steam_client::SteamClient, url: &str) -> Result<Vec<Message>, String> {
     if !url.starts_with("https://help.steampowered.com/") {
         return Err("bad address".into());
     }
@@ -256,7 +256,7 @@ mod tests {
     fn support_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             match super::load_tickets(&c).await {
                 Ok(t) => println!("requests: {}", t.len()),

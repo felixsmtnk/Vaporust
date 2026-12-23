@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.12.0-alpha"><b>Download for Windows</b></a> ·
+  <a href="../../releases/tag/v0.13.0-alpha"><b>Download for Windows</b></a> ·
   <a href="#password-and-security">Password and security</a> ·
   <a href="#features">Features</a> ·
   <a href="#faq">FAQ</a> ·
@@ -121,7 +121,7 @@ The name comes from *vapor* + *Rust*.
 
 1. You need **Windows 10 or 11** and an installed **Steam** that you have logged in to at least
    once with "Remember password" checked.
-2. Download `Vaporust-0.12.0-alpha-windows-x64.zip` from the [latest release](../../releases/tag/v0.12.0-alpha)
+2. Download `Vaporust-0.13.0-alpha-windows-x64.zip` from the [latest release](../../releases/tag/v0.13.0-alpha)
    page (for 32-bit Windows - `windows-x86`).
 3. Unpack it into any folder and run `vaporust.exe`. No installation needed.
 4. Log in to your Steam account: password and Steam Guard code, or a QR code from the Steam app.
@@ -249,15 +249,15 @@ achievements and cloud saves do not depend on the freeze.
 <summary><b>How is it different from Aurelia?</b></summary>
 
 [Aurelia](https://github.com/Drackrath/Aurelia) is a command-line Steam client, mainly for Linux.
-Vaporust is a windowed launcher for Windows built on it: the Steam networking comes from Aurelia,
-the interface and everything else are its own.
+Vaporust is a windowed client for Windows. It started on Aurelia's code; its Steam library is now
+Vaporust's own, written on the base of Aurelia, and so are the interface and everything else.
 </details>
 
 ## How it works
 
-- **Steam network** (login, downloads, friends, chat) - the [Aurelia](https://github.com/Drackrath/Aurelia)
-  library; its modified copy is in `vendor/aurelia` (version 0.7.1), the changes are listed in
-  [`VAPORUST_CHANGES.md`](vendor/aurelia/VAPORUST_CHANGES.md).
+- **Steam network** (login, downloads, friends, chat, the website) - `crates/steam`, Vaporust's own library.
+  It grew out of [Aurelia](https://github.com/Drackrath/Aurelia) and was rewritten for Windows and for what
+  Vaporust needs: about 10 thousand lines instead of 85.
 - **Interface** - [egui](https://github.com/emilk/egui), no browser. Russian and English sit side by
   side in the code (`tr!("Готово.", "Done.")`), other languages are `lang/<code>.tsv` files (Ukrainian and Spanish
   are bundled), see `src/lang.rs`.
@@ -298,9 +298,9 @@ archives to a draft release for `v*` tags.
 
 ## Credits
 
-Vaporust is inspired by **[Aurelia](https://github.com/Drackrath/Aurelia)** and built on its code:
-the Steam login, game downloads, achievements, friends and chat are the work of its author,
-**Drackrath**. Huge thanks - without Aurelia this project would not exist.
+Vaporust is inspired by **[Aurelia](https://github.com/Drackrath/Aurelia)** by **Drackrath** and grew on its
+code: the way the Steam login, game downloads, achievements, friends and chat work comes from there, although
+the library was rewritten since. Huge thanks - without Aurelia this project would not exist.
 
 Aurelia grew out of **[SteamFlow](https://github.com/weter11/SteamFlow)** and stands on
 **[steam-vent](https://codeberg.org/steam-vent/steam-vent)**, which did a huge amount of work
@@ -312,13 +312,13 @@ contributors, MIT license): store search suggestions, gifts with the region chec
 history, bundle and curator pages, custom artwork, Quick Invite links, people search, join game and
 server info, dynamic collections, the Friends & Chat window, themes, Big Picture, the installer, market buying, gems and booster packs, new trade offers, Steam Support
 requests and more. The trailer player, the Rhai plugins and the experimental steamclient DLL for games
-without Steam are taken from SteamInRust as a whole (`vendor/video`, `vendor/plugins`,
-`vendor/steamclient`). Their MIT notice is in [THIRD_PARTY.md](THIRD_PARTY.md).
+without Steam (`crates/video`, `crates/plugins`, `crates/steamclient`) follow SteamInRust too, rewritten for
+Vaporust. Their MIT notice is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 <details>
 <summary>All projects used</summary>
 
-- [Aurelia](https://github.com/Drackrath/Aurelia) - a command-line Steam client in Rust, the base of Vaporust
+- [Aurelia](https://github.com/Drackrath/Aurelia) - a command-line Steam client in Rust, the project Vaporust grew from
 - [SteamFlow](https://github.com/weter11/SteamFlow) - the project Aurelia grew from
 - [steam-vent](https://codeberg.org/steam-vent/steam-vent) and [steam-vent-chat](https://codeberg.org/steam-vent/chat) (Aurelia uses the fork [aurelia-steam-vent-chat](https://codeberg.org/Drackrath/aurelia-steam-vent-chat)) - the Steam and chat protocol
 - [steam-cdn](https://github.com/OccamyLab/steam-cdn) (Aurelia uses the fork [aurelia-steam-cdn](https://github.com/Drackrath/aurelia-steam-cdn)) - game downloads
@@ -344,4 +344,4 @@ without Steam are taken from SteamInRust as a whole (`vendor/video`, `vendor/plu
 ## License
 
 [GPL-3.0-or-later](LICENSE), the same as Aurelia. The history of Aurelia's license is in
-[`vendor/aurelia/LICENSE`](vendor/aurelia/LICENSE).
+[`crates/steam/LICENSE`](crates/steam/LICENSE).

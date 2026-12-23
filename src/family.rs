@@ -3,9 +3,8 @@
 //! other family settings stay on the Steam site. Web API IFamilyGroupsService.
 
 use crate::net::{Cmd, NetState};
-use crate::theme::QuietImage;
 use crate::{webapi, LauncherApp};
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 use std::collections::HashMap;
 
@@ -243,12 +242,7 @@ impl LauncherApp {
                         ui.set_width(170.0);
                         ui.vertical_centered(|ui| {
                             let (ar, resp) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::click());
-                            match &avatar {
-                                Some(u) => egui::Image::new(u.as_str()).paint_quiet(ui, ar),
-                                None => {
-                                    ui.painter().rect_filled(ar, 0.0, crate::theme::SIDEBAR());
-                                }
-                            }
+                            crate::looks::person(ui, ar.shrink(4.0), m.steamid, avatar.as_deref().unwrap_or(""));
                             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Профиль", "Profile")).clicked() {
                                 open_profile = Some(m.steamid);
                             }
@@ -332,9 +326,9 @@ mod tests {
     fn family_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let f = super::load(&c, me).await.unwrap();
             println!(
                 "in family: {}, members {}, free slots {}, shared games {}, playtime records {}, members with shared games {:?}",

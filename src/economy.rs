@@ -2,12 +2,12 @@
 //! pending gifts and new trade offers.
 //!
 //! Adapted from SteamInRust (crates/client/src/economy.rs and trade.rs, MIT, see THIRD_PARTY.md) for
-//! Aurelia's WebSession. Every request matches what Steam's own web pages send. Anything that spends
+//! the library's WebSession. Every request matches what Steam's own web pages send. Anything that spends
 //! money or gems, or destroys an item, runs only after the user confirmed the exact amounts in a
 //! dialog, and only with the experimental switch on (exp::guarded). Nothing retries on its own,
 //! except asking again while Steam waits for an approval in the Steam Mobile app (as Steam's page does).
 
-use aurelia::web::web_session::WebSession;
+use steam::web::WebSession;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -220,7 +220,7 @@ pub struct EconState {
     pub gifts: Option<Result<Vec<Gift>, String>>,
     /// Cards from the last opened pack.
     pub opened: Option<Result<Vec<Card>, String>>,
-    pub partner_inv: HashMap<(u64, u32, u32), Result<Vec<aurelia::steam_client::InventoryItem>, String>>,
+    pub partner_inv: HashMap<(u64, u32, u32), Result<Vec<steam::steam_client::InventoryItem>, String>>,
     /// Steam waits for an approval in the Steam Mobile app.
     pub waiting_phone: bool,
     /// Sent offer: its id (Ok) or the error.
@@ -810,7 +810,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
             })
         }
         EconCmd::PartnerInventory { partner, appid, ctx } => {
-            let r = aurelia::steam_client::inventory_of(web, partner, appid, ctx, crate::lang::steam()).await.map_err(|e| {
+            let r = steam::steam_client::inventory_of(web, partner, appid, ctx, crate::lang::steam()).await.map_err(|e| {
                 let t = format!("{e:#}");
                 if t.contains("403") || t.contains("null") {
                     tr!("инвентарь скрыт настройками приватности", "the inventory is hidden by privacy settings").to_string()

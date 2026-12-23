@@ -445,7 +445,7 @@ impl AcfInfo {
     }
 
     /// Language to ask for when more files are added to an installed game (a rollback, a DLC). Without
-    /// it Aurelia takes the language of the Steam client and adds, say, Russian files to an English game.
+    /// it the library takes the language of the Steam client and adds, say, Russian files to an English game.
     pub fn files_language(&self) -> &str {
         [&self.mounted_language, &self.user_language].into_iter().find(|l| !l.is_empty()).map_or("english", |l| l)
     }
@@ -1531,28 +1531,6 @@ mod acf_tests {
     }
 }
 
-/// Build number (buildid) from appmanifest.
-pub fn acf_buildid(path: &Path) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
-    let mut depth = 0;
-    for line in text.lines() {
-        let t = line.trim();
-        match t {
-            "{" => depth += 1,
-            "}" => depth -= 1,
-            _ if depth == 1 => {
-                if let Some((k, v)) = kv(t) {
-                    if k.eq_ignore_ascii_case("buildid") {
-                        return Some(v.to_string()).filter(|v| !v.is_empty() && v != "0");
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Shared depots from appmanifest (SharedDepots: depot -> the game it belongs to).
 pub fn shared_depots(path: &Path) -> std::collections::BTreeMap<u32, u32> {
     let mut out = std::collections::BTreeMap::new();
@@ -2199,7 +2177,7 @@ pub fn dir_size(p: &Path) -> u64 {
 
 /// Uninstall a game from disk by ourselves: the game folder, the unfinished download
 /// (steamapps\downloading\<appid>) and the appmanifest - including one hidden from Steam
-/// (unfinished Vaporust downloads that Aurelia does not find). Only while Steam is closed.
+/// (unfinished Vaporust downloads). Only while Steam is closed.
 pub fn uninstall_files(game: &Game) -> Result<(), String> {
     // Protection against a path error: we delete only <library>\steamapps\common\<game folder>.
     let common = game.dir.parent().ok_or(tr!("неверная папка игры", "wrong game folder"))?;

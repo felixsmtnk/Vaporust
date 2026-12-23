@@ -1,7 +1,6 @@
 //! The friends panel on the right, as the Steam friends list, and opening a chat.
 
 use crate::*;
-use crate::theme::QuietImage;
 
 impl LauncherApp {
     pub(crate) fn friends_panel(&mut self, ui: &mut egui::Ui, net: &NetState) {
@@ -15,18 +14,10 @@ impl LauncherApp {
                 .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
                 .map(|f| {
                     // Game name: from Steam, from our library, from already resolved ones, otherwise the id.
-                    let game = f.game_name.clone().filter(|g| !g.is_empty()).or_else(|| {
-                        let a = f.game_app_id.filter(|a| *a != 0)?;
-                        let known = net
-                            .app_names
-                            .get(&a)
-                            .cloned()
-                            .or_else(|| net.owned.iter().find(|g| g.app_id == a).map(|g| g.name.clone()));
-                        Some(known.unwrap_or_else(|| {
-                            unknown_apps.push(a);
-                            trf!("игра {a}", "game {a}")
-                        }))
-                    });
+                    let game = net.friend_game(f);
+                    if game.is_some() && net.friend_game_name(f).is_none() {
+                        unknown_apps.extend(f.game_app_id);
+                    }
                     // Own nickname for the friend (set in Steam) comes first, the Steam name in parentheses, as in Steam.
                     // The name has not arrived yet (Steam sends it a bit later for offline friends) - do not show the id.
                     let persona = f.persona_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| tr!("загружается...", "loading...").into());
@@ -49,6 +40,12 @@ impl LauncherApp {
                 })
                 .collect()
         };
+        if crate::tour::SAMPLE_GAMES.load(std::sync::atomic::Ordering::Relaxed) {
+            let games = ["Dota 2", "Counter-Strike 2 · Mirage [ 7 : 5 ]", "Portal 2", "A game with a really long name · A long status that does not fit either"];
+            for (f, g) in list.iter_mut().zip(games) {
+                (f.2, f.3) = (1, Some(g.to_string()));
+            }
+        }
         // Unknown names are requested once.
         unknown_apps.retain(|a| self.requested_apps.insert(*a));
         if !unknown_apps.is_empty() {
@@ -191,6 +188,7 @@ impl LauncherApp {
                 ui.add_space(6.0);
                 continue;
             }
+            let compact = self.settings.friends_compact;
             for &(id, name, state, game, unread) in members.iter().map(|f| (&f.0, &f.1, &f.2, &f.3, &f.4)).collect::<Vec<_>>().iter() {
                 let note = notes.get(id).cloned().unwrap_or_default();
                 let (color, status) = match (state, game) {
@@ -205,28 +203,53 @@ impl LauncherApp {
                 if *unread > 0 {
                     title = title.strong();
                 }
+                // "Game · map": the game on its own line, the rest under it.
+                let (line, detail) = match status.split_once(" · ") {
+                    Some((g, d)) if game.is_some() => (g.to_string(), Some(d.to_string())),
+                    _ => (status.clone(), None),
+                };
                 // The whole row (avatar, name, status) is one button across the panel width.
                 let block = ui
                     .horizontal(|ui| {
                     // Avatar with a status-colored border, as in Steam.
-                    let (ar, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
-                    match avatars.get(id) {
-                        Some(u) => {
-                            egui::Image::new(u.as_str()).rounding(2.0).paint_quiet(ui, ar);
-                        }
-                        None => {
-                            ui.painter().rect_filled(ar, 2.0, theme::CARD());
-                        }
-                    }
+                    let side = if compact { 20.0 } else { 32.0 };
+                    let (ar, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+                    crate::looks::face(ui, ar, *id, avatars.get(id).map_or("", |u| u.as_str()));
                     ui.painter().rect_stroke(ar.expand(1.0), 2.0, egui::Stroke::new(1.5_f32, if *state == 0 { egui::Color32::from_gray(90) } else { color }));
+                    if compact {
+                        // One line: the name, then the game or the status in what is left of the width.
+                        if *unread > 0 {
+                            ui.colored_label(egui::Color32::from_rgb(240, 200, 80), format!("● {unread}"));
+                        }
+                        let room = ui.available_width();
+                        ui.scope(|ui| {
+                            ui.set_max_width(if *state == 0 { room } else { room * 0.6 });
+                            ui.add(egui::Label::new(title).truncate());
+                        });
+                        if *state != 0 {
+                            ui.add(egui::Label::new(egui::RichText::new(&line).size(11.5).color(color.gamma_multiply(0.75))).truncate());
+                        }
+                        return;
+                    }
+                    crate::looks::frame(ui, ar, *id);
                     ui.vertical(|ui| {
+                        // Name and status stand close together, as one block beside the picture; a friend
+                        // in a game has a third line with what the game reports (map, score).
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.spacing_mut().interact_size.y = 0.0;
+                        if detail.is_none() && note.is_empty() {
+                            ui.add_space(1.0);
+                        }
                         ui.horizontal(|ui| {
                             ui.add(egui::Label::new(title).truncate());
                             if *unread > 0 {
                                 ui.colored_label(egui::Color32::from_rgb(240, 200, 80), format!("● {unread}"));
                             }
                         });
-                        ui.add(egui::Label::new(egui::RichText::new(&status).small().color(color)).truncate());
+                        ui.add(egui::Label::new(egui::RichText::new(&line).size(11.5).color(color)).truncate());
+                        if let Some(d) = &detail {
+                            ui.add(egui::Label::new(egui::RichText::new(d).size(11.0).color(color.gamma_multiply(0.75))).truncate());
+                        }
                         if !note.is_empty() {
                             ui.label(egui::RichText::new(&note).small().italics().weak());
                         }
@@ -239,35 +262,13 @@ impl LauncherApp {
                 );
                 let resp = ui
                     .interact(rect, ui.id().with(("friend", *id)), egui::Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    // Mini profile on hover, as in Steam: large avatar, name, status, note.
-                    .on_hover_ui(|ui| {
-                        ui.horizontal(|ui| {
-                            let (ar, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
-                            match avatars.get(id) {
-                                Some(u) => {
-                                    egui::Image::new(u.replace(".jpg", "_medium.jpg")).rounding(3.0).paint_quiet(ui, ar);
-                                }
-                                None => {
-                                    ui.painter().rect_filled(ar, 3.0, theme::CARD());
-                                }
-                            }
-                            ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(2.0_f32, if *state == 0 { egui::Color32::from_gray(90) } else { color }));
-                            ui.vertical(|ui| {
-                                ui.label(egui::RichText::new(crate::richtext::fix(ui, name)).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
-                                ui.label(egui::RichText::new(&status).color(color));
-                                if !note.is_empty() {
-                                    ui.label(egui::RichText::new(&note).italics().weak());
-                                }
-                                ui.weak(tr!("Щелчок - чат, правый щелчок - меню", "Click - chat, right click - menu"));
-                            });
-                        });
-                    });
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                mini_profile(ui, &resp, net, *id, name, avatars.get(id).map_or("", |u| u.as_str()), &status, if *state == 0 { theme::WEAK } else { color }, &note);
                 if resp.hovered() {
                     ui.painter().rect_filled(
                         rect,
                         3.0,
-                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                        egui::Color32::from_rgba_premultiplied(18, 18, 18, 18),
                     );
                 }
                 if resp.clicked() {
@@ -276,7 +277,7 @@ impl LauncherApp {
                 // Right click: profile, message, remove from friends.
                 let join = net.roster.read().unwrap().get(id).and_then(|f| Some((f.game_app_id?, f.join.clone()?)));
                 socialwin::friend_menu(&resp, *id, name, favs.contains(id), join, &mut friend_act);
-                ui.add_space(4.0);
+                ui.add_space(if compact { 0.0 } else { 4.0 });
             }
             ui.add_space(4.0);
             }
@@ -404,6 +405,46 @@ fn small_icon(ui: &mut egui::Ui, icon: theme::Icon) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The mini profile beside a friend the mouse rests on.
+#[allow(clippy::too_many_arguments)]
+fn mini_profile(ui: &egui::Ui, resp: &egui::Response, net: &NetState, id: u64, name: &str, avatar: &str, status: &str, color: egui::Color32, note: &str) {
+    let key = egui::Id::new("mini_profile_since");
+    let now = ui.input(|i| i.time);
+    if !resp.hovered() || resp.context_menu_opened() || ui.input(|i| i.pointer.any_down()) {
+        // Left this friend: the next one waits its moment again.
+        if ui.data(|d| d.get_temp::<(u64, f64)>(key)).is_some_and(|s| s.0 == id) {
+            ui.data_mut(|d| d.remove_temp::<(u64, f64)>(key));
+        }
+        return;
+    }
+    let since = match ui.data(|d| d.get_temp::<(u64, f64)>(key)) {
+        Some((who, t)) if who == id => t,
+        _ => {
+            ui.data_mut(|d| d.insert_temp(key, (id, now)));
+            now
+        }
+    };
+    const REST: f64 = 0.35;
+    if now - since < REST {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(REST - (now - since) + 0.01));
+        return;
+    }
+    let f = net.roster.read().unwrap().get(&id).cloned();
+    let app = f.as_ref().and_then(|f| f.game_app_id).filter(|a| *a > 0);
+    let game = f.as_ref().and_then(|f| net.friend_game(f));
+    let rich = f.as_ref().and_then(|f| f.rich_status.clone()).unwrap_or_default();
+    let who = crate::looks::Who {
+        id,
+        name,
+        avatar: &avatar.replace(".jpg", "_full.jpg"),
+        status: if app.is_some() { tr!("В игре", "In-Game") } else { status },
+        color,
+        note,
+        game: app.zip(game.as_deref()).map(|(a, n)| (a, n, rich.as_str())),
+    };
+    crate::looks::mini_card(ui.ctx(), resp.rect, &who);
+}
+
 /// Favorites: a row of large avatars with names under them, as at the top of the Steam list.
 fn favorites(
     ui: &mut egui::Ui,
@@ -426,11 +467,9 @@ fn favorites(
                     ui.painter().rect_filled(r, 3.0, egui::Color32::from_white_alpha(12));
                 }
                 let a = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 25.0), egui::vec2(42.0, 42.0));
-                ui.painter().rect_filled(a, 2.0, theme::CARD());
-                if let Some(u) = avatars.get(&id) {
-                    egui::Image::new(u.replace(".jpg", "_medium.jpg")).rounding(2.0).paint_quiet(ui, a);
-                }
+                crate::looks::face(ui, a, id, &avatars.get(&id).map(|u| u.replace(".jpg", "_medium.jpg")).unwrap_or_default());
                 ui.painter().rect_stroke(a.expand(1.0), 2.0, egui::Stroke::new(1.5_f32, color));
+                crate::looks::frame(ui, a, id);
                 if unread > 0 {
                     ui.painter().circle_filled(a.right_top(), 8.0, theme::ERROR);
                     ui.painter().text(a.right_top(), egui::Align2::CENTER_CENTER, unread, egui::FontId::proportional(10.5), egui::Color32::WHITE);
@@ -439,10 +478,13 @@ fn favorites(
                 j.wrap = egui::text::TextWrapping::truncate_at_width(cell - 6.0);
                 let g = ui.painter().layout_job(j);
                 ui.painter().galley(egui::pos2(r.center().x - g.size().x / 2.0, r.bottom() - 17.0), g, color);
-                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(match game {
-                    Some(g) => format!("{name}\n{g}"),
-                    None => name.clone(),
-                });
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let status = match game {
+                    Some(g) => g.clone(),
+                    None if state == 0 => tr!("Не в сети", "Offline").to_string(),
+                    None => tr!("В сети", "Online").to_string(),
+                };
+                mini_profile(ui, &resp, net, id, name, avatars.get(&id).map_or("", |u| u.as_str()), &status, color, "");
                 if resp.clicked() {
                     *open = Some((id, name.clone()));
                 }

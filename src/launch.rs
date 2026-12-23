@@ -89,13 +89,20 @@ impl LauncherApp {
                 }
             }
         }
-        if net.offline && net.account.is_none() && !net.busy && !self.settings.local_mode {
+        if net.offline && !net.stay_offline && net.account.is_none() && !net.busy && !self.settings.local_mode {
             let due = self.offline_retry.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(60));
             if due {
                 self.offline_retry = Some(std::time::Instant::now());
                 let _ = self.tx.send(Cmd::Restore);
             }
         }
+    }
+
+    /// "Go online" after "Go offline".
+    pub(crate) fn go_online(&mut self) {
+        self.net.lock().unwrap().stay_offline = false;
+        self.offline_retry = Some(std::time::Instant::now());
+        let _ = self.tx.send(Cmd::Restore);
     }
 
     pub(crate) fn close_steam(&mut self, ctx: &egui::Context) {
@@ -149,8 +156,7 @@ impl LauncherApp {
         self.steam_task(appid, ctx, false);
     }
 
-    /// Update a game via the hidden Steam (without launching the game).
-    /// "Update" in the library: without Steam (Aurelia) when possible; otherwise via the hidden Steam.
+    /// "Update" in the library: without Steam when possible; otherwise via the hidden Steam.
     pub(crate) fn start_update(&mut self, appid: u32, ctx: &egui::Context) {
         if self.launching.load(Ordering::Relaxed) || self.closing.load(Ordering::Relaxed) {
             return; // Steam may be about to start: its files are not touched
@@ -160,15 +166,10 @@ impl LauncherApp {
         let info = local::read_acf(&acf);
         // Waiting for a language change (chosen in "Properties") - Vaporust switches it itself (switch_language).
         let switching = info.language_pending();
-        // Beta change - without Steam: Aurelia downloads the chosen branch versions for installed depots.
+        // Beta change - without Steam: the versions of the chosen branch for the installed depots.
         let beta = (info.user_beta != info.mounted_beta).then(|| info.user_beta.clone());
         let logged_in = self.net.lock().unwrap().account.is_some();
-        // The game is in two libraries: Aurelia takes the alphabetically first copy - may update the wrong one.
-        let duplicate = self
-            .steam
-            .as_ref()
-            .is_some_and(|s| local::find_duplicates(&s.dir).iter().any(|(id, _, _)| *id == appid));
-        if self.settings.update_via_steam || duplicate || !logged_in || self.settings.pinned.contains_key(&appid) {
+        if self.settings.update_via_steam || !logged_in || self.settings.pinned.contains_key(&appid) {
             self.steam_task(appid, ctx, true);
             return;
         }

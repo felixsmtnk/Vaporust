@@ -1,8 +1,7 @@
 # Build output
 /target
-/vendor/aurelia/target
 
-# Aurelia source archive: the same files are already in vendor/aurelia
+# An old source archive kept on the disk
 /Aurelia-0.2.3.zip
 
 # Working notes for Claude: they hold details about the personal machine and account

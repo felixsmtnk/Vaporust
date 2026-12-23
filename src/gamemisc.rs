@@ -192,48 +192,7 @@ impl LauncherApp {
         let mut changed = false;
         crate::theme::win(trf!("Свои картинки: {name}", "Custom artwork: {name}"), 440.0)
             .show(ctx, |ui| {
-                ui.weak(tr!(
-                    "Файлы PNG, JPG или WEBP с вашего компьютера. Картинки, заданные в самом Steam, тоже подхватываются.",
-                    "PNG, JPG or WEBP files from your computer. Pictures set in Steam itself are picked up too."
-                ));
-                ui.add_space(6.0);
-                let kinds = [
-                    (tr!("Обложка", "Cover"), tr!("600x900", "600x900")),
-                    (tr!("Фон страницы", "Background"), tr!("3840x1240", "3840x1240")),
-                    (tr!("Логотип", "Logo"), tr!("прозрачный PNG", "transparent PNG")),
-                    (tr!("Значок", "Icon"), tr!("квадратный", "square")),
-                ];
-                egui::Grid::new("art_grid").num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
-                    for (k, (label, size)) in kinds.iter().enumerate() {
-                        let cur = self.settings.custom_art.get(&appid).and_then(|a| a[k].clone());
-                        ui.label(*label).on_hover_text(trf!("Лучший размер: {size}", "Best size: {size}"));
-                        let shown = cur
-                            .as_deref()
-                            .and_then(|p| std::path::Path::new(p).file_name())
-                            .map(|f| f.to_string_lossy().to_string())
-                            .unwrap_or_else(|| tr!("как в Steam", "as in Steam").to_string());
-                        ui.add(egui::Label::new(egui::RichText::new(shown).color(crate::theme::TEXT2)).truncate());
-                        ui.horizontal(|ui| {
-                            if ui.button(tr!("Выбрать...", "Choose...")).clicked() {
-                                if let Some(f) = rfd::FileDialog::new().add_filter(tr!("Картинки", "Pictures"), &["png", "jpg", "jpeg", "webp"]).pick_file() {
-                                    let e = self.settings.custom_art.entry(appid).or_default();
-                                    e[k] = Some(f.to_string_lossy().to_string());
-                                    changed = true;
-                                }
-                            }
-                            if cur.is_some() && ui.button(tr!("Сбросить", "Reset")).clicked() {
-                                if let Some(e) = self.settings.custom_art.get_mut(&appid) {
-                                    e[k] = None;
-                                    if e.iter().all(Option::is_none) {
-                                        self.settings.custom_art.remove(&appid);
-                                    }
-                                }
-                                changed = true;
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
+                changed = art_grid(ui, &mut self.settings.custom_art, appid);
                 ui.add_space(6.0);
                 if ui.button(tr!("Готово", "Done")).clicked() {
                     keep = false;
@@ -322,4 +281,47 @@ fn create_lnk(target: &std::path::Path, args: &str, icon: &std::path::Path, name
 #[cfg(not(windows))]
 fn create_lnk(_t: &std::path::Path, _a: &str, _i: &std::path::Path, _n: &str) -> Result<(), String> {
     Err(tr!("только Windows", "Windows only").into())
+}
+
+/// The rows of "Custom artwork": a dialog and a section of the game properties. True - something changed.
+pub(crate) fn art_grid(ui: &mut egui::Ui, art: &mut std::collections::BTreeMap<u32, [Option<String>; 4]>, appid: u32) -> bool {
+    let mut changed = false;
+    ui.weak(tr!(
+        "Файлы PNG, JPG или WEBP с вашего компьютера. Картинки, заданные в самом Steam, тоже подхватываются.",
+        "PNG, JPG or WEBP files from your computer. Pictures set in Steam itself are picked up too."
+    ));
+    ui.add_space(6.0);
+    let kinds = [
+        (tr!("Обложка", "Cover"), tr!("600x900", "600x900")),
+        (tr!("Фон страницы", "Background"), tr!("3840x1240", "3840x1240")),
+        (tr!("Логотип", "Logo"), tr!("прозрачный PNG", "transparent PNG")),
+        (tr!("Значок", "Icon"), tr!("квадратный", "square")),
+    ];
+    for (k, (label, size)) in kinds.iter().enumerate() {
+        let cur = art.get(&appid).and_then(|a| a[k].clone());
+        let shown = cur
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).file_name())
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_else(|| tr!("как в Steam", "as in Steam").to_string());
+        crate::settingsui::item(ui, label, &format!("{shown} · {}", trf!("лучший размер: {size}", "best size: {size}")), |ui| {
+            if ui.button(tr!("Выбрать...", "Choose...")).clicked() {
+                if let Some(f) = rfd::FileDialog::new().add_filter(tr!("Картинки", "Pictures"), &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                    let e = art.entry(appid).or_default();
+                    e[k] = Some(f.to_string_lossy().to_string());
+                    changed = true;
+                }
+            }
+            if cur.is_some() && ui.button(tr!("Сбросить", "Reset")).clicked() {
+                if let Some(e) = art.get_mut(&appid) {
+                    e[k] = None;
+                    if e.iter().all(Option::is_none) {
+                        art.remove(&appid);
+                    }
+                }
+                changed = true;
+            }
+        });
+    }
+    changed
 }

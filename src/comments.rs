@@ -6,7 +6,7 @@ use crate::net::{Cmd, NetState};
 use crate::theme::{self, QuietImage};
 use crate::util::between;
 use crate::webapi;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui::{self, Color32};
 use std::sync::Arc;
 
@@ -33,6 +33,8 @@ pub enum Kind {
     Group,
     /// Anything shared: a mod, a guide, a screenshot.
     File,
+    /// A review: the author and the game.
+    Review,
 }
 
 /// Whose thread it is: the profile, the group, or the author and the number of the shared file.
@@ -56,9 +58,13 @@ impl Key {
         Key { kind: Kind::File, owner, item: id }
     }
 
+    pub fn review(owner: u64, app: u32) -> Key {
+        Key { kind: Kind::Review, owner, item: app as u64 }
+    }
+
     /// Comments on a page, as on the site.
     pub fn per_page(self) -> u32 {
-        if self.kind == Kind::File { 10 } else { 6 }
+        if matches!(self.kind, Kind::File | Kind::Review) { 10 } else { 6 }
     }
 
     fn url(self, action: &str) -> String {
@@ -66,6 +72,7 @@ impl Key {
             Kind::Profile => ("Profile", "-1".to_string()),
             Kind::Group => ("Clan", "-1".to_string()),
             Kind::File => ("PublishedFile_Public", self.item.to_string()),
+            Kind::Review => ("Recommendation", self.item.to_string()),
         };
         format!("https://steamcommunity.com/comment/{kind}/{action}/{}/{item}/", self.owner)
     }
@@ -76,6 +83,7 @@ impl Key {
             Kind::Profile => format!("https://steamcommunity.com/profiles/{}/", self.owner),
             Kind::Group => format!("https://steamcommunity.com/gid/{}", self.owner),
             Kind::File => format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", self.item),
+            Kind::Review => format!("https://steamcommunity.com/profiles/{}/recommended/{}/", self.owner, self.item),
         }
     }
 }
@@ -111,8 +119,32 @@ fn emoticons(html: &str) -> String {
     out
 }
 
-/// The text of a comment with its line breaks (runs of empty lines become one).
+/// The text of a comment with its line breaks. Quoted lines begin with "> ".
 fn lines(html: &str) -> String {
+    let Some((before, rest)) = html.split_once("<blockquote") else { return plain_lines(html) };
+    let rest = rest.split_once('>').map_or("", |r| r.1);
+    // Quotes stand inside quotes: find the end of this one.
+    let (mut depth, mut at) = (1i32, 0);
+    let end = loop {
+        let Some(i) = rest[at..].find('<').map(|i| at + i) else { break rest.len() };
+        if rest[i..].starts_with("<blockquote") {
+            depth += 1;
+        } else if rest[i..].starts_with("</blockquote") {
+            depth -= 1;
+            if depth == 0 {
+                break i;
+            }
+        }
+        at = i + 1;
+    };
+    let quote = lines(&rest[..end].replacen("</div>", "<br>", 1));
+    let quote: String = quote.lines().map(|l| format!("> {l}\n")).collect();
+    let after = rest[end..].split_once('>').map_or("", |r| r.1);
+    format!("{}\n{quote}{}", plain_lines(before), lines(after)).trim().to_string()
+}
+
+/// Text without quotes: runs of empty lines become one.
+fn plain_lines(html: &str) -> String {
     let html = emoticons(html).replace("<br/>", "<br>").replace("<br />", "<br>");
     let mut out: Vec<String> = Vec::new();
     for l in html.split("<br>").map(crate::store::plain_text) {
@@ -149,8 +181,9 @@ pub fn parse_comments(html: &str) -> Vec<Comment> {
             let author_id = between(c, "data-miniprofile=\"", "\"").and_then(|a| a.parse::<u64>().ok()).and_then(|a| a.checked_add(crate::social::STEAMID64_BASE)).unwrap_or(0);
             let author = between(c, "<bdi>", "</bdi>").map(crate::store::plain_text).unwrap_or_default();
             let time = between(c, "data-timestamp=\"", "\"").and_then(|t| t.parse().ok()).unwrap_or(0);
-            let text = between(c, "commentthread_comment_text\"", "</div>")
-                .and_then(|t| t.split_once('>').map(|x| x.1))
+            let text = c
+                .split_once("commentthread_comment_text\"")
+                .and_then(|t| t.1.split_once('>').map(|x| crate::util::div_inside(x.1)))
                 .map(lines)
                 .unwrap_or_default();
             let id = between(c, "id=\"comment_", "\"").unwrap_or("").to_string();
@@ -270,7 +303,24 @@ fn trash_button(ui: &mut egui::Ui) -> egui::Response {
 /// The text of a comment with its emoticons as pictures.
 pub fn text(ui: &mut egui::Ui, s: &str) {
     ui.spacing_mut().item_spacing.y = 2.0;
-    for line in s.lines() {
+    let mut rest = s.lines().peekable();
+    while let Some(line) = rest.next() {
+        // A quote: its lines in a darker block with a bar on the left, quotes in it one level deeper.
+        if let Some(first) = line.strip_prefix("> ").or((line == ">").then_some("")) {
+            let mut quote = first.to_string();
+            while let Some(l) = rest.next_if(|l| l.starts_with('>')) {
+                quote.push('\n');
+                quote.push_str(l.strip_prefix("> ").unwrap_or(""));
+            }
+            let f = egui::Frame::none().fill(Color32::from_black_alpha(45)).inner_margin(egui::Margin { left: 11.0, right: 8.0, top: 5.0, bottom: 6.0 }).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                text(ui, &quote);
+            });
+            let r = f.response.rect;
+            ui.painter().rect_filled(r.with_max_x(r.left() + 2.0), 0.0, theme::DIM);
+            ui.add_space(3.0);
+            continue;
+        }
         if !line.contains('ː') {
             ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, line)).size(13.0).color(theme::TEXT)).wrap());
             continue;
@@ -295,18 +345,47 @@ pub fn text(ui: &mut egui::Ui, s: &str) {
 fn avatar(ui: &mut egui::Ui, url: &str, frame: &str, size: f32) -> bool {
     let (r, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
     ui.painter().rect_filled(r, 2.0, theme::CARD());
-    if !url.is_empty() {
-        egui::Image::new(url).rounding(2.0).paint_quiet(ui, r);
+    if !url.is_empty() && !crate::anim::paint(ui, url, r) {
+        egui::Image::new(crate::imgload::still(url)).rounding(2.0).paint_quiet(ui, r);
     }
-    if !frame.is_empty() {
-        egui::Image::new(frame).paint_quiet(ui, r.expand(size * 0.11));
-    }
+    crate::looks::frame_url(ui, r, frame);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// The name of a writer. With `menu` (forums) a click opens the menu of Steam: the profile, all posts;
+/// otherwise the profile at once. True - go to the profile.
+pub fn author_name(ui: &mut egui::Ui, name: &str, id: u64, url: &str, menu: bool) -> bool {
+    let r = ui
+        .add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, name)).font(theme::semibold(13.0)).color(theme::LINK)).truncate().selectable(false).sense(egui::Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if !menu || id == 0 {
+        return r.clicked() && (id != 0 || !url.is_empty());
+    }
+    let pid = r.id.with("author_menu");
+    if r.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(pid));
+    }
+    egui::popup::popup_below_widget(ui, pid, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        theme::menu_style(ui);
+        ui.set_min_width(170.0);
+        if theme::menu_item(ui, tr!("Профиль", "View Profile")) {
+            crate::route::open(format!("https://steamcommunity.com/profiles/{id}"));
+        }
+        if theme::menu_item(ui, tr!("Сообщения на форумах", "View Posts")) {
+            crate::route::open(format!("https://steamcommunity.com/profiles/{id}/posthistory/"));
+        }
+    });
+    false
 }
 
 /// One comment, as in Steam: the avatar, the name, the date under it, the text under the date.
 /// `extra` draws what stands at the right end of the name row.
 pub fn row(ui: &mut egui::Ui, m: &Comment, extra: impl FnOnce(&mut egui::Ui, bool)) {
+    row_with(ui, m, false, extra)
+}
+
+/// The same; `menu` - the name opens the menu of the forum.
+pub fn row_with(ui: &mut egui::Ui, m: &Comment, menu: bool, extra: impl FnOnce(&mut egui::Ui, bool)) {
     // Whether the row is hovered - by its place from the previous frame (ignoring layers,
     // otherwise a button in the row "stole" the hover from it and vanished before the click).
     let id = ui.id().with(("comment_row", &m.id));
@@ -318,10 +397,7 @@ pub fn row(ui: &mut egui::Ui, m: &Comment, extra: impl FnOnce(&mut egui::Ui, boo
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.horizontal(|ui| {
-                go |= ui
-                    .add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &m.author)).font(theme::semibold(13.0)).color(theme::LINK)).truncate().selectable(false).sense(egui::Sense::click()))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked();
+                go |= ui.push_id(&m.id, |ui| author_name(ui, &m.author, m.author_id, &m.author_url, menu)).inner;
                 extra(ui, hovered);
             });
             if m.time > 0 {
@@ -464,7 +540,7 @@ mod tests {
     fn threads_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
             // The owner of the mod is on its page: no numbers of private people in the code.
             let page = crate::webapi::web_session(&c).await.unwrap().get_text("https://steamcommunity.com/sharedfiles/filedetails/?id=121088946").await.unwrap();

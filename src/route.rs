@@ -16,12 +16,16 @@ pub enum Goto {
     Offer(bool, u32),
     Curator(u64),
     Hub(u32),
+    /// A forum or a topic: its address, the game when it is a game's forum, is it a topic.
+    Forum(String, Option<u32>, bool),
     Person(u64, Option<Tab>),
     /// A profile by its short name (the number is asked first).
     Vanity(String, Option<Tab>),
     Group(String),
     /// Something shared: a mod, a guide, a screenshot (its page tells which).
     File(u64),
+    /// One review: its address.
+    Review(String),
     Points,
     Cart,
 }
@@ -40,7 +44,13 @@ pub fn goto(url: &str) -> Option<Goto> {
         ("store.steampowered.com", "curator") => parts.get(1)?.split('-').next()?.parse().ok().map(Goto::Curator),
         ("store.steampowered.com", "points") => Some(Goto::Points),
         ("store.steampowered.com", "cart") => Some(Goto::Cart),
+        // "/app/<id>/discussions/<forum>/<topic>/", "/discussions/forum/<n>/<topic>/", the same of a group.
+        ("steamcommunity.com", "app") if parts.get(2) == Some(&"discussions") => Some(Goto::Forum(u[..url::Position::AfterPath].to_string(), Some(app(1)?), parts.len() > 4)),
+        ("steamcommunity.com", "discussions") => Some(Goto::Forum(u[..url::Position::AfterPath].to_string(), None, parts.len() > 3)),
+        ("steamcommunity.com", "groups") if parts.get(2) == Some(&"discussions") => Some(Goto::Forum(u[..url::Position::AfterPath].to_string(), None, parts.len() > 4)),
         ("steamcommunity.com", "app") => Some(Goto::Hub(app(1)?)),
+        ("steamcommunity.com", "profiles" | "id") if crate::reviewpage::address(u.as_str()).is_some() => Some(Goto::Review(crate::reviewpage::address(u.as_str())?.0)),
+        ("steamcommunity.com", "profiles") if parts.get(2) == Some(&"posthistory") => Some(Goto::Forum(format!("https://steamcommunity.com/profiles/{}/posthistory/", num(1)?), None, false)),
         ("steamcommunity.com", "profiles") => Some(Goto::Person(num(1)?, person_tab(&u, &parts)?)),
         ("steamcommunity.com", "id") => Some(Goto::Vanity(parts.get(1)?.to_string(), person_tab(&u, &parts)?)),
         ("steamcommunity.com", "groups") if parts.len() == 2 => Some(Goto::Group(format!("https://steamcommunity.com/groups/{}", parts[1]))),
@@ -103,6 +113,23 @@ impl LauncherApp {
                 let name = self.game_name(id as u64, &net);
                 self.open_community(id, name);
             }
+            Some(Goto::Forum(url, app, topic)) => {
+                match app {
+                    Some(id) => {
+                        let net = self.net.lock().unwrap().clone();
+                        let name = self.game_name(id as u64, &net);
+                        self.open_community(id, name);
+                        self.community_ui.tab = 0;
+                    }
+                    None if url.trim_end_matches('/').ends_with("/discussions") && !url.contains("/groups/") => self.open_forums(None),
+                    None => self.open_forums(Some(&url)),
+                }
+                if topic {
+                    let _ = self.tx.send(Cmd::CommTopic { url, page: 0 });
+                } else if let Some(id) = app {
+                    self.community_ui.forum = Some((id, crate::forum::ForumUi::open(url)));
+                }
+            }
             Some(Goto::Person(id, tab)) => self.open_person_link(id, tab),
             Some(Goto::Vanity(name, tab)) => {
                 let _ = self.tx.send(Cmd::OpenVanity(name, tab));
@@ -110,6 +137,9 @@ impl LauncherApp {
             Some(Goto::Group(u)) => self.open_group(u),
             Some(Goto::File(id)) => {
                 let _ = self.tx.send(Cmd::OpenShared(id));
+            }
+            Some(Goto::Review(u)) => {
+                let _ = self.tx.send(Cmd::ReviewPage(u));
             }
             Some(Goto::Points) => self.open_points(),
             Some(Goto::Cart) => self.open_cart(),
@@ -167,10 +197,14 @@ mod tests {
         assert_eq!(g("https://store.steampowered.com/app/220/HalfLife_2/?l=russian"), Some(Goto::Store(220)));
         assert_eq!(g("https://store.steampowered.com/bundle/232/"), Some(Goto::Offer(true, 232)));
         assert_eq!(g("https://store.steampowered.com/curator/1370293-The-Escapist/"), Some(Goto::Curator(1370293)));
-        assert_eq!(g("https://steamcommunity.com/app/70/discussions/"), Some(Goto::Hub(70)));
+        assert_eq!(g("https://steamcommunity.com/app/70/discussions/"), Some(Goto::Forum("https://steamcommunity.com/app/70/discussions/".into(), Some(70), false)));
+        assert_eq!(g("https://steamcommunity.com/app/70/discussions/0/123/?ctp=2"), Some(Goto::Forum("https://steamcommunity.com/app/70/discussions/0/123/".into(), Some(70), true)));
+        assert_eq!(g("https://steamcommunity.com/discussions/forum/1/"), Some(Goto::Forum("https://steamcommunity.com/discussions/forum/1/".into(), None, false)));
+        assert_eq!(g("https://steamcommunity.com/app/70/"), Some(Goto::Hub(70)));
         assert_eq!(g("https://steamcommunity.com/profiles/76561198000000000"), Some(Goto::Person(76561198000000000, None)));
         assert_eq!(g("https://steamcommunity.com/profiles/76561198000000000/badges/"), Some(Goto::Person(76561198000000000, Some(Tab::Badges))));
-        assert_eq!(g("https://steamcommunity.com/id/some/recommended/70/"), Some(Goto::Vanity("some".into(), Some(Tab::Reviews))));
+        assert_eq!(g("https://steamcommunity.com/id/some/recommended/70/"), Some(Goto::Review("https://steamcommunity.com/id/some/recommended/70".into())));
+        assert_eq!(g("https://steamcommunity.com/id/some/recommended/"), Some(Goto::Vanity("some".into(), Some(Tab::Reviews))));
         assert_eq!(g("https://steamcommunity.com/id/some/myworkshopfiles/?section=guides"), Some(Goto::Vanity("some".into(), Some(Tab::Guides))));
         assert_eq!(g("https://steamcommunity.com/sharedfiles/filedetails/?id=123"), Some(Goto::File(123)));
         assert_eq!(g("http://steamcommunity.com/groups/some/?x=1"), Some(Goto::Group("https://steamcommunity.com/groups/some".into())));

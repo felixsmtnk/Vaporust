@@ -1,7 +1,7 @@
 //! Steam product key activation (like "Games -> Activate a Product on Steam...").
 //! The same request the page store.steampowered.com/account/registerkey makes.
 
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 
 /// Activation result.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +79,34 @@ pub async fn activate(client: &SteamClient, key: &str) -> KeyResult {
     }
 }
 
+/// The answer to a wallet code: the new balance or the reason of the refusal.
+pub fn parse_wallet(body: &str) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|_| tr!("Steam ответил непонятно (сессия устарела? войдите заново).", "Steam gave an unclear answer (session expired? log in again).").to_string())?;
+    if v["success"].as_i64() == Some(1) {
+        return Ok(v["formattednewwalletbalance"].as_str().unwrap_or("").to_string());
+    }
+    // The codes of refusals are those of product keys.
+    Err(match v["detail"].as_i64().unwrap_or(0) {
+        14 => tr!("Неверный код: проверьте, что он введен без ошибок.", "Invalid code: check that it was entered without mistakes.").into(),
+        15 => tr!("Этот код уже использован.", "This code has already been used.").into(),
+        c => explain(c),
+    })
+}
+
+pub async fn redeem_wallet(client: &SteamClient, code: &str) -> Result<String, String> {
+    let code = normalize(code);
+    if !looks_like_key(&code) {
+        return Err(tr!("В коде только латинские буквы, цифры и дефисы.", "The code has only Latin letters, digits and dashes.").into());
+    }
+    let web = crate::webapi::web_session(client).await.map_err(|e| trf!("Нет входа на сайт Steam: {e}", "Not logged in to the Steam website: {e}"))?;
+    let fields = [("wallet_code", code), ("sessionid", web.sessionid().to_string())];
+    match web.post_form_text("https://store.steampowered.com/account/ajaxredeemwalletcode/", &fields, "https://store.steampowered.com/account/redeemwalletcode").await {
+        Ok((200, body)) => parse_wallet(&body),
+        Ok((status, _)) => Err(trf!("Steam ответил кодом {status} (войдите заново?).", "Steam answered with code {status} (log in again?).")),
+        Err(e) => Err(trf!("Нет связи со Steam: {e:#}", "No connection to Steam: {e:#}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,7 +130,7 @@ mod tests {
     fn activate_invalid_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
             let r = activate(&c, "AAAAA-BBBBB-CCCCC").await;
             println!("{r:?}");
@@ -224,6 +252,54 @@ impl LauncherApp {
         }
         if open {
             self.key_input = Some(input);
+        }
+    }
+}
+
+impl LauncherApp {
+    /// "Redeem a Steam Wallet Code...".
+    pub(crate) fn wallet_window(&mut self, ctx: &egui::Context, net: &NetState) {
+        let Some(mut input) = self.wallet_input.take() else { return };
+        let mut close = crate::theme::esc(ctx);
+        let mut send = false;
+        crate::theme::dialog(ctx, "wallet_code", tr!("Активировать код кошелька Steam", "Redeem a Steam Wallet Code"), 460.0, |ui| {
+            ui.label(egui::RichText::new(tr!("Код с подарочной карты или чека Steam: деньги попадут в кошелек аккаунта.", "A code from a Steam gift card or receipt: the money goes to the account's wallet.")).color(crate::theme::WEAK));
+            ui.add_space(8.0);
+            let edit = crate::loginui::field(ui, &mut input, false, "AAAAA-BBBBB-CCCCC");
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let ok = looks_like_key(&input) && !net.key_busy && net.account.is_some();
+            match &net.wallet_result {
+                Some(Ok(balance)) => {
+                    ui.colored_label(crate::theme::GOOD, if balance.is_empty() { tr!("Готово: код принят.", "Done: the code was accepted.").to_string() } else { trf!("Готово. Баланс кошелька: {balance}", "Done. Wallet balance: {balance}") });
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(crate::theme::ERROR, e);
+                }
+                None if net.key_busy => {
+                    crate::spin::spinner(ui);
+                }
+                None => {}
+            }
+            crate::theme::dialog_buttons(ui, |ui| {
+                ui.add_enabled_ui(ok, |ui| {
+                    send = crate::theme::accent_button(ui, tr!("Активировать", "Redeem")).clicked() || (enter && ok);
+                });
+                if ui.button(tr!("Закрыть", "Close")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if send {
+            let _ = self.tx.send(Cmd::RedeemWallet(input.clone()));
+        }
+        if close {
+            // The new balance is shown next to the name.
+            if matches!(net.wallet_result, Some(Ok(_))) {
+                crate::nav::reset_wallet_asked();
+                let _ = self.tx.send(Cmd::Inv(crate::invent::InvCmd::Wallet));
+            }
+        } else {
+            self.wallet_input = Some(input);
         }
     }
 }

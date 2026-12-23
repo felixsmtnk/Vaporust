@@ -5,7 +5,7 @@
 use crate::net::{Cmd, NetState};
 use crate::theme::QuietImage;
 use crate::{theme, webapi, LauncherApp};
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui::{self, Color32};
 
 /// A row of the badges page: a badge that is there or the set for the next one.
@@ -424,9 +424,9 @@ mod tests {
     fn badges_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let b = load(&c, me).await.unwrap();
             println!("level {}, badges {}, rows {}, with cards {}, drops {}", b.level, b.badges_count, b.list.len(), b.list.iter().filter(|g| !g.cards.is_empty()).count(), b.list.iter().map(|g| g.drops).sum::<u32>());
             assert!(!b.list.is_empty());

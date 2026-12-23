@@ -7,7 +7,7 @@ use crate::theme::QuietImage;
 use crate::storewin::{ask, UiReq};
 use crate::util::{between, html_unescape};
 use crate::{theme, webapi, LauncherApp};
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui::{self, Color32};
 use std::sync::Arc;
 
@@ -16,6 +16,8 @@ pub enum Kind {
     #[default]
     Picture,
     Video,
+    /// A live broadcast: watched on the website.
+    Broadcast,
     Workshop,
     Guide,
     Review,
@@ -83,7 +85,27 @@ fn inner<'a>(h: &'a str, class: &str, end: &str) -> Option<&'a str> {
 }
 
 pub fn parse_cards(html: &str) -> Vec<Card> {
-    html.split("class=\"apphub_Card ").skip(1).filter_map(parse_card).collect()
+    let mut v: Vec<Card> = html.split("class=\"apphub_Card ").skip(1).filter_map(parse_card).collect();
+    v.extend(html.split("class=\"Broadcast_Card ").skip(1).filter_map(parse_broadcast));
+    v
+}
+
+fn parse_broadcast(h: &str) -> Option<Card> {
+    let id: u64 = between(h, "steamcommunity.com/broadcast/watch/", "\"")?.parse().ok()?;
+    let author = h.split_once("apphub_CardContentAuthorName").and_then(|a| between(a.1.split_once("<a ")?.1, ">", "</a>")).map(text).unwrap_or_default();
+    Some(Card {
+        kind: Kind::Broadcast,
+        id,
+        url: format!("https://steamcommunity.com/broadcast/watch/{id}"),
+        title: inner(h, "class=\"apphub_CardContentTitle", "</div>").map(text).unwrap_or_default().trim().to_string(),
+        label: inner(h, "class=\"apphub_CardContentViewers", "</div>").map(text).unwrap_or_default().replace('\u{a0}', " ").trim().to_string(),
+        image: h.split_once("apphub_CardContentPreviewImage\"").and_then(|i| between(i.1, "src=\"", "\"")).map(html_unescape)?,
+        ratio: 0.5625,
+        author,
+        author_id: id,
+        avatar: h.split_once("appHubIconHolder").and_then(|i| between(i.1, "src=\"", "\"")).unwrap_or("").to_string(),
+        ..Default::default()
+    })
 }
 
 fn parse_card(h: &str) -> Option<Card> {
@@ -258,6 +280,7 @@ fn sections(home: bool) -> Vec<(u8, &'static str)> {
         (3, tr!("Видео", "Videos")),
         (if home { 6 } else { 5 }, tr!("Мастерская", "Workshop")),
         (9, tr!("Руководства", "Guides")),
+        (13, tr!("Трансляции", "Broadcasts")),
         (10, tr!("Обзоры", "Reviews")),
     ]
 }
@@ -322,7 +345,7 @@ pub fn icon_thumb(p: &egui::Painter, r: egui::Rect, c: Color32, up: bool) {
 }
 
 /// One card; returns true when its main part was clicked.
-fn card(ui: &mut egui::Ui, c: &Card, home: bool, open: bool) -> bool {
+fn card(ui: &mut egui::Ui, c: &Card, home: bool) -> bool {
     let w = ui.available_width();
     let mut clicked = false;
     let back = ui.painter().add(egui::Shape::Noop);
@@ -336,14 +359,14 @@ fn card(ui: &mut egui::Ui, c: &Card, home: bool, open: bool) -> bool {
         });
     };
     match c.kind {
-        Kind::Picture | Kind::Video | Kind::Workshop => {
+        Kind::Picture | Kind::Video | Kind::Workshop | Kind::Broadcast => {
             // Very tall artwork is cut: the viewer shows it whole.
             let h = w * c.ratio.clamp(0.3, 1.5);
             let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
             if ui.is_rect_visible(r) {
                 ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(90));
                 crate::newsfeed::cover_image(ui, r, &crate::richtext::ugc_small(c.image.split('?').next().unwrap_or(""), 512));
-                if c.kind == Kind::Video {
+                if matches!(c.kind, Kind::Video | Kind::Broadcast) {
                     let b = egui::Rect::from_center_size(r.center(), egui::vec2(46.0, 46.0));
                     ui.painter().circle_filled(b.center(), 23.0, Color32::from_black_alpha(170));
                     theme::icon_play(ui.painter(), b.shrink(13.0), Color32::WHITE);
@@ -403,14 +426,14 @@ fn card(ui: &mut egui::Ui, c: &Card, home: bool, open: bool) -> bool {
                 ui.painter().text(egui::pos2(t.right() + 9.0, r.top() + 5.0), egui::Align2::LEFT_TOP, &c.label, theme::semibold(13.5), Color32::WHITE);
                 ui.painter().text(egui::pos2(t.right() + 9.0, r.bottom() - 4.0), egui::Align2::LEFT_BOTTOM, &c.hours, egui::FontId::proportional(11.0), theme::WEAK);
                 ui.add_space(7.0);
-                let t = if open { c.text.clone() } else { crate::util::excerpt(&c.text, 420) };
+                let t = crate::util::excerpt(&c.text, 420);
                 ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &t)).size(12.5).color(theme::TEXT)).wrap());
                 ui.add_space(8.0);
             });
         }
     }
     // The body of a text card is clickable as a whole.
-    if !matches!(c.kind, Kind::Picture | Kind::Video | Kind::Workshop) {
+    if !matches!(c.kind, Kind::Picture | Kind::Video | Kind::Workshop | Kind::Broadcast) {
         let r = egui::Rect::from_min_max(start, egui::pos2(start.x + w, ui.cursor().min.y));
         let resp = ui.interact(r, ui.id().with("body"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         clicked |= resp.clicked();
@@ -464,17 +487,14 @@ pub fn mosaic(ui: &mut egui::Ui, feed: &Feed) -> bool {
     let cw = (w + gap) / cols as f32 - gap;
     let origin = ui.cursor().min;
     let mut y = vec![0.0f32; cols];
-    let open_id = egui::Id::new("hub_open_review");
-    let opened: u64 = ui.data(|d| d.get_temp(open_id).unwrap_or(0));
     for (i, c) in feed.cards.iter().enumerate() {
         let col = (0..cols).min_by(|a, b| y[*a].total_cmp(&y[*b])).unwrap_or(0);
         let rect = egui::Rect::from_min_size(origin + egui::vec2(col as f32 * (cw + gap), y[col]), egui::vec2(cw, 10.0));
-        let mark = i as u64 + 1;
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("hub_card", i)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_width(cw);
-        if card(&mut child, c, home, opened == mark) {
+        if card(&mut child, c, home) {
             match c.kind {
-                Kind::Review => ui.data_mut(|d| d.insert_temp(open_id, if opened == mark { 0 } else { mark })),
+                Kind::Review => crate::reviewpage::open(&c.url),
                 Kind::Picture => {
                     let pics: Vec<&Card> = feed.cards.iter().filter(|c| c.kind == Kind::Picture).collect();
                     let at = pics.iter().position(|p| p.id == c.id).unwrap_or(0);
@@ -550,7 +570,7 @@ impl LauncherApp {
                 theme::page_head(ui, None, tr!("Активность сообщества", "Community activity"), |_| {});
                 ui.label(egui::RichText::new(tr!("Работы и обсуждения игроков и разработчиков всех игр Steam.", "Community and official content for all games on Steam.")).size(12.5).color(theme::WEAK));
                 ui.add_space(10.0);
-                self.hub_shortcuts(ui, net);
+                self.hub_shortcuts(ui, net, crate::community::FEED + 1);
                 ui.add_space(14.0);
                 ui.horizontal_wrapped(|ui| {
                     for (n, name) in sections(true) {
@@ -566,21 +586,27 @@ impl LauncherApp {
         });
     }
 
-    /// Search and hubs: found ones, or the games played last and the popular ones.
-    fn hub_shortcuts(&mut self, ui: &mut egui::Ui, net: &NetState) {
+    /// Search and hubs: found ones, or the games played last and the popular ones. A hub opens on `tab`.
+    pub(crate) fn hub_shortcuts(&mut self, ui: &mut egui::Ui, net: &NetState, tab: u8) {
         let q = self.hub_ui.query.trim().to_string();
+        let workshop = tab == crate::community::WORKSHOP;
         ui.horizontal(|ui| {
-            let e = theme::search_field(ui, &mut self.hub_ui.query, tr!("Найти центр сообщества игры", "Find a game's hub"), 300.0);
+            let hint = if workshop { tr!("Найти мастерскую игры", "Find a game's workshop") } else { tr!("Найти центр сообщества игры", "Find a game's hub") };
+            let e = theme::search_field(ui, &mut self.hub_ui.query, hint, 300.0);
             if (e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) && !q.is_empty() {
                 self.hub_ui.asked = q.clone();
                 let _ = self.tx.send(Cmd::HubFind(q.clone()));
             }
-            if theme::text_link(ui, tr!("Найти людей", "Find people")).clicked() {
+            if !workshop && theme::text_link(ui, tr!("Найти людей", "Find people")).clicked() {
                 self.social_ui.add_open = true;
             }
         });
         ui.add_space(10.0);
         let found = !q.is_empty() && self.hub_ui.asked == q;
+        // Recent games may have no Workshop: that page lists own workshops itself.
+        if workshop && !found {
+            return;
+        }
         let list: Vec<Shortcut> = if found {
             match &net.hub_found {
                 Some((asked, l)) if *asked == q => l.clone(),
@@ -601,7 +627,7 @@ impl LauncherApp {
             }
             l
         };
-        theme::caps_title(ui, if found { tr!("Найденные центры", "Hubs found") } else { tr!("Центры сообщества", "Community hubs") }, None);
+        theme::caps_title(ui, if workshop { tr!("Найденные игры", "Games found") } else if found { tr!("Найденные центры", "Hubs found") } else { tr!("Центры сообщества", "Community hubs") }, None);
         ui.add_space(4.0);
         if list.is_empty() && found {
             ui.label(egui::RichText::new(tr!("Ничего не найдено.", "Nothing found.")).color(theme::WEAK));
@@ -628,7 +654,12 @@ impl LauncherApp {
                         ui.painter().galley(egui::pos2(pic.right() + 9.0, r.top() + 26.0), line(info, egui::FontId::proportional(11.0), theme::WEAK), theme::WEAK);
                     }
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.open_community(*id, name.clone());
+                        if workshop {
+                            self.open_workshop(*id, name.clone(), false);
+                        } else {
+                            self.open_community(*id, name.clone());
+                            self.community_ui.tab = tab;
+                        }
                     }
                 }
             });

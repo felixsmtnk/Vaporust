@@ -401,7 +401,7 @@ fn recent(ui: &mut egui::Ui, l: &Look, page: &PageInfo, is_me: bool, act: &mut O
 }
 
 /// The right column: status, bans, counters (with pictures of awards and badges), groups, friends.
-fn right_column(ui: &mut egui::Ui, p: &aurelia::steam_client::UserProfile, x: Option<&ProfileExtra>, page: &PageInfo, id: u64, act: &mut Option<Act>) {
+fn right_column(ui: &mut egui::Ui, p: &steam::steam_client::UserProfile, x: Option<&ProfileExtra>, page: &PageInfo, id: u64, act: &mut Option<Act>) {
     let (status, color, game) = match (p.persona_state, &p.game_name) {
         (_, Some(g)) if !g.is_empty() => (tr!("В игре", "In-Game"), theme::IN_GAME, g.clone()),
         (Some(0) | None, _) => (tr!("Не в сети", "Offline"), theme::OFFLINE, String::new()),
@@ -570,7 +570,10 @@ impl LauncherApp {
         let full = ui.available_rect_before_wrap();
         ui.painter().rect_filled(full, 0.0, Color32::from_rgb(20, 23, 28));
         if let Some(bg) = extra.as_ref().and_then(|x| x.background.clone()) {
-            crate::newsfeed::cover_image(ui, full, &bg);
+            let movie = extra.as_ref().and_then(|x| x.background_movie.as_deref()).unwrap_or_default();
+            if !crate::looks::video(ui, "profile", full, movie) {
+                crate::newsfeed::cover_image(ui, full, &bg);
+            }
         }
         egui::ScrollArea::vertical().id_salt(("profile", id)).auto_shrink([false, false]).show(ui, |ui| {
             let narrow = ui.available_width() < 640.0;
@@ -651,7 +654,7 @@ impl LauncherApp {
         ui: &mut egui::Ui,
         net: &NetState,
         l: &Look,
-        p: &aurelia::steam_client::UserProfile,
+        p: &steam::steam_client::UserProfile,
         extra: Option<&ProfileExtra>,
         page: &PageInfo,
         name: &str,

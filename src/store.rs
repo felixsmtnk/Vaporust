@@ -1,11 +1,11 @@
-//! Steam store: data and network requests (via Aurelia).
+//! Steam store: data and network requests.
 //!
 //! Lists (search, discounts, wishlist) store only appids; game details
 //! (`StoreAppInfo`: price, description, images...) are loaded lazily - for the games
 //! visible in the window, in batches of 50. Everything lives in a separate Arc<Mutex<StoreState>>, not in
 //! NetState, which is copied on every frame.
 
-use aurelia::steam_client::{DealsScope, SteamClient, StoreAppInfo};
+use steam::steam_client::{SteamClient, StoreAppInfo};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -38,16 +38,22 @@ pub struct Extras {
     /// News of the game (Steam events), newest first.
     pub feed: Option<Vec<crate::newsfeed::FeedItem>>,
     pub similar: Option<Vec<u32>>,
-    /// System requirements (Windows): minimum and recommended, as text.
-    pub requirements: Option<(String, String)>,
+    /// System requirements of every system the game runs on: (system, minimum, recommended), as text.
+    pub requirements: Vec<(&'static str, String, String)>,
     /// Trailer link (video, opens in a browser), genres and the game support page.
     pub trailer: Option<String>,
     pub genres: Vec<String>,
     pub support: Option<String>,
     pub facts: Facts,
+    /// Steam Deck: 1 unsupported, 2 playable, 3 verified, 0 - not checked by Valve.
+    pub deck: u8,
     pub friends: Option<FriendsPlay>,
     /// Reviews from the community page (loaded on a button click).
     pub reviews: Option<Reviews>,
+    /// The newest reviews, for the narrow column.
+    pub newest: Option<Vec<Review>>,
+    /// What only the web page of the store knows.
+    pub page: Option<Arc<crate::storepage::StorePage>>,
 }
 
 /// Review request numbers, unique for the run.
@@ -68,6 +74,8 @@ pub fn gen() -> u32 {
 pub struct Reviews {
     /// Order (index in REVIEW_SORTS()).
     pub sort: u8,
+    /// 0 - all, 1 - positive, 2 - negative.
+    pub kind: u8,
     /// Review language: Steam code from REVIEW_LANGS() ("russian", "all"...). A code, not a list
     /// position: the list order follows the interface language.
     pub lang: &'static str,
@@ -87,8 +95,8 @@ impl Reviews {
     /// number, or None if the same order and language is already loading.
     /// A changed order or language starts over from page 1 with no cursor: a Steam cursor belongs
     /// to one order and language, and the loaded list must not mix languages.
-    pub fn begin(&mut self, sort: u8, lang: &'static str, mut page: u32) -> Option<(u32, u32)> {
-        let same = self.sort == sort && self.lang == lang;
+    pub fn begin(&mut self, sort: u8, kind: u8, lang: &'static str, mut page: u32) -> Option<(u32, u32)> {
+        let same = self.sort == sort && self.lang == lang && self.kind == kind;
         if self.loading && same {
             return None;
         }
@@ -100,7 +108,7 @@ impl Reviews {
         if !same || page <= 1 {
             page = 1;
             let seq = self.seq;
-            *self = Reviews { sort, lang, seq, ..Default::default() };
+            *self = Reviews { sort, kind, lang, seq, ..Default::default() };
         }
         // The number is unique for the whole run (not per object): after the cache is dropped (language
         // change) a new object would start from 1 again and accept an old answer as its own.
@@ -154,6 +162,7 @@ impl StoreState {
         self.events = None;
         self.browse.clear();
         self.tags.clear();
+        self.filters = None;
         self.similar.clear();
         CACHE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -170,9 +179,6 @@ pub struct StoreState {
     pub apps: HashMap<u32, StoreAppInfo>,
     /// Details already requested (so we do not ask again).
     pub requested: HashSet<u32>,
-    /// Search: (query, result).
-    pub search: Option<(String, Result<Vec<u32>, String>)>,
-    pub searching: bool,
     pub deals: Option<Result<Vec<u32>, String>>,
     /// Own wishlist, by priority.
     pub wishlist: Option<Result<Vec<u32>, String>>,
@@ -200,16 +206,15 @@ pub struct StoreState {
     pub charts: HashMap<u8, Result<Vec<(u32, String)>, String>>,
     /// Games hidden from recommendations ("Not interested"); None - the list is not loaded yet.
     pub ignored: Option<HashSet<u32>>,
+    pub filters: Option<Result<crate::storesearch::Filters, String>>,
+    /// Types and categories of the library games (for its filters).
+    pub facts: HashMap<u32, crate::libfacts::Facts>,
     /// Curators followed during this session (Steam does not report the list here).
     pub followed: HashSet<u64>,
+    /// Followed games (None - not asked yet).
+    pub followed_apps: Option<HashSet<u32>>,
     /// Discovery queue.
     pub discovery: Option<Result<Vec<u32>, String>>,
-    /// Package names (cart).
-    pub package_names: HashMap<u32, String>,
-    /// The first game of a package (cart pictures).
-    pub package_apps: HashMap<u32, u32>,
-    /// Bundles: name and first game (cart).
-    pub bundle_names: HashMap<u32, (String, Option<u32>)>,
     /// Curators who reviewed the game.
     pub curators: HashMap<u32, Result<Vec<crate::actions::Curator>, String>>,
     /// Search suggestions: (query, games).
@@ -252,7 +257,6 @@ pub type SharedStore = Arc<Mutex<StoreState>>;
 pub enum StoreCmd {
     /// Games similar to this one, for a shelf of the storefront.
     Similar(u32),
-    Search(String),
     Deals,
     /// Events and sales (daily/weekend deals, releases, updates).
     Events,
@@ -264,16 +268,12 @@ pub enum StoreCmd {
     /// A friend's wishlist (if their privacy settings allow it).
     FriendWishlist(u64),
     /// Game reviews: order (REVIEW_SORTS()), language code (REVIEW_LANGS()), page (from 1).
-    Reviews { appid: u32, sort: u8, lang: &'static str, page: u32 },
+    Reviews { appid: u32, sort: u8, kind: u8, lang: &'static str, page: u32 },
     /// Full review text (by its URL) and a review vote (0 helpful, 1 not helpful, 2 funny).
     ReviewFull(String),
     ReviewVote { url: String, kind: u8 },
     /// Details for these games (lazily, for those visible in the list).
     Details(Vec<u32>),
-    /// Package name (for the cart).
-    PackageName(u32),
-    /// Bundle name and its first game (cart lines that are bundles).
-    BundleName(u32),
     /// Game page: details + player count, news, reviews, similar games.
     Page(u32),
     /// Add to the wishlist (true) or remove.
@@ -284,8 +284,15 @@ pub enum StoreCmd {
     Charts(u8),
     /// Discovery queue: mark `skip` as viewed, `rebuild` - build a new one.
     Discovery { rebuild: bool, skip: Vec<u32> },
-    /// "Not interested": hide a game from store recommendations (true) or bring it back.
-    Ignore(u32, bool),
+    /// "Ignore": hide a game from store recommendations (true) or bring it back; `elsewhere` - because
+    /// it was played on another platform.
+    Ignore { appid: u32, on: bool, elsewhere: bool },
+    /// Follow the game (its announcements in the activity feed) or stop.
+    Follow(u32, bool),
+    /// How many play the game now.
+    Online(u32),
+    /// The newest reviews of the game page.
+    NewestReviews(u32, &'static str),
     /// Follow (true) or unfollow a curator (its clan number).
     FollowCurator(u64, bool),
     /// Which games are already hidden from recommendations (once per session).
@@ -308,6 +315,10 @@ pub enum StoreCmd {
     Browse { query: String, start: u32 },
     /// Names of the popular store tags in the interface language.
     Tags,
+    /// Filters of the search page.
+    Filters,
+    /// Types and categories of the library games.
+    Facts(Vec<u32>),
 }
 
 /// One opened list of the store catalogue.
@@ -315,6 +326,8 @@ pub enum StoreCmd {
 pub struct Browse {
     pub ids: Vec<u32>,
     pub total: u32,
+    /// Where the next page starts: bundles are counted by Steam, but not listed here.
+    pub next: u32,
     pub loading: bool,
     pub error: Option<String>,
 }
@@ -344,19 +357,20 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 /// Determine the price country if not set yet (by the IP of the Steam connection).
 /// Price region: chosen manually, otherwise the Steam wallet country (account region), otherwise the
 /// connection country (by IP - different when traveling).
+/// The country of the wallet ("" - unknown): what the account really pays with.
+pub(crate) async fn wallet_country(client: &SteamClient) -> String {
+    let Ok(web) = crate::webapi::web_session(client).await else { return String::new() };
+    steam::steam_client::wallet_via(&web).await.map(|w| w.country.to_uppercase()).unwrap_or_default()
+}
+
 async fn country(client: &SteamClient, st: &SharedStore) -> String {
     let known = st.lock().unwrap().country.clone();
     if !known.is_empty() {
         return known;
     }
-    let mut cc = String::new();
-    if let Ok(web) = crate::webapi::web_session(client).await {
-        if let Ok(w) = aurelia::steam_client::wallet_via(&web).await {
-            cc = w.country.to_uppercase();
-        }
-    }
+    let mut cc = wallet_country(client).await;
     if cc.is_empty() {
-        cc = client.store_country();
+        cc = client.ip_country().unwrap_or("US").to_string();
     }
     let mut s = st.lock().unwrap();
     if s.country.is_empty() {
@@ -396,32 +410,9 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
     let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
     crate::net::spawn_session(async move {
         match cmd {
-            StoreCmd::Search(term) => {
-                {
-                    let mut s = st.lock().unwrap();
-                    s.searching = true;
-                    s.search = Some((term.clone(), Ok(Vec::new())));
-                }
-                ctx.request_repaint();
-                let cc = country(&c, &st).await;
-                let res = c.search_store(&term, 30, lang(), &cc).await.map(|p| p.app_ids).map_err(err);
-                if let Ok(ids) = &res {
-                    load_details(&c, ids.clone(), &st, &ctx).await;
-                }
-                let mut s = st.lock().unwrap();
-                // A new query may have been entered during the search - keep only the fresh one.
-                if s.search.as_ref().is_some_and(|(t, _)| *t == term) {
-                    s.search = Some((term, res));
-                    s.searching = false;
-                }
-            }
             StoreCmd::Deals => {
                 let cc = country(&c, &st).await;
-                let res = c
-                    .query_deals(DealsScope::DiscountedTopSellers, 1, 0, 50, lang(), &cc)
-                    .await
-                    .map(|p| p.app_ids)
-                    .map_err(err);
+                let res = c.discounted_top_sellers(50, lang(), &cc).await.map_err(err);
                 if let Ok(ids) = &res {
                     load_details(&c, ids.iter().take(20).copied().collect(), &st, &ctx).await;
                 }
@@ -454,8 +445,8 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 let res = c.active_store_events(&cc).await.map_err(err).map(|list| {
                     let mut seen = HashSet::new();
                     list.into_iter()
-                        .filter(|e| e.associated_id != 0 && seen.insert(e.associated_id))
-                        .map(|e| (e.associated_id, event_kind(&e.kind), e.end))
+                        .filter(|e| e.app_id != 0 && seen.insert(e.app_id))
+                        .map(|e| (e.app_id, event_kind(&e.kind), e.end))
                         .collect::<Vec<_>>()
                 });
                 if let Ok(v) = &res {
@@ -465,11 +456,11 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             }
             StoreCmd::Wishlist => {
                 // Order as in Steam ("your preference"): first games with a position (priority 1, 2...),
-                // the rest by date added, oldest first. If that fails - Aurelia's list.
-                let res = match c.my_steam_id() {
+                // the rest by date added, oldest first. If that fails - as they come.
+                let res = match c.steam_id() {
                     Some(me) => match wishlist_ranked(&c, me).await {
                         Ok(v) => Ok(v),
-                        Err(_) => c.wishlist(me).await.map(|w| w.into_iter().map(|e| e.app_id).collect()).map_err(err),
+                        Err(_) => c.wishlist(me).await.map_err(err),
                     },
                     None => Err(tr!("нет входа в Steam", "not logged in to Steam").into()),
                 };
@@ -489,9 +480,8 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 ctx.request_repaint();
             }
             StoreCmd::WishlistSales => {
-                let Some(me) = c.my_steam_id() else { return };
-                let Ok(list) = c.wishlist(me).await else { return };
-                let ids: Vec<u32> = list.into_iter().map(|e| e.app_id).collect();
+                let Some(me) = c.steam_id() else { return };
+                let Ok(ids) = c.wishlist(me).await else { return };
                 let cc = country(&c, &st).await;
                 let mut sales = Vec::new();
                 let mut status = Vec::new();
@@ -523,7 +513,6 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 let res = c
                     .wishlist(id)
                     .await
-                    .map(|w| w.into_iter().map(|e| e.app_id).collect::<Vec<u32>>())
                     .map_err(|e| trf!("список закрыт настройками приватности или недоступен ({})", "the list is closed by privacy settings or unavailable ({})", err(e)));
                 if let Ok(ids) = &res {
                     load_details(&c, ids.iter().take(30).copied().collect(), &st, &ctx).await;
@@ -536,29 +525,10 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 ctx.request_repaint();
             }
             StoreCmd::Details(ids) => load_details(&c, ids, &st, &ctx).await,
-            StoreCmd::PackageName(id) => {
-                if let Ok((name, app)) = package_name(id).await {
-                    let mut s = st.lock().unwrap();
-                    s.package_names.insert(id, name);
-                    if let Some(a) = app {
-                        s.package_apps.insert(id, a);
-                    }
-                    drop(s);
-                    ctx.request_repaint();
-                }
-            }
-            StoreCmd::BundleName(id) => {
-                if let Ok((name, app)) = bundle_name(id).await {
-                    let mut s = st.lock().unwrap();
-                    s.bundle_names.insert(id, (name, app));
-                    drop(s);
-                    ctx.request_repaint();
-                }
-            }
             StoreCmd::Similar(appid) => {
                 let g = gen();
                 let cc = country(&c, &st).await;
-                let ids = c.similar_apps(appid, 12, lang(), &cc).await.map(|p| p.app_ids).unwrap_or_default();
+                let ids = c.similar_apps(appid, 12, lang(), &cc).await.unwrap_or_default();
                 if gen() != g {
                     return;
                 }
@@ -572,18 +542,26 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 ctx.request_repaint();
                 load_details(&c, vec![appid], &st, &ctx).await;
                 let cc = country(&c, &st).await;
-                let players = c.current_players(appid).await.ok();
-                let similar = c.similar_apps(appid, 8, lang(), &cc).await.map(|p| p.app_ids).ok();
+                let (players, similar, page) = tokio::join!(
+                    c.current_players(appid),
+                    c.similar_apps(appid, 12, lang(), &cc),
+                    crate::storepage::load(&c, appid)
+                );
+                if gen() != g {
+                    return;
+                }
                 {
                     let mut s = st.lock().unwrap();
                     let e = s.extras.entry(appid).or_default();
-                    e.players = players;
-                    e.similar = similar.clone();
+                    e.players = players.ok();
+                    // The page has a longer list of similar games.
+                    e.similar = page.as_ref().ok().map(|p| p.similar.ids.clone()).filter(|l| !l.is_empty()).or(similar.ok());
+                    match page {
+                        Ok(p) => e.page = Some(Arc::new(p)),
+                        Err(e) => crate::errlog::write("store page", &e),
+                    }
                 }
                 ctx.request_repaint();
-                if let Some(sim) = similar {
-                    load_details(&c, sim, &st, &ctx).await;
-                }
                 // Reviews are not loaded separately: store.steampowered.com/appreviews currently answers
                 // with a redirect to the home page (checked 2026-11-12). The review summary comes
                 // in StoreAppInfo.review_summary, full reviews - via a link in the browser.
@@ -604,6 +582,9 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     e.facts = d.facts;
                 }
                 ctx.request_repaint();
+                if let Some(f) = crate::libfacts::load(&c, &[appid], &cc).await.ok().and_then(|mut m| m.remove(&appid)) {
+                    st.lock().unwrap().extras.entry(appid).or_default().deck = f.deck;
+                }
                 // Friends who have the game, how much they played ("Is this game relevant to you?").
                 if let Ok(v) = crate::webapi::get(&c, "IPlayerService/GetFriendsGameplayInfo/v1", &[("appid", appid.to_string())]).await {
                     let f = parse_friends_play(&v);
@@ -616,18 +597,18 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 }
                 ctx.request_repaint();
             }
-            StoreCmd::Reviews { appid, sort, lang, mut page } => {
+            StoreCmd::Reviews { appid, sort, kind, lang, mut page } => {
                 let (seq, cursor) = {
                     let mut s = st.lock().unwrap();
                     let r = s.extras.entry(appid).or_default().reviews.get_or_insert_with(Default::default);
-                    let Some((p, seq)) = r.begin(sort, lang, page) else {
+                    let Some((p, seq)) = r.begin(sort, kind, lang, page) else {
                         return;
                     };
                     page = p;
                     (seq, r.cursor.clone())
                 };
                 ctx.request_repaint();
-                let res = fetch_reviews(appid, sort, lang, page, cursor).await;
+                let res = fetch_reviews(appid, sort, kind, lang, page, cursor).await;
                 let mut s = st.lock().unwrap();
                 let r = s.extras.entry(appid).or_default().reviews.get_or_insert_with(Default::default);
                 if r.seq != seq {
@@ -636,7 +617,9 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 r.loading = false;
                 match res {
                     Ok((v, next)) => {
-                        r.more = v.len() >= 10 && next.is_some() && REVIEW_SORTS()[sort as usize].0 != "toprated";
+                        // A page of reviews that are all known already: Steam has no more of them.
+                        let v: Vec<Review> = v.into_iter().filter(|x| r.list.iter().all(|y| y.url != x.url)).collect();
+                        r.more = !v.is_empty() && next.is_some();
                         r.cursor = next;
                         r.pages = page;
                         r.list.extend(v);
@@ -674,7 +657,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 st.lock().unwrap().review_vote.insert(url, msg);
             }
             StoreCmd::WishlistSet(appid, add) => {
-                let res = if add { c.wishlist_add(appid).await } else { c.wishlist_remove(appid).await };
+                let res = c.wishlist_set(appid, add).await;
                 let mut s = st.lock().unwrap();
                 match res {
                     Ok(_) => {
@@ -689,8 +672,38 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     Err(e) => s.error = Some(trf!("Список желаемого не изменен: {}", "Wishlist not changed: {}", err(e))),
                 }
             }
-            StoreCmd::Ignore(appid, on) => {
-                let res = ignore(&c, appid, on).await;
+            StoreCmd::Online(appid) => {
+                let n = c.current_players(appid).await.ok();
+                st.lock().unwrap().extras.entry(appid).or_default().players = n;
+            }
+            StoreCmd::Follow(appid, on) => {
+                let res = crate::storepage::follow(&c, appid, on).await;
+                let mut s = st.lock().unwrap();
+                match res {
+                    Ok(()) => {
+                        s.error = None;
+                        if let Some(p) = s.extras.get_mut(&appid).and_then(|e| e.page.as_mut()) {
+                            Arc::make_mut(p).following = on;
+                        }
+                        if let Some(l) = s.followed_apps.as_mut() {
+                            if on {
+                                l.insert(appid);
+                            } else {
+                                l.remove(&appid);
+                            }
+                        }
+                    }
+                    Err(e) => s.error = Some(trf!("Подписка не изменена: {e}", "The follow was not changed: {e}")),
+                }
+            }
+            StoreCmd::NewestReviews(appid, lang) => {
+                // "Most recent" is the order number 1 of the community page or wherever the list has it.
+                let sort = REVIEW_SORTS().iter().position(|s| s.0 == "mostrecent").unwrap_or(0) as u8;
+                let list = fetch_reviews(appid, sort, 0, lang, 1, None).await.map(|r| r.0).unwrap_or_default();
+                st.lock().unwrap().extras.entry(appid).or_default().newest = Some(list);
+            }
+            StoreCmd::Ignore { appid, on, elsewhere } => {
+                let res = ignore(&c, appid, on, elsewhere).await;
                 let mut s = st.lock().unwrap();
                 match res {
                     Ok(()) => {
@@ -721,9 +734,10 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 }
             }
             StoreCmd::IgnoredList => {
-                if let Ok((set, followed, curations)) = ignored_list(&c).await {
+                if let Ok((set, apps, followed, curations)) = ignored_list(&c).await {
                     let mut s = st.lock().unwrap();
                     s.ignored = Some(set);
+                    s.followed_apps = Some(apps);
                     s.followed.extend(followed.keys().copied());
                     s.followed_names = followed;
                     s.curations = curations;
@@ -799,6 +813,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 match res {
                     Ok((ids, total)) => {
                         b.total = total;
+                        b.next = start + BROWSE_PAGE;
                         for id in ids {
                             if !b.ids.contains(&id) {
                                 b.ids.push(id);
@@ -808,10 +823,25 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     Err(e) => b.error = Some(e),
                 }
             }
+            StoreCmd::Facts(ids) => {
+                let cc = country(&c, &st).await;
+                match crate::libfacts::load(&c, &ids, &cc).await {
+                    Ok(f) => st.lock().unwrap().facts = f,
+                    Err(e) => crate::errlog::write("store", &e),
+                }
+            }
+            StoreCmd::Filters => {
+                let g = gen();
+                let cc = country(&c, &st).await;
+                let r = crate::storesearch::load_filters(&cc).await;
+                if gen() == g {
+                    st.lock().unwrap().filters = Some(r);
+                }
+            }
             StoreCmd::Tags => {
                 let g = gen();
                 let url = format!("https://store.steampowered.com/tagdata/populartags/{}", crate::lang::steam());
-                let Ok(http) = aurelia::core::net::steam_web_client() else { return };
+                let Ok(http) = steam::core::net::steam_web_client() else { return };
                 let Ok(r) = http.get(url).send().await else { return };
                 if let Ok(v) = r.json::<serde_json::Value>().await {
                     if gen() == g {
@@ -1059,10 +1089,10 @@ mod events_live {
     fn store_events_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             for e in c.active_store_events("UA").await.unwrap() {
-                println!("{} | {} | id {} {} | {}..{}", e.kind, e.title, e.associated_id, e.associated_name, e.start, e.end);
+                println!("{} | {} | id {} | {}..{}", e.kind, e.title, e.app_id, e.start, e.end);
             }
         });
     }
@@ -1071,7 +1101,7 @@ mod events_live {
 /// Info from the public store API (store.steampowered.com/api/appdetails), in Russian.
 #[derive(Default)]
 pub(crate) struct AppDetails {
-    pub(crate) requirements: Option<(String, String)>,
+    pub(crate) requirements: Vec<(&'static str, String, String)>,
     pub(crate) trailer: Option<String>,
     pub(crate) genres: Vec<String>,
     pub(crate) support: Option<String>,
@@ -1144,10 +1174,12 @@ fn parse_tags(v: &serde_json::Value) -> Vec<(u32, String)> {
 }
 
 /// A page (50 games) of the store search with this filter: (games, how many there are).
+const BROWSE_PAGE: u32 = 50;
+
 async fn browse_page(query: &str, start: u32, cc: &str) -> Result<(Vec<u32>, u32), String> {
-    let http = aurelia::core::net::steam_web_client().map_err(err)?;
+    let http = steam::core::net::steam_web_client().map_err(err)?;
     let url = format!(
-        "https://store.steampowered.com/search/results/?query&start={start}&count=50&{query}&infinite=1&cc={cc}&l={}",
+        "https://store.steampowered.com/search/results/?query&start={start}&count={BROWSE_PAGE}&{query}&infinite=1&cc={cc}&l={}",
         crate::lang::steam()
     );
     let v: serde_json::Value = http.get(url).send().await.map_err(err)?.json().await.map_err(err)?;
@@ -1256,7 +1288,7 @@ mod facts_tests {
 }
 
 async fn fetch_appdetails(appid: u32) -> Option<AppDetails> {
-    let http = aurelia::core::net::steam_web_client().ok()?;
+    let http = steam::core::net::steam_web_client().ok()?;
     let url = format!("https://store.steampowered.com/api/appdetails?appids={appid}&l={}", crate::lang::steam());
     let text = http.get(url).send().await.ok()?.text().await.ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
@@ -1265,10 +1297,17 @@ async fn fetch_appdetails(appid: u32) -> Option<AppDetails> {
 
 pub(crate) fn parse_appdetails(v: &serde_json::Value, appid: u32) -> AppDetails {
     let Some(data) = v.get(appid.to_string()).and_then(|a| a.get("data")) else { return AppDetails::default() };
-    // System requirements for Windows. No requirements - Steam sends an empty array instead of an object.
-    let req = &data["pc_requirements"];
-    let get = |k: &str| req.get(k).and_then(|x| x.as_str()).map(plain_text).unwrap_or_default();
-    let (min, rec) = (get("minimum"), get("recommended"));
+    // Systems the game does not run on have requirements too (often a copy): `platforms` decides.
+    // No requirements - Steam sends an empty array instead of an object.
+    let requirements = [("Windows", "pc_requirements", "windows"), ("macOS", "mac_requirements", "mac"), ("SteamOS + Linux", "linux_requirements", "linux")]
+        .into_iter()
+        .filter(|(_, _, p)| *p == "windows" || data["platforms"][p].as_bool() == Some(true))
+        .filter_map(|(os, key, _)| {
+            let get = |k: &str| data[key].get(k).and_then(|x| x.as_str()).map(plain_text).unwrap_or_default();
+            let (min, rec) = (get("minimum"), get("recommended"));
+            (!min.is_empty() || !rec.is_empty()).then_some((os, min, rec))
+        })
+        .collect();
     // Trailer: the first video, a file link (mp4 or webm), otherwise a stream (hls).
     let trailer = data["movies"].as_array().and_then(|m| m.first()).and_then(movie_url);
     let genres = data["genres"]
@@ -1277,7 +1316,7 @@ pub(crate) fn parse_appdetails(v: &serde_json::Value, appid: u32) -> AppDetails 
         .unwrap_or_default();
     let support = data["support_info"]["url"].as_str().filter(|s| s.starts_with("http")).map(str::to_string);
     AppDetails {
-        requirements: (!min.is_empty() || !rec.is_empty()).then_some((min, rec)),
+        requirements,
         trailer,
         genres,
         support,
@@ -1328,15 +1367,16 @@ pub fn REVIEW_LANGS() -> Vec<(&'static str, &'static str)> {
 
 /// Reviews page from the Steam community (the way the site loads it on scroll): 10 reviews each.
 /// Next pages - by the cursor from the MoreContentForm of the previous response.
-/// "Most helpful of all time" is not paged by Steam without login (always the first 10) - checked.
+/// The kind is Steam's own section: 10 - all, 16 - positive, 17 - negative.
 async fn fetch_reviews(
     appid: u32,
     sort: u8,
+    kind: u8,
     lang: &str,
     page: u32,
     cursor: Option<String>,
 ) -> Result<(Vec<Review>, Option<String>), String> {
-    let http = aurelia::core::net::steam_web_client().map_err(err)?;
+    let http = steam::core::net::steam_web_client().map_err(err)?;
     let filter = REVIEW_SORTS().get(sort as usize).map_or("toprated", |s| s.0);
     // Only a code from the list goes into the address.
     let lang = REVIEW_LANGS().iter().find(|l| l.0 == lang).map_or(crate::lang::steam(), |l| l.0);
@@ -1348,9 +1388,10 @@ async fn fetch_reviews(
     };
     let url = format!(
         "https://steamcommunity.com/app/{appid}/homecontent/?userreviewsoffset={off}&p={p}{cursor}&numperpage=10\
-         &browsefilter={filter}&appid={appid}&appHubSubSection=10&l={ui}&filterLanguage={lang}&searchText=\
+         &browsefilter={filter}&appid={appid}&appHubSubSection={section}&l={ui}&filterLanguage={lang}&searchText=\
          &maxInappropriateScore=50",
         off = (p - 1) * 10,
+        section = [10, 16, 17][kind.min(2) as usize],
         // The page in the interface language (hours, dates); the parser knows both.
         ui = crate::lang::steam()
     );
@@ -1416,7 +1457,7 @@ fn entities(s: &str) -> String {
 }
 
 /// HTML piece -> text: <br> -> line break, tags removed.
-fn strip_html(s: &str) -> String {
+pub(crate) fn strip_html(s: &str) -> String {
     let s = s.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n");
     let mut out = String::new();
     let mut tag = false;
@@ -1512,7 +1553,7 @@ mod reviews_live {
             let mut cursor = None;
             let mut seen = std::collections::HashSet::new();
             for page in 1..=3 {
-                let (v, next) = super::fetch_reviews(70, 1, "russian", page, cursor.clone()).await.unwrap();
+                let (v, next) = super::fetch_reviews(70, 1, 0, "russian", page, cursor.clone()).await.unwrap();
                 println!("page {page}: {} reviews, first - {}", v.len(), v.first().map(|r| r.author.clone()).unwrap_or_default());
                 for r in &v {
                     assert!(seen.insert(r.url.clone()), "repeat: {}", r.url);
@@ -1541,7 +1582,7 @@ fn appid_from_logo(url: &str) -> Option<u32> {
 
 /// Chart list: (appid, label). Public Steam store requests, no login.
 pub async fn fetch_chart(kind: u8, cc: &str) -> Result<Vec<(u32, String)>, String> {
-    let http = aurelia::core::net::steam_web_client().map_err(err)?;
+    let http = steam::core::net::steam_web_client().map_err(err)?;
     if kind == 1 {
         let url = "https://api.steampowered.com/ISteamChartsService/GetGamesByConcurrentPlayers/v1/";
         let v: serde_json::Value = http.get(url).send().await.map_err(err)?.json().await.map_err(err)?;
@@ -1601,7 +1642,7 @@ pub(crate) fn parse_en_date(s: &str) -> Option<i64> {
 
 /// Top sellers with release dates (store search HTML results): (appid, release date).
 async fn topsellers_with_dates(cc: &str, start: u32) -> Result<Vec<(u32, Option<i64>)>, String> {
-    let http = aurelia::core::net::steam_web_client().map_err(err)?;
+    let http = steam::core::net::steam_web_client().map_err(err)?;
     let url = format!(
         "https://store.steampowered.com/search/results/?filter=topsellers&infinite=1&cc={cc}&l=english&count=100&start={start}"
     );
@@ -1658,7 +1699,7 @@ mod chart_tests {
                 println!("{} : {} games, first {:?}", CHARTS()[k as usize].0, v.len(), v.first());
                 assert!(v.len() >= 5, "{}", v.len());
             }
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let q = c.discovery_queue("GE", false).await.unwrap();
             println!("discovery queue: {} games", q.len());
@@ -1685,7 +1726,7 @@ mod reviews_rich_live {
     fn reviews_rich_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let (v, _) = super::fetch_reviews(550, 0, "russian", 1, None).await.unwrap();
+            let (v, _) = super::fetch_reviews(550, 0, 0, "russian", 1, None).await.unwrap();
             println!(
                 "reviews {}, with avatar {}, with awards {}, first helpful {}, funny {}",
                 v.len(),
@@ -1694,24 +1735,25 @@ mod reviews_rich_live {
                 v[0].helpful_n,
                 v[0].funny_n
             );
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let (text, id, at) = super::review_page(&c, &v[0].url).await.unwrap();
             println!("hours at review time: {at}");
             println!("full text {} chars (in the list {}), has id: {}", text.chars().count(), v[0].text.chars().count(), id > 0);
-            let (en, _) = super::fetch_reviews(550, 7, "english", 1, None).await.unwrap();
+            let (en, _) = super::fetch_reviews(550, 7, 0, "english", 1, None).await.unwrap();
             println!("funny in English: {}", en.len());
         });
     }
 }
 
 /// "Not interested" in the Steam store: hide a game from recommendations (on) or bring it back.
-async fn ignore(c: &SteamClient, appid: u32, on: bool) -> Result<(), String> {
+async fn ignore(c: &SteamClient, appid: u32, on: bool, elsewhere: bool) -> Result<(), String> {
     let web = crate::webapi::web_session(c).await?;
     let fields = [
         ("sessionid", web.sessionid().to_string()),
         ("appid", appid.to_string()),
         ("remove", if on { "0" } else { "1" }.to_string()),
+        ("ignore_reason", if elsewhere { "2" } else { "0" }.to_string()),
         ("snr", "1_5_9__403".to_string()),
     ];
     match web
@@ -1728,10 +1770,10 @@ async fn ignore(c: &SteamClient, appid: u32, on: bool) -> Result<(), String> {
     }
 }
 
-/// Games hidden from recommendations: dynamicstore/userdata (rgIgnoredApps).
-type UserData = (HashSet<u32>, HashMap<u64, String>, HashMap<u32, Vec<u64>>);
+/// Hidden games, followed games, followed curators, what they recommend.
+type UserData = (HashSet<u32>, HashSet<u32>, HashMap<u64, String>, HashMap<u32, Vec<u64>>);
 
-/// The store's userdata: hidden games, followed curators and what they recommend.
+/// The store's own list of what the account did there (dynamicstore/userdata).
 async fn ignored_list(c: &SteamClient) -> Result<UserData, String> {
     let web = crate::webapi::web_session(c).await?;
     let text = web
@@ -1740,12 +1782,12 @@ async fn ignored_list(c: &SteamClient) -> Result<UserData, String> {
         .map_err(|e| format!("{e:#}"))?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let (followed, curations) = crate::storeextra::parse_followed(&v);
-    Ok((parse_ignored(&v), followed, curations))
+    Ok((app_set(&v["rgIgnoredApps"]), app_set(&v["rgFollowedApps"]), followed, curations))
 }
 
-fn parse_ignored(v: &serde_json::Value) -> HashSet<u32> {
-    // rgIgnoredApps can be an object {"appid": 0} or an array.
-    match &v["rgIgnoredApps"] {
+/// Steam writes a list of games as an object {"appid": 0} or as an array.
+fn app_set(v: &serde_json::Value) -> HashSet<u32> {
+    match v {
         serde_json::Value::Object(m) => m.keys().filter_map(|k| k.parse().ok()).collect(),
         serde_json::Value::Array(a) => a.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect(),
         _ => HashSet::new(),
@@ -1757,9 +1799,9 @@ mod ignored_tests {
     #[test]
     fn parses_both_forms() {
         let v: serde_json::Value = serde_json::from_str(r#"{"rgIgnoredApps":{"10":0,"20":0}}"#).unwrap();
-        assert_eq!(super::parse_ignored(&v).len(), 2);
+        assert_eq!(super::app_set(&v["rgIgnoredApps"]).len(), 2);
         let v: serde_json::Value = serde_json::from_str(r#"{"rgIgnoredApps":[30]}"#).unwrap();
-        assert!(super::parse_ignored(&v).contains(&30));
+        assert!(super::app_set(&v["rgIgnoredApps"]).contains(&30));
     }
 
     #[test]
@@ -1774,18 +1816,8 @@ mod ignored_tests {
         assert_eq!(d.genres, vec!["Экшены"]);
         assert_eq!(d.trailer.as_deref(), Some("http://x/max.mp4"));
         assert_eq!(d.support.as_deref(), Some("https://help.example.com"));
-        assert!(d.requirements.is_none());
+        assert!(d.requirements.is_empty());
     }
-}
-
-/// Store package name (packagedetails, no login).
-async fn package_name(id: u32) -> Result<(String, Option<u32>), String> {
-    let http = aurelia::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
-    let url = format!("https://store.steampowered.com/api/packagedetails?packageids={id}&l={}", crate::lang::steam());
-    let v: serde_json::Value = http.get(url).send().await.map_err(|e| format!("{e:#}"))?.json().await.map_err(|e| format!("{e:#}"))?;
-    let d = &v[id.to_string()]["data"];
-    let app = d["apps"].get(0).and_then(|a| a["id"].as_u64()).map(|a| a as u32);
-    d["name"].as_str().map(|n| (n.to_string(), app)).ok_or_else(|| tr!("нет данных", "no data").into())
 }
 
 /// When the games of the last loaded own wishlist were added (unix time), for plugins.
@@ -1830,7 +1862,7 @@ mod review_paging_tests {
     #[test]
     fn language_change_resets_paging() {
         let mut r = Reviews::default();
-        let (p, first) = r.begin(0, "russian", 1).unwrap();
+        let (p, first) = r.begin(0, 0, "russian", 1).unwrap();
         assert_eq!(p, 1);
         // The Russian page arrived.
         r.loading = false;
@@ -1839,17 +1871,17 @@ mod review_paging_tests {
         r.list.push(review("in Russian"));
         // A "next page" of other criteria (left over from the frame where English was chosen) is
         // dropped: it must not switch the choice back.
-        assert!(r.begin(0, "english", 2).is_none());
+        assert!(r.begin(0, 0, "english", 2).is_none());
         assert_eq!(r.lang, "russian");
         // English chosen: page 1 of English, without the old cursor.
-        let (p, second) = r.begin(0, "english", 1).unwrap();
+        let (p, second) = r.begin(0, 0, "english", 1).unwrap();
         assert_eq!(p, 1);
         assert!(r.cursor.is_none() && r.list.is_empty());
         assert_eq!(r.lang, "english");
         assert_ne!(first, second, "an answer to the Russian request is dropped");
         // While English loads, the same request is not repeated, but a switch back is a new one.
-        assert!(r.begin(0, "english", 1).is_none());
-        let (_, third) = r.begin(0, "russian", 1).unwrap();
+        assert!(r.begin(0, 0, "english", 1).is_none());
+        let (_, third) = r.begin(0, 0, "russian", 1).unwrap();
         assert_ne!(third, second);
     }
 
@@ -1858,9 +1890,9 @@ mod review_paging_tests {
     #[test]
     fn numbers_survive_cache_drop() {
         let mut old = Reviews::default();
-        let (_, a) = old.begin(0, "russian", 1).unwrap();
+        let (_, a) = old.begin(0, 0, "russian", 1).unwrap();
         let mut fresh = Reviews::default();
-        let (_, b) = fresh.begin(0, "english", 1).unwrap();
+        let (_, b) = fresh.begin(0, 0, "english", 1).unwrap();
         assert_ne!(a, b);
     }
 
@@ -1868,24 +1900,29 @@ mod review_paging_tests {
     #[test]
     fn next_page_keeps_cursor() {
         let mut r = Reviews::default();
-        r.begin(1, "all", 1).unwrap();
+        r.begin(1, 0, "all", 1).unwrap();
         r.loading = false;
         r.pages = 1;
         r.cursor = Some("c".into());
         r.list.push(review("a"));
-        let (p, _) = r.begin(1, "all", 2).unwrap();
+        let (p, _) = r.begin(1, 0, "all", 2).unwrap();
         assert_eq!(p, 2);
         assert_eq!(r.cursor.as_deref(), Some("c"));
         assert_eq!(r.list.len(), 1);
     }
 }
 
-/// A store bundle: its name and first game (store actions/ajaxresolvebundles).
-async fn bundle_name(id: u32) -> Result<(String, Option<u32>), String> {
-    let http = aurelia::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
-    let url = format!("https://store.steampowered.com/actions/ajaxresolvebundles?bundleids={id}&l={}", crate::lang::steam());
-    let v: serde_json::Value = http.get(url).send().await.map_err(|e| format!("{e:#}"))?.json().await.map_err(|e| format!("{e:#}"))?;
-    let b = v.get(0).ok_or_else(|| tr!("нет данных", "no data").to_string())?;
-    let app = b["appids"].get(0).and_then(|a| a.as_u64()).map(|a| a as u32);
-    b["name"].as_str().map(|n| (n.to_string(), app)).ok_or_else(|| tr!("нет данных", "no data").into())
+#[cfg(test)]
+mod review_kinds {
+    /// cargo test reviews_kinds_live -- --ignored: Steam's own sections of positive and negative reviews.
+    #[tokio::test]
+    #[ignore]
+    async fn reviews_kinds_live() {
+        for (kind, up) in [(1u8, true), (2, false)] {
+            let (first, next) = super::fetch_reviews(550, 0, kind, "all", 1, None).await.unwrap();
+            let (second, _) = super::fetch_reviews(550, 0, kind, "all", 2, next).await.unwrap();
+            println!("kind {kind}: {} + {}", first.len(), second.len());
+            assert!(!first.is_empty() && first.iter().chain(&second).all(|r| r.positive == up));
+        }
+    }
 }

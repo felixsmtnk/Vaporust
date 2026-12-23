@@ -1,14 +1,16 @@
-//! Friends and community via Aurelia: profiles, friend requests, game invite,
+//! Friends and community: profiles, friend requests, game invite,
 //! Steam Workshop.
 
-use aurelia::core::models::WorkshopItem;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::WorkshopItem;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// SteamID64 of a normal account = this base + the account number (the "friend code" in Steam).
 pub const STEAMID64_BASE: u64 = 76_561_197_960_265_728;
+/// The first number of a community group.
+pub const GROUP_BASE: u64 = 103_582_791_429_521_408;
 
 /// Short profile name from a steamcommunity.com/id/<name> link (or "id/name").
 pub fn vanity_name(input: &str) -> Option<String> {
@@ -21,7 +23,7 @@ pub fn vanity_name(input: &str) -> Option<String> {
 
 /// SteamID64 by short name: the profile page as XML (a normal public request).
 pub async fn resolve_vanity(name: &str) -> Result<u64, String> {
-    let http = aurelia::core::net::steam_web_client().map_err(err)?;
+    let http = steam::core::net::steam_web_client().map_err(err)?;
     let url = format!("https://steamcommunity.com/id/{name}/?xml=1");
     let body = http.get(&url).send().await.map_err(err)?.text().await.map_err(err)?;
     let id = body.split("<steamID64>").nth(1).and_then(|s| s.split("</steamID64>").next());
@@ -56,18 +58,11 @@ pub fn parse_friend_input(input: &str) -> Result<u64, String> {
 
 #[derive(Default)]
 pub struct WorkshopState {
-    /// Search results: (appid, query, sort) -> items.
-    pub results: HashMap<u32, Result<Vec<WorkshopItem>, String>>,
-    pub total: HashMap<u32, u32>,
-    pub searching: HashSet<u32>,
     /// Own subscriptions per game (item ids) and their data.
     pub subscribed: HashMap<u32, Result<Vec<WorkshopItem>, String>>,
     pub sub_ids: HashMap<u32, HashSet<u64>>,
     /// Mod pages opened inside the program (by mod id).
-    pub details: HashMap<u64, Result<Arc<aurelia::core::models::WorkshopItemPage>, String>>,
-    /// Where the next part of the list starts (Steam's cursor), and the number of the last search.
-    pub next: HashMap<u32, String>,
-    pub seq: u64,
+    pub details: HashMap<u64, Result<Arc<steam::steam_client::WorkshopItemPage>, String>>,
     pub error: Option<String>,
 }
 
@@ -81,13 +76,10 @@ pub enum SocialCmd {
     RemoveFriend(u64),
     /// Block (true) or unblock a user (community site).
     Block(u64, bool),
-    /// Search in the game's Workshop: text (empty - no search) and Steam sort type
-    /// (0 popular, 3 trending, 1 newest, 21 updated, 9 by subscriptions, 12 by text).
-    WorkshopQuery { appid: u32, text: String, sort: u32, tags: Vec<String>, more: bool },
     WorkshopSubscribed(u32),
     WorkshopSubscribe { appid: u32, id: u64, on: bool },
     /// A whole collection: one by one, with a pause (Steam refuses a burst of requests).
-    WorkshopSubscribeAll { appid: u32, ids: Vec<u64> },
+    WorkshopSubscribeAll { appid: u32, ids: Vec<u64>, on: bool },
     /// Mod details for its page inside the program.
     WorkshopDetail(u64),
     /// Your Quick Invite link (`new` - make a fresh one).
@@ -157,7 +149,7 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                 cur.friend_msg = Some(match res {
                     Ok(a) => trf!(
                         "Заявка отправлена{}.", "Request sent{}.",
-                        a.persona_name.map(|n| format!(": {n}")).unwrap_or_default()
+                        a.map(|n| format!(": {n}")).unwrap_or_default()
                     ),
                     Err(e) => trf!("Заявка не отправлена: {}", "Request not sent: {}", err(e)),
                 });
@@ -195,53 +187,6 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                 let res = c.workshop_item_page(id).await.map(Arc::new).map_err(err);
                 ws.lock().unwrap().details.insert(id, res);
             }
-            SocialCmd::WorkshopQuery { appid, text, sort, tags, more } => {
-                let ws = st.lock().unwrap().workshop.clone();
-                let (seq, cursor) = {
-                    let mut w = ws.lock().unwrap();
-                    w.searching.insert(appid);
-                    w.seq += 1;
-                    if !more {
-                        w.next.remove(&appid);
-                    }
-                    (w.seq, w.next.get(&appid).cloned().unwrap_or_else(|| "*".into()))
-                };
-                ctx.request_repaint();
-                let text = text.trim().to_string();
-                let sort = if text.is_empty() { sort } else { 12 };
-                let mut res = c
-                    .query_workshop_files(appid, (!text.is_empty()).then_some(text.as_str()), sort, &cursor, 40, &tags)
-                    .await
-                    .map_err(err);
-                if let Ok(p) = &mut res {
-                    c.resolve_workshop_creators(&mut p.items).await;
-                }
-                let mut w = ws.lock().unwrap();
-                // The answer to an older search does not replace the newer one.
-                if w.seq != seq {
-                    return;
-                }
-                w.searching.remove(&appid);
-                match res {
-                    Ok(p) => {
-                        w.total.insert(appid, p.total);
-                        w.next.insert(appid, if p.items.is_empty() || p.next_cursor == cursor { String::new() } else { p.next_cursor });
-                        match w.results.get_mut(&appid) {
-                            Some(Ok(v)) if more => {
-                                let have: HashSet<u64> = v.iter().map(|i| i.id).collect();
-                                v.extend(p.items.into_iter().filter(|i| !have.contains(&i.id)));
-                            }
-                            _ => {
-                                w.results.insert(appid, Ok(p.items));
-                            }
-                        }
-                    }
-                    Err(e) if more => w.error = Some(e),
-                    Err(e) => {
-                        w.results.insert(appid, Err(e));
-                    }
-                }
-            }
             SocialCmd::WorkshopSubscribed(appid) => {
                 let ws = st.lock().unwrap().workshop.clone();
                 let ids = c.fetch_subscribed_items(appid).await;
@@ -254,7 +199,7 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                 };
                 ws.lock().unwrap().subscribed.insert(appid, res);
             }
-            SocialCmd::WorkshopSubscribeAll { appid, ids } => {
+            SocialCmd::WorkshopSubscribeAll { appid, ids, on } => {
                 let ws = st.lock().unwrap().workshop.clone();
                 let total = ids.len();
                 let mut failed = 0;
@@ -263,9 +208,16 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                     if crate::net::stale_task() {
                         return;
                     }
-                    match c.subscribe_published_file(id, appid).await {
+                    let r = if on { c.subscribe_published_file(id, appid).await } else { c.unsubscribe_published_file(id, appid).await };
+                    match r {
                         Ok(()) => {
-                            ws.lock().unwrap().sub_ids.entry(appid).or_default().insert(id);
+                            let mut w = ws.lock().unwrap();
+                            let subs = w.sub_ids.entry(appid).or_default();
+                            if on {
+                                subs.insert(id);
+                            } else {
+                                subs.remove(&id);
+                            }
                         }
                         Err(e) => {
                             failed += 1;
@@ -275,7 +227,7 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                     ctx.request_repaint();
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 }
-                ws.lock().unwrap().error = (failed > 0).then(|| trf!("Не удалось подписаться: {failed} из {total}. {last}", "Could not subscribe: {failed} of {total}. {last}"));
+                ws.lock().unwrap().error = (failed > 0).then(|| trf!("Подписки изменены не все: не вышло {failed} из {total}. {last}", "Not all subscriptions were changed: {failed} of {total} failed. {last}"));
             }
             SocialCmd::WorkshopSubscribe { appid, id, on } => {
                 let ws = st.lock().unwrap().workshop.clone();
@@ -346,9 +298,9 @@ mod nick_live {
     fn nicknames_rich_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let list = c.collect_friends(std::time::Duration::from_secs(8)).await.unwrap();
+            let list = crate::net::livetests::live::friends(&c).await;
             let nick = list.iter().filter(|f| f.nickname.is_some()).count();
             let game = list.iter().filter(|f| f.game_app_id.is_some()).count();
             let rich: Vec<&str> = list.iter().filter_map(|f| f.rich_status.as_deref()).collect();

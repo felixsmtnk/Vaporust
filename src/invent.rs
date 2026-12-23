@@ -1,8 +1,8 @@
-//! Steam inventory, wallet and Community Market (via Aurelia's web session).
+//! Steam inventory, wallet and Community Market (via the web session).
 //! Selling (quick, instant, own price), listings and trade offers are in trade.rs (experimental
 //! functions); buying happens on the Steam site.
 
-use aurelia::steam_client::{self as sc, InventoryItem, MarketPrice, SteamClient, WalletBalance};
+use steam::steam_client::{self as sc, InventoryItem, MarketPrice, SteamClient, WalletBalance};
 use eframe::egui;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -30,9 +30,6 @@ pub struct InvState {
     pub listings: Option<Result<MyMarket, String>>,
     /// Item prices by (appid, market_hash_name).
     pub prices: HashMap<(u32, String), Result<MarketPrice, String>>,
-    /// Market search: query and (total found, loaded results).
-    pub search: Option<(String, Result<(u32, Vec<MarketHit>), String>)>,
-    pub searching: bool,
     /// Market and trades: price history, orders, selling, trades.
     pub trade: crate::trade::TradeState,
 }
@@ -46,8 +43,6 @@ pub enum InvCmd {
     Wallet,
     Listings,
     Price { appid: u32, name: String },
-    /// Search: query and starting result (Steam returns 10 at a time).
-    Search { query: String, start: u32 },
 }
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -75,10 +70,6 @@ pub fn handle(client: &SteamClient, cmd: InvCmd, st: &SharedInv, ctx: &egui::Con
                     InvCmd::Listings => s.listings = Some(Err(e)),
                     InvCmd::Price { appid, name } => {
                         s.prices.insert((appid, name), Err(e));
-                    }
-                    InvCmd::Search { query, .. } => {
-                        s.searching = false;
-                        s.search = Some((query, Err(e)));
                     }
                 }
                 drop(s);
@@ -122,29 +113,6 @@ pub fn handle(client: &SteamClient, cmd: InvCmd, st: &SharedInv, ctx: &egui::Con
                 let cur = currency(&st);
                 let res = sc::market_price(appid, &name, cur).await.map_err(err);
                 st.lock().unwrap().prices.insert((appid, name), res);
-            }
-            InvCmd::Search { query, start } => {
-                // Steam's new market page (December 2026): the old /market/search/render/ answers 404.
-                let url = search_url(&query, start, currency(&st));
-                let res = match web.get_raw(&url, &[("x-valve-request-type", "queryAction")]).await {
-                    Ok((429, _)) => Err(tr!("Steam просит подождать (частые запросы)", "Steam asks to wait (too many requests)").to_string()),
-                    Ok((_, body)) => parse_search(&body),
-                    Err(e) => Err(err(e)),
-                };
-                let mut s = st.lock().unwrap();
-                // A new query may have been entered during the search - keep only the fresh one.
-                if s.search.as_ref().is_some_and(|(t, _)| *t == query) {
-                    let res = match (res, s.search.take()) {
-                        // "Show more": append to what is already loaded.
-                        (Ok((total, more)), Some((_, Ok((_, mut have))))) if start > 0 => {
-                            have.extend(more);
-                            Ok((total, have))
-                        }
-                        (r, _) => r,
-                    };
-                    s.search = Some((query, res));
-                    s.searching = false;
-                }
             }
         }
         ctx.request_repaint();
@@ -222,18 +190,6 @@ pub struct MyMarket {
     pub orders: Vec<Order>,
 }
 
-/// Market search result.
-#[derive(Clone, Debug)]
-pub struct MarketHit {
-    pub appid: u32,
-    pub name: String,
-    pub hash_name: String,
-    pub app_name: String,
-    pub icon: Option<String>,
-    pub price_text: String,
-    pub listings: u64,
-}
-
 pub(crate) fn num(v: Option<&Value>) -> i64 {
     v.and_then(|x| x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0)
 }
@@ -252,53 +208,7 @@ pub(crate) fn s(v: Option<&Value>) -> String {
 }
 
 pub(crate) fn econ_icon(v: Option<&Value>) -> Option<String> {
-    v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| format!("{}{s}", aurelia::web::web_session::ECON_IMAGE_BASE))
-}
-
-/// The market search request of Steam's new market page: `/market/actions?q=Search&qp=[{...}]`
-/// with the `x-valve-request-type: queryAction` header (as the page's own script asks). 30 results a page.
-pub fn search_url(query: &str, start: u32, currency: u32) -> String {
-    let qp = serde_json::json!([{
-        "strQuery": query,
-        "filters": {},
-        "price": { "eCurrency": currency },
-        "accessoryFilters": {},
-        "start": start,
-    }]);
-    format!("https://steamcommunity.com/market/actions?q=Search&qp={}", url_encode(&qp.to_string()))
-}
-
-/// Answer of the market search: `{"data":{"eResult":1,"total_count":N,"results":[...]}}` -
-/// (total found, page of results). The price is `strMinSellSubtotal`: the cheapest listing as the
-/// buyer pays it, in the requested currency.
-pub fn parse_search(body: &str) -> Result<(u32, Vec<MarketHit>), String> {
-    let v: Value = serde_json::from_str(body).map_err(|_| tr!("Steam прислал непонятный ответ", "Steam sent an unclear answer").to_string())?;
-    let d = v.get("data").unwrap_or(&v);
-    if d.get("eResult").and_then(Value::as_i64).is_some_and(|r| r != 1) || d.get("results").is_none() {
-        return Err(tr!("Steam отклонил запрос (попробуйте позже)", "Steam rejected the request (try later)").into());
-    }
-    let hits = d
-        .get("results")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .map(|r| {
-                    let ad = r.get("asset_description");
-                    let name = s(ad.and_then(|x| x.get("name")));
-                    MarketHit {
-                        appid: num(ad.and_then(|x| x.get("appid"))) as u32,
-                        name: if name.is_empty() { s(r.get("strHash")) } else { name },
-                        hash_name: s(r.get("strHash")),
-                        app_name: s(r.get("app").and_then(|a| a.get("strName"))),
-                        icon: econ_icon(ad.and_then(|x| x.get("icon_url"))),
-                        price_text: s(r.get("strMinSellSubtotal")),
-                        listings: num(r.get("cSellOrders")) as u64,
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok((num(d.get("total_count")) as u32, hits))
+    v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| format!("{}{s}", steam::web::ECON_IMAGE_BASE))
 }
 
 /// List of games with an inventory from the profile page: `g_rgAppContextData = {...};`.
@@ -371,7 +281,7 @@ mod tests {
         let dir = std::path::PathBuf::from(std::env::var("VAPORUST_DUMP").unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let web = c.web_session().await.unwrap();
             let id = web.steam_id();
@@ -385,29 +295,9 @@ mod tests {
                     Err(e) => println!("{name}: {e:#}"),
                 }
             }
-            match aurelia::steam_client::wallet_via(&web).await {
-                Ok(w) => println!("wallet ok: {}", w.formatted),
+            match steam::steam_client::wallet_via(&web).await {
+                Ok(w) => println!("wallet ok: {}", steam::steam_client::format_currency(w.balance_cents, w.currency)),
                 Err(e) => println!("wallet err: {e:#}"),
-            }
-        });
-    }
-
-    /// Live search test: different variants of the "Dragon Lore" query.
-    #[test]
-    #[ignore]
-    fn market_search_live() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
-            c.restore_session().await.unwrap();
-            let web = c.web_session().await.unwrap();
-            for q in ["Dragon Lore", "AWP | Dragon Lore", "Mann Co"] {
-                let url = search_url(q, 0, 18);
-                match web.get_raw(&url, &[("x-valve-request-type", "queryAction")]).await.map(|(_, b)| parse_search(&b)) {
-                    Ok(Ok((t, hits))) => println!("{q}: total {t}: {:?}", hits.iter().map(|h| (h.name.clone(), h.price_text.clone())).take(5).collect::<Vec<_>>()),
-                    Ok(Err(e)) => println!("{q}: parse: {e}"),
-                    Err(e) => println!("{q}: err: {e:#}"),
-                }
             }
         });
     }
@@ -420,12 +310,6 @@ mod tests {
         let apps = parse_app_contexts(&std::fs::read_to_string(dir.join("inv_page.html")).unwrap()).unwrap();
         for a in &apps {
             println!("app {} {} {:?}", a.appid, a.name, a.contexts);
-        }
-
-        let (total, hits) = parse_search(&std::fs::read_to_string(dir.join("search.json")).unwrap()).unwrap();
-        println!("search total {total}");
-        for h in &hits {
-            println!("hit {} | {} | {} | {}", h.name, h.app_name, h.price_text, h.icon.is_some());
         }
     }
 

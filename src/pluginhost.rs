@@ -1,17 +1,18 @@
-//! Vaporust side of the plugins (vendor/plugins, adapted from SteamInRust, MIT): plugin folders in
-//! <data>\plugins\<id>\ (plugin.toml + main.rhai), approved permissions, their events, what they ask for (notifications, launching a game, web requests...), their pages
-//! and their items in a game's "More..." menu and a friend's menu. What they see is collected in
-//! plugindata.rs, their pages are drawn by pluginui.rs.
+//! The program's side of the plugins (crates/plugins): the folders <data>\plugins\<id>\ with
+//! plugin.toml and main.rhai, what the user approved, the events, what plugins ask for
+//! (notifications, launching a game, web requests...), their pages and their items in the menus of
+//! games and friends. What they see is collected in plugindata.rs, their pages are drawn by
+//! pluginui.rs.
 //!
 //! Experimental: plugins run only with the experimental switch on. A plugin starts only after the
 //! user turned it on, which approves exactly the permissions its plugin.toml lists. Scripts are
-//! sandboxed (no files, processes or modules; limited CPU, strings, arrays), see vendor/plugins.
+//! sandboxed (no files, processes or modules; limited time and memory), see crates/plugins.
 
 use crate::net::NetState;
 use crate::LauncherApp;
 use eframe::egui;
 use crate::pluginui::{Edits, Page, PageEvent};
-use plugins::{HostEvent, MenuItem, Permission, Plugin, Request, View as Shown, Widget};
+use plugins::{HostEvent, MenuItem, Permission, Plugin, Request, Status, View as Shown, Widget};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -154,19 +155,14 @@ impl Host {
     /// Read the plugin folder again (all plugins stop).
     pub fn rescan(&mut self) {
         self.stop_all();
-        self.list.clear();
-        self.broken.clear();
         self.edits.clear();
         forget_menus();
         self.scanned = true;
         let Some(d) = dir() else { return };
         let _ = std::fs::create_dir_all(&d);
-        for r in plugins::discover(&d) {
-            match r {
-                Ok(p) => self.list.push(Loaded { plugin: p, page: None, page_dirty: true }),
-                Err((path, e)) => self.broken.push((path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.to_string())),
-            }
-        }
+        let (good, broken) = plugins::discover(&d);
+        self.list = good.into_iter().map(|plugin| Loaded { plugin, page: None, page_dirty: true }).collect();
+        self.broken = broken.into_iter().map(|(path, e)| (path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e)).collect();
     }
 
     /// Stop everything; what a plugin saved in its last moment (on_unload) is kept.
@@ -235,6 +231,7 @@ impl LauncherApp {
             let needs: BTreeSet<Permission> =
                 host.list.iter().enumerate().filter(|(i, l)| l.plugin.is_running() || start.contains(i)).flat_map(|(_, l)| l.plugin.manifest.permissions.iter().copied()).collect();
             let (snap, news, changed) = crate::plugindata::collect(self, ctx, net, &needs);
+            let snap = std::rc::Rc::new(snap);
             found = news;
             for (i, l) in self.plugin_host.list.iter_mut().enumerate() {
                 l.page_dirty |= changed;
@@ -297,7 +294,6 @@ impl LauncherApp {
                 l.page_dirty = true;
             }
             l.page_dirty |= l.plugin.tick(now);
-            l.page_dirty |= l.plugin.timers(now);
             // A timer due soon: the window may be asleep for longer than that.
             if let Some(wait) = l.plugin.next_timer().map(|t| t.saturating_sub(now)).filter(|w| *w < 15) {
                 ctx.request_repaint_after(std::time::Duration::from_secs(wait.max(1)));
@@ -363,13 +359,11 @@ impl LauncherApp {
         match r {
             Request::Notify(text) => crate::popup::push(crate::popup::Kind::Info, name, &text),
             Request::SetStatus(s) => {
-                use plugins::model::PersonaState as P;
                 let v = match s {
-                    P::Online => 1,
-                    P::Busy => 2,
-                    P::Away => 3,
-                    P::Invisible => 7,
-                    _ => return,
+                    Status::Online => 1,
+                    Status::Busy => 2,
+                    Status::Away => 3,
+                    Status::Invisible => 7,
                 };
                 self.settings.persona = v;
                 let _ = self.tx.send(crate::net::Cmd::SetPersona(v));
@@ -387,7 +381,7 @@ impl LauncherApp {
                 }
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
-                    let (status, body, headers) = plugin_http(&method, &url, body, &headers, timeout);
+                    let (status, body, headers) = plugin_http(&method, url, body, &headers, timeout);
                     HTTP_NOW.fetch_sub(1, Ordering::Relaxed);
                     let _ = tx.send(Answer { plugin: pid, id, status, body, headers });
                     ctx.request_repaint();
@@ -399,8 +393,6 @@ impl LauncherApp {
                 }
             }
             Request::Navigate(page, arg) => self.plugin_go(net, pid, &page, arg.as_deref()),
-            // Its answer is dropped by the plugin library; the request itself is short.
-            Request::HttpCancel(_) => {}
             Request::LoadAchievements(a) => self.plugin_host.data.load_achievements(&self.tx, a, false),
             Request::LoadAchievementProgress(apps) => self.plugin_host.data.load_progress(&self.tx, apps),
             Request::LoadInventory(appid, ctx) => self.plugin_host.data.load_inventory(&self.tx, net, appid, ctx),
@@ -440,9 +432,7 @@ impl LauncherApp {
                 self.settings.downloads.insert(0, q);
                 self.settings.queue_paused = false;
             }
-            Request::Copy(text) => ctx.copy_text(text.chars().take(10_000).collect()),
-            // Trades are not given to plugins in Vaporust.
-            Request::LoadTrades | Request::RespondTrade(..) | Request::ReviewTrade(_) | Request::ProposeTrade { .. } => {}
+            Request::Copy(text) => ctx.copy_text(text),
         }
     }
 
@@ -495,8 +485,9 @@ impl LauncherApp {
             }
             if ui.button(tr!("Добавить примеры", "Add the examples")).clicked() {
                 if let Some(d) = dir() {
-                    let _ = std::fs::create_dir_all(&d);
-                    plugins::install_examples(&d);
+                    if let Err(e) = plugins::install_examples(&d) {
+                        crate::errlog::write("plugin", &e.to_string());
+                    }
                     self.plugin_host.rescan();
                 }
             }
@@ -628,7 +619,7 @@ impl LauncherApp {
         }
         let widgets = match l.page.take() {
             Some((s, w)) if s == shown && !l.page_dirty => w,
-            _ => l.plugin.page_in(shown),
+            _ => l.plugin.page(shown),
         };
         l.page_dirty = false;
         // Pictures: Steam's servers, and the plugin's own sites if it may use the network.
@@ -679,42 +670,37 @@ impl LauncherApp {
     }
 }
 
-fn permission_text(p: Permission) -> String {
+fn permission_text(p: Permission) -> &'static str {
     match p {
-        Permission::AccountRead => tr!("Видеть имя профиля и SteamID", "See your profile name and SteamID").into(),
-        Permission::FriendsRead => tr!("Видеть друзей и во что они играют", "See your friends and what they play").into(),
-        Permission::LibraryRead => tr!("Видеть ваши игры и время в них", "See your games and playtime").into(),
-        Permission::ChatRead => tr!("Читать входящие сообщения", "Read incoming chat messages").into(),
-        Permission::ChatWrite => tr!("Отправлять сообщения от вашего имени", "Send chat messages as you").into(),
-        Permission::StatusWrite => tr!("Менять ваш статус в сети", "Change your online status").into(),
-        Permission::Notifications => tr!("Показывать уведомления", "Show notifications").into(),
-        Permission::Storage => tr!("Сохранять свои настройки", "Save its own settings").into(),
-        Permission::Network => tr!("Обращаться к сайтам из своего списка", "Connect to the websites it lists").into(),
-        Permission::GamesLaunch => tr!("Запускать установленные игры", "Start your installed games").into(),
-        Permission::DownloadsRead => tr!("Видеть загрузки", "See your downloads").into(),
-        Permission::StoreRead => tr!("Видеть список желаемого, страницы и цены магазина", "See your wishlist, store pages and prices").into(),
-        Permission::AchievementsRead => tr!("Видеть ваши достижения", "See your achievements").into(),
-        Permission::DownloadsWrite => tr!("Управлять загрузками: пауза, порядок, отмена", "Manage downloads: pause, reorder, cancel").into(),
-        Permission::InventoryRead => tr!("Видеть ваш инвентарь и цены предметов", "See your inventory and item prices").into(),
-        Permission::Clipboard => tr!("Копировать текст в буфер обмена", "Copy text to the clipboard").into(),
-        other => trf!("{} (в Vaporust пока не работает)", "{} (does not work in Vaporust yet)", other.describe()),
+        Permission::AccountRead => tr!("Видеть имя профиля и SteamID", "See your profile name and SteamID"),
+        Permission::FriendsRead => tr!("Видеть друзей и во что они играют", "See your friends and what they play"),
+        Permission::LibraryRead => tr!("Видеть ваши игры и время в них", "See your games and playtime"),
+        Permission::ChatRead => tr!("Читать входящие сообщения", "Read incoming chat messages"),
+        Permission::ChatWrite => tr!("Отправлять сообщения от вашего имени", "Send chat messages as you"),
+        Permission::StatusWrite => tr!("Менять ваш статус в сети", "Change your online status"),
+        Permission::Notifications => tr!("Показывать уведомления", "Show notifications"),
+        Permission::Storage => tr!("Сохранять свои настройки", "Save its own settings"),
+        Permission::Network => tr!("Обращаться к сайтам из своего списка", "Connect to the websites it lists"),
+        Permission::GamesLaunch => tr!("Запускать установленные игры", "Start your installed games"),
+        Permission::DownloadsRead => tr!("Видеть загрузки", "See your downloads"),
+        Permission::StoreRead => tr!("Видеть список желаемого, страницы и цены магазина", "See your wishlist, store pages and prices"),
+        Permission::AchievementsRead => tr!("Видеть ваши достижения", "See your achievements"),
+        Permission::DownloadsWrite => tr!("Управлять загрузками: пауза, порядок, отмена", "Manage downloads: pause, reorder, cancel"),
+        Permission::InventoryRead => tr!("Видеть ваш инвентарь и цены предметов", "See your inventory and item prices"),
+        Permission::Clipboard => tr!("Копировать текст в буфер обмена", "Copy text to the clipboard"),
     }
 }
 
 /// A plugin's web request (the plugin library already checked the address against its hosts).
-fn plugin_http(method: &str, url: &str, body: String, headers: &[(String, String)], timeout: u64) -> (u16, String, Vec<(String, String)>) {
+fn plugin_http(method: &str, url: url::Url, body: String, headers: &[(String, String)], timeout: u64) -> (u16, String, Vec<(String, String)>) {
     let failed = |e: String| (0, e, Vec::new());
-    let url = match url::Url::parse(url) {
-        Ok(u) if u.scheme() == "https" => u,
-        _ => return failed("only https".into()),
-    };
     let ask = crate::http::Ask {
         method,
         url,
         headers,
         body: (!body.is_empty()).then(|| body.into_bytes()),
         agent: "Vaporust-plugin",
-        timeout: std::time::Duration::from_secs(timeout.clamp(1, plugins::MAX_TIMEOUT)),
+        timeout: std::time::Duration::from_secs(timeout),
         max: 1 << 20,
     };
     match crate::http::ask_public(ask) {
@@ -734,18 +720,18 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vaporust_plugins_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        plugins::install_examples(&d);
-        let list: Vec<_> = plugins::discover(&d).into_iter().map(|r| r.map_err(|(p, e)| format!("{}: {e}", p.display())).unwrap()).collect();
-        assert_eq!(list.len(), 4);
+        plugins::install_examples(&d).unwrap();
+        let (list, broken) = plugins::discover(&d);
+        assert!(list.len() == 4 && broken.is_empty(), "{broken:?}");
         for mut p in list {
             let perms: BTreeSet<_> = p.manifest.permissions.iter().copied().collect();
             // 150 wishlisted games: the example asks the store for them in two parts from on_load.
-            p.set_snapshot(plugins::Snapshot { wishlist: (1..=150).map(|a| (a, 0)).collect(), language: "ru".into(), ..Default::default() });
+            p.set_snapshot(std::rc::Rc::new(plugins::Snapshot { wishlist: (1..=150).map(|a| (a, 0)).collect(), language: "ru".into(), ..Default::default() }));
             p.start(&perms, Default::default());
             assert!(p.is_running(), "{}: {:?}", p.manifest.id, p.error);
             if p.manifest.id == "wishlist-sales" {
                 let asked = |p: &plugins::Plugin| -> Vec<(u64, usize)> {
-                    p.drain().into_iter().filter_map(|r| if let plugins::Request::Http { id, url, .. } = r { Some((id, url.matches(',').count() + 1)) } else { None }).collect()
+                    p.drain().into_iter().filter_map(|r| if let plugins::Request::Http { id, url, .. } = r { Some((id, url.as_str().matches(',').count() + 1)) } else { None }).collect()
                 };
                 let sale = |app: u32| format!(r#"{{"{app}":{{"success":true,"data":{{"price_overview":{{"discount_percent":50,"final_formatted":"1$"}}}}}}}}"#);
                 let first = asked(&p);
@@ -754,17 +740,17 @@ mod tests {
                 let second = asked(&p);
                 assert_eq!(second.iter().map(|x| x.1).collect::<Vec<_>>(), [50], "{:?}", p.logs());
                 p.http_done(second[0].0, 200, sale(120), Vec::new());
-                let games: Vec<u32> = p.page().into_iter().filter_map(|w| if let plugins::Widget::Game(a) = w { Some(a) } else { None }).collect();
+                let games: Vec<u32> = p.page(plugins::View::Window).into_iter().filter_map(|w| if let plugins::Widget::Game(a) = w { Some(a) } else { None }).collect();
                 assert_eq!(games, [7, 120], "{:?}", p.logs());
             }
-            p.set_snapshot(plugins::Snapshot { library: std::sync::Arc::new([(70, "Half-Life", 0), (10, "CS", 600)].map(|(app_id, name, playtime_minutes)| plugins::GameInfo { app_id, name: name.into(), installed: true, playtime_minutes, ..Default::default() }).into()), language: "ru".into(), ..Default::default() });
+            p.set_snapshot(std::rc::Rc::new(plugins::Snapshot { library: std::sync::Arc::new([(70, "Half-Life", 0), (10, "CS", 600)].map(|(app_id, name, playtime_minutes)| plugins::GameInfo { app_id, name: name.into(), installed: true, playtime_minutes, ..Default::default() }).into()), language: "ru".into(), ..Default::default() }));
             if p.has_page() {
-                let w = p.page();
+                let w = p.page(plugins::View::Window);
                 assert!(!w.is_empty(), "{} page is empty: {:?}", p.manifest.id, p.error);
             }
             if p.manifest.id == "backlog" {
                 p.click("pick");
-                let w = p.page();
+                let w = p.page(plugins::View::Window);
                 assert!(w.iter().any(|x| matches!(x, plugins::Widget::Game(70))), "{w:?}");
             }
         }

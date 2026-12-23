@@ -31,11 +31,11 @@ mod live {
         let dir = std::path::PathBuf::from(std::env::var("VAPORUST_DUMP").unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let web = crate::webapi::web_session(&c).await.unwrap();
-            let http = aurelia::core::net::steam_web_client().unwrap();
+            let http = steam::core::net::steam_web_client().unwrap();
             // Pages (with login): saved whole for parsing.
             for (name, url) in [
                 ("edit_info", format!("https://steamcommunity.com/profiles/{me}/edit/info")),

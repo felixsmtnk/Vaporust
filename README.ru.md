@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.12.0-alpha"><b>Скачать для Windows</b></a> ·
+  <a href="../../releases/tag/v0.13.0-alpha"><b>Скачать для Windows</b></a> ·
   <a href="#пароль-и-безопасность">Пароль и безопасность</a> ·
   <a href="#что-умеет">Возможности</a> ·
   <a href="#вопросы">Вопросы</a> ·
@@ -120,8 +120,8 @@
 
 1. Нужен **Windows 10 или 11** и установленный **Steam**, в который хоть раз входили с галочкой
    «Запомнить пароль».
-2. Скачайте со страницы [последнего выпуска](../../releases/tag/v0.12.0-alpha) файл
-   `Vaporust-0.12.0-alpha-windows-x64.zip` (для 32-битной Windows - `windows-x86`).
+2. Скачайте со страницы [последнего выпуска](../../releases/tag/v0.13.0-alpha) файл
+   `Vaporust-0.13.0-alpha-windows-x64.zip` (для 32-битной Windows - `windows-x86`).
 3. Распакуйте в любую папку и запустите `vaporust.exe`. Установка не нужна.
 4. Войдите в аккаунт Steam: пароль и код Steam Guard или QR-код из приложения Steam. Или нажмите
    «Без входа»: тогда видны только установленные игры, а запускаются они через Steam как обычно.
@@ -246,15 +246,15 @@ Linux попробуйте [Aurelia](https://github.com/Drackrath/Aurelia).
 <summary><b>Чем отличается от Aurelia?</b></summary>
 
 [Aurelia](https://github.com/Drackrath/Aurelia) - консольный клиент Steam, в первую очередь для
-Linux. Vaporust - оконный лаунчер для Windows, построенный на ней: работа с сетью Steam - от
-Aurelia, интерфейс и все остальное - свое.
+Linux. Vaporust - оконный клиент для Windows. Он начинался на коде Aurelia; теперь библиотека Steam у
+него своя, написанная на ее основе, как и интерфейс и все остальное.
 </details>
 
 ## Как это устроено
 
-- **Сеть Steam** (вход, загрузки, друзья, чат) - библиотека [Aurelia](https://github.com/Drackrath/Aurelia),
-  ее измененная копия лежит в `vendor/aurelia` (версия 0.7.1), изменения перечислены в
-  [`VAPORUST_CHANGES.ru.md`](vendor/aurelia/VAPORUST_CHANGES.ru.md).
+- **Сеть Steam** (вход, загрузки, друзья, чат, сайт) - `crates/steam`, своя библиотека Vaporust. Она
+  выросла из [Aurelia](https://github.com/Drackrath/Aurelia) и переписана под Windows и под то, что нужно
+  Vaporust: около 10 тысяч строк вместо 85.
 - **Интерфейс** - [egui](https://github.com/emilk/egui), без браузера.
 - **Запуск** - настоящий Steam, скрыто (`-silent`). Флаг `-no-browser` современный Steam
   игнорирует, поэтому память экономит не он: через 20 секунд после старта игры Vaporust
@@ -293,9 +293,9 @@ cargo build --release --target i686-pc-windows-msvc
 
 ## Благодарности
 
-Vaporust вдохновлен **[Aurelia](https://github.com/Drackrath/Aurelia)** и построен на ее коде:
-вход в Steam, загрузка игр, достижения, друзья и чат - работа ее автора, **Drackrath**.
-Огромное спасибо, без Aurelia этого проекта бы не было.
+Vaporust вдохновлен **[Aurelia](https://github.com/Drackrath/Aurelia)** (автор - **Drackrath**) и вырос на ее
+коде: то, как устроены вход в Steam, загрузка игр, достижения, друзья и чат, пришло оттуда, хотя библиотека
+с тех пор переписана. Огромное спасибо, без Aurelia этого проекта бы не было.
 
 Aurelia выросла из **[SteamFlow](https://github.com/weter11/SteamFlow)** и стоит на
 **[steam-vent](https://codeberg.org/steam-vent/steam-vent)**, где проделана огромная работа по
@@ -306,12 +306,12 @@ Aurelia выросла из **[SteamFlow](https://github.com/weter11/SteamFlow)*
 участники, лицензия MIT): подсказки поиска в магазине, подарки с проверкой региона, история цен
 IsThereAnyDeal, страницы наборов и кураторов, свои картинки игр, ссылки-приглашения, поиск людей,
 «Присоединиться к игре» и сведения о сервере, динамические коллекции, окно «Друзья и чат», темы,
-Big Picture, установщик, покупка на площадке, самоцветы и наборы карточек, новые обмены, обращения в поддержку и другое. Из SteamInRust же взяты целиком плеер трейлеров, плагины на Rhai и экспериментальная DLL steamclient для игр без Steam (папки `vendor/video`, `vendor/plugins`, `vendor/steamclient`). Их уведомление MIT - в [THIRD_PARTY.md](THIRD_PARTY.md).
+Big Picture, установщик, покупка на площадке, самоцветы и наборы карточек, новые обмены, обращения в поддержку и другое. По SteamInRust сделаны и плеер трейлеров, плагины на Rhai и экспериментальная DLL steamclient для игр без Steam (папки `crates/video`, `crates/plugins`, `crates/steamclient`), переписанные под Vaporust. Их уведомление MIT - в [THIRD_PARTY.md](THIRD_PARTY.md).
 
 <details>
 <summary>Все использованные проекты</summary>
 
-- [Aurelia](https://github.com/Drackrath/Aurelia) - консольный клиент Steam на Rust, основа Vaporust
+- [Aurelia](https://github.com/Drackrath/Aurelia) - консольный клиент Steam на Rust, проект, из которого вырос Vaporust
 - [SteamFlow](https://github.com/weter11/SteamFlow) - проект, из которого выросла Aurelia
 - [steam-vent](https://codeberg.org/steam-vent/steam-vent) и [steam-vent-chat](https://codeberg.org/steam-vent/chat) (в Aurelia - форк [aurelia-steam-vent-chat](https://codeberg.org/Drackrath/aurelia-steam-vent-chat)) - протокол Steam и чата
 - [steam-cdn](https://github.com/OccamyLab/steam-cdn) (в Aurelia - форк [aurelia-steam-cdn](https://github.com/Drackrath/aurelia-steam-cdn)) - загрузка игр
@@ -338,5 +338,5 @@ Big Picture, установщик, покупка на площадке, сам�
 ## Лицензия
 
 [GPL-3.0-or-later](LICENSE), как и у Aurelia. История лицензии Aurelia - в
-[`vendor/aurelia/LICENSE`](vendor/aurelia/LICENSE).
+[`crates/steam/LICENSE`](crates/steam/LICENSE).
 

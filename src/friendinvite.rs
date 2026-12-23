@@ -1,7 +1,7 @@
 //! More ways to add a friend, as Steam's "Add a friend" page: Quick Invite links (`s.team/p/...`,
 //! work once, last 30 days) and searching profiles by name. After SteamInRust (MIT).
 
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 
 const STEAMID_BASE: u64 = 76561197960265728;
 /// Steam writes the account id in hex with these letters for the digits (no words, no confusion

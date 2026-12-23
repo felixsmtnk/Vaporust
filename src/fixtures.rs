@@ -82,7 +82,7 @@ pub(crate) mod capture {
     fn capture_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let http = aurelia::core::net::steam_web_client().unwrap();
+            let http = steam::core::net::steam_web_client().unwrap();
             let get = |url: String| {
                 let http = http.clone();
                 async move {
@@ -142,7 +142,7 @@ pub(crate) mod capture {
             save("appdetails.json", &get("https://store.steampowered.com/api/appdetails?appids=70&l=russian".into()).await);
             // The new market page's search (the old /market/search/render/ answers 404 since December 2026).
             let r = http
-                .get(crate::invent::search_url("Mann Co", 0, 1))
+                .get(crate::market::find_url(&crate::market::Find { text: "Mann Co".into(), ..Default::default() }, 1))
                 .header("x-valve-request-type", "queryAction")
                 .send()
                 .await
@@ -259,13 +259,14 @@ mod tests {
     #[test]
     fn appdetails() {
         let d = crate::store::parse_appdetails(&json("appdetails.json"), 70);
-        assert!(d.requirements.is_some(), "requirements");
+        assert!(!d.requirements.is_empty(), "requirements");
         assert!(!d.genres.is_empty(), "genres");
     }
 
     #[test]
     fn market_search() {
-        let (total, hits) = crate::invent::parse_search(&page("market_search.json")).unwrap();
+        let find = |t: &str| crate::market::answer(200, t).and_then(|v| crate::market::parse_find(&v));
+        let (hits, total) = find(&page("market_search.json")).unwrap();
         assert!(total > 0 && !hits.is_empty());
         assert!(hits.iter().all(|h| h.appid != 0 && !h.hash_name.is_empty() && !h.price_text.is_empty()));
     }
@@ -290,7 +291,7 @@ mod tests {
             assert!(crate::store::parse_reviews(junk).is_empty());
             assert!(crate::store::parse_review_page(junk).is_err());
             assert!(crate::actions::parse_curators(junk, 70).is_empty());
-            assert!(crate::invent::parse_search(junk).map(|r| r.1.is_empty()).unwrap_or(true));
+            assert!(crate::market::answer(200, junk).and_then(|v| crate::market::parse_find(&v)).map(|r| r.0.is_empty()).unwrap_or(true));
             assert!(crate::trade::parse_history(junk).map(|r| r.is_empty()).unwrap_or(true));
             assert!(crate::updater::parse_latest(junk.as_bytes(), "0.0.1").map(|r| r.is_none()).unwrap_or(true));
             let _ = crate::community::parse_topic(junk, "u");

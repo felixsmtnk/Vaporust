@@ -54,7 +54,6 @@ pub fn clean(s: &mut crate::net::NetState) {
             p.profile_url = String::new();
             p.real_name = None;
             p.location = None;
-            p.headline = None;
             p.summary = None;
         }
     }
@@ -70,11 +69,6 @@ pub fn clean(s: &mut crate::net::NetState) {
     s.group_members = None;
     for c in Arc::make_mut(&mut s.chats).values_mut() {
         c.lines.clear();
-    }
-    if let Some(d) = s.account_data.as_mut() {
-        d.account_name = "vaporust".into();
-        d.persona_name = None;
-        d.email = String::new();
     }
     for g in s.chat_groups.iter_mut().flatten().flatten() {
         g.name = name_for(g.group_id);

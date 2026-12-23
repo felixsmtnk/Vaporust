@@ -20,6 +20,8 @@ enum Tab {
     Dlc,
     Cloud,
     Workshop,
+    Privacy,
+    Look,
 }
 
 pub struct PropsWin {
@@ -30,6 +32,8 @@ pub struct PropsWin {
     launch_text: String,
     launch_saved: String,
     lc_path: Option<std::path::PathBuf>,
+    /// The Steam overlay in this game, as read from the file.
+    overlay: Option<bool>,
     // Choice in the drop-down lists (None - as in the game file)
     lang_choice: Option<String>,
     beta_choice: Option<String>,
@@ -64,8 +68,6 @@ struct Disk {
     depots: std::collections::BTreeMap<u32, u64>,
     sizes: std::collections::HashMap<u32, u64>,
     relink: Vec<std::path::PathBuf>,
-    /// The same game in another library too: checking and moving would take the first copy found.
-    twice: bool,
 }
 
 /// The result of an action for the bottom row; `touched` - the game files are read again.
@@ -92,21 +94,21 @@ fn branch_name(key: &str) -> String {
 }
 
 /// Readable depot name: its own name, DLC, language, OS or "base files".
-fn depot_desc(d: Option<&net::DepotDesc>) -> String {
-    let Some((name, os, lang, dlc)) = d else { return tr!("Файлы игры", "Game files").into() };
-    if let Some(n) = name {
-        return n.clone();
+fn depot_desc(d: Option<&steam::steam_client::Depot>) -> String {
+    let Some(d) = d else { return tr!("Файлы игры", "Game files").into() };
+    if !d.name.is_empty() {
+        return d.name.clone();
     }
-    if let Some(id) = dlc {
-        return trf!("Дополнение (DLC {id})", "DLC ({id})");
+    if d.dlc != 0 {
+        return trf!("Дополнение (DLC {})", "DLC ({})", d.dlc);
     }
-    if let Some(l) = lang {
-        return trf!("Язык: {}", "Language: {}", lang_name(l));
+    if !d.language.is_empty() {
+        return trf!("Язык: {}", "Language: {}", lang_name(&d.language));
     }
-    match os.as_deref() {
-        Some(o) if o.contains("windows") => tr!("Файлы для Windows", "Windows files").into(),
-        Some(o) if o.contains("linux") => tr!("Файлы для Linux", "Linux files").into(),
-        Some(o) if o.contains("macos") => tr!("Файлы для macOS", "macOS files").into(),
+    match d.oslist.as_str() {
+        o if o.contains("windows") => tr!("Файлы для Windows", "Windows files").into(),
+        o if o.contains("linux") => tr!("Файлы для Linux", "Linux files").into(),
+        o if o.contains("macos") => tr!("Файлы для macOS", "macOS files").into(),
         _ => tr!("Основные файлы игры", "Main game files").into(),
     }
 }
@@ -131,6 +133,8 @@ impl PropsWin {
             "props_dlc" => Tab::Dlc,
             "props_cloud" => Tab::Cloud,
             "props_workshop" => Tab::Workshop,
+            "props_privacy" => Tab::Privacy,
+            "props_look" => Tab::Look,
             _ => Tab::General,
         };
     }
@@ -157,6 +161,7 @@ impl LauncherApp {
             launch_saved: launch.clone(),
             launch_text: launch,
             lc_path,
+            overlay: None,
             lang_choice: None,
             beta_choice: None,
             move_idx: 0,
@@ -243,6 +248,8 @@ impl LauncherApp {
                     (Tab::Dlc, "DLC"),
                     (Tab::Cloud, tr!("Облако Steam", "Steam Cloud")),
                     (Tab::Workshop, tr!("Мастерская", "Workshop")),
+                    (Tab::Privacy, tr!("Приватность", "Privacy")),
+                    (Tab::Look, tr!("Оформление", "Customization")),
                 ] {
                     if crate::theme::side_item(ui, w.tab == tab, label, None).clicked() {
                         w.tab = tab;
@@ -267,8 +274,37 @@ impl LauncherApp {
                 Tab::Dlc => "DLC",
                 Tab::Cloud => tr!("Облако Steam", "Steam Cloud"),
                 Tab::Workshop => tr!("Мастерская", "Workshop"),
+                Tab::Privacy => tr!("Приватность", "Privacy"),
+                Tab::Look => tr!("Оформление", "Customization"),
             };
             ui.label(egui::RichText::new(title).font(crate::theme::semibold(20.0)).color(egui::Color32::WHITE));
+            // These two do not touch the game files: they work for games that are not installed too.
+            match w.tab {
+                Tab::Privacy => {
+                    ui.add_space(6.0);
+                    let holds = |id: &str| net.collections.as_deref().is_some_and(|l| l.iter().any(|c| c.id == id && c.apps.contains(&appid)));
+                    let mut hidden = holds("hidden");
+                    if crate::settingsui::on_off(ui, tr!("Скрыть в библиотеке", "Hide in library"), tr!("Игра пропадет из списков. Найти ее: меню «Вид», «Скрытые игры».", "The game disappears from the lists. To find it: the View menu, \"Hidden games\"."), &mut hidden) {
+                        cmds.push(Cmd::Coll(crate::colls::CollCmd::Toggle { id: "hidden".into(), appid, add: hidden }));
+                    }
+                    if logged_in {
+                        let mut private = net.prefs.private.contains(&appid);
+                        if crate::settingsui::on_off(ui, tr!("Отметить как личную", "Mark as private"), tr!("Никто, кроме вас, не увидит, что у вас есть эта игра, что вы в нее играете и сколько. Хранит сам Steam.", "Nobody except you sees that you have this game, that you play it and for how long. Steam itself keeps it."), &mut private) {
+                            cmds.push(Cmd::Prefs(crate::steamprefs::PrefCmd::Private(appid, private)));
+                        }
+                    }
+                    return;
+                }
+                Tab::Look => {
+                    ui.add_space(6.0);
+                    if crate::gamemisc::art_grid(ui, &mut self.settings.custom_art, appid) {
+                        crate::covers::sync_custom(&self.settings.custom_art);
+                        self.covers.forget(appid);
+                    }
+                    return;
+                }
+                _ => {}
+            }
             if steam_running {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
@@ -296,7 +332,6 @@ impl LauncherApp {
                         depots: local::installed_depots(&acf_path),
                         sizes: local::installed_depot_sizes(&acf_path).into_iter().collect(),
                         relink: steam_dir.as_ref().map(|d| local::relink_candidates(d, &game)).unwrap_or_default(),
-                        twice: self.libraries.iter().filter(|l| l.join("steamapps").join(format!("appmanifest_{}.acf", w.appid)).is_file()).count() > 1,
                     },
                 ));
             }
@@ -419,6 +454,24 @@ impl LauncherApp {
                             self.settings.no_steam.insert(appid);
                         } else {
                             self.settings.no_steam.remove(&appid);
+                        }
+                    }
+                    if !direct {
+                        if let Some(p) = &w.lc_path {
+                            let id = appid.to_string();
+                            let path = launchopts::app_path(&id);
+                            let on = w.overlay.get_or_insert_with(|| launchopts::read_key(p, &path, "OverlayAppEnable").ok().flatten().as_deref() != Some("0"));
+                            let why = if steam_running { tr!("Менять можно, когда Steam закрыт.", "Can be changed while Steam is closed.") } else { tr!("Окно Steam поверх игры по Shift+Tab", "The Steam window over the game on Shift+Tab") };
+                            let mut changed = false;
+                            crate::settingsui::card_item(ui, tr!("Оверлей Steam в этой игре", "Enable the Steam Overlay while in-game"), why, |ui| {
+                                ui.add_enabled_ui(!steam_running, |ui| changed = crate::theme::toggle(ui, on).changed());
+                            });
+                            if changed {
+                                if let Err(e) = launchopts::write_key(p, &path, "OverlayAppEnable", if *on { "1" } else { "0" }) {
+                                    w.overlay = None;
+                                    crate::popup::push(crate::popup::Kind::Info, tr!("Настройки Steam", "Steam settings"), e);
+                                }
+                            }
                         }
                     }
                     // What to start, when Steam lists several commands (as its own "Launch options" question).
@@ -733,19 +786,13 @@ impl LauncherApp {
                             local::open_folder(&game.dir);
                         }
                     });
-                    if disk.twice {
-                        ui.colored_label(
-                            crate::theme::WARN,
-                            tr!("Игра стоит в двух библиотеках сразу. Проверка и перенос недоступны, пока не удалена лишняя копия.", "The game is installed in two libraries at once. Verifying and moving are unavailable until the extra copy is uninstalled."),
-                        );
-                    }
                     crate::settingsui::card_item(
                         ui,
                         tr!("Проверить целостность файлов", "Verify integrity of game files"),
                         tr!("Сравнить файлы с серверами Steam и докачать испорченные. Ход проверки - внизу главного окна.", "Compare the files with Steam servers and re-download damaged ones. The progress is at the bottom of the main window."),
                         |ui| {
-                            if ui.add_enabled(!locked && pinned_real.is_none() && !disk.twice, egui::Button::new(tr!("Проверить", "Verify"))).clicked() {
-                                cmds.push(Cmd::Verify { appid: w.appid, name: w.name.clone() });
+                            if ui.add_enabled(!locked && pinned_real.is_none(), egui::Button::new(tr!("Проверить", "Verify"))).clicked() {
+                                cmds.push(Cmd::Verify { appid: w.appid, name: w.name.clone(), acf: local::appmanifest_path(&game) });
                             }
                         },
                     );
@@ -770,10 +817,11 @@ impl LauncherApp {
                                         ui.selectable_value(&mut w.move_idx, i, format!("{}{free}", l.display()));
                                     }
                                 });
-                            if ui.add_enabled(!locked && !disk.twice, egui::Button::new(tr!("Перенести", "Move"))).clicked() {
+                            if ui.add_enabled(!locked, egui::Button::new(tr!("Перенести", "Move"))).clicked() {
                                 cmds.push(Cmd::Move {
                                     appid: w.appid,
                                     name: w.name.clone(),
+                                    acf: local::appmanifest_path(&game),
                                     dest: others[w.move_idx].clone(),
                                 });
                             }
@@ -861,7 +909,7 @@ impl LauncherApp {
                                     let mut on = !d.disabled;
                                     ui.add_enabled_ui(!locked, |ui| {
                                         if crate::theme::toggle(ui, &mut on).changed() {
-                                            cmds.push(Cmd::SetDlc { base: w.appid, dlc: d.app_id, enabled: on });
+                                            cmds.push(Cmd::SetDlc { base: w.appid, acf: local::appmanifest_path(&game), dlc: d.app_id, enabled: on });
                                         }
                                     });
                                 } else if d.owned {
@@ -902,6 +950,9 @@ impl LauncherApp {
                     let ws = net.workshop.lock().unwrap();
                     crate::workshopui::subscriptions(ui, w.appid, &ws, &mut cmds);
                 }
+
+                // Drawn above, before the check that the game is installed.
+                Tab::Privacy | Tab::Look => {}
 
                 Tab::Cloud => {
                     // ---------- Manual sync ----------
@@ -1014,13 +1065,10 @@ impl LauncherApp {
                     Some(Ok(files)) => {
                         let total: u64 = files.iter().map(|f| f.size).sum();
                         // Where these files live on this PC: %WinAppDataLocalLow% and the like -> real folders.
-                        // The same rules as the sync: UFS root overrides for Windows and the SteamID.
+                        // The same rules as the sync.
                         let resolver = remote.clone().map(|r| {
-                            let mut res = aurelia::library::cloud_sync::CloudPathResolver::new(r, Some(game.dir.clone()));
-                            if let Some((overrides, sid)) = &data.cloud_paths {
-                                res = res.with_root_overrides(overrides, "windows").with_steam_id(*sid);
-                            }
-                            res
+                            let rules = data.cloud_rules.clone().unwrap_or_default();
+                            steam::steam_client::SavePaths::new(r, game.dir.clone(), rules, net.my_id.unwrap_or(0))
                         });
                         let local: Vec<Option<std::path::PathBuf>> = files
                             .iter()

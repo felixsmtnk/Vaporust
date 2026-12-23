@@ -1,7 +1,7 @@
 //! Steam wallet and purchase history (store.steampowered.com/account/history/): date, what was bought,
 //! method, amount, wallet change. View only.
 
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WalletRow {
@@ -10,6 +10,8 @@ pub struct WalletRow {
     pub kind: String,
     pub total: String,
     pub change: String,
+    /// The wallet after it.
+    pub balance: String,
 }
 
 pub async fn load(client: &SteamClient) -> Result<Vec<WalletRow>, String> {
@@ -19,6 +21,14 @@ pub async fn load(client: &SteamClient) -> Result<Vec<WalletRow>, String> {
         .await
         .map_err(|e| format!("{e:#}"))?;
     Ok(parse(&html))
+}
+
+/// The amount alone: the way of payment ("Credit") stands under it in the same cell.
+fn amount(row: &str, class: &str) -> String {
+    let start = row.find(&format!("class=\"{class}")).unwrap_or(row.len());
+    let end = row[start..].find("</td>").map_or(row.len(), |i| start + i);
+    let pay = row[start..end].find("class=\"wth_payment").and_then(|i| row[start..start + i].rfind('<'));
+    cell(&format!("{}</td>", &row[start..pay.map_or(end, |i| start + i)]), class)
 }
 
 fn cell(row: &str, class: &str) -> String {
@@ -40,8 +50,9 @@ pub fn parse(html: &str) -> Vec<WalletRow> {
                 date: cell(row, "wht_date"),
                 items: cell(row, "wht_items"),
                 kind: cell(row, "wht_type"),
-                total: cell(row, "wht_total"),
+                total: amount(row, "wht_total"),
                 change: cell(row, "wht_wallet_change"),
+                balance: cell(row, "wht_wallet_balance"),
             }
         })
         .filter(|r| !r.date.is_empty() || !r.items.is_empty())
@@ -55,7 +66,7 @@ mod tests {
         let html = r#"<table class="wallet_history_table"><tr class="wallet_table_row wallet_table_row_amt_change">
             <td class="wht_date">12 ноя. 2026</td><td class="wht_items"><div>Half-Life</div></td>
             <td class="wht_type"><div>Покупка</div><div class="wth_payment">Кошелек Steam</div></td>
-            <td class="wht_total">10,00₴</td><td class="wht_wallet_change wallet_column">-10,00₴</td>
+            <td class="wht_total">10,00₴<div class="wth_payment">Кредит</div></td><td class="wht_wallet_change wallet_column">-10,00₴</td>
             <td class="wht_wallet_balance wallet_column">0,81₴</td></tr></table>"#;
         let r = super::parse(html);
         assert_eq!(r.len(), 1);
@@ -71,7 +82,7 @@ mod tests {
     fn wallet_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let rows = super::load(&c).await.unwrap();
             println!("rows: {}", rows.len());

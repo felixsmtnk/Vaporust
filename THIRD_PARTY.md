@@ -5,20 +5,20 @@ from other open-source projects. Their notices are kept here.
 
 ## Aurelia
 
-The modified copy in [vendor/aurelia](vendor/aurelia) keeps its own license (GPL-3.0-or-later) and the
-list of changes ([VAPORUST_CHANGES.md](vendor/aurelia/VAPORUST_CHANGES.md)).
+https://github.com/Drackrath/Aurelia (followed up to version 0.7.1)
+
+The Steam library in [crates/steam](crates/steam) is derived from Aurelia: rewritten for Windows and for the
+needs of Vaporust. It keeps Aurelia's license, GPL-3.0-or-later, and its history in
+[crates/steam/LICENSE](crates/steam/LICENSE).
 
 ## SteamInRust
 
 https://github.com/madonchik123/SteamInRust (followed up to version 0.24.1)
 
-Copied with small changes (each folder keeps the MIT license text below as `LICENSE`):
-- [vendor/steamclient](vendor/steamclient) - the steamclient DLL for games started without Steam
-  (`crates/steamclient`; environment variables renamed to `VAPORUST_*`, the in-game overlay left out).
-- [vendor/video](vendor/video) - the trailer player (`crates/video` without the macOS decoder and the widget).
-- [vendor/plugins](vendor/plugins) - the plugin host and the example plugins (`crates/plugins`; its
-  `model` crate replaced by a small local module, the trade-helper example left out).
-- [vendor/sirvdf](vendor/sirvdf) - the KeyValues parser (`crates/vdf`).
+Rewritten on the base of its crates (each folder keeps the MIT license text below as `LICENSE`):
+- [crates/steamclient](crates/steamclient) - the steamclient DLL for games started without Steam.
+- [crates/video](crates/video) - the trailer player.
+- [crates/plugins](crates/plugins) - the plugin host; the example plugins are adapted from its examples.
 
 Adapted in: `src/market.rs` (requests of Steam's new market page), `src/storeextra.rs` (search suggestions, gift region check, IsThereAnyDeal price history,
 bundles and packages, curators), `src/economy.rs` (market buying, buy orders, gems, booster packs,

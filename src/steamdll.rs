@@ -3,8 +3,7 @@
 //! A game's steam_api64.dll does not talk to Steam: it loads the steamclient DLL named in
 //! HKCU\Software\Valve\Steam\ActiveProcess (SteamClientDll64), checks that the process in `pid` is
 //! alive and asks it for the signed-in user, stats, achievements... For a "launch without Steam" with
-//! this switch on, Vaporust points that value at vaporust_steamclient64.dll (vendor/steamclient,
-//! adapted from SteamInRust, MIT), sets `pid` to itself, starts the game with VAPORUST_IPC=<pipe>|<token>
+//! this switch on, Vaporust points that value at vaporust_steamclient64.dll (crates/steamclient), sets `pid` to itself, starts the game with VAPORUST_IPC=<pipe>|<token>
 //! and answers the DLL here over a named pipe, from its own connection to Steam. The DLL path goes
 //! back 20 seconds after the game connected (a launcher starts the game itself later; 5 minutes if
 //! nothing connected), the rest when the game or Vaporust closes; a crash is repaired at the next
@@ -12,18 +11,19 @@
 //!
 //! Answered: the account, owned apps and DLC, language, friends (with their game, lobby and rich
 //! presence, also when they change during the game), stats and achievements (read and
-//! store), current players, avatars, global achievement percentages, ISteamHTTP. Playtime: while the
+//! store), current players, avatars, global achievement percentages, ISteamHTTP, screenshots. Playtime: while the
 //! game runs, Vaporust tells Steam "playing <game>" (only when the real Steam is closed, so the two
 //! sessions never both play). Not answered yet: auth tickets, lobbies, P2P, Workshop, leaderboards,
-//! inventory - games that need them get an error, as without Steam.
-//! The app side follows SteamInRust's crates/client/src/ipc.rs (MIT).
+//! inventory - games that need them hear "no" at once.
+//! The idea and the first version came from SteamInRust (MIT).
 
-#[path = "../vendor/steamclient/src/protocol.rs"]
+#[path = "../crates/steamclient/src/protocol.rs"]
 #[allow(dead_code)]
 pub mod protocol;
 
-use aurelia::steam_client::SteamClient;
-use protocol::{Achievement, Reply, Request, Stat, Stats};
+use steam::steam_client::SteamClient;
+use protocol::{Achievement, Http, KIND_BLOCK, KIND_FLOAT, KIND_INT, KIND_RATE, Reply, Request, Stat, Stats};
+use steam::core::kv::{self, Obj, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -32,6 +32,8 @@ use std::time::{Duration, Instant};
 /// A game's request, answered by the network thread (net::Cmd::DllCall).
 pub struct Call {
     pub appid: u32,
+    /// The process that asks.
+    pub pid: u32,
     pub install_dir: PathBuf,
     pub req: Request,
     pub reply: tokio::sync::oneshot::Sender<Reply>,
@@ -64,7 +66,7 @@ fn settled(procs: usize, since_last: Duration) -> bool {
 }
 
 /// The friends list of the signed-in account (for games that wait for changes).
-static ROSTER: Mutex<Option<Arc<RwLock<aurelia::steam_client::Roster>>>> = Mutex::new(None);
+static ROSTER: Mutex<Option<Arc<RwLock<steam::steam_client::Roster>>>> = Mutex::new(None);
 
 struct Server {
     pipe: String,
@@ -126,7 +128,7 @@ pub fn unsuitable(dir: &Path, exe: &Path) -> Option<String> {
     if !crate::updater::exe_is_x64(exe) {
         return Some(tr!("игра 32-битная (пока поддерживаются только 64-битные)", "the game is 32-bit (only 64-bit games are supported yet)").into());
     }
-    let ac = aurelia::compat::anticheat::detect(dir);
+    let ac = steam::library::anticheat::detect(dir);
     if !ac.is_empty() {
         return Some(tr!("у игры есть античит", "the game has an anti-cheat").into());
     }
@@ -192,8 +194,8 @@ async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, token
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let (r, mut w) = tokio::io::split(pipe);
     let mut line = String::new();
-    // Room for a file a game uploads over ISteamHTTP.
-    let mut reader = BufReader::new(r).take(32 << 20);
+    // Room for a 4K picture (24 MB, as text a third more) or a file a game uploads over ISteamHTTP.
+    let mut reader = BufReader::new(r).take(64 << 20);
     let read = tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut line)).await;
     let reply = match (read, serde_json::from_str::<protocol::Envelope>(line.trim())) {
         (Ok(Ok(_)), Ok(env)) => {
@@ -221,7 +223,7 @@ async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, token
                         poll(&env.token, env.pid, &tokens).await
                     } else {
                         let (rtx, rrx) = tokio::sync::oneshot::channel();
-                        let sent = TX.lock().unwrap().as_ref().is_some_and(|tx| tx.send(crate::net::Cmd::DllCall(Box::new(Call { appid, install_dir: dir, req: env.req, reply: rtx }))).is_ok());
+                        let sent = TX.lock().unwrap().as_ref().is_some_and(|tx| tx.send(crate::net::Cmd::DllCall(Box::new(Call { appid, pid: env.pid, install_dir: dir, req: env.req, reply: rtx }))).is_ok());
                         if !sent {
                             Reply::Err { message: "Vaporust is closing".into() }
                         } else {
@@ -266,17 +268,17 @@ async fn poll(token: &str, pid: u32, tokens: &Mutex<HashMap<String, Slot>>) -> R
             if let (Some(p), Some(roster)) = (slot.procs.get_mut(&pid), roster) {
                 let changed = roster.read().map(|r| news(&mut p.told, appid, &r)).unwrap_or_default();
                 if !changed.is_empty() {
-                    return Reply::Events { events: changed.into_iter().map(protocol::GameEvent::FriendChanged).collect() };
+                    return Reply::Friends { changed };
                 }
             }
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    Reply::Events { events: Vec::new() }
+    Reply::Friends { changed: Vec::new() }
 }
 
 /// Friends in this game that changed since the last call, and those who left it.
-fn news(told: &mut HashMap<u64, protocol::Friend>, appid: u32, roster: &aurelia::steam_client::Roster) -> Vec<protocol::Friend> {
+fn news(told: &mut HashMap<u64, protocol::Friend>, appid: u32, roster: &steam::steam_client::Roster) -> Vec<protocol::Friend> {
     let mut out = Vec::new();
     for f in roster.values().filter(|f| is_person(f)) {
         if f.game_app_id != Some(appid) && !told.contains_key(&f.steam_id) {
@@ -297,11 +299,11 @@ fn news(told: &mut HashMap<u64, protocol::Friend>, appid: u32, roster: &aurelia:
 }
 
 /// Not a Steam group.
-fn is_person(f: &aurelia::steam_client::Friend) -> bool {
+fn is_person(f: &steam::steam_client::Friend) -> bool {
     (f.steam_id >> 52) & 0xF == 1
 }
 
-fn friend_info(f: &aurelia::steam_client::Friend) -> protocol::Friend {
+fn friend_info(f: &steam::steam_client::Friend) -> protocol::Friend {
     let join = f.join.as_ref();
     protocol::Friend {
         steam_id: f.steam_id,
@@ -309,7 +311,7 @@ fn friend_info(f: &aurelia::steam_client::Friend) -> protocol::Friend {
         state: f.persona_state.unwrap_or(0),
         relationship: f.relationship,
         game: f.game_app_id.unwrap_or(0),
-        lobby: f.game_lobby_id.unwrap_or(0),
+        lobby: join.map_or(0, |j| j.lobby),
         server_ip: join.map_or(0, |j| j.server_ip),
         server_port: join.map_or(0, |j| j.server_port),
         rich: join.map(|j| j.rich.clone()).unwrap_or_default(),
@@ -318,15 +320,15 @@ fn friend_info(f: &aurelia::steam_client::Friend) -> protocol::Friend {
 
 // ---------- Answers (network thread) ----------
 
-fn unsupported(what: &str) -> Reply {
-    Reply::Err { message: format!("{what}: not supported by Vaporust yet") }
+fn failed(why: impl Into<String>) -> Reply {
+    Reply::Err { message: why.into() }
 }
 
 pub async fn answer(c: &SteamClient, st: &crate::net::SharedNet, call: Call) {
     let appid = call.appid;
     let reply = match call.req {
         Request::Hello => hello(c, st, appid, &call.install_dir).await,
-        Request::UserStats { steam_id } => Reply::Stats { result: user_stats(c, appid, steam_id).await },
+        Request::UserStats { steam_id } => user_stats(c, appid, steam_id).await.map_or_else(failed, Reply::Stats),
         Request::StoreStats { stats, crc, reset } => {
             let (eresult, crc) = store_stats(c, appid, &stats, crc, reset).await;
             Reply::Stored { eresult, crc }
@@ -335,7 +337,10 @@ pub async fn answer(c: &SteamClient, st: &crate::net::SharedNet, call: Call) {
             rich_presence(c, &pairs).await;
             Reply::Ok
         }
-        Request::CurrentPlayers => Reply::Players { count: c.current_players(appid).await.ok() },
+        Request::CurrentPlayers => match c.current_players(appid).await {
+            Ok(n) => Reply::Players { count: n as i32 },
+            Err(e) => failed(e.to_string()),
+        },
         Request::GlobalPercentages => Reply::Percentages { list: global_percentages(c, appid).await },
         Request::Avatar { steam_id, size } => {
             let hash = {
@@ -347,28 +352,33 @@ pub async fn answer(c: &SteamClient, st: &crate::net::SharedNet, call: Call) {
                     _ => None,
                 })
             };
-            match hash {
-                Some(h) => match tokio::task::spawn_blocking(move || avatar(&h, size)).await.ok().flatten() {
-                    Some((width, height, rgba)) => Reply::Image { width, height, rgba },
-                    None => Reply::Err { message: "no avatar".into() },
-                },
-                None => Reply::Err { message: "no avatar".into() },
+            let picture = match hash {
+                Some(h) => tokio::task::spawn_blocking(move || avatar(&h, size)).await.ok().flatten(),
+                None => None,
+            };
+            picture.map_or_else(|| failed("no avatar"), |(width, height, rgba)| Reply::Image { width, height, rgba })
+        }
+        Request::Http(ask) => tokio::task::spawn_blocking(move || http_request(ask)).await.unwrap_or_else(|_| no_http(false)),
+        Request::Screenshot(shot) => {
+            let me = c.steam_id().unwrap_or(0);
+            match tokio::task::spawn_blocking(move || crate::gameshots::save(shot, me, appid, call.pid)).await {
+                Ok(Ok(_)) => Reply::Ok,
+                Ok(Err(e)) => {
+                    crate::errlog::write("steamclient", &format!("a screenshot of {appid}: {e}"));
+                    failed(e)
+                }
+                Err(e) => failed(e.to_string()),
             }
         }
-        Request::Http { method, url, headers, params, body, timeout_ms } => {
-            tokio::task::spawn_blocking(move || http_request(method, &url, &headers, &params, body, timeout_ms)).await.unwrap_or(Reply::HttpDone { status: 0, headers: Vec::new(), body: Vec::new(), timed_out: false })
-        }
-        Request::Overlay { .. } | Request::GameInvite { .. } => Reply::Ok,
-        Request::AuthTicket { .. } | Request::AuthTicketWait { .. } | Request::EncryptedTicket { .. } | Request::BeginAuth { .. } => unsupported("auth tickets"),
-        Request::LobbyCreate { .. } | Request::LobbyJoin { .. } | Request::LobbyList { .. } => unsupported("lobbies"),
-        _ => unsupported("this Steam feature"),
+        // Answered where the pipe is read.
+        Request::Poll => Reply::Friends { changed: Vec::new() },
     };
     let _ = call.reply.send(reply);
 }
 
 async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Path) -> Reply {
-    let Some(me) = c.steam_id() else { return Reply::Err { message: "not signed in".into() } };
-    let (account, persona, level, owned, friends) = {
+    let Some(me) = c.steam_id() else { return failed("not signed in") };
+    let (persona, level, owned, friends) = {
         let n = st.lock().unwrap();
         let persona = match n.profiles.get(&me) {
             Some(Ok(p)) => p.persona_name.clone().unwrap_or_default(),
@@ -381,13 +391,12 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
         let owned: Vec<u32> = n.owned.iter().map(|g| g.app_id).collect();
         *ROSTER.lock().unwrap() = Some(n.roster.clone());
         let friends = n.roster.read().map(|r| r.values().filter(|f| is_person(f)).map(friend_info).collect()).unwrap_or_default();
-        (n.account.clone().unwrap_or_default(), persona, level, owned, friends)
+        (persona, level, owned, friends)
     };
     // DLC of this game the account owns (the game asks BIsDlcInstalled / BIsSubscribedApp).
-    let dlc = match c.get_extended_app_info(appid).await {
-        Ok(ext) => c.dlc_states(appid, &ext.dlcs).await.unwrap_or_default().into_iter().filter(|d| d.owned && !d.disabled).map(|d| (d.app_id, String::new())).collect::<Vec<_>>(),
-        Err(_) => Vec::new(),
-    };
+    let acf = dir.parent().and_then(Path::parent).map(|steamapps| steamapps.join(format!("appmanifest_{appid}.acf")));
+    let dlc = c.dlc_states(appid, acf.as_deref()).await.unwrap_or_default();
+    let dlc: Vec<_> = dlc.into_iter().filter(|d| d.owned && !d.disabled).map(|d| (d.app_id, String::new())).collect();
     let mut all = owned;
     all.extend(dlc.iter().map(|d| d.0));
     if !all.contains(&appid) {
@@ -404,9 +413,8 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
     Reply::Hello(Box::new(protocol::Session {
         app_id: appid,
         steam_id: me,
-        account,
         persona_name: persona,
-        country: c.store_country(),
+        country: c.ip_country().unwrap_or_default().to_string(),
         ui_language: crate::lang::steam().to_string(),
         game_language: language.unwrap_or_else(|| "english".into()),
         level: level as _,
@@ -418,7 +426,6 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
         build_id,
         beta,
         stats,
-        offline: false,
     }))
 }
 
@@ -473,8 +480,7 @@ async fn user_stats(c: &SteamClient, appid: u32, steam_id: u64) -> Result<Stats,
     }
     let values: HashMap<u32, u32> = r.stats.iter().map(|s| (s.stat_id(), s.stat_value())).collect();
     let times: HashMap<u32, Vec<u32>> = r.achievement_blocks.iter().map(|b| (b.achievement_id(), b.unlock_time.clone())).collect();
-    let schema = vdf::binary::parse(r.schema()).unwrap_or_default();
-    let mut stats = parse_schema(&schema, appid, crate::lang::steam());
+    let mut stats = parse_schema(r.schema(), appid, crate::lang::steam());
     stats.crc = r.crc_stats();
     for s in &mut stats.stats {
         s.value = values.get(&s.id).copied().unwrap_or(s.default);
@@ -488,78 +494,65 @@ async fn user_stats(c: &SteamClient, appid: u32, steam_id: u64) -> Result<Stats,
     Ok(stats)
 }
 
+/// A value as text: Steam writes the same field as text or as a number.
+fn text_of(o: &Obj, key: &str) -> Option<String> {
+    let v = o.get(key)?;
+    let number = || v.as_i32().map(|n| n.to_string()).or_else(|| v.as_float().map(|n| n.to_string())).or_else(|| v.as_u64().map(|n| n.to_string()));
+    v.as_str().map(str::to_string).or_else(number)
+}
+
 /// Stat and achievement definitions from the schema that comes with user stats
-/// (binary KeyValues `<appid> { stats { <id> { type name ... bits { <bit> { name display {...} } } } } }`).
-pub fn parse_schema(schema: &vdf::Obj, appid: u32, language: &str) -> Stats {
+/// (`<appid> { stats { <id> { type name ... bits { <bit> { name display {...} } } } } }`).
+pub fn parse_schema(schema: &[u8], appid: u32, language: &str) -> Stats {
     let mut out = Stats::default();
-    let root = schema.obj(&appid.to_string()).or_else(|| schema.iter().find_map(|(_, v)| v.as_obj()));
-    let Some(stats) = root.and_then(|r| r.obj("stats")) else { return out };
-    for (key, v) in stats.iter() {
-        let Some(o) = v.as_obj() else { continue };
-        let Ok(id) = key.parse::<u32>() else { continue };
-        let kind = match o.str("type_int").or(o.str("type")).unwrap_or("") {
-            "1" | "INT" => 1,
-            "2" | "FLOAT" => 2,
-            "3" | "AVGRATE" => 3,
-            "4" | "ACHIEVEMENTS" => 4,
-            "5" | "GROUPACHIEVEMENTS" => 5,
-            other => other.parse().unwrap_or(0),
+    let Ok(tree) = kv::parse(schema) else { return out };
+    // The game itself is the name of the tree, or its first branch.
+    let root = tree.value();
+    let inside = || root.get(&appid.to_string()).and_then(|v| v.get("stats"));
+    let Some(stats) = root.get("stats").or_else(inside).and_then(Value::as_obj) else { return out };
+    for (id, stat) in stats.iter() {
+        let (Ok(id), Some(o)) = (id.parse::<u32>(), stat.as_obj()) else { continue };
+        let text = |k: &str| text_of(o, k).unwrap_or_default();
+        let kind = match text_of(o, "type_int").unwrap_or_else(|| text("type")).as_str() {
+            "1" | "INT" => KIND_INT,
+            "2" | "FLOAT" => KIND_FLOAT,
+            "3" | "AVGRATE" => KIND_RATE,
+            // 5 - achievements of a group.
+            "4" | "ACHIEVEMENTS" | "5" | "GROUPACHIEVEMENTS" => KIND_BLOCK,
+            _ => continue,
         };
-        match kind {
-            1..=3 => {
-                let num = |k: &str| o.str(k).and_then(|s| s.parse::<f64>().ok());
-                let default = match kind {
-                    1 => num("default").map(|d| d as i32 as u32).unwrap_or(0),
-                    _ => num("default").map(|d| (d as f32).to_bits()).unwrap_or(0),
-                };
-                out.stats.push(Stat {
-                    id,
-                    name: o.str("name").unwrap_or_default().to_string(),
-                    kind,
-                    value: default,
-                    default,
-                    min: num("min"),
-                    max: num("max"),
-                    increment_only: o.str("incrementonly") == Some("1"),
-                });
-            }
-            4 | 5 => {
-                out.stats.push(Stat { id, name: String::new(), kind: 4, ..Default::default() });
-                for (bit_key, bit) in o.obj("bits").map(|b| b.iter().collect::<Vec<_>>()).unwrap_or_default() {
-                    let Some(b) = bit.as_obj() else { continue };
-                    let bit_no = b.str("bit").or(Some(bit_key)).and_then(|s| s.parse().ok()).unwrap_or(0);
-                    let display = b.obj("display");
-                    let text = |k: &str| display.and_then(|d| d.get(k)).map(|v| localized(v, language)).unwrap_or_default();
-                    out.achievements.push(Achievement {
-                        name: b.str("name").unwrap_or_default().to_string(),
-                        block: id,
-                        bit: bit_no,
-                        display_name: text("name"),
-                        description: text("desc"),
-                        hidden: display.and_then(|d| d.str("hidden")) == Some("1"),
-                        icon: display.and_then(|d| d.str("icon")).unwrap_or_default().to_string(),
-                        icon_gray: display.and_then(|d| d.str("icon_gray")).unwrap_or_default().to_string(),
-                        unlocked: false,
-                        unlock_time: 0,
-                    });
-                }
-            }
-            _ => {}
+        if kind == KIND_BLOCK {
+            out.stats.push(Stat { id, kind, ..Default::default() });
+            let bits = o.get("bits").and_then(Value::as_obj);
+            out.achievements.extend(bits.into_iter().flat_map(|b| b.iter()).filter_map(|(bit, a)| achievement(id, bit, a.as_obj()?, language)));
+            continue;
         }
+        let number = |k: &str| text(k).parse::<f64>().ok();
+        let default = number("default").map_or(0, |d| if kind == KIND_INT { d as i32 as u32 } else { (d as f32).to_bits() });
+        out.stats.push(Stat { id, name: text("name"), kind, value: default, default, min: number("min"), max: number("max"), increment_only: text("incrementonly") == "1" });
     }
     out
 }
 
-fn localized(v: &vdf::Value, language: &str) -> String {
-    match v {
-        vdf::Value::Str(s) => s.clone(),
-        vdf::Value::Obj(o) => o
-            .str(language)
-            .or(o.str("english"))
-            .or_else(|| o.iter().find_map(|(k, v)| (k != "token").then(|| v.as_str()).flatten()))
-            .unwrap_or_default()
-            .to_string(),
-    }
+fn achievement(block: u32, bit: &str, a: &Obj, language: &str) -> Option<Achievement> {
+    let display = a.get("display").and_then(Value::as_obj);
+    let shown = |k: &str| display.and_then(|d| d.get(k)).map(|v| localized(v, language)).unwrap_or_default();
+    Some(Achievement {
+        name: text_of(a, "name")?,
+        block,
+        bit: text_of(a, "bit").as_deref().unwrap_or(bit).parse().ok()?,
+        display_name: shown("name"),
+        description: shown("desc"),
+        hidden: display.and_then(|d| text_of(d, "hidden")).as_deref() == Some("1"),
+        ..Default::default()
+    })
+}
+
+/// One text, or one for each language.
+fn localized(v: &Value, language: &str) -> String {
+    let of = |l: &str| v.get(l).and_then(Value::as_str);
+    let any = || v.as_obj()?.iter().find_map(|(k, v)| (k.as_ref() != "token").then(|| v.as_str()).flatten());
+    v.as_str().or_else(|| of(language)).or_else(|| of("english")).or_else(any).unwrap_or_default().to_string()
 }
 
 /// Save changed stats (achievement blocks too). Returns (EResult, new CRC).
@@ -624,13 +617,16 @@ fn avatar(hash: &str, size: u8) -> Option<(u32, u32, Vec<u8>)> {
     Some((img.width(), img.height(), img.into_raw()))
 }
 
-/// ISteamHTTP for the game (EHTTPMethod: 1 GET, 2 HEAD, 3 POST, 4 PUT, 5 DELETE).
-fn http_request(method: i32, url: &str, headers: &[(String, String)], params: &[(String, String)], body: Option<(String, Vec<u8>)>, timeout_ms: u32) -> Reply {
-    let failed = |timed_out: bool| Reply::HttpDone { status: 0, headers: Vec::new(), body: Vec::new(), timed_out };
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return failed(false);
+fn no_http(timed_out: bool) -> Reply {
+    Reply::Http { status: 0, headers: Vec::new(), body: Vec::new(), timed_out }
+}
+
+/// ISteamHTTP for the game.
+fn http_request(ask: Http) -> Reply {
+    if !(ask.url.starts_with("https://") || ask.url.starts_with("http://")) {
+        return no_http(false);
     }
-    let m = match method {
+    let m = match ask.method {
         2 => "HEAD",
         3 => "POST",
         4 => "PUT",
@@ -639,9 +635,11 @@ fn http_request(method: i32, url: &str, headers: &[(String, String)], params: &[
         7 => "PATCH",
         _ => "GET",
     };
-    let Ok(mut url) = url::Url::parse(url) else { return failed(false) };
-    let mut headers: Vec<(String, String)> = headers.iter().take(50).cloned().collect();
-    let form = body.is_none() && !params.is_empty() && !matches!(m, "GET" | "HEAD" | "DELETE");
+    let Ok(mut url) = url::Url::parse(&ask.url) else { return no_http(false) };
+    let mut headers = ask.headers;
+    headers.truncate(50);
+    let params = &ask.params;
+    let form = ask.content_type.is_none() && !params.is_empty() && !matches!(m, "GET" | "HEAD" | "DELETE");
     if !form && !params.is_empty() {
         url.query_pairs_mut().extend_pairs(params);
     }
@@ -649,30 +647,26 @@ fn http_request(method: i32, url: &str, headers: &[(String, String)], params: &[
         headers.push(("Content-Type".into(), "application/x-www-form-urlencoded".into()));
         Some(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish().into_bytes())
     } else {
-        body.map(|(ct, data)| {
-            headers.push(("Content-Type".into(), ct));
-            data
+        ask.content_type.map(|kind| {
+            headers.push(("Content-Type".into(), kind));
+            ask.body
         })
     };
-    let timeout = std::time::Duration::from_millis(if timeout_ms == 0 { 60_000 } else { timeout_ms.clamp(1_000, 120_000) as u64 });
+    let timeout = std::time::Duration::from_millis(if ask.timeout_ms == 0 { 60_000 } else { ask.timeout_ms.clamp(1_000, 120_000) as u64 });
     let ask = crate::http::Ask { method: m, url, headers: &headers, body, agent: "Valve/Steam HTTP Client 1.0", timeout, max: 64 << 20 };
     match crate::http::ask_for_game(ask) {
-        Ok(a) => Reply::HttpDone { status: a.status as i32, headers: a.headers, body: a.body, timed_out: false },
-        Err(e) => failed(matches!(e, crate::http::Fail::TimedOut)),
+        Ok(a) => Reply::Http { status: a.status as i32, headers: a.headers, body: a.body, timed_out: false },
+        Err(e) => no_http(matches!(e, crate::http::Fail::TimedOut)),
     }
 }
 
 /// Game language, branch and build from the appmanifest next to the install folder.
 fn manifest_info(appid: u32, install_dir: &Path) -> (Option<String>, String, u32) {
-    let manifest = install_dir.parent().and_then(|common| common.parent()).map(|steamapps| steamapps.join(format!("appmanifest_{appid}.acf")));
-    let Some(text) = manifest.and_then(|m| std::fs::read_to_string(m).ok()) else { return (None, String::new(), 0) };
-    let Ok(kv) = vdf::parse(&text) else { return (None, String::new(), 0) };
-    let Some(state) = kv.obj("AppState") else { return (None, String::new(), 0) };
-    let user = state.obj("UserConfig");
-    let language = user.and_then(|u| u.str("language")).or(state.obj("MountedConfig").and_then(|m| m.str("language"))).filter(|l| !l.is_empty()).map(String::from);
-    let beta = user.and_then(|u| u.str("BetaKey")).unwrap_or_default().to_string();
-    let beta = if beta == "public" { String::new() } else { beta };
-    (language, beta, state.u64("buildid").unwrap_or(0) as u32)
+    let Some(acf) = install_dir.parent().and_then(Path::parent).map(|steamapps| steamapps.join(format!("appmanifest_{appid}.acf"))) else { return Default::default() };
+    let a = crate::local::read_acf(&acf);
+    let language = [a.user_language, a.mounted_language].into_iter().find(|l| !l.is_empty());
+    let build = crate::local::acf_top(&acf, "buildid").and_then(|b| b.parse().ok()).unwrap_or(0);
+    (language, if a.user_beta == "public" { String::new() } else { a.user_beta }, build)
 }
 
 // ---------- Registry (HKCU\Software\Valve\Steam\ActiveProcess) ----------
@@ -886,8 +880,7 @@ mod tests {
     fn schema_like_spacewar() {
         // Text form of the binary schema (the same parser layout): one int stat and one achievement block.
         let text = r#""480" { "stats" { "1" { "type" "1" "name" "NumGames" "default" "0" } "2" { "type" "4" "bits" { "0" { "name" "ACH_WIN_ONE_GAME" "bit" "0" "display" { "name" { "english" "Winner" "russian" "Победитель" } "desc" { "english" "Win one game" } "hidden" "0" "icon" "a.jpg" } } } } } }"#;
-        let o = vdf::parse(text).unwrap();
-        let s = super::parse_schema(&o, 480, "russian");
+        let s = super::parse_schema(text.as_bytes(), 480, "russian");
         assert_eq!(s.stats.len(), 2);
         assert_eq!(s.stats[0].name, "NumGames");
         assert_eq!(s.achievements.len(), 1);
@@ -907,32 +900,23 @@ mod tests {
 
     #[test]
     fn friends_in_the_same_game_are_news() {
-        let mut roster = aurelia::steam_client::Roster::new();
+        let mut roster = steam::steam_client::Roster::new();
         let id = 76561198000000000u64;
-        let mut f = aurelia::steam_client::Friend {
+        let mut f = steam::steam_client::Friend {
             steam_id: id,
             relationship: 3,
-            persona_name: None,
-            persona_state: None,
-            game_app_id: None,
-            game_name: None,
-            avatar_hash: None,
-            game_lobby_id: None,
-            nickname: None,
-            rich_status: None,
-            join: None,
+            ..Default::default()
         };
         roster.insert(id, f.clone());
         let mut told = HashMap::new();
         assert!(news(&mut told, 10, &roster).is_empty());
-        f.game_app_id = Some(10);
-        f.game_lobby_id = Some(77);
+        f.set_game(Some(10));
+        f.join = Some(steam::steam_client::JoinInfo { lobby: 77, ..Default::default() });
         roster.insert(id, f.clone());
         let n = news(&mut told, 10, &roster);
         assert_eq!((n.len(), n[0].game, n[0].lobby), (1, 10, 77));
         assert!(news(&mut told, 10, &roster).is_empty(), "told once");
-        f.game_app_id = None;
-        f.game_lobby_id = None;
+        f.set_game(None);
         roster.insert(id, f);
         assert_eq!(news(&mut told, 10, &roster)[0].game, 0, "left the game");
         assert!(told.is_empty() && news(&mut told, 10, &roster).is_empty());
@@ -948,15 +932,12 @@ mod tests {
 
     #[test]
     fn bytes_are_compact() {
-        use super::protocol::{Reply, Request};
         let body: Vec<u8> = (0..=255).cycle().take(3000).collect();
-        let line = serde_json::to_string(&Reply::HttpDone { status: 200, headers: Vec::new(), body: body.clone(), timed_out: false }).unwrap();
+        let line = serde_json::to_string(&Reply::Http { status: 200, headers: Vec::new(), body: body.clone(), timed_out: false }).unwrap();
         assert!(line.len() < 4200, "{}", line.len());
-        assert!(matches!(serde_json::from_str(&line).unwrap(), Reply::HttpDone { body: b, .. } if b == body));
-        for sent in [Some(("a/b".to_string(), body.clone())), None] {
-            let line = serde_json::to_string(&Request::Http { method: 3, url: "u".into(), headers: Vec::new(), params: Vec::new(), body: sent.clone(), timeout_ms: 0 }).unwrap();
-            assert!(matches!(serde_json::from_str(&line).unwrap(), Request::Http { body: b, .. } if b == sent));
-        }
+        assert!(matches!(serde_json::from_str(&line).unwrap(), Reply::Http { body: b, .. } if b == body));
+        let line = serde_json::to_string(&Request::Http(Http { body: body.clone(), ..Default::default() })).unwrap();
+        assert!(matches!(serde_json::from_str(&line).unwrap(), Request::Http(h) if h.body == body && h.content_type.is_none()));
     }
 
     #[test]
@@ -988,7 +969,7 @@ mod live {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<crate::net::Cmd>();
         super::init(tx);
         rt.spawn(async move {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let st = std::sync::Arc::new(crate::net::SharedNet::default());
             while let Some(cmd) = rx.recv().await {
@@ -1046,7 +1027,7 @@ mod live {
         }
         // Stop "playing" again (Hello announced it).
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             if c.restore_session().await.is_ok() {
                 super::games_played(&c, &[]).await;
             }

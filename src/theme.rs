@@ -869,7 +869,7 @@ pub fn buy_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 /// Esc was pressed this frame: dialogs close on it, as "Cancel".
 pub fn esc(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    !crate::trailer::on_top() && ctx.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
 // ---------- Menus (as in the Steam client) ----------
@@ -1018,7 +1018,7 @@ pub fn segment<V: PartialEq + Clone>(ui: &mut egui::Ui, cur: &mut V, options: &[
 /// An empty page or list: a dim icon, what it is and what to do, in the middle of the free space.
 pub fn empty(ui: &mut egui::Ui, icon: Icon, title: &str, text: &str) {
     let h = ui.available_height();
-    ui.add_space(if h.is_finite() && h > 260.0 && h < 4000.0 { h * 0.22 } else { 34.0 });
+    ui.add_space(if h.is_finite() && h > 260.0 && h < 4000.0 { h.min(700.0) * 0.22 } else { 34.0 });
     ui.vertical_centered(|ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(54.0, 54.0), egui::Sense::hover());
         ui.painter().circle_filled(r.center(), 27.0, CARD());
@@ -1344,6 +1344,39 @@ impl Win {
         // Only one dialog is open at a time, but texts in the title change: the id is the title.
         Some(dialog(ctx, &format!("dialog {}", self.title), &self.title, self.width, add))
     }
+}
+
+/// The systems a game runs on: Windows, macOS, Linux (as the small signs in the store).
+pub fn os_signs(ui: &mut egui::Ui, os: [bool; 3], c: Color32) {
+    let icons: [(Icon, &str); 3] = [(icon_windows, "Windows"), (icon_mac, "macOS"), (icon_linux, "SteamOS + Linux")];
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for (_, (icon, name)) in os.iter().zip(icons).filter(|(on, _)| **on) {
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+            icon(ui.painter(), r, c);
+            resp.on_hover_text(name);
+        }
+    });
+}
+
+pub fn icon_windows(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let k = r.width() * 0.45;
+    for (x, y) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        p.rect_filled(egui::Rect::from_min_size(r.min + egui::vec2(x, y) * (r.width() - k), egui::vec2(k, k)), 0.0, c);
+    }
+}
+
+pub fn icon_mac(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.width() / 2.0);
+    p.circle_filled(m + egui::vec2(-k * 0.3, k * 0.25), k * 0.62, c);
+    p.circle_filled(m + egui::vec2(k * 0.3, k * 0.25), k * 0.62, c);
+    p.line_segment([m + egui::vec2(0.0, -k * 0.45), m + egui::vec2(k * 0.35, -k)], egui::Stroke::new(1.6_f32, c));
+}
+
+pub fn icon_linux(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let k = r.width() / 2.0;
+    p.circle_stroke(r.center(), k - 0.8, egui::Stroke::new(1.3_f32, c));
+    p.circle_filled(r.center() + egui::vec2(k * 0.25, -k * 0.2), k * 0.38, c);
 }
 
 /// The blue main button of a dialog as a widget (for `add_enabled`).

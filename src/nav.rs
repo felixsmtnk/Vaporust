@@ -20,9 +20,9 @@ pub fn section_of(v: View) -> Option<Section> {
     Some(match v {
         View::Store | View::News | View::Points | View::Cart => Section::Store,
         View::Library | View::Screenshots | View::Stats | View::Storage | View::Downloads | View::Achievements | View::Music => Section::Library,
-        View::Hub | View::Activity | View::Groups | View::Group | View::Community | View::Workshop => Section::Community,
+        View::Hub | View::Forums | View::Activity | View::Groups | View::Group | View::Community | View::Workshop => Section::Community,
         View::Inventory | View::Badges | View::Family | View::Profile | View::Person | View::Friends | View::ProfileEdit => Section::Profile,
-        View::Settings | View::Support | View::Plugin => return None,
+        View::Settings | View::History | View::Support | View::Help | View::Servers | View::Plugin => return None,
     })
 }
 
@@ -109,6 +109,8 @@ pub(crate) enum Go {
     Storage,
     Music,
     Hub,
+    Forums,
+    Workshops,
     Market,
     Activity,
     Groups,
@@ -353,7 +355,8 @@ impl LauncherApp {
     /// STORE, LIBRARY, COMMUNITY, profile name - each with a drop-down of its pages on hover (as in Steam).
     fn sections(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let ctrl = ui.input(|i| i.modifiers.ctrl);
-        let section = section_of(self.view);
+        let market = self.view == View::Inventory && self.inv_on_market();
+        let section = if market { Some(Section::Community) } else { section_of(self.view) };
         let full = !self.settings.games_only;
         if full {
             let r = top_item(ui, section == Some(Section::Store), tr!("Магазин", "Store"));
@@ -373,11 +376,7 @@ impl LauncherApp {
         if full {
             let r = top_item(ui, section == Some(Section::Community), tr!("Сообщество", "Community"));
             if r.clicked() {
-                if self.community_ui.appid.is_some() {
-                    self.view = View::Community;
-                } else {
-                    self.open_activity();
-                }
+                self.open_hub();
             }
             self.drop_down(ui, &r, Section::Community, net);
             let name = self.profile_label(ui, net);
@@ -433,7 +432,7 @@ impl LauncherApp {
             View::Workshop => match (self.ws_ui.item, self.ws_open.as_ref()) {
                 (Some(id), _) => Some(crate::modpage::page_url(id)),
                 (None, Some((app, _))) => Some(format!("{COMMUNITY}/app/{app}/workshop/")),
-                _ => None,
+                (None, None) => Some(format!("{COMMUNITY}/workshop/")),
             },
             View::Group => match net.comm_topic.as_ref() {
                 Some(Ok(t)) => Some(t.url.clone()),
@@ -441,6 +440,11 @@ impl LauncherApp {
             },
             View::News => self.news_ui.reader.as_ref().map(|n| n.url.clone()),
             View::Hub => Some(format!("{COMMUNITY}/")),
+            View::Forums => match (net.comm_topic.as_ref(), &self.forums_ui.open) {
+                (Some(Ok(t)), _) => Some(t.url.clone()),
+                (_, Some(f)) => Some(f.key.url.clone()),
+                _ => Some(crate::forum::HOME.into()),
+            },
             View::Inventory if self.inv_on_market() => Some(format!("{COMMUNITY}/market/")),
             View::Points => Some("https://store.steampowered.com/points/shop/".into()),
             _ => None,
@@ -454,7 +458,7 @@ impl LauncherApp {
         let in_store = v == View::Store && !self.store_detached;
         match s {
             Section::Store => vec![
-                (tr!("Главная", "Home").to_string(), Go::StoreTab(Tab::Home), in_store && matches!(tab, Some(Tab::Home) | Some(Tab::Search))),
+                (tr!("Главная", "Home").to_string(), Go::StoreTab(Tab::Home), in_store && tab == Some(Tab::Home)),
                 (tr!("Скидки", "Specials").to_string(), Go::StoreTab(Tab::Deals), in_store && matches!(tab, Some(Tab::Deals) | Some(Tab::Events))),
                 (tr!("Чарты", "Charts").to_string(), Go::StoreTab(Tab::Charts), in_store && tab == Some(Tab::Charts)),
                 (tr!("Рекомендации", "Recommendations").to_string(), Go::StoreTab(Tab::Discovery), in_store && tab == Some(Tab::Discovery)),
@@ -475,6 +479,8 @@ impl LauncherApp {
             Section::Community => {
                 let mut l = vec![
                     (tr!("Главная", "Home").to_string(), Go::Hub, v == View::Hub),
+                    (tr!("Обсуждения", "Discussions").to_string(), Go::Forums, v == View::Forums),
+                    (tr!("Мастерская", "Workshop").to_string(), Go::Workshops, v == View::Workshop && self.ws_open.is_none()),
                     (tr!("Торговая площадка", "Market").to_string(), Go::Market, v == View::Inventory && self.inv_on_market()),
                     (tr!("Активность друзей", "Friends activity").to_string(), Go::Activity, v == View::Activity),
                     (tr!("Групповые чаты", "Group chats").to_string(), Go::Groups, v == View::Groups),
@@ -490,7 +496,7 @@ impl LauncherApp {
             Section::Profile => vec![
                 (tr!("Профиль", "Profile").to_string(), Go::Profile, v == View::Profile && self.social_ui.profile == net.my_id),
                 (tr!("Друзья", "Friends").to_string(), Go::Friends, v == View::Friends),
-                (tr!("Инвентарь", "Inventory").to_string(), Go::Inventory, v == View::Inventory),
+                (tr!("Инвентарь", "Inventory").to_string(), Go::Inventory, v == View::Inventory && !self.inv_on_market()),
                 (tr!("Значки и карточки", "Badges").to_string(), Go::Badges, v == View::Badges),
                 (tr!("Семья Steam", "Steam Family").to_string(), Go::Family, v == View::Family),
             ],
@@ -532,11 +538,13 @@ impl LauncherApp {
             Go::Storage => self.open_storage(),
             Go::Music => self.open_music(),
             Go::Hub => self.open_hub(),
+            Go::Forums => self.open_forums(None),
             Go::Market => self.open_market(),
             Go::Activity => self.open_activity(),
             Go::Groups => self.open_groups(),
             Go::Discussions => self.view = View::Community,
             Go::Workshop => self.view = View::Workshop,
+            Go::Workshops => self.open_workshops(),
             Go::Profile => {
                 if let Some(me) = net.my_id {
                     self.open_profile(me, net);
@@ -588,8 +596,14 @@ impl LauncherApp {
             }
             if let Some(w) = &wallet_text {
                 if theme::menu_item(ui, trf!("Мой кошелек: {w}", "My wallet: {w}")) {
-                    action = Some(1);
+                    action = Some(5);
                 }
+            }
+            if theme::menu_item(ui, tr!("История покупок", "Purchase History")) {
+                action = Some(5);
+            }
+            if theme::menu_item(ui, tr!("Предпочтения магазина", "Store preferences")) {
+                action = Some(6);
             }
             if theme::menu_item(ui, tr!("Редактировать профиль", "Edit profile")) {
                 action = Some(2);
@@ -613,7 +627,7 @@ impl LauncherApp {
         let av = egui::Rect::from_min_size(egui::pos2(rect.left() + 3.0, rect.center().y - 10.0), egui::vec2(20.0, 20.0));
         p.rect_filled(av, 2.0, theme::BUTTON());
         if let Some(url) = me.and_then(|p| p.avatar_url.clone()) {
-            egui::Image::new(url).paint_quiet(ui, av);
+            crate::looks::face(ui, av, net.my_id.unwrap_or(0), &url);
         }
         let mut x = av.right() + 6.0;
         let color = if hovered { egui::Color32::WHITE } else { theme::ONLINE };
@@ -637,6 +651,8 @@ impl LauncherApp {
             Some(4) => {
                 let _ = self.tx.send(crate::net::Cmd::Logout);
             }
+            Some(5) => self.open_history(),
+            Some(6) => self.open_settings(Sect::Store),
             _ => {}
         }
     }
@@ -686,8 +702,19 @@ impl LauncherApp {
             if logged_in && theme::menu_item_on(ui, !net.busy, tr!("Выйти из аккаунта", "Sign out")) {
                 let _ = self.tx.send(crate::net::Cmd::Logout);
             }
+            if logged_in && theme::menu_item_on(ui, !net.busy, tr!("Перейти в автономный режим", "Go offline")) {
+                self.close_extras(View::Library);
+                self.view = View::Library;
+                let _ = self.tx.send(crate::net::Cmd::GoOffline);
+            }
+            if net.offline && net.stay_offline && theme::menu_item_on(ui, !net.busy, tr!("Выйти в сеть", "Go online")) {
+                self.go_online();
+            }
             theme::menu_sep(ui);
             self.plugin_pages_menu(ui);
+            if theme::menu_item(ui, tr!("Резервные копии игр...", "Backup and Restore Games...")) {
+                self.backup_ui.open = true;
+            }
             if theme::menu_item(ui, tr!("Проверить обновления", "Check for updates")) {
                 self.check_updates_now(ui.ctx());
             }
@@ -734,6 +761,13 @@ impl LauncherApp {
             if theme::menu_check(ui, false, "Big Picture") {
                 let ctx = ui.ctx().clone();
                 self.big_picture_toggle(&ctx, true);
+            }
+            if theme::menu_check(ui, false, tr!("Малый режим", "Small Mode")) {
+                let ctx = ui.ctx().clone();
+                self.small_on(&ctx);
+            }
+            if logged_in && theme::menu_item(ui, tr!("Игровые серверы", "Game Servers")) {
+                self.open_servers();
             }
             if social {
                 theme::menu_sep(ui);
@@ -793,6 +827,17 @@ impl LauncherApp {
                 self.key_refreshed = false;
                 self.net.lock().unwrap().key_result = None;
             }
+            if logged_in && theme::menu_item(ui, tr!("Активировать код кошелька...", "Redeem a Steam Wallet Code...")) {
+                self.wallet_input = Some(String::new());
+                self.net.lock().unwrap().wallet_result = None;
+            }
+            if logged_in && theme::menu_item(ui, tr!("История покупок", "Purchase History")) {
+                self.open_history();
+            }
+            if logged_in && theme::menu_item(ui, tr!("Подарки и гостевые пропуска...", "Manage Gifts and Guest Passes...")) {
+                self.open_inventory_tab(4);
+            }
+            theme::menu_sep(ui);
             if theme::menu_item(ui, tr!("Добавить стороннюю игру...", "Add a non-Steam game...")) {
                 self.custom_edit = Some(crate::custom::Edit { to_steam: self.settings.custom_to_steam, ..Default::default() });
             }
@@ -805,6 +850,16 @@ impl LauncherApp {
                 self.close_extras(View::Support);
                 self.view = View::Support;
             }
+            if theme::menu_item(ui, tr!("Сведения о системе", "System Information")) {
+                self.open_help(crate::helpdocs::SYSTEM);
+            }
+            theme::menu_sep(ui);
+            for (i, d) in crate::helpdocs::DOCS().iter().enumerate() {
+                if theme::menu_item(ui, d.0) {
+                    self.open_help(i);
+                }
+            }
+            theme::menu_sep(ui);
             if theme::menu_item(ui, tr!("Сообщить об ошибке...", "Report a problem...")) {
                 self.open_settings(Sect::About);
             }

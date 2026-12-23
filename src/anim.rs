@@ -1,6 +1,6 @@
-//! Animated Steam stickers (APNG). The egui loader shows only the first frame of an APNG,
+//! Animated Steam pictures: stickers and avatar frames (APNG), animated avatars (GIF). The egui loader shows only the first frame of an APNG,
 //! so we lay out the frames ourselves: the bytes come from the same egui http loader
-//! (ctx.try_load_bytes), decoded with image::codecs::png::ApngDecoder, frames become textures.
+//! (ctx.try_load_bytes), decoded with the image crate, frames become textures.
 
 use eframe::egui;
 use std::collections::HashMap;
@@ -111,6 +111,142 @@ impl Cache {
     }
 }
 
+// ---------- Small moving pictures: avatars and frames ----------
+
+/// Frames kept of one avatar or frame, and the memory all of them may take.
+const SMALL_FRAMES: usize = 36;
+const SMALL_BYTES: usize = 24 << 20;
+/// How many are unpacked at the same time.
+const SMALL_WORK: usize = 2;
+
+struct Small {
+    state: State,
+    bytes: usize,
+    seen: f64,
+}
+
+#[derive(Default)]
+struct Smalls {
+    map: HashMap<String, Small>,
+    work: HashMap<String, crate::util::Later<Frames>>,
+}
+
+thread_local! {
+    static SMALLS: std::cell::RefCell<Smalls> = std::cell::RefCell::new(Smalls::default());
+}
+
+/// Draws the current frame of a GIF or APNG in `r`. The frames are kept in the size they are shown in,
+/// so an avatar in a list costs little. False - animations are off, the picture is not an animation or
+/// is not ready yet: the caller draws a still one.
+pub fn paint(ui: &egui::Ui, url: &str, r: egui::Rect) -> bool {
+    if url.is_empty() || !crate::imgload::animations() {
+        return false;
+    }
+    let ctx = ui.ctx();
+    let px = match r.width() * ctx.pixels_per_point() {
+        w if w <= 48.0 => 48,
+        w if w <= 80.0 => 80,
+        w if w <= 128.0 => 128,
+        _ => 224,
+    };
+    let key = format!("{url}@{px}");
+    let now = ui.input(|i| i.time);
+    SMALLS.with(|s| {
+        let s = &mut *s.borrow_mut();
+        if let Some(frames) = s.work.get(&key).and_then(|w| w.get()).cloned() {
+            s.work.remove(&key);
+            let bytes = frames.iter().flatten().map(|f| f.0.pixels.len() * 4).sum();
+            let state = frames.map_or(State::Static, |f| State::Ready(textures(ctx, &key, f)));
+            s.map.insert(key.clone(), Small { state, bytes, seen: now });
+            // The longest unseen ones go first.
+            while s.map.values().map(|x| x.bytes).sum::<usize>() > SMALL_BYTES {
+                let Some(old) = s.map.iter().filter(|(k, x)| **k != key && x.bytes > 0).min_by(|a, b| a.1.seen.total_cmp(&b.1.seen)).map(|x| x.0.clone()) else { break };
+                s.map.remove(&old);
+            }
+        }
+        let Some(x) = s.map.get_mut(&key) else {
+            if !s.work.contains_key(&key) && s.work.len() < SMALL_WORK {
+                match ctx.try_load_bytes(url) {
+                    Ok(egui::load::BytesPoll::Ready { bytes, .. }) => {
+                        s.work.insert(key, crate::util::Later::new(ctx, move || decode_small(&bytes, px)));
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        s.map.insert(key, Small { state: State::Static, bytes: 0, seen: now });
+                        return false;
+                    }
+                }
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            return false;
+        };
+        x.seen = now;
+        let State::Ready(a) = &x.state else { return false };
+        let t = now % a.total;
+        let mut end = 0.0;
+        let mut i = 0;
+        for (n, f) in a.frames.iter().enumerate() {
+            end += f.1;
+            if t < end {
+                i = n;
+                break;
+            }
+        }
+        ui.painter().image(a.frames[i].0.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        // Another program is in front: the picture stays.
+        if ui.is_rect_visible(r) && ctx.input(|i| i.focused || i.pointer.has_pointer()) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64((end - t).max(1.0 / MAX_FPS)));
+        }
+        true
+    })
+}
+
+/// Frames of a GIF or APNG no bigger than `px`.
+fn decode_small(bytes: &[u8], px: u32) -> Frames {
+    use image::AnimationDecoder;
+    let cur = std::io::Cursor::new(bytes);
+    let size = |(w, h): (u32, u32)| w > 0 && h > 0 && w <= 1024 && h <= 1024;
+    let mut it: Box<dyn Iterator<Item = image::ImageResult<image::Frame>>> = if bytes.starts_with(b"GIF8") {
+        let d = image::codecs::gif::GifDecoder::new(cur).ok()?;
+        if !size(image::ImageDecoder::dimensions(&d)) {
+            return None;
+        }
+        Box::new(d.into_frames())
+    } else {
+        let d = image::codecs::png::PngDecoder::new(cur).ok()?;
+        if !size(image::ImageDecoder::dimensions(&d)) || !d.is_apng().ok()? {
+            return None;
+        }
+        Box::new(d.apng().ok()?.into_frames())
+    };
+    let mut raw: Vec<(egui::ColorImage, f64)> = Vec::new();
+    // A broken end of the file does not take away the frames before it.
+    while let Some(Ok(f)) = it.next() {
+        let (n, d) = f.delay().numer_denom_ms();
+        let secs = if n == 0 { 0.1 } else { n as f64 / d.max(1) as f64 / 1000.0 }.max(0.02);
+        let b = f.into_buffer();
+        let k = (px as f32 / b.width().max(b.height()) as f32).min(1.0);
+        let (w, h) = (((b.width() as f32 * k) as u32).max(1), ((b.height() as f32 * k) as u32).max(1));
+        let b = if k < 1.0 { image::imageops::thumbnail(&b, w, h) } else { b };
+        raw.push((egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], b.as_raw()), secs));
+        if raw.len() >= MAX_FRAMES {
+            break;
+        }
+    }
+    if raw.len() < 2 {
+        return None;
+    }
+    let step = raw.len().div_ceil(SMALL_FRAMES);
+    let mut out: Vec<(egui::ColorImage, f64)> = Vec::new();
+    for (i, (img, secs)) in raw.into_iter().enumerate() {
+        match out.last_mut() {
+            Some(l) if i % step != 0 => l.1 += secs,
+            _ => out.push((img, secs)),
+        }
+    }
+    Some(out)
+}
+
 fn textures(ctx: &egui::Context, url: &str, frames: Vec<(egui::ColorImage, f64)>) -> Anim {
     let total = frames.iter().map(|f| f.1).sum();
     let frames = frames.into_iter().enumerate().map(|(i, (img, secs))| (ctx.load_texture(format!("{url}#{i}"), img, Default::default()), secs)).collect();
@@ -161,6 +297,26 @@ fn decode(bytes: &[u8]) -> Frames {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn small_frames_of_a_gif() {
+        use image::codecs::gif::GifEncoder;
+        let mut bytes = Vec::new();
+        {
+            let mut e = GifEncoder::new(&mut bytes);
+            for i in 0..80u8 {
+                let img = image::RgbaImage::from_pixel(100, 50, image::Rgba([i * 3, 0, 0, 255]));
+                e.encode_frame(image::Frame::from_parts(img, 0, 0, image::Delay::from_numer_denom_ms(50, 1))).unwrap();
+            }
+        }
+        let f = super::decode_small(&bytes, 48).expect("an animation");
+        assert!(f.len() <= super::SMALL_FRAMES && f.len() > 20);
+        assert_eq!(f[0].0.size, [48, 24]);
+        assert!((f.iter().map(|x| x.1).sum::<f64>() - 4.0).abs() < 0.01);
+        assert!(super::decode_small(b"not a picture", 48).is_none());
+        // A cut file still gives its first frames.
+        assert!(super::decode_small(&bytes[..bytes.len() / 2], 48).is_some());
+    }
+
     /// VAPORUST_APNG=<sticker file> cargo test apng_frames -- --ignored --nocapture
     #[test]
     #[ignore]

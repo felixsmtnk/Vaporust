@@ -75,29 +75,22 @@ fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Where the game block and its LaunchOptions line are in the file.
+/// Where a block of the file and one of its keys are.
 #[derive(Default)]
 struct Found {
-    /// Line with the closing brace of the apps block.
-    apps_close: Option<usize>,
-    /// Line with the closing brace of the game block.
-    app_close: Option<usize>,
-    /// The "LaunchOptions" line inside the game block and its value.
-    launch: Option<(usize, String)>,
+    /// Line with the closing brace of the block around it.
+    parent_close: Option<usize>,
+    /// Line with the closing brace of the block.
+    close: Option<usize>,
+    /// The line of the key and its value.
+    key: Option<(usize, String)>,
 }
 
-fn locate(lines: &[&str], appid: u32) -> Found {
-    let appid = appid.to_string();
+fn locate(lines: &[&str], path: &[&str], key: &str) -> Found {
     let mut stack: Vec<String> = Vec::new();
     let mut pending: Option<String> = None;
     let mut found = Found::default();
-
-    let is_apps = |st: &[String]| {
-        st.len() == APPS_PATH.len()
-            && st.iter().zip(APPS_PATH).all(|(a, b)| a.eq_ignore_ascii_case(b))
-    };
-    let is_app = |st: &[String]| st.len() == APPS_PATH.len() + 1 && is_apps(&st[..APPS_PATH.len()]) && st[APPS_PATH.len()] == appid;
-
+    let is = |st: &[String], p: &[&str]| st.len() == p.len() && st.iter().zip(p).all(|(a, b)| a.eq_ignore_ascii_case(b));
     for (i, line) in lines.iter().enumerate() {
         let t = line.trim();
         if t == "{" {
@@ -105,10 +98,10 @@ fn locate(lines: &[&str], appid: u32) -> Found {
             continue;
         }
         if t == "}" {
-            if is_app(&stack) {
-                found.app_close = Some(i);
-            } else if is_apps(&stack) {
-                found.apps_close = Some(i);
+            if is(&stack, path) {
+                found.close = Some(i);
+            } else if is(&stack, &path[..path.len() - 1]) {
+                found.parent_close = Some(i);
             }
             stack.pop();
             continue;
@@ -116,10 +109,7 @@ fn locate(lines: &[&str], appid: u32) -> Found {
         let tk = tokens(t);
         match tk.len() {
             1 => pending = Some(tk[0].clone()),
-            2..
-                if is_app(&stack) && tk[0].eq_ignore_ascii_case("LaunchOptions") => {
-                    found.launch = Some((i, tk[1].clone()));
-                }
+            2.. if is(&stack, path) && tk[0].eq_ignore_ascii_case(key) => found.key = Some((i, tk[1].clone())),
             _ => {}
         }
     }
@@ -164,39 +154,53 @@ pub fn read_last_played(localconfig: &Path) -> std::collections::HashMap<u32, u6
 
 /// Current launch options of a game ("" if not set).
 pub fn read(localconfig: &Path, appid: u32) -> Result<String, String> {
-    let text = fs::read_to_string(localconfig)
-        .map_err(|e| trf!("Не удалось прочитать настройки Steam: {e}", "Could not read Steam settings: {e}"))?;
-    let lines: Vec<&str> = text.split('\n').collect();
-    Ok(locate(&lines, appid).launch.map(|(_, v)| v).unwrap_or_default())
+    Ok(read_key(localconfig, &app_path(&appid.to_string()), "LaunchOptions")?.unwrap_or_default())
 }
 
 /// Write launch options. Steam must be closed.
 pub fn write(localconfig: &Path, appid: u32, value: &str) -> Result<(), String> {
-    let text = fs::read_to_string(localconfig)
-        .map_err(|e| trf!("Не удалось прочитать настройки Steam: {e}", "Could not read Steam settings: {e}"))?;
+    write_key(localconfig, &app_path(&appid.to_string()), "LaunchOptions", value.trim())
+}
+
+/// The block of a game.
+pub fn app_path(appid: &str) -> Vec<&str> {
+    APPS_PATH.iter().copied().chain([appid]).collect()
+}
+
+/// "In Game" settings of Steam: the overlay, the frame counter.
+pub const SYSTEM: [&str; 2] = ["UserLocalConfigStore", "system"];
+
+fn load(localconfig: &Path) -> Result<String, String> {
+    fs::read_to_string(localconfig).map_err(|e| trf!("Не удалось прочитать настройки Steam: {e}", "Could not read Steam settings: {e}"))
+}
+
+pub fn read_key(localconfig: &Path, path: &[&str], key: &str) -> Result<Option<String>, String> {
+    let text = load(localconfig)?;
     let lines: Vec<&str> = text.split('\n').collect();
-    let found = locate(&lines, appid);
+    Ok(locate(&lines, path, key).key.map(|(_, v)| v))
+}
+
+/// Write one key of a block. Steam must be closed: it rewrites the file on exit.
+pub fn write_key(localconfig: &Path, path: &[&str], key: &str, value: &str) -> Result<(), String> {
+    let text = load(localconfig)?;
+    let lines: Vec<&str> = text.split('\n').collect();
+    let found = locate(&lines, path, key);
     let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     let tabs = |n: usize| "\t".repeat(n);
-    let depth = APPS_PATH.len() + 1; // depth of the game block contents
-    let value = value.trim().replace(['\r', '\n'], " ");
-    let kv = format!("{}\"LaunchOptions\"\t\t\"{}\"", tabs(depth), escape(&value));
+    let depth = path.len(); // depth of the block contents
+    let value = value.replace(['\r', '\n'], " ");
+    let kv = format!("{}\"{key}\"\t\t\"{}\"", tabs(depth), escape(&value));
 
-    if let Some((i, _)) = found.launch {
+    if let Some((i, _)) = found.key {
         // Keep the indentation as it was in the file.
         let indent: String = lines[i].chars().take_while(|c| c.is_whitespace()).collect();
-        out[i] = format!("{indent}\"LaunchOptions\"\t\t\"{}\"", escape(&value));
+        out[i] = format!("{indent}\"{key}\"\t\t\"{}\"", escape(&value));
     } else if value.is_empty() {
         return Ok(()); // nothing to remove
-    } else if let Some(i) = found.app_close {
+    } else if let Some(i) = found.close {
         out.insert(i, kv);
-    } else if let Some(i) = found.apps_close {
-        let block = [
-            format!("{}\"{appid}\"", tabs(depth - 1)),
-            format!("{}{{", tabs(depth - 1)),
-            kv,
-            format!("{}}}", tabs(depth - 1)),
-        ];
+    } else if let Some(i) = found.parent_close {
+        let block = [format!("{}\"{}\"", tabs(depth - 1), path[depth - 1]), format!("{}{{", tabs(depth - 1)), kv, format!("{}}}", tabs(depth - 1))];
         for (k, l) in block.into_iter().enumerate() {
             out.insert(i + k, l);
         }
@@ -212,7 +216,7 @@ pub fn write(localconfig: &Path, appid: u32, value: &str) -> Result<(), String> 
     crate::util::write_atomic(localconfig, out.join("\n").as_bytes()).map_err(|e| trf!("Не удалось записать настройки: {e}", "Could not write the settings: {e}"))?;
 
     // Check: read it back.
-    let back = read(localconfig, appid)?;
+    let back = read_key(localconfig, path, key)?.unwrap_or_default();
     if back != value {
         return Err(trf!("После записи прочиталось «{back}» вместо «{value}».", "After writing, \"{back}\" was read instead of \"{value}\"."));
     }
@@ -250,6 +254,15 @@ mod tests {
         assert_eq!(read(&p, 90).unwrap(), "-w 800");
         // The second apps section (wrong path) is untouched.
         assert!(fs::read_to_string(&p).unwrap().contains("\"wrong\""));
+        // Another key of a game, a block that is not there yet.
+        write_key(&p, &app_path("70"), "OverlayAppEnable", "0").unwrap();
+        assert_eq!(read_key(&p, &app_path("70"), "OverlayAppEnable").unwrap().as_deref(), Some("0"));
+        assert_eq!(read_key(&p, &SYSTEM, "EnableGameOverlay").unwrap(), None);
+        write_key(&p, &SYSTEM, "EnableGameOverlay", "1").unwrap();
+        write_key(&p, &SYSTEM, "EnableGameOverlay", "0").unwrap();
+        assert_eq!(read_key(&p, &SYSTEM, "EnableGameOverlay").unwrap().as_deref(), Some("0"));
+        assert_eq!(fs::read_to_string(&p).unwrap().matches("EnableGameOverlay").count(), 1);
+        assert_eq!(read(&p, 80).unwrap(), "-high");
         write(&p, 70, "").unwrap();
         assert_eq!(read(&p, 70).unwrap(), "");
     }

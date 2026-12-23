@@ -119,6 +119,24 @@ pub fn without_scripts(html: &str) -> String {
     out
 }
 
+/// The inside of a <div> whose opening tag has just ended: up to its own closing tag, not the first one.
+pub fn div_inside(html: &str) -> &str {
+    let (mut depth, mut at) = (1i32, 0);
+    while let Some(i) = html[at..].find('<').map(|i| at + i) {
+        let rest = &html[i..];
+        if rest.starts_with("<div") {
+            depth += 1;
+        } else if rest.starts_with("</div") {
+            depth -= 1;
+            if depth == 0 {
+                return &html[..i];
+            }
+        }
+        at = i + 1;
+    }
+    html
+}
+
 /// Text between two markers (first occurrence).
 pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let i = s.find(start)? + start.len();

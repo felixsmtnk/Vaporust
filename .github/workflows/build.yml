@@ -64,13 +64,13 @@ jobs:
             exit 1
           }
 
-      # The experimental own steamclient (vendor/steamclient, from SteamInRust): 64-bit games only.
+      # The experimental own steamclient (crates/steamclient): 64-bit games only.
       - name: Build the steamclient DLL
         if: matrix.arch == 'x64'
         shell: pwsh
         run: |
           $env:CARGO_TERM_COLOR = "never"
-          cargo build --release --locked --manifest-path vendor/steamclient/Cargo.toml --target-dir target/steamclient 2>&1 | Tee-Object -Variable log
+          cargo build --release --locked --manifest-path crates/steamclient/Cargo.toml --target-dir target/steamclient 2>&1 | Tee-Object -Variable log
           if ($LASTEXITCODE -ne 0) {
             $lines = $log | ForEach-Object { "$_" } | Where-Object { $_ -match '^\s*error' } | Select-Object -First 40
             "::error::$($lines -join '%0A')"
@@ -92,33 +92,15 @@ jobs:
             exit 1
           }
 
-      - name: Aurelia tests
+      # Our libraries: Steam, plugins, the trailer player, the steamclient DLL.
+      - name: Tests of the libraries
         if: matrix.arch == 'x64'
         shell: pwsh
         run: |
           $env:CARGO_TERM_COLOR = "never"
-          # Only the library (Vaporust does not use the Aurelia command-line program). Skipped: the checks
-          # of the Vulkan shader cache and of launch wrappers (gamemoderun etc.): Linux features that do
-          # not apply on Windows.
-          cargo test --release --locked --lib --manifest-path vendor/aurelia/Cargo.toml --target-dir target/aurelia `
-            -- --skip launch::shaders --skip precache_shaders --skip user_launch_options::tests::wrapper_must_exist 2>&1 | Tee-Object -Variable log
-          if ($LASTEXITCODE -ne 0) {
-            $lines = $log | ForEach-Object { "$_" } |
-              Where-Object { $_ -match 'FAILED|panicked|assertion|left:|right:|^error|failures:' } |
-              Select-Object -First 60
-            "::error::$($lines -join '%0A')"
-            exit 1
-          }
-
-      # The smaller bundled libraries: plugins, the trailer player, Steam's VDF format.
-      - name: Tests of the bundled libraries
-        if: matrix.arch == 'x64'
-        shell: pwsh
-        run: |
-          $env:CARGO_TERM_COLOR = "never"
-          cargo test --release --locked --target ${{ matrix.target }} -p plugins -p video -p vdf 2>&1 | Tee-Object -Variable log
+          cargo test --release --locked --target ${{ matrix.target }} -p vaporust-steam -p vaporust-plugins -p vaporust-video 2>&1 | Tee-Object -Variable log
           if ($LASTEXITCODE -eq 0) {
-            cargo test --release --locked --manifest-path vendor/steamclient/Cargo.toml --target-dir target/steamclient 2>&1 | Tee-Object -Variable log
+            cargo test --release --locked --manifest-path crates/steamclient/Cargo.toml --target-dir target/steamclient 2>&1 | Tee-Object -Variable log
           }
           if ($LASTEXITCODE -ne 0) {
             $lines = $log | ForEach-Object { "$_" } |

@@ -39,11 +39,11 @@ const PROXY_VARS: [&str; 7] = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_p
 /// Proxy variables that Vaporust itself added to its environment at start.
 static OUR_VARS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
 
-/// Put the proxy from the settings into the environment (Aurelia and this module read it from there).
+/// Put the proxy from the settings into the environment (the Steam library and this module read it from there).
 /// Called once in main, before any other thread starts.
 pub fn proxy_env() {
     let before: Vec<bool> = PROXY_VARS.iter().map(|v| std::env::var_os(v).is_some()).collect();
-    aurelia::core::net::install_proxy_env(&aurelia::core::config::load_proxy_config_blocking());
+    steam::core::net::install_proxy_env(&steam::core::config::LauncherConfig::load_blocking().unwrap_or_default().proxy);
     let ours = PROXY_VARS.iter().zip(before).filter(|(v, was)| !was && std::env::var_os(v).is_some()).map(|(v, _)| *v).collect();
     let _ = OUR_VARS.set(ours);
 }
@@ -160,15 +160,12 @@ fn reason(e: reqwest::Error) -> String {
 }
 
 /// Read the body in pieces, never keeping more than `max` bytes.
-async fn body(mut resp: reqwest::Response, max: usize, keep_going: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+async fn body(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
     if resp.content_length().is_some_and(|n| n > max as u64) {
         return Err("file too large".into());
     }
     let mut out = Vec::new();
     loop {
-        if !keep_going() {
-            return Err("cancelled".into());
-        }
         let Some(part) = resp.chunk().await.map_err(reason)? else { return Ok(out) };
         if out.len() + part.len() > max {
             return Err("file too large".into());
@@ -191,7 +188,7 @@ pub fn get_with(url: &str, headers: &[(&str, &str)], max: usize, keep_going: &dy
     // Tests use a local server.
     #[cfg(not(test))]
     check(&first)?;
-    RT.block_on(async {
+    let work = async {
         let mut cur = first.clone();
         for _ in 0..5 {
             let mut req = client.get(cur.clone());
@@ -213,9 +210,22 @@ pub fn get_with(url: &str, headers: &[(&str, &str)], max: usize, keep_going: &dy
                 return Err(format!("HTTP {}", status.as_u16()));
             }
             let mime = header("content-type");
-            return Ok((body(resp, max, keep_going).await?, mime));
+            return Ok((body(resp, max).await?, mime));
         }
         Err("too many redirects".into())
+    };
+    // Asked often: a server that stopped answering must not hold a download nobody needs.
+    let cancelled = async {
+        while keep_going() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    RT.block_on(async {
+        tokio::select! {
+            biased;
+            () = cancelled => Err("cancelled".into()),
+            r = work => r,
+        }
     })
 }
 
@@ -268,7 +278,7 @@ fn ask(client: &Result<reqwest::Client, String>, a: Ask) -> Result<Answer, Fail>
             let resp = req.send().await.map_err(|e| if e.is_timeout() { Fail::TimedOut } else { Fail::Other(reason(e)) })?;
             let status = resp.status().as_u16();
             let headers = resp.headers().iter().map(|(k, v)| (k.to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned())).collect();
-            Ok(Answer { status, headers, body: body(resp, a.max, &|| true).await.map_err(Fail::Other)? })
+            Ok(Answer { status, headers, body: body(resp, a.max).await.map_err(Fail::Other)? })
         };
         tokio::time::timeout(a.timeout, work).await.unwrap_or(Err(Fail::TimedOut))
     })
@@ -328,6 +338,16 @@ mod tests {
         let (port, _rx) = server(vec![a]);
         let r = get(&format!("http://127.0.0.1:{port}/x.png"), 100_000, &|| true);
         assert_eq!(r.unwrap_err(), "file too large");
+    }
+
+    /// A server that says nothing: the wait ends when the answer is not needed.
+    #[test]
+    fn silent_server_is_left() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/x", l.local_addr().unwrap().port());
+        let started = std::time::Instant::now();
+        assert_eq!(get(&url, 100, &|| started.elapsed().as_millis() < 300).unwrap_err(), "cancelled");
+        assert!(started.elapsed().as_secs() < 5);
     }
 
     #[test]

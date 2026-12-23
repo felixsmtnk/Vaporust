@@ -5,7 +5,7 @@
 
 use crate::webapi;
 use crate::theme::QuietImage;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 
 #[derive(Clone, Debug, Default)]
@@ -23,6 +23,8 @@ pub struct ProfileExtra {
     pub frame: Option<String>,
     pub animated_avatar: Option<String>,
     pub background: Option<String>,
+    /// The same background as a video (MP4), if it moves.
+    pub background_movie: Option<String>,
     pub groups: Vec<Group>,
     pub showcases: Vec<Showcase>,
     /// Profile right column counters: (caption, number, link) - badges, games, screenshots...
@@ -392,6 +394,7 @@ pub async fn load(client: &SteamClient, id: u64) -> Result<ProfileExtra, String>
         x.frame = item_url(&v["avatar_frame"], "image_small");
         x.animated_avatar = item_url(&v["animated_avatar"], "image_small");
         x.background = item_url(&v["profile_background"], "image_large");
+        x.background_movie = item_url(&v["profile_background"], "movie_mp4_small").or_else(|| item_url(&v["profile_background"], "movie_mp4"));
     }
     // Recent games come from the profile page itself (page.recent): no separate request.
     let web = webapi::web_session(client).await?;
@@ -442,10 +445,10 @@ pub fn avatar_with_frame(ui: &mut egui::Ui, avatar: &str, frame: Option<&str>, s
     let outer = size * 1.22;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(outer, outer), egui::Sense::hover());
     let inner = egui::Rect::from_center_size(rect.center(), egui::vec2(size, size));
-    egui::Image::new(avatar).paint_quiet(ui, inner);
-    if let Some(f) = frame {
-        egui::Image::new(f).paint_quiet(ui, rect);
+    if !crate::anim::paint(ui, avatar, inner) {
+        egui::Image::new(crate::imgload::still(avatar)).paint_quiet(ui, inner);
     }
+    crate::looks::frame_url(ui, inner, frame.unwrap_or_default());
 }
 
 #[cfg(test)]
@@ -479,12 +482,12 @@ mod tests {
     fn profile_extra_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let x = load(&c, me).await.unwrap();
             for u in [&x.animated_avatar, &x.frame, &x.background].into_iter().flatten() {
-                let r = crate::http::get(u, 20 << 20, &|| true);
+                let r = tokio::task::block_in_place(|| crate::http::get(u, 20 << 20, &|| true));
                 println!("{u} -> {:?}", r.map(|(b, mime)| (mime, b.len())));
             }
             println!(
@@ -550,9 +553,9 @@ mod counts_live {
     fn counts_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = super::SteamClient::new().unwrap();
+            let mut c = super::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let x = super::load(&c, me).await.unwrap();
             println!("counters: {:?}", x.counts.iter().map(|(l, n, _)| format!("{l}={n}")).collect::<Vec<_>>());
         });
@@ -566,9 +569,9 @@ mod counts_dump {
     fn counts_dump() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = super::SteamClient::new().unwrap();
+            let mut c = super::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let web = super::webapi::web_session(&c).await.unwrap();
             let html = web.get_text(&format!("https://steamcommunity.com/profiles/{me}/?l=russian")).await.unwrap();
             let dir = std::env::var("VAPORUST_DUMP").unwrap();
@@ -787,9 +790,9 @@ mod comment_html_live {
     fn comment_avatar_html() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap_or(0);
+            let me = c.steam_id().unwrap_or(0);
             let web = crate::webapi::web_session(&c).await.unwrap();
             let t = web.get_text(&format!("https://steamcommunity.com/comment/Profile/render/{me}/-1/?start=0&count=10")).await.unwrap();
             let j: serde_json::Value = serde_json::from_str(&t).unwrap();
@@ -810,9 +813,9 @@ mod friend_pages_live {
     fn friend_pages() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let mine = super::load(&c, me).await.unwrap();
             let mut ids = vec![me];
             ids.extend(mine.page.friends.iter().map(|f| f.steamid));
@@ -844,9 +847,9 @@ mod pages_dump_live {
         let dir = std::path::PathBuf::from(std::env::var("VAPORUST_DUMP").unwrap());
         let list = std::fs::read_to_string(std::env::var("VAPORUST_URLS").unwrap()).unwrap();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap().to_string();
+            let me = c.steam_id().unwrap().to_string();
             let web = crate::webapi::web_session(&c).await.unwrap();
             for (name, url) in list.lines().filter_map(|l| l.split_once(' ')) {
                 match web.get_text(&url.replace("{me}", &me)).await {
@@ -867,11 +870,11 @@ mod pages_dump_live {
         let dir = std::path::PathBuf::from(std::env::var("VAPORUST_DUMP").unwrap()).join("prof");
         std::fs::create_dir_all(&dir).unwrap();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let v = crate::webapi::get(&c, "ISteamUserOAuth/GetFriendList/v1", &[]).await.unwrap_or_default();
             let mut ids: Vec<u64> = v["friends"].as_array().into_iter().flatten().filter_map(|f| f["steamid"].as_str()?.parse().ok()).collect();
-            ids.insert(0, c.my_steam_id().unwrap());
+            ids.insert(0, c.steam_id().unwrap());
             println!("{} people", ids.len());
             let web = crate::webapi::web_session(&c).await.unwrap();
             for (i, id) in ids.iter().take(30).enumerate() {
@@ -892,9 +895,9 @@ mod showcase_html_live {
         let want = std::env::var("VAPORUST_NAME").unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let mine = super::load(&c, me).await.unwrap();
             let f = mine.page.friends.iter().find(|f| f.name == want).expect("no such friend");
             let web = crate::webapi::web_session(&c).await.unwrap();

@@ -15,10 +15,14 @@ pub enum Sort {
     LastPlayed,
     /// By size on disk (larger - higher).
     Size,
+    /// Newest first.
+    Release,
+    /// Best reviews first.
+    Score,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::Name, Sort::LastPlayed, Sort::Playtime, Sort::Size];
+    pub const ALL: [Sort; 6] = [Sort::Name, Sort::LastPlayed, Sort::Playtime, Sort::Size, Sort::Release, Sort::Score];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -26,6 +30,8 @@ impl Sort {
             Sort::Playtime => tr!("по времени в игре", "by playtime"),
             Sort::LastPlayed => tr!("недавно запущенные", "recently played"),
             Sort::Size => tr!("по размеру на диске", "by size on disk"),
+            Sort::Release => tr!("по дате выхода", "by release date"),
+            Sort::Score => tr!("по обзорам Steam", "by Steam review score"),
         }
     }
 }
@@ -71,6 +77,8 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Sound on a new message when the window is not active.
     pub notify_sound: bool,
+    /// The set of notification sounds (popup::sound::names), 1 - "Spark".
+    pub notify_voice: u8,
     /// Kinds without a sound (bits by popup kind: message, game, online, sale, download, Steam).
     pub notify_mute: u32,
     /// Notifications: the general checkbox and individual kinds.
@@ -107,8 +115,8 @@ pub struct Settings {
     pub resume_downloads: bool,
     /// The whole queue is held by the "Pause queue" button.
     pub queue_paused: bool,
-    /// Store price region (country code); None - by the IP of the Steam connection.
-    pub store_country: Option<String>,
+    /// Store price regions chosen by hand: SteamID64 -> country code. An account that is not here has the region of its wallet.
+    pub store_countries: std::collections::HashMap<u64, String>,
     /// IsThereAnyDeal API key for price history (the user's own, free); empty - not set.
     pub itad_key: String,
     /// Store pages with adult content open without asking ("Do not ask again").
@@ -143,13 +151,25 @@ pub struct Settings {
     pub direct_choice: std::collections::BTreeMap<u32, String>,
     /// Game download speed limit, KB/s (0 - unlimited).
     pub download_limit_kb: u64,
-    /// Proxy for Aurelia requests (http://host:port or socks5://...), empty - no proxy.
+    /// Proxy for requests (http://host:port or socks5://...), empty - no proxy.
     pub proxy: String,
     /// Commands before launch and after exit for each game (game properties -> "General").
     pub scripts: std::collections::BTreeMap<u32, crate::scripts::GameScripts>,
     /// Favorite friends (at the top of the list) and own notes about friends.
     /// The "What's new" shelf (news of own games) on the library home.
     pub whats_new: bool,
+    /// Games whose news are not wanted on the home shelf.
+    pub news_less: std::collections::BTreeSet<u32>,
+    /// Cover size in the library grid: 0 small, 1 normal, 2 large.
+    pub cover_size: u8,
+    /// The list of games is split by collections, as in Steam.
+    pub group_colls: bool,
+    /// Friends list: one line per friend.
+    pub friends_compact: bool,
+    /// Room effects from friends start by themselves.
+    pub room_effects: bool,
+    /// Pictures in the chat are shown at once (false - after a click).
+    pub chat_pictures: bool,
     /// Library home shelves in their order (rows.rs SHELF_KINDS or "coll:<id>"), editable as in Steam.
     pub shelves: Vec<String>,
     /// Normal Windows window frame instead of our own.
@@ -192,7 +212,12 @@ pub struct Settings {
     /// Turned-on plugins: id -> the permission keys approved when turning it on.
     pub plugins_on: std::collections::HashMap<String, Vec<String>>,
     pub trailer_volume: f32,
+    /// "Autoplay videos" on store pages, and whether the sound is off.
+    pub trailer_autoplay: bool,
+    pub trailer_muted: bool,
     pub animations: bool,
+    /// Performance: videos behind profiles and mini profiles.
+    pub profile_videos: bool,
     /// Game covers and backgrounds in the library.
     pub covers: bool,
     /// Memory saving: smaller images, smaller image cache.
@@ -226,6 +251,9 @@ pub struct Settings {
     pub staged: std::collections::BTreeMap<u32, String>,
     /// The language chosen in the "Install game" window: appid -> Steam language name (kept for resumes).
     pub install_lang: std::collections::BTreeMap<u32, String>,
+    /// "Game Servers": favorites and the servers joined last.
+    pub fav_servers: Vec<crate::servers::Server>,
+    pub server_history: Vec<crate::servers::Server>,
     /// Non-Steam games added with the "Add a game" button.
     pub custom_games: Vec<crate::custom::CustomGame>,
 }
@@ -273,6 +301,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             freeze_webhelper: true,
+            fav_servers: Vec::new(),
+            server_history: Vec::new(),
             freeze_soft: false,
             freeze_exit: false,
             steam_args: crate::local::DEFAULT_STEAM_ARGS.to_string(),
@@ -283,6 +313,7 @@ impl Default for Settings {
             persona: 7,
             close_to_tray: true,
             notify_sound: true,
+            notify_voice: 1,
             notify_mute: 0,
             notify_on: true,
             notify_msg: true,
@@ -303,7 +334,7 @@ impl Default for Settings {
             queue_paused: false,
             current_download: None,
             resume_downloads: true,
-            store_country: None,
+            store_countries: Default::default(),
             itad_key: String::new(),
             mature_ok: false,
             view: View::Grid,
@@ -324,6 +355,12 @@ impl Default for Settings {
             proxy: String::new(),
             scripts: Default::default(),
             whats_new: true,
+            news_less: Default::default(),
+            cover_size: 1,
+            group_colls: true,
+            friends_compact: false,
+            room_effects: true,
+            chat_pictures: true,
             shelves: vec!["recent".into(), "next".into()],
             system_frame: false,
             frame_checked: false,
@@ -345,7 +382,10 @@ impl Default for Settings {
             trailer_in_app: true,
             plugins_on: Default::default(),
             trailer_volume: 0.7,
+            trailer_autoplay: true,
+            trailer_muted: true,
             animations: true,
+            profile_videos: true,
             covers: true,
             economy: false,
             trim_memory: true,

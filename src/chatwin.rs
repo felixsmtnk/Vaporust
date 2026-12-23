@@ -5,6 +5,7 @@
 use crate::net::{Cmd, NetState, Shared};
 use crate::{anim, chatfmt};
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -148,6 +149,10 @@ pub fn show(ctx: &egui::Context, chat: &SharedChat, net: &Shared, tx: &Unbounded
 static REVEALED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// A link to a non-Steam site waiting for "Open?" confirmation.
 static PENDING_LINK: Mutex<Option<String>> = Mutex::new(None);
+
+/// Settings.room_effects and Settings.chat_pictures (the chat window has no access to the settings).
+pub static ROOM_EFFECTS: AtomicBool = AtomicBool::new(true);
+pub static PICTURES: AtomicBool = AtomicBool::new(true);
 
 pub fn image_revealed(url: &str) -> bool {
     REVEALED.lock().map(|v| v.iter().any(|u| u == url)).unwrap_or(false)
@@ -417,8 +422,8 @@ impl ChatWin {
             .map(|h| format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"));
         let my_avatar = net.my_id.and_then(|m| net.profiles.get(&m)).and_then(|p| p.as_ref().ok()).and_then(|p| p.avatar_url.clone());
         let (status, status_color) = match friend.as_ref() {
-            Some(f) if f.game_name.as_ref().is_some_and(|g| !g.is_empty()) => {
-                (trf!("В игре: {}", "In game: {}", f.game_name.clone().unwrap_or_default()), crate::theme::IN_GAME)
+            Some(f) if f.game_app_id.is_some_and(|a| a > 0) || f.game_name.as_ref().is_some_and(|g| !g.is_empty()) => {
+                (trf!("В игре: {}", "In game: {}", net.friend_game(f).unwrap_or_default()), crate::theme::IN_GAME)
             }
             Some(f) if f.persona_state.unwrap_or(0) == 0 => (tr!("не в сети", "offline").to_string(), crate::theme::OFFLINE),
             Some(f) if matches!(f.persona_state, Some(3 | 4)) => (tr!("отошел", "away").to_string(), crate::theme::ONLINE),
@@ -495,15 +500,9 @@ impl ChatWin {
             .show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 let (ar, _) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
-                match &friend_avatar {
-                    Some(u) => {
-                        egui::Image::new(u.as_str()).rounding(3.0).paint_at(ui, ar);
-                    }
-                    None => {
-                        ui.painter().rect_filled(ar, 3.0, crate::theme::CARD());
-                    }
-                }
+                crate::looks::face(ui, ar, self.id, friend_avatar.as_deref().unwrap_or(""));
                 ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(1.5_f32, status_color));
+                crate::looks::frame(ui, ar, self.id);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.label(egui::RichText::new(crate::richtext::fix(ui, &self.name)).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
@@ -650,14 +649,8 @@ impl ChatWin {
                             ui.style_mut().interaction.selectable_labels = false;
                             let (ar, _) = ui.allocate_exact_size(egui::vec2(32.0, if new_group { 32.0 } else { 1.0 }), egui::Sense::hover());
                             if new_group {
-                                match avatar {
-                                    Some(u) => {
-                                        egui::Image::new(u.as_str()).rounding(3.0).paint_at(ui, ar);
-                                    }
-                                    None => {
-                                        ui.painter().rect_filled(ar, 3.0, crate::theme::CARD());
-                                    }
-                                }
+                                let who = if l.from_self { net.my_id.unwrap_or(0) } else { self.id };
+                                crate::looks::person(ui, ar, who, avatar.map_or("", |u| u.as_str()));
                             }
                             ui.vertical(|ui| {
                                 if new_group {
@@ -749,7 +742,7 @@ impl ChatWin {
                     chatfmt::parse(&l.text).into_iter().find(|s| matches!(s, chatfmt::Seg::RoomEffect(_)))
                 {
                     // Without animations (setting) the effect does not start by itself; "Replay effect" works.
-                    if crate::imgload::animations() {
+                    if crate::imgload::animations() && ROOM_EFFECTS.load(Ordering::Relaxed) {
                         self.effect = crate::effects::Effect::new(&kind);
                     }
                 }
@@ -881,10 +874,10 @@ mod history_live {
     fn older_history_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let friends = c.collect_friends(std::time::Duration::from_secs(5)).await.unwrap();
-            for f in friends.iter().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1) {
+            let friends = crate::net::livetests::live::friends(&c).await;
+            for f in friends.iter() {
                 let (first, more) = c.chat_history(f.steam_id, 50, None).await.unwrap();
                 if first.len() < 50 || !more {
                     continue;

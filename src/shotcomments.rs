@@ -3,7 +3,7 @@
 
 use crate::net::{Cmd, NetState};
 use crate::{webapi, LauncherApp};
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 
 /// "Like" (or remove the vote).

@@ -1,5 +1,5 @@
 //! Portable mode: if a `portable.txt` file lies next to vaporust.exe, all data
-//! (Vaporust settings and Aurelia's login session) is kept in the `VaporustData` folder next to
+//! (Vaporust settings and the login) is kept in the `VaporustData` folder next to
 //! the exe, not in the Windows profile. There is no switch in settings yet (postponed, 2026-11-12):
 //! the mode is enabled only manually with portable.txt; the login is encrypted with a Windows key as usual.
 
@@ -28,7 +28,7 @@ pub fn normal_dir() -> Option<PathBuf> {
     eframe::storage_dir("Vaporust")
 }
 
-/// Call at the very start of main: in portable mode point Aurelia to its own folder.
+/// Call at the very start of main: in portable mode point the Steam library to its own folder.
 /// Returns the path to the Vaporust settings file (app.ron) for eframe, or None.
 pub fn init() -> Option<PathBuf> {
     if !enabled() {
@@ -37,7 +37,7 @@ pub fn init() -> Option<PathBuf> {
     let dir = data_dir()?;
     let aurelia = dir.join("aurelia");
     let _ = std::fs::create_dir_all(&aurelia);
-    // Aurelia reads the environment variable on every access to its folder.
+    // The library reads the environment variable on every access to its folder.
     std::env::set_var("AURELIA_CONFIG_DIR", &aurelia);
     Some(dir.join("app.ron"))
 }

@@ -114,7 +114,7 @@ fn broken_appmanifest() {
         let _ = crate::local::installed_depots(&p);
         let _ = crate::local::installed_depot_sizes(&p);
         let _ = crate::local::shared_depots(&p);
-        let _ = crate::local::acf_buildid(&p);
+        let _ = crate::local::acf_top(&p, "buildid");
         let _ = crate::local::acf_top(&p, "installdir");
     }
     // An intact file is read correctly.
@@ -124,7 +124,7 @@ fn broken_appmanifest() {
     assert_eq!(info.size_on_disk, 1000);
     assert_eq!(info.user_language, "english");
     assert_eq!(crate::local::installed_depots(&p).get(&1), Some(&111));
-    assert_eq!(crate::local::acf_buildid(&p).as_deref(), Some("42"));
+    assert_eq!(crate::local::acf_top(&p, "buildid").as_deref(), Some("42"));
 }
 
 #[test]

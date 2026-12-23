@@ -1,7 +1,7 @@
 //! "Recent players" (as in Steam: Friends -> Recent players): who you played with recently
 //! in online games. Source - the page steamcommunity.com/profiles/<me>/friends/coplay.
 
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 
 /// A game and the people you played it with.
 #[derive(Clone, Debug, Default)]
@@ -185,9 +185,9 @@ mod live {
         let path = std::env::var("VAPORUST_DUMP").unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let web = crate::webapi::web_session(&c).await.unwrap();
             let t = web.get_text(&format!("https://steamcommunity.com/profiles/{me}/friends/coplay?l=russian")).await.unwrap();
             std::fs::write(&path, &t).unwrap();

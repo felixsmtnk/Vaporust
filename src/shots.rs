@@ -490,7 +490,7 @@ fn shot_tile(ui: &mut egui::Ui, size: egui::Vec2, url: &str) -> egui::Response {
 
 /// Download a cloud screenshot to Pictures\Vaporust\<game>.
 fn download(
-    s: aurelia::steam_client::CloudScreenshot,
+    s: steam::steam_client::CloudScreenshot,
     status: Arc<Mutex<String>>,
     rescan: Arc<std::sync::atomic::AtomicBool>,
     ctx: egui::Context,
@@ -553,11 +553,11 @@ mod friend_live {
     fn friend_shots_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let friends = c.collect_friends(std::time::Duration::from_secs(5)).await.unwrap();
+            let friends = crate::net::livetests::live::friends(&c).await;
             let mut any = false;
-            for f in friends.iter().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).take(8) {
+            for f in friends.iter().take(8) {
                 match c.user_screenshots(f.steam_id, 0, 1, 50).await {
                     Ok((total, v)) => {
                         any |= !v.is_empty();

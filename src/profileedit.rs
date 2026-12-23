@@ -4,7 +4,7 @@
 
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,7 +74,7 @@ pub fn parse(html: &str) -> Option<ProfileEdit> {
 }
 
 pub async fn load(c: &SteamClient) -> Result<ProfileEdit, String> {
-    let me = c.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
+    let me = c.steam_id().ok_or(tr!("нет входа", "not logged in"))?;
     let web = crate::webapi::web_session(c).await?;
     let t = web.get_text(&format!("https://steamcommunity.com/profiles/{me}/edit/info?l={}", crate::lang::steam())).await.map_err(|e| format!("{e:#}"))?;
     parse(&t).ok_or_else(|| tr!("Steam не отдал данные профиля.", "Steam did not return the profile data.").to_string())
@@ -93,7 +93,7 @@ fn check(status: u16, body: &str) -> Result<(), String> {
 
 /// Save name, URL, "about me", location.
 pub async fn save(c: &SteamClient, e: &ProfileEdit) -> Result<(), String> {
-    let me = c.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
+    let me = c.steam_id().ok_or(tr!("нет входа", "not logged in"))?;
     let web = crate::webapi::web_session(c).await?;
     let fields = [
         ("sessionID", web.sessionid().to_string()),
@@ -123,7 +123,7 @@ pub async fn save(c: &SteamClient, e: &ProfileEdit) -> Result<(), String> {
 
 /// Privacy settings.
 pub async fn save_privacy(c: &SteamClient, p: &Privacy) -> Result<(), String> {
-    let me = c.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
+    let me = c.steam_id().ok_or(tr!("нет входа", "not logged in"))?;
     let web = crate::webapi::web_session(c).await?;
     let privacy = serde_json::json!({
         "PrivacyProfile": p.profile,
@@ -145,7 +145,7 @@ pub async fn save_privacy(c: &SteamClient, p: &Privacy) -> Result<(), String> {
 
 /// Upload a new avatar (jpg/png, like "Upload avatar" on the site).
 pub async fn upload_avatar(c: &SteamClient, path: &std::path::Path) -> Result<(), String> {
-    let me = c.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
+    let me = c.steam_id().ok_or(tr!("нет входа", "not logged in"))?;
     let bytes = crate::util::read_limited(path, 1 << 20)
         .map_err(|e| e.to_string())?
         .ok_or(tr!("Файл больше 1 МБ: Steam такой аватар не примет.", "The file is over 1 MB: Steam does not accept such an avatar."))?;
@@ -609,7 +609,7 @@ mod live {
     fn profile_edit_load_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let e = super::load(&c).await.unwrap();
             println!("has name: {}, summary: {} chars, avatar: {}, profile privacy: {}", !e.persona.is_empty(), e.summary.chars().count(), !e.avatar_hash.is_empty(), e.privacy.profile);
@@ -625,9 +625,9 @@ mod keys_live {
     fn profile_edit_keys_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let web = crate::webapi::web_session(&c).await.unwrap();
             let t = web.get_text(&format!("https://steamcommunity.com/profiles/{me}/edit/info?l=english")).await.unwrap();
             let i = t.find("data-profile-edit=\"").unwrap() + "data-profile-edit=\"".len();

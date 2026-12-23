@@ -1,6 +1,10 @@
 //! Game files: installing, downloading progress, changing the language, uninstalling a game that shares its folder.
 
 use super::*;
+use steam::core::error::{classify, ErrorKind};
+use steam::core::paths::remove_files;
+use steam::steam_client::{Job, Phase};
+use std::path::Path;
 
 #[allow(non_snake_case)]
 pub(crate) fn CANCELLED() -> &'static str {
@@ -23,98 +27,93 @@ pub(crate) async fn run_install(
     // If the download was hidden from Steam (pause/cancel) - put the appmanifest back.
     crate::local::unstash_manifest(&library, appid);
     set_install(st, ctx, |i| i.stage = tr!("Узнаю размер игры...", "Checking the game size...").into());
-    let est = client
-        .estimate_install_size(appid, DepotPlatform::Windows, &aurelia::steam_client::DlcSelection::All)
+    let size = client
+        .estimate_install_size(appid, language.as_deref())
         .await
         .map_err(|e| trf!("Не удалось узнать размер игры: {e:#}", "Could not get the game size: {e:#}"))?;
     // What is already downloaded (resuming an install) needs no space.
     let game_files = crate::local::installed_size(&library, appid);
-    if let Some(e) = space_error(est.disk_size, game_files, crate::local::free_space(&library)) {
+    if let Some(e) = space_error(size, game_files, crate::local::free_space(&library)) {
         return Err(e);
     }
-    set_install(st, ctx, |i| i.total = est.disk_size);
+    set_install(st, ctx, |i| i.total = size);
     if abort.load(Ordering::Relaxed) {
         return Err(CANCELLED().into());
     }
-
-    let state = Arc::new(RwLock::new(DownloadState::default()));
-    // We replace Aurelia's cancel flag with ours so the "Cancel" button works immediately.
-    if let Ok(mut s) = state.write() {
-        s.abort_signal = abort.clone();
-    }
-    let opts = InstallOptions {
-        library_override: Some(library.to_string_lossy().into_owned()),
-        language,
-        ..Default::default()
-    };
-    let rx = client
-        .install_game(appid, DepotPlatform::Windows, opts, state)
-        .await
-        .map_err(|e| trf!("Не удалось начать установку: {e:#}", "Could not start the installation: {e:#}"))?;
-    drain_progress(rx, &abort, CANCELLED(), st, ctx).await
+    let job = Arc::new(Job::new(abort));
+    let options = InstallOptions { library, language, ..Default::default() };
+    watch(client.install_game(appid, options, &job), &job, CANCELLED(), st, ctx).await
 }
 
-/// Common Aurelia progress loop (install, file verification, move): updates the progress
-/// bar at the bottom of the window, computes speed. `cancelled` - text for a cancellation.
-pub(crate) async fn drain_progress(
-    mut rx: tokio::sync::mpsc::Receiver<aurelia::core::models::DownloadProgress>,
-    abort: &Arc<AtomicBool>,
+/// Why an operation on files failed, in words for the user.
+pub(crate) fn explain(e: &anyhow::Error) -> String {
+    match classify(e).kind {
+        ErrorKind::DiskFull => tr!("На диске не хватает места.", "There is not enough space on the disk.").into(),
+        ErrorKind::SteamRunning => tr!("Steam открыт. Закройте его и попробуйте снова.", "Steam is open. Close it and try again.").into(),
+        ErrorKind::SteamDownloading => tr!("Эту игру сейчас качает сам Steam.", "Steam itself is downloading this game now.").into(),
+        ErrorKind::SharedFolder => tr!(
+            "В этой папке лежат файлы и других игр, поэтому отдельно ее не перенести: другие игры перестали бы запускаться.",
+            "Other games have files in this folder too, so it cannot be moved alone: the other games would stop working."
+        )
+        .into(),
+        ErrorKind::AlreadyInstalled => tr!("В этой библиотеке уже есть папка или запись этой игры.", "This library already has a folder or a record of this game.").into(),
+        ErrorKind::SteamConfigMismatch => tr!(
+            "Файлы новые, но у этой игры есть настройки, которые понимает только Steam. Обновите ее через Steam.",
+            "The files are current, but this game has settings only Steam understands. Update it through Steam."
+        )
+        .into(),
+        ErrorKind::Offline | ErrorKind::NetworkTimeout | ErrorKind::Timeout => trf!("Нет связи со Steam: {e:#}", "No connection to Steam: {e:#}"),
+        _ => trf!("Ошибка: {e:#}", "Error: {e:#}"),
+    }
+}
+
+/// Wait for an operation of the library and show how it goes. `cancelled` is the text for a cancelled one.
+pub(crate) async fn watch(
+    work: impl std::future::Future<Output = anyhow::Result<()>>,
+    job: &Job,
     cancelled: &str,
     st: &Shared,
     ctx: &egui::Context,
 ) -> Result<(), String> {
-    // Speed: measured every ~2 s with smoothing.
-    let mut last: Option<(Instant, u64)> = None;
-    let mut speed = 0.0f64;
-    while let Some(p) = rx.recv().await {
-        match p.state {
-            DownloadProgressState::Queued => {
-                set_install(st, ctx, |i| i.stage = tr!("Подготовка загрузки...", "Preparing the download...").into());
+    let mut work = std::pin::pin!(work);
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    // The speed is measured over two seconds and smoothed.
+    let (mut since, mut had, mut speed) = (Instant::now(), 0, 0.0);
+    let mut phase = Phase::Preparing;
+    loop {
+        tokio::select! {
+            done = &mut work => {
+                return done.map_err(|e| if job.aborted() { cancelled.into() } else { explain(&e) });
             }
-            DownloadProgressState::Downloading
-            | DownloadProgressState::Verifying
-            | DownloadProgressState::Moving => {
-                let net_bytes = p.bytes_downloaded.saturating_sub(p.reused_bytes);
-                let now = Instant::now();
-                match last {
-                    Some((t, b)) if now.duration_since(t) >= Duration::from_secs(2) => {
-                        let secs = now.duration_since(t).as_secs_f64();
-                        let inst = net_bytes.saturating_sub(b) as f64 / secs;
-                        speed = if speed == 0.0 { inst } else { speed * 0.6 + inst * 0.4 };
-                        last = Some((now, net_bytes));
-                    }
-                    None => last = Some((now, net_bytes)),
-                    _ => {}
-                }
-                let stage = match p.state {
-                    DownloadProgressState::Verifying => tr!("Проверка файлов", "Verifying files"),
-                    DownloadProgressState::Moving => tr!("Перенос файлов", "Moving files"),
-                    _ => tr!("Загрузка", "Download"),
-                };
-                set_install(st, ctx, |i| {
-                    i.stage = stage.into();
-                    i.done = p.bytes_downloaded;
-                    if p.total_bytes > 0 {
-                        i.total = p.total_bytes;
-                    }
-                    i.speed = speed;
-                });
-            }
-            DownloadProgressState::Completed => return Ok(()),
-            DownloadProgressState::Failed => {
-                return Err(if abort.load(Ordering::Relaxed) {
-                    cancelled.into()
-                } else {
-                    trf!("Ошибка: {}", "Error: {}", p.current_file)
-                });
-            }
+            _ = tick.tick() => {}
         }
+        let fetched = job.fetched();
+        if job.phase() != phase || fetched < had {
+            (phase, since, had) = (job.phase(), Instant::now(), fetched);
+        }
+        let passed = since.elapsed().as_secs_f64();
+        if passed >= 2.0 {
+            let now = (fetched - had) as f64 / passed;
+            speed = if speed == 0.0 { now } else { speed * 0.6 + now * 0.4 };
+            (since, had) = (Instant::now(), fetched);
+        }
+        let stage = match phase {
+            Phase::Preparing => tr!("Подготовка загрузки...", "Preparing the download..."),
+            Phase::Downloading => tr!("Загрузка", "Download"),
+            Phase::Verifying => tr!("Проверка файлов", "Verifying files"),
+            Phase::Moving => tr!("Перенос файлов", "Moving files"),
+        };
+        set_install(st, ctx, |i| {
+            i.stage = stage.into();
+            if phase != Phase::Preparing {
+                i.done = job.done();
+                i.speed = speed;
+            }
+            if job.total() > 0 {
+                i.total = job.total();
+            }
+        });
     }
-    Err(if abort.load(Ordering::Relaxed) {
-        cancelled.into()
-    } else {
-        tr!("Операция прервалась без результата.", "The operation stopped without a result.").into()
-    })
 }
 
 /// A long operation on a game in the `install` slot (one at a time): progress bar at the bottom,
@@ -175,26 +174,22 @@ pub(crate) fn load_props(client: &SteamClient, appid: u32, st: &Shared, ctx: &eg
     {
         let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
         spawn_session(async move {
-            let r = c.fetch_game_languages(appid).await.map_err(es);
-            set(&st, &ctx, Box::new(move |p| p.languages = Some(r)));
-        });
-    }
-    {
-        let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-        spawn_session(async move {
+            let info = c.app_info(appid).await.map_err(es);
+            let languages = info.as_ref().map(|i| i.languages()).map_err(Clone::clone);
             // Steam does not show private (password) branches anyway until they are unlocked.
-            let r = c
-                .branches_detailed(appid)
-                .await
-                .map(|v| {
-                    let mut v: Vec<_> = v.into_iter().filter(|b| !b.2).map(|b| (b.0, b.1)).collect();
-                    if !v.iter().any(|b| b.0 == "public") {
-                        v.push(("public".into(), None));
-                    }
-                    v
-                })
-                .map_err(es);
-            set(&st, &ctx, Box::new(move |p| p.branches = Some(r)));
+            let branches = info.as_ref().map_err(Clone::clone).map(|i| {
+                let mut all: Vec<_> =
+                    i.branches().into_iter().filter(|b| !b.private).map(|b| (b.name, Some(b.description).filter(|d| !d.is_empty()))).collect();
+                if !all.iter().any(|b| b.0 == "public") {
+                    all.push(("public".into(), None));
+                }
+                all
+            });
+            let depots = info.as_ref().map(|i| i.depots().into_iter().map(|d| (d.id, d)).collect()).map_err(Clone::clone);
+            let rules = info.as_ref().map(|i| i.cloud_rules()).unwrap_or_default();
+            set(&st, &ctx, Box::new(move |p| {
+                (p.languages, p.branches, p.depots, p.cloud_rules) = (Some(languages), Some(branches), Some(depots), Some(rules));
+            }));
         });
     }
     {
@@ -207,115 +202,98 @@ pub(crate) fn load_props(client: &SteamClient, appid: u32, st: &Shared, ctx: &eg
     {
         let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
         spawn_session(async move {
-            let r = c.depot_descriptions(appid).await.map_err(es);
-            set(&st, &ctx, Box::new(move |p| p.depots = Some(r)));
-        });
-    }
-    {
-        let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-        spawn_session(async move {
-            let r = async {
-                if let Ok(q) = c.cloud_quota(appid).await {
-                    set(&st, &ctx, Box::new(move |p| p.cloud_quota = Some(q)));
-                }
-                let cloud = c.cloud_client().map_err(es)?;
-                let ufs = c.fetch_ufs_config(appid).await.unwrap_or_default();
-                let paths = (ufs.root_overrides, cloud.steam_id());
-                let st2 = st.clone();
-                set(&st2, &ctx, Box::new(move |p| p.cloud_paths = Some(paths)));
-                let mut files = cloud.get_file_list(appid).await.map_err(es)?;
-                files.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
-                Ok(files
-                    .into_iter()
-                    .map(|f| CloudFile { name: f.filename, size: f.size, time: f.timestamp })
-                    .collect())
+            if let Ok(q) = c.cloud_quota(appid).await {
+                set(&st, &ctx, Box::new(move |p| p.cloud_quota = Some(q)));
             }
-            .await;
+            let r = cloud_files(&c, appid).await;
             set(&st, &ctx, Box::new(move |p| p.cloud = Some(r)));
         });
     }
 }
 
+/// Saves of the game in the cloud, new ones first.
+pub(crate) async fn cloud_files(c: &SteamClient, appid: u32) -> Result<Vec<CloudFile>, String> {
+    let mut files = c.cloud_saves(appid).await.map_err(es)?;
+    files.sort_by_key(|f| std::cmp::Reverse(f.time));
+    Ok(files.into_iter().map(|f| CloudFile { name: f.name, size: f.size, time: f.time }).collect())
+}
+
+/// The appmanifest of an installed game: in the libraries Steam lists.
+pub(crate) async fn installed_manifest(appid: u32) -> Option<PathBuf> {
+    let name = format!("appmanifest_{appid}.acf");
+    steam::library::all_library_roots().await.into_iter().map(|root| root.join("steamapps").join(&name)).find(|p| p.is_file())
+}
+
 pub(crate) async fn load_dlc(c: &SteamClient, appid: u32) -> Result<Vec<DlcRow>, String> {
-    let ext = c.get_extended_app_info(appid).await.map_err(|e| format!("{e:#}"))?;
-    let states = c.dlc_states(appid, &ext.dlcs).await.map_err(|e| format!("{e:#}"))?;
+    let states = c.dlc_states(appid, installed_manifest(appid).await.as_deref()).await.map_err(es)?;
     Ok(states
         .into_iter()
         .map(|s| DlcRow { app_id: s.app_id, owned: s.owned, installed: s.installed, disabled: s.disabled })
         .collect())
 }
 
-/// After an Aurelia update: restore the original appmanifest (language, SharedDepots, InstallScripts...)
-/// and, if the update succeeded, write the new depot versions and build from Aurelia's file into it.
-pub fn merge_after_update(acf: &std::path::Path, original: &str, ok: bool) -> Result<(), String> {
-    let updated = crate::local::installed_depots(acf);
-    let build = crate::local::acf_buildid(acf);
-    crate::util::write_atomic(acf, original.as_bytes())
-        .map_err(|e| trf!("Не удалось вернуть файл игры: {e}", "Could not restore the game file: {e}"))?;
-    if ok {
-        crate::local::write_depot_versions(acf, &updated, build.as_deref(), 4)?;
-    }
-    Ok(())
+/// Files of one version of a depot, as paths in the folder of the game.
+async fn depot_files(c: &SteamClient, app: u32, depot: u32, manifest: u64) -> Result<Vec<String>, String> {
+    c.depot_files(app, depot, manifest)
+        .await
+        .map_err(|e| trf!("список файлов хранилища {depot}: {e:#}", "file list of depot {depot}: {e:#}"))
 }
 
 /// Language change without Steam. `lang` - the new language (as in UserConfig: "russian", "english"...).
 ///
 /// 1. Old-language depots are removed from appmanifest; if there were any - file verification
 ///    (the old language may have overwritten base files - verification restores the originals).
-/// 2. Own new-language depots are downloaded (explicitly with a version: otherwise Aurelia takes only English).
+/// 2. Own new-language depots are downloaded.
 ///    Shared new-language depots (depotfromapp) - only as a link in SharedDepots, if the owner game
 ///    is already installed in the same library and has the depot; otherwise refused (Steam can do it).
-/// 3. The original appmanifest is restored (Aurelia writes its own from scratch) and edited: depots, language
-///    in UserConfig and MountedConfig, StateFlags 4.
+/// 3. The original appmanifest is restored and edited: depots, language in UserConfig and MountedConfig,
+///    StateFlags 4.
 pub async fn switch_language(
     c: &SteamClient,
     appid: u32,
-    acf: &std::path::Path,
+    acf: &Path,
     lang: &str,
     abort: &Arc<AtomicBool>,
     st: &Shared,
     ctx: &egui::Context,
 ) -> Result<(), String> {
-    let new_state = || {
-        let s = Arc::new(RwLock::new(DownloadState::default()));
-        if let Ok(mut w) = s.write() {
-            w.abort_signal = abort.clone();
-        }
-        s
-    };
     use crate::local;
+    let job = Arc::new(Job::new(abort.clone()));
     let info = local::read_acf(acf);
     let branch = if info.user_beta.is_empty() { "public".to_string() } else { info.user_beta.clone() };
-    let depots = c
-        .language_depots(appid, &branch)
+    let about = c
+        .app_info(appid)
         .await
         .map_err(|e| trf!("Не удалось узнать языковые файлы игры: {e:#}", "Could not get the game's language files: {e:#}"))?;
+    let depots: Vec<_> = about.depots().into_iter().filter(|d| !d.language.is_empty()).collect();
     let library = acf.parent().and_then(|p| p.parent()).ok_or(tr!("Не найдена папка библиотеки", "Library folder not found"))?.to_path_buf();
     let installed = local::installed_depots(acf);
     let shared = local::shared_depots(acf);
-    let lang_of = |d: u32| depots.iter().find(|x| x.0 == d).map(|x| x.1.clone());
-    let windows_ok = |os: &Option<String>| os.as_ref().is_none_or(|o| o.to_lowercase().contains("windows"));
+    let of_other_language = |d: &u32| depots.iter().any(|x| x.id == *d && x.language != lang);
 
     let mut edit = local::DepotEdit::default();
     // Old language: own depots - remove (with file verification), shared - remove the link.
-    edit.remove_installed = installed.keys().copied().filter(|d| lang_of(*d).is_some_and(|l| l != lang)).collect();
-    edit.remove_shared = shared.keys().copied().filter(|d| lang_of(*d).is_some_and(|l| l != lang)).collect();
+    edit.remove_installed = installed.keys().copied().filter(of_other_language).collect();
+    edit.remove_shared = shared.keys().copied().filter(of_other_language).collect();
     // New language.
-    let mut new_own: Vec<(u32, u64)> = Vec::new();
-    for (d, l, os, from, dlc, manifest) in &depots {
-        if l != lang || dlc.is_some() || !windows_ok(os) || installed.contains_key(d) || shared.contains_key(d) {
+    let mut new_own: Vec<u32> = Vec::new();
+    for depot in &depots {
+        let d = &depot.id;
+        // The game itself may stand where a DLC would.
+        let of_dlc = depot.dlc != 0 && depot.dlc != appid;
+        if depot.language != lang || of_dlc || !depot.for_windows() || installed.contains_key(d) || shared.contains_key(d) {
             continue;
         }
-        match from {
+        match depot.from_app {
             None => {
-                let m = manifest.ok_or(trf!("Нет версии языкового хранилища {d} на ветке {branch}", "No version of language depot {d} on branch {branch}"))?;
-                new_own.push((*d, m));
+                depot.manifest(&branch).ok_or_else(|| trf!("Нет версии языкового хранилища {d} на ветке {branch}", "No version of language depot {d} on branch {branch}"))?;
+                new_own.push(*d);
             }
             Some(owner) => {
                 // Shared depot: fits only if the owner game is next to it and has it installed.
                 let owner_acf = library.join("steamapps").join(format!("appmanifest_{owner}.acf"));
                 if local::installed_depots(&owner_acf).contains_key(d) {
-                    edit.add_shared.push((*d, *owner));
+                    edit.add_shared.push((*d, owner));
                 } else {
                     return Err(trf!(
                         "Этот язык ставится вместе с другой игрой (appid {owner}), которой нет в этой библиотеке \
@@ -331,6 +309,12 @@ pub async fn switch_language(
     let restore = |t: &str| -> Result<(), String> {
         crate::util::write_atomic(acf, t.as_bytes()).map_err(|e| trf!("Не удалось вернуть файл игры: {e}", "Could not restore the game file: {e}"))
     };
+    // Some files are gone or not there yet. The old record with the new language chosen means "update
+    // needed": the next try (or Steam) removes the old language and checks everything again.
+    let unfinished = || {
+        restore(&original)?;
+        local::set_user_config(acf, "language", lang)
+    };
 
     // 1. Remove the old language and verify files.
     if !edit.remove_installed.is_empty() {
@@ -342,15 +326,9 @@ pub async fn switch_language(
         local::edit_depot_lists(acf, &local::DepotEdit { remove_installed: edit.remove_installed.clone(), ..Default::default() })?;
         text = std::fs::read_to_string(acf).map_err(|e| trf!("Не удалось прочитать файл игры: {e}", "Could not read the game file: {e}"))?;
         set_install(st, ctx, |i| i.stage = tr!("Проверка файлов (после смены языка)", "Verifying files (after the language change)").into());
-        let res = match c.verify_game(appid, new_state()).await {
-            Ok(rx) => drain_progress(rx, abort, tr!("Смена языка отменена.", "Language change cancelled."), st, ctx).await,
-            Err(e) => Err(trf!("Не удалось начать проверку: {e:#}", "Could not start the verification: {e:#}")),
-        };
+        let res = watch(c.verify_game(acf, &job), &job, tr!("Смена языка отменена.", "Language change cancelled."), st, ctx).await;
         if let Err(e) = res {
-            // Some files are gone or not checked yet. The old record with the new language chosen means
-            // "update needed": the next try (or Steam) removes the old language and checks everything again.
-            restore(&original)?;
-            local::set_user_config(acf, "language", lang)?;
+            unfinished()?;
             return Err(e);
         }
         restore(&text)?;
@@ -358,24 +336,22 @@ pub async fn switch_language(
 
     // 2. Download own new-language depots.
     if !new_own.is_empty() {
-        let opts = InstallOptions {
-            library_override: Some(library.to_string_lossy().into_owned()),
-            filter_depots: Some(new_own.iter().map(|(d, _)| *d as u64).collect()),
-            manifest_overrides: Some(new_own.iter().copied().collect()),
+        let options = InstallOptions {
+            library: library.clone(),
+            language: Some(lang.to_string()),
+            only: Some(new_own.clone()),
             branch: Some(branch.clone()).filter(|b| b != "public"),
             ..Default::default()
         };
-        let rx = c
-            .install_game(appid, DepotPlatform::Windows, opts, new_state())
-            .await
-            .map_err(|e| trf!("Не удалось начать загрузку языка: {e:#}", "Could not start downloading the language: {e:#}"))?;
-        let res = drain_progress(rx, abort, tr!("Смена языка отменена.", "Language change cancelled."), st, ctx).await;
-        let sizes = local::installed_depot_sizes(acf);
-        let got = local::installed_depots(acf);
+        let res = watch(c.install_game(appid, options, &job), &job, tr!("Смена языка отменена.", "Language change cancelled."), st, ctx).await;
+        if let Err(e) = res {
+            unfinished()?;
+            return Err(e);
+        }
+        let (got, sizes) = (local::installed_depots(acf), local::installed_depot_sizes(acf));
         restore(&text)?;
-        res?;
-        for (d, _) in &new_own {
-            let m = *got.get(d).ok_or(trf!("Языковое хранилище {d} не скачалось", "Language depot {d} was not downloaded"))?;
+        for d in &new_own {
+            let m = *got.get(d).ok_or_else(|| trf!("Языковое хранилище {d} не скачалось", "Language depot {d} was not downloaded"))?;
             edit.add_installed.push((*d, m, sizes.get(d).copied().unwrap_or(0)));
         }
     }
@@ -393,8 +369,8 @@ pub async fn switch_language(
 pub(crate) async fn remove_language_files(
     c: &SteamClient,
     appid: u32,
-    acf: &std::path::Path,
-    library: &std::path::Path,
+    acf: &Path,
+    library: &Path,
     installed: &std::collections::BTreeMap<u32, u64>,
     shared: &std::collections::BTreeMap<u32, u32>,
     removed: &[u32],
@@ -409,42 +385,30 @@ pub(crate) async fn remove_language_files(
         .filter(|d| !d.is_empty())
         .ok_or(tr!("нет installdir", "no installdir"))?;
     let game_dir = library.join("steamapps").join("common").join(installdir);
-    let files = |app: u32, depot: u32, manifest: u64| async move {
-        c.depot_file_names(app, depot, manifest)
-            .await
-            .map_err(|e| trf!("список файлов хранилища {depot}: {e:#}", "file list of depot {depot}: {e:#}"))
-    };
     let mut keep = std::collections::HashSet::new();
     for (d, m) in installed.iter().filter(|(d, _)| !removed.contains(d)) {
-        keep.extend(files(appid, *d, *m).await?.iter().map(|f| file_key(f)));
+        keep.extend(depot_files(c, appid, *d, *m).await?.iter().map(|f| file_key(f)));
     }
     for (d, owner) in shared {
         let owner_acf = library.join("steamapps").join(format!("appmanifest_{owner}.acf"));
         let m = *crate::local::installed_depots(&owner_acf)
             .get(d)
             .ok_or(trf!("неизвестна версия общего хранилища {d}", "unknown version of shared depot {d}"))?;
-        keep.extend(files(*owner, *d, m).await?.iter().map(|f| file_key(f)));
+        keep.extend(depot_files(c, *owner, *d, m).await?.iter().map(|f| file_key(f)));
     }
-    let mut n = 0;
+    let mut gone = Vec::new();
     for d in removed {
         let Some(m) = installed.get(d) else { continue };
-        for f in files(appid, *d, *m).await? {
-            // Windows file names do not depend on letter case: compare in one form.
-            if keep.contains(&file_key(&f)) {
-                continue;
-            }
-            let Some(rel) = safe_rel(&f) else { continue };
-            let p = game_dir.join(rel);
-            if p.is_file() && std::fs::remove_file(&p).is_ok() {
-                n += 1;
-            }
-        }
+        // Windows file names do not depend on letter case: compare in one form.
+        gone.extend(depot_files(c, appid, *d, *m).await?.into_iter().filter(|f| !keep.contains(&file_key(f))));
     }
+    let mut n = 0;
+    remove_files(&game_dir, &gone, |p| n += usize::from(std::fs::remove_file(p).is_ok()));
     Ok(n)
 }
 
 /// The game's appmanifest in steamapps: normal or hidden from Steam (an unfinished Vaporust download).
-pub(crate) fn manifest_of(steamapps: &std::path::Path, appid: u32) -> std::path::PathBuf {
+pub(crate) fn manifest_of(steamapps: &Path, appid: u32) -> std::path::PathBuf {
     let acf = steamapps.join(format!("appmanifest_{appid}.acf"));
     if acf.exists() {
         return acf;
@@ -459,12 +423,12 @@ pub(crate) fn manifest_of(steamapps: &std::path::Path, appid: u32) -> std::path:
 pub(crate) async fn uninstall_shared(
     c: &SteamClient,
     appid: u32,
-    game_dir: &std::path::Path,
+    game_dir: &Path,
     others: &[u32],
 ) -> Result<usize, String> {
     let steamapps = game_dir
         .parent()
-        .and_then(std::path::Path::parent)
+        .and_then(Path::parent)
         .ok_or(tr!("неверная папка игры", "wrong game folder"))?
         .to_path_buf();
     let remove = shared_remove_list(c, appid, &steamapps, others).await?;
@@ -476,17 +440,12 @@ pub(crate) async fn uninstall_shared(
 pub(crate) async fn shared_remove_list(
     c: &SteamClient,
     appid: u32,
-    steamapps: &std::path::Path,
+    steamapps: &Path,
     others: &[u32],
 ) -> Result<Vec<String>, String> {
     let steamapps = steamapps.to_path_buf();
     let my_acf = manifest_of(&steamapps, appid);
     let installed = crate::local::installed_depots(&my_acf);
-    let files = |app: u32, depot: u32, manifest: u64| async move {
-        c.depot_file_names(app, depot, manifest)
-            .await
-            .map_err(|e| trf!("список файлов хранилища {depot}: {e:#}", "file list of depot {depot}: {e:#}"))
-    };
     // Neighbors' files (their own and shared depots) - not touched.
     let mut keep = std::collections::HashSet::new();
     // This game's depots used by neighbors (their SharedDepots) - not touched either.
@@ -494,7 +453,7 @@ pub(crate) async fn shared_remove_list(
     for &other in others {
         let acf = manifest_of(&steamapps, other);
         for (d, m) in crate::local::installed_depots(&acf) {
-            keep.extend(files(other, d, m).await?.iter().map(|f| file_key(f)));
+            keep.extend(depot_files(c, other, d, m).await?.iter().map(|f| file_key(f)));
         }
         for (d, owner) in crate::local::shared_depots(&acf) {
             if owner == appid {
@@ -502,14 +461,14 @@ pub(crate) async fn shared_remove_list(
             }
             let owner_acf = manifest_of(&steamapps, owner);
             if let Some(m) = crate::local::installed_depots(&owner_acf).get(&d) {
-                keep.extend(files(owner, d, *m).await?.iter().map(|f| file_key(f)));
+                keep.extend(depot_files(c, owner, d, *m).await?.iter().map(|f| file_key(f)));
             }
         }
     }
     // Collect all lists first, then delete: on a network error the disk stays as it was.
     let mut remove = Vec::new();
     for (d, m) in installed.iter().filter(|(d, _)| !protected.contains(d)) {
-        for f in files(appid, *d, *m).await? {
+        for f in depot_files(c, appid, *d, *m).await? {
             if !keep.contains(&file_key(&f)) {
                 remove.push(f);
             }
@@ -521,39 +480,17 @@ pub(crate) async fn shared_remove_list(
 /// Delete the listed files, emptied folders, the unfinished download and the appmanifest.
 pub(crate) fn remove_listed(
     appid: u32,
-    game_dir: &std::path::Path,
-    steamapps: &std::path::Path,
+    game_dir: &Path,
+    steamapps: &Path,
     remove: &[String],
 ) -> Result<usize, String> {
     let mut n = 0;
     let mut failed = None;
-    let mut dirs = std::collections::BTreeSet::new();
-    for f in remove {
-        let Some(rel) = safe_rel(f) else { continue };
-        let p = game_dir.join(rel);
-        if p.is_file() {
-            // A file in use: the record of the game stays, so the uninstall can be repeated.
-            match std::fs::remove_file(&p) {
-                Ok(()) => n += 1,
-                Err(e) => failed = Some(trf!("не удалось удалить {}: {e}", "could not delete {}: {e}", p.display())),
-            }
-        }
-        // Folders that held deleted files are candidates for removal if they became empty.
-        let mut parent = p.parent();
-        while let Some(dir) = parent {
-            if dir == game_dir || !dir.starts_with(game_dir) {
-                break;
-            }
-            dirs.insert(dir.to_path_buf());
-            parent = dir.parent();
-        }
-    }
-    // Deepest first; remove_dir does not delete non-empty folders.
-    let mut dirs: Vec<_> = dirs.into_iter().collect();
-    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-    for d in dirs {
-        let _ = std::fs::remove_dir(&d);
-    }
+    // A file in use: the record of the game stays, so the uninstall can be repeated.
+    remove_files(game_dir, remove, |p| match std::fs::remove_file(p) {
+        Ok(()) => n += 1,
+        Err(e) => failed = Some(trf!("не удалось удалить {}: {e}", "could not delete {}: {e}", p.display())),
+    });
     if let Some(e) = failed {
         return Err(e);
     }
@@ -575,41 +512,36 @@ pub(crate) fn file_key(f: &str) -> String {
     f.replace('\\', "/").to_lowercase()
 }
 
-/// A depot file name as a path inside the game folder; None for anything that could leave it
-/// (an absolute path, a drive, "..").
-pub(crate) fn safe_rel(f: &str) -> Option<std::path::PathBuf> {
-    let f = f.replace('/', "\\");
-    let p = std::path::Path::new(&f);
-    if f.is_empty() || f.starts_with('\\') || p.is_absolute() {
-        return None;
-    }
-    let mut out = std::path::PathBuf::new();
-    for c in p.components() {
-        match c {
-            std::path::Component::Normal(x) => out.push(x),
-            std::path::Component::CurDir => {}
-            _ => return None,
-        }
-    }
-    (!out.as_os_str().is_empty()).then_some(out)
-}
-
 #[cfg(test)]
 mod path_tests {
     #[test]
     fn depot_paths() {
         assert_eq!(super::file_key(r"Data\Voice.PAK"), "data/voice.pak");
-        assert!(super::safe_rel("data/voice.pak").is_some());
-        for bad in ["../x", "a/../../x", r"C:\Windows\x", r"\x", "/x", ""] {
-            assert!(super::safe_rel(bad).is_none(), "{bad}");
-        }
     }
 }
 
-/// Turn a DLC on or off in its base game's appmanifest (Aurelia 0.5: under a lease on Steam's files,
-/// so a starting Steam cannot write its own copy in between; refused while Steam is open).
-pub(crate) async fn set_dlc(c: &SteamClient, dlc: u32, enabled: bool) -> Result<(), String> {
-    let (_, manifest) = c.dlc_base_manifest(dlc).await.map_err(|e| format!("{e:#}"))?;
-    let lease = c.lease_steam_files(&[manifest.as_path()]).await.map_err(|e| format!("{e:#}"))?;
-    SteamClient::set_dlc_enabled(&lease, &manifest, dlc, enabled).map_err(|e| format!("{e:#}"))
+/// Runs a file copy off the network thread; `work` reports (copied, total) and the speed is counted here.
+pub(crate) async fn blocking_copy(
+    st: Shared,
+    ctx: egui::Context,
+    work: impl FnOnce(&mut dyn FnMut(u64, u64)) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let start = std::time::Instant::now();
+        let mut shown = start;
+        work(&mut |done, total| {
+            let now = std::time::Instant::now();
+            if now.duration_since(shown).as_millis() < 250 && done < total {
+                return;
+            }
+            shown = now;
+            let speed = done as f64 / start.elapsed().as_secs_f64().max(0.1);
+            set_install(&st, &ctx, |i| {
+                i.stage = tr!("Копирую файлы...", "Copying files...").into();
+                (i.done, i.total, i.speed) = (done, total, speed);
+            });
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

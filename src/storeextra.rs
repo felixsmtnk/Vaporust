@@ -15,7 +15,7 @@ pub struct Suggestion {
 }
 
 fn http() -> Result<reqwest::Client, String> {
-    aurelia::core::net::steam_web_client().map_err(|e| format!("{e:#}"))
+    steam::core::net::steam_web_client().map_err(|e| format!("{e:#}"))
 }
 
 /// Steam's own suggestions endpoint (what the store's search box uses): store.steampowered.com/api/storesearch.
@@ -65,10 +65,10 @@ pub fn money(cents: u64, cur: &str) -> String {
 
 /// Content the user may not want to see: adults-only content descriptors or the matching store
 /// tags, or an age of 18 (the store page asks first, as Steam does).
-pub fn is_mature(a: &aurelia::steam_client::StoreAppInfo) -> bool {
+pub fn is_mature(a: &steam::steam_client::StoreAppInfo) -> bool {
     // Store tags: 12095 Sexual Content, 6650 Nudity, 24904 NSFW.
     const TAGS: [u32; 3] = [12095, 6650, 24904];
-    a.tags.iter().any(|t| TAGS.contains(&t.id)) || a.rating.as_ref().is_some_and(|r| r.required_age >= 18)
+    a.tags.iter().any(|t| TAGS.contains(&t.id)) || a.required_age >= 18
 }
 
 // ---------------------------------------------------------------- gifts
@@ -385,6 +385,11 @@ pub struct Offer {
     pub as_set: bool,
 }
 
+/// The full address of a store picture.
+pub(crate) fn asset(path: &str, file: &str) -> String {
+    format!("{ASSETS}{}", path.replace("${FILENAME}", file))
+}
+
 fn header_art(appid: u32) -> String {
     format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/header.jpg")
 }
@@ -392,10 +397,10 @@ fn header_art(appid: u32) -> String {
 fn art_of(i: &serde_json::Value) -> Option<String> {
     let a = &i["assets"];
     let file = a["main_capsule"].as_str().or(a["header"].as_str())?;
-    Some(format!("{ASSETS}{}", a["asset_url_format"].as_str()?.replace("${FILENAME}", file)))
+    Some(asset(a["asset_url_format"].as_str()?, file))
 }
 
-async fn store_items(ids: serde_json::Value, data: serde_json::Value, cc: &str) -> Result<Vec<serde_json::Value>, String> {
+pub(crate) async fn store_items(ids: serde_json::Value, data: serde_json::Value, cc: &str) -> Result<Vec<serde_json::Value>, String> {
     let input = serde_json::json!({
         "ids": ids,
         "context": { "language": crate::lang::steam(), "country_code": cc.to_uppercase() },
@@ -432,7 +437,7 @@ pub async fn offer(bundle: bool, id: u32, cc: &str) -> Result<Offer, String> {
             let Some(first) = p.apps.first() else { continue };
             if let Some(art) = found.iter().find(|i| i["id"].as_u64() == Some(*first as u64)).and_then(|i| {
                 let a = &i["assets"];
-                Some(format!("{ASSETS}{}", a["asset_url_format"].as_str()?.replace("${FILENAME}", a["header"].as_str()?)))
+                Some(asset(a["asset_url_format"].as_str()?, a["header"].as_str()?))
             }) {
                 p.art = art;
             }

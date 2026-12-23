@@ -5,17 +5,26 @@ use crate::invent::{self, InvCmd, InvState};
 use crate::theme::QuietImage;
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
-use aurelia::steam_client::InventoryItem;
+use steam::steam_client::InventoryItem;
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Items,
-    Listings,
-    Market,
     Offers,
     Extras,
+    // The pages of the market, with a head of their own.
+    Market,
+    Listings,
+    History,
+    Watch,
+}
+
+impl Tab {
+    fn of_market(self) -> bool {
+        matches!(self, Tab::Market | Tab::Listings | Tab::History | Tab::Watch)
+    }
 }
 
 pub struct InvWin {
@@ -26,11 +35,11 @@ pub struct InvWin {
     /// Selected item (class_id).
     /// The selected item instance: "<section>:<asset id>" (copies of one skin share a class id).
     selected: Option<String>,
-    query: String,
     /// Prices already requested (so we do not ask every frame).
     asked_prices: HashSet<(u32, String)>,
     /// Market: what is already requested (orders and history), sell window, confirmations.
     pub(crate) mk: crate::trade::MarketUi,
+    history_asked: bool,
 }
 
 /// Identical items (one class_id) - one tile with the total amount.
@@ -88,15 +97,20 @@ impl LauncherApp {
             self.inv_detached = false;
             self.view = crate::View::Inventory;
         }
+        // The market is a page of its own: "Inventory" leads to the items.
+        if let Some(w) = self.inv_win.as_mut().filter(|w| w.tab.of_market() || w.mk.item.is_some()) {
+            w.tab = Tab::Items;
+            w.mk.item = None;
+        }
         if self.inv_win.is_none() {
             self.inv_win = Some(InvWin {
                 tab: Tab::Items,
                 app: None,
                 filter: String::new(),
                 selected: None,
-                query: String::new(),
                 asked_prices: HashSet::new(),
                 mk: Default::default(),
+                history_asked: false,
             });
             // Wallet first: it decides the price currency.
             for c in [InvCmd::Wallet, InvCmd::Apps, InvCmd::Listings] {
@@ -110,6 +124,8 @@ impl LauncherApp {
         self.open_inventory(false);
         if let Some(w) = &mut self.inv_win {
             w.tab = Tab::Market;
+            w.mk.item = None;
+            w.mk.pages.find = None;
         }
     }
 
@@ -123,7 +139,7 @@ impl LauncherApp {
     }
 
     pub(crate) fn inv_on_market(&self) -> bool {
-        self.inv_win.as_ref().is_some_and(|w| w.tab == Tab::Market)
+        self.inv_win.as_ref().is_some_and(|w| w.tab.of_market() || w.mk.item.is_some())
     }
 
     pub(crate) fn inventory_window(&mut self, ctx: &egui::Context, net: &NetState) {
@@ -179,10 +195,49 @@ impl LauncherApp {
 
         // The page of a market item has its own head.
         let item_open = w.mk.item.is_some();
-        egui::TopBottomPanel::top("inv_top").frame(egui::Frame::none()).show_separator_line(false).show_animated_inside(ui, !item_open, |ui| {
+        let market = w.tab.of_market();
+        let mut go = false;
+        if market && !item_open {
+            let mut refresh = false;
+            egui::TopBottomPanel::top("market_top").frame(egui::Frame::none()).show_separator_line(false).show_inside(ui, |ui| {
+                let (tab, home) = (&mut w.tab, w.mk.pages.find.is_none());
+                let mut to_home = false;
+                go = crate::marketui::head(ui, &mut w.mk.pages, &st, |ui| {
+                    if crate::theme::tab(ui, *tab == Tab::Market && home, tr!("Главная", "Home")).clicked() {
+                        *tab = Tab::Market;
+                        to_home = true;
+                    }
+                    if *tab == Tab::Market && !home {
+                        crate::theme::tab(ui, true, tr!("Поиск", "Search"));
+                    }
+                    for (t, label) in [(Tab::Listings, tr!("Мои лоты", "My listings")), (Tab::History, tr!("История", "My market history")), (Tab::Watch, tr!("Отслеживаемое", "My watchlist"))] {
+                        crate::theme::tab_value(ui, tab, t, label);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        refresh = crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked();
+                    });
+                });
+                if to_home {
+                    w.mk.pages.search(Default::default());
+                    w.mk.pages.find = None;
+                }
+            });
+            if go {
+                w.tab = Tab::Market;
+            }
+            if refresh {
+                w.mk.pages.refresh();
+                cmds.push(InvCmd::Wallet);
+                cmds.push(InvCmd::Listings);
+                if w.tab == Tab::History {
+                    crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: 0 });
+                }
+            }
+        }
+        egui::TopBottomPanel::top("inv_top").frame(egui::Frame::none()).show_separator_line(false).show_animated_inside(ui, !item_open && !market, |ui| {
             let mut refresh = false;
             crate::theme::page_head(ui, None, tr!("Инвентарь", "Inventory"), |ui| {
-                refresh = crate::theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать кошелек, лоты и предметы", "Reload the wallet, listings and items")).clicked();
+                refresh = crate::theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать кошелек и предметы", "Reload the wallet and items")).clicked();
                 ui.add_space(8.0);
                 match &st.wallet {
                     None => {
@@ -207,7 +262,7 @@ impl LauncherApp {
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                for (tab, label) in [(Tab::Items, tr!("Инвентарь", "Inventory")), (Tab::Listings, tr!("Мои лоты", "My listings")), (Tab::Market, tr!("Торговая площадка", "Community Market")), (Tab::Offers, tr!("Обмены", "Trades")), (Tab::Extras, tr!("Самоцветы и подарки", "Gems and gifts"))] {
+                for (tab, label) in [(Tab::Items, tr!("Инвентарь", "Inventory")), (Tab::Offers, tr!("Обмены", "Trades")), (Tab::Extras, tr!("Самоцветы и подарки", "Gems and gifts"))] {
                     crate::theme::tab_value(ui, &mut w.tab, tab, label);
                 }
             });
@@ -217,14 +272,34 @@ impl LauncherApp {
         match w.tab {
             _ if w.mk.item.is_some() => {
                 egui::ScrollArea::vertical().id_salt("market_item").auto_shrink([false, false]).show(ui, |ui| {
-                    crate::theme::centered(ui, 1000.0, |ui| crate::tradeui::item_page(ui, &mut w.mk, &st));
+                    crate::theme::centered(ui, 1000.0, |ui| crate::marketui::item_page(ui, &mut w.mk, &st));
                 });
             }
             Tab::Items => items_tab(ui, w, &st, my_id, &mut cmds),
             Tab::Listings => listings_tab(ui, &st, &mut w.mk),
-            Tab::Market => market_tab(ui, w, &st, &mut cmds),
+            Tab::Market => crate::marketui::market(ui, &mut w.mk, &st, go),
+            Tab::Watch => crate::marketui::watchlist(ui, &mut w.mk, &st),
+            Tab::History => {
+                if st.trade.my_history.is_none() && !std::mem::replace(&mut w.history_asked, true) {
+                    crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: 0 });
+                }
+                crate::theme::centered(ui, 1100.0, |ui| market_history(ui, &st));
+            }
             Tab::Offers => crate::trade::offers_tab(ui, &st, &mut w.mk),
             Tab::Extras => crate::econui::extras_tab(ui, &mut w.mk, &st),
+        }
+        // The page of an item leads to the search or to the own copies.
+        if std::mem::take(&mut w.mk.to_search) {
+            w.tab = Tab::Market;
+        }
+        if let Some((app, hash)) = w.mk.sell_from.take() {
+            let own = st.items.iter().filter(|(k, _)| k.0 == app).find_map(|(k, r)| r.as_ref().ok()?.iter().find(|i| i.market_hash_name == hash && i.marketable).map(|i| format!("{}:{}", k.1, i.asset_id)));
+            if let Some(key) = own {
+                w.tab = Tab::Items;
+                w.app = Some(app);
+                w.selected = Some(key);
+                w.mk.item = None;
+            }
         }
         crate::econui::windows(ui.ctx(), &mut w.mk, &st);
         if let Some((appid, ctx)) = crate::econui::wanted_inventory(&mut w.mk) {
@@ -237,13 +312,6 @@ impl LauncherApp {
             match &c {
                 InvCmd::Items { appid, ctx } => {
                     s.loading.insert((*appid, *ctx));
-                }
-                InvCmd::Search { query, start } => {
-                    s.searching = true;
-                    // A new search starts from scratch; "Show more" keeps what is loaded.
-                    if *start == 0 {
-                        s.search = Some((query.clone(), Ok((0, Vec::new()))));
-                    }
                 }
                 _ => {}
             }
@@ -395,7 +463,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                     }
                     crate::trade::market_block(ui, &mut w.mk, st, appid, s.ctx, it);
                     if ui.button(tr!("Страница на площадке", "Market page")).clicked() {
-                        w.mk.item = Some(crate::tradeui::MarketItem { appid, hash: it.market_hash_name.clone(), name: it.name.clone(), icon: it.icon_url.clone(), about: it.item_type.clone() });
+                        w.mk.open(crate::tradeui::MarketItem { appid, hash: it.market_hash_name.clone(), name: it.name.clone(), icon: it.icon_url.clone(), about: it.item_type.clone() });
                     }
                 }
                 ui.separator();
@@ -506,7 +574,7 @@ fn item_row(ui: &mut egui::Ui, mk: &mut crate::trade::MarketUi, it: crate::trade
                     let r = ui.add(egui::Label::new(name).truncate().sense(egui::Sense::click())).union(pic).on_hover_cursor(egui::CursorIcon::PointingHand);
                     ui.add(egui::Label::new(egui::RichText::new(sub).size(12.0).color(crate::theme::WEAK)).truncate());
                     if r.clicked() {
-                        mk.item = Some(it);
+                        mk.open(it);
                     }
                 });
             });
@@ -516,25 +584,6 @@ fn item_row(ui: &mut egui::Ui, mk: &mut crate::trade::MarketUi, it: crate::trade
 
 fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketUi) {
     egui::CentralPanel::default().show_inside(ui, |ui| {
-        let hist_key = egui::Id::new("market_history_open");
-        let mut hist: bool = ui.data(|d| d.get_temp(hist_key)).unwrap_or(false);
-        ui.horizontal(|ui| {
-            if crate::theme::tab(ui, !hist, tr!("Лоты и заявки", "Listings and orders")).clicked() {
-                hist = false;
-            }
-            if crate::theme::tab(ui, hist, tr!("История", "History")).clicked() {
-                hist = true;
-                if st.trade.my_history.is_none() {
-                    crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: 0 });
-                }
-            }
-        });
-        ui.data_mut(|d| d.insert_temp(hist_key, hist));
-        ui.add_space(6.0);
-        if hist {
-            market_history(ui, st);
-            return;
-        }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match &st.listings {
             None => {
                 crate::spin::spinner(ui);
@@ -587,72 +636,11 @@ fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketU
     });
 }
 
-fn market_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, cmds: &mut Vec<InvCmd>) {
-    egui::CentralPanel::default().show_inside(ui, |ui| {
-        ui.horizontal(|ui| {
-            let edit = crate::theme::search_field(ui, &mut w.query, tr!("Название предмета, Enter - искать", "Item name, Enter - search"), 300.0);
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (enter || ui.button(tr!("Искать", "Search")).clicked()) && !w.query.trim().is_empty() {
-                cmds.push(InvCmd::Search { query: w.query.trim().to_string(), start: 0 });
-            }
-            if st.searching {
-                crate::spin::spinner(ui);
-            }
-        });
-        ui.label(egui::RichText::new(tr!("Цена - самая низкая на площадке сейчас. Щелчок по предмету - его страница: график цен и покупка.", "The price is the lowest on the market right now. Click an item for its page: price chart and buying.")).size(12.5).color(crate::theme::WEAK))
-            .on_hover_text(
-                tr!("Steam находит только то, что сейчас кто-то продает. Очень дорогие предметы \
-                 (дороже предела площадки, около 2000 $, например AWP | Dragon Lore) на ней не \
-                 выставляют, поэтому их не найти.", "Steam only finds what someone is selling right now. Very expensive items (above the market limit, about $2000, for example AWP | Dragon Lore) are not listed there, so they cannot be found."),
-            );
-        ui.add_space(4.0);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match &st.search {
-            None => {}
-            Some((_, Err(e))) => {
-                ui.label(trf!("Не удалось: {e}", "Failed: {e}"));
-            }
-            Some((query, Ok((total, list)))) => {
-                if list.is_empty() {
-                    if !st.searching {
-                        ui.weak(tr!("Ничего не найдено.", "Nothing found."));
-                        ui.weak(
-                            tr!("Steam ищет только предметы, которые сейчас кто-то продает. Очень дорогие \
-                             предметы (дороже предела площадки, около 2000 $) на ней не выставляют.", "Steam only searches items that someone is selling right now. Very expensive items (above the market limit, about $2000) are not listed there."),
-                        );
-                    }
-                    return;
-                }
-                ui.weak(trf!("Найдено: {total}, показано {}", "Found: {total}, shown {}", list.len()));
-                ui.add_space(4.0);
-                for r in list {
-                    item_row(
-                        ui,
-                        &mut w.mk,
-                        crate::tradeui::MarketItem { appid: r.appid, hash: r.hash_name.clone(), name: r.name.clone(), icon: r.icon.clone(), about: r.app_name.clone() },
-                        &trf!("{} · лотов: {}", "{} · listings: {}", r.app_name, r.listings),
-                        &r.price_text,
-                        "",
-                        |_, _| {},
-                    );
-                }
-                if (list.len() as u32) < *total {
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(!st.searching, egui::Button::new(tr!("Показать еще", "Show more"))).clicked() {
-                            cmds.push(InvCmd::Search { query: query.clone(), start: list.len() as u32 });
-                        }
-                        if st.searching {
-                            crate::spin::spinner(ui);
-                        }
-                    });
-                }
-            }
-        });
-    });
-}
-
 impl InvWin {
+    /// Section tour: a search of the market.
     pub(crate) fn tour_search(&mut self, q: &str) {
-        self.query = q.into();
+        self.tab = Tab::Market;
+        self.mk.pages.search(crate::market::Find { app: 440, text: q.into(), ..Default::default() });
     }
 
     /// Section tour (tour.rs): select a game and an item.

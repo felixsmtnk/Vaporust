@@ -9,6 +9,7 @@
  ({} free)	 (вільно {})
  - Update	 - оновлення
  - downloading	 - завантаження
+ - file is missing	 - файлу немає
  - not finished	 - не завантажена
  - playing	 - у грі
  / {} DOWNLOADED	 / {} ЗАВАНТАЖЕНО
@@ -22,9 +23,11 @@
  · reviews: {}	 · оглядів: {}
  · until {}	 · до {}
  · {c} comm.	 · комент. {c}
+ · {hidden} excluded based on your preferences	 · приховано за вашими вподобаннями: {hidden}
  · {v} votes	 · оцінок {v}
  · {v} votes, {c} comm.	 · оцінок {v}, комент. {c}
 "Download from cloud" - replace the files on the PC with the cloud ones (for example after reinstalling Windows or the game). "Upload to cloud" - the other way. "Sync" - new files in both directions.	«Завантажити з хмари» - замінити файли на ПК хмарними (наприклад, після перевстановлення Windows або гри). «Надіслати в хмару» - навпаки. «Синхронізувати» - нові файли в обидва боки.
+"Follow" is on the store page of a game and in its community hub.	Кнопка «Підписатися» є на сторінці гри в магазині та в її центрі спільноти.
 "Private" on the profile hides almost everything: games, friends, comments.	«Приховано» у профілю ховає майже все: ігри, друзів, коментарі.
 "{name}" closed.	«{name}» закрита.
 "{name}" is downloading now. If you quit, the download stops and continues the next time Vaporust starts.	Зараз завантажується «{name}». Якщо вийти, завантаження зупиниться і продовжиться під час наступного запуску Vaporust.
@@ -44,6 +47,7 @@
 "{name}": wait until "{busy}" finishes first (a download or a file check).	«{name}»: спочатку дочекайтеся завершення «{busy}» (завантаження або перевірка файлів).
 "{name}": {e}	«{name}»: {e}
 "{}" added to Steam. It appears there the next time Steam starts.	«{}» додано до Steam. З'явиться там під час наступного запуску Steam.
+"{}" is already in this library. Uninstall it first.	«{}» уже є в цій бібліотеці. Спочатку видаліть її.
 "{}" is downloaded but not moved to the library: {e}	«{}» завантажено, але не перенесено до бібліотеки: {e}
 "{}": the download stopped by schedule, it continues at {}.	«{}»: завантаження зупинено за розкладом, продовжиться о {}.
 ( smart )	( розумна )
@@ -67,15 +71,18 @@
 64-bit	64 біт
 : {} of {}	: {} з {}
 < All games	< Усі ігри
-< All mods	< Усі моди
 < Back	< Назад
 < Back to game	< До гри
 < Back to guides	< До посібників
 < Back to the game	< До гри
+< Back to the list	< До списку
 < Back to topics	< До списку тем
+< Discussions	< Обговорення
 < Previous	< Назад
+< Workshops	< Майстерні
 <hidden>	<прихований>
 <key>	<ключ>
+> Your shopping cart	> Кошик
 A - Install	A - Встановити
 A - Play	A - Грати
 A / Enter - play    Y / Tab - all games    B / Esc - exit	A / Enter - грати    Y / Tab - усі ігри    B / Esc - вийти
@@ -83,7 +90,9 @@ A / Enter - press    X / P - next page    B / Esc - back to the games	A / Enter 
 A JPG or PNG image up to 1 MB; Steam makes it a 184 x 184 square itself.	Зображення JPG або PNG до 1 МБ; Steam сам зробить його квадратним 184 x 184.
 A Steam key has only Latin letters, digits and dashes.	У ключі Steam лише латинські літери, цифри та дефіси.
 A Steam sale started	Почався розпродаж Steam
+A code from a Steam gift card or receipt: the money goes to the account's wallet.	Код з подарункової картки або чека Steam: гроші надійдуть у гаманець акаунта.
 A compact list, lighter for weak PCs	Компактний список, легший для слабких ПК
+A copy already exists: {}. Delete or rename it.	Копія вже є: {}. Видаліть або перейменуйте її.
 A discount on a wishlist game	Знижка на гру зі списку бажаного
 A download is running	Іде завантаження
 A download or a file operation is running: wait for it to finish or pause it.	Зараз іде завантаження або операція з файлами: дочекайтеся кінця або поставте на паузу.
@@ -102,11 +111,15 @@ A moving avatar instead of the usual picture.	Рухомий аватар зам
 A new folder for games, for example on another drive (like "Storage -> Add Drive" in Steam)	Нова тека для ігор, наприклад на іншому диску (як «Сховище -> Додати диск» у Steam)
 A new non-Steam game also appears in the real Steam (if Steam is open - after it closes).	Нова стороння гра з'явиться і в справжньому Steam (якщо Steam відкритий - після його закриття).
 A paid game is given away	Роздача платної гри
+A piece of an earlier copy is in the way: {}. Delete that folder.	Заважає залишок минулої копії: {}. Видаліть цю папку.
+A piece of an earlier restore is in the way: {}. Delete that folder.	Заважає залишок минулого відновлення: {}. Видаліть цю папку.
+A purchase of a digital product grants a license for the product on Steam. The cart is shared with the Steam website and client.	Купівля цифрового товару дає ліцензію на нього в Steam. Кошик спільний із сайтом і клієнтом Steam.
 A request is written on the Steam Support site (opens in the browser): it asks its own questions for each problem. Help with a game - the "Support" button on the game page.	Звернення пишеться на сайті підтримки Steam (відкриється в браузері): там свої питання для кожної проблеми. Допомога з грою - кнопка «Підтримка» на сторінці гри.
 A separate friends window, as in Steam, can be moved and kept on another monitor; on the right the list takes part of the main window. The chat opens in its own window or, if ticked below, in the friends window.	Окреме вікно друзів, як у Steam, можна рухати і тримати на іншому моніторі; праворуч список займає частину головного вікна. Чат відкривається окремим вікном або, якщо відмічено нижче, у вікні друзів.
 A separate speed during these hours	Окрема швидкість у ці години
 A version number has digits only.	Номер версії - це лише цифри.
 About	Про програму
+About a game:	Про гру:
 About a message - unless the chat with exactly this friend is open. Discounts are checked at login and every 6 hours, about each discount - once.	Про повідомлення - якщо не відкрито чат саме з цим другом. Знижки перевіряються під час входу і раз на 6 годин, про кожну знижку - один раз.
 About messages, friends' games and friends coming online	Про повідомлення, ігри друзів та їхню появу в мережі
 About this game	Про гру
@@ -121,6 +134,7 @@ Accepting or declining a trade is an experimental feature (Settings -> Account).
 Access	Доступ
 Account	Акаунт
 Account and security	Акаунт і безпека
+Account data	Дані акаунта
 Account details	Про акаунт
 Account not found: {e}	Акаунт не знайдено: {e}
 Accounts	Акаунти
@@ -143,12 +157,16 @@ Add a friend	Додати друга
 Add a library folder...	Додати теку бібліотеки...
 Add a non-Steam game	Додати сторонню гру
 Add a non-Steam game...	Додати сторонню гру...
+Add a server	Додати сервер
+Add a server by its address or with a right click in the list.	Додайте сервер за адресою або правим клацанням у списку.
 Add account...	Додати акаунт...
+Add all DLC to Cart ({})	Усі доповнення в кошик ({})
 Add desktop shortcut	Ярлик на робочий стіл
 Add folder...	Додати теку...
 Add friend	Додати в друзі
 Add friend - Vaporust	Додати друга - Vaporust
 Add friend...	Додати друга...
+Add funds to the wallet	Поповнити гаманець
 Add it to the library?	Додати до бібліотеки?
 Add non-Steam games to Steam too	Додавати сторонні ігри і в Steam
 Add the examples	Додати приклади
@@ -162,13 +180,15 @@ Add to cart	У кошик
 Add to cart as a gift for {name}	У кошик як подарунок для {name}
 Add to favorites	В обране
 Add to library	До бібліотеки
+Add to watchlist	Стежити
 Add to your wishlist	До списку бажаного
 Add up the memory of Vaporust and all Steam processes	Скласти пам'ять Vaporust і всіх процесів Steam
 Added to favorites.	Додано в обране.
-Added to the cart.	Додано в кошик.
+Added to your cart!	Додано в кошик!
 Adding: {name}	Додавання: {name}
 Address copied.	Адресу скопійовано.
 Adult	Дорослий
+Adult only sexual content	Лише для дорослих
 Afghanistan	Афганістан
 After exit	Після виходу
 After writing, "{back}" was read instead of "{value}".	Після запису прочиталося «{back}» замість «{value}».
@@ -177,20 +197,27 @@ Age:	Вік:
 Albania	Албанія
 Algeria	Алжир
 All	Усі
+All\n({n})	Усі\n({n})
 All Games	Усі ігри
 All achievements of the game, comparison with a friend	Усі досягнення гри, порівняння з другом
+All badges and cards	Усі значки й картки
 All categories	Усі категорії
 All curators ({})	Усі куратори ({})
 All friends	Усі друзі
 All games	Усі ігри
-All games by them	Усі їхні ігри
 All games: installed or not, size, hours, collections - for Excel	Усі ігри: чи встановлена, розмір, години, колекції - для Excel
 All languages	Усіма мовами
 All news	Усі новини
+All news of the game	Усі новини гри
 All recently played	Усі нещодавно запущені
+All reviews:	Усі рецензії:
 All tags	Усі мітки
+All time	За весь час
 All topics	Усі теми
+All transactions	Усі операції
+All units are the same, so there are no single listings: buy at the best price or place an order.	Усі екземпляри однакові, тому окремих лотів немає: купити можна за найкращою ціною або заявкою.
 Almost there	Залишилося небагато
+Alphabetical	За абеткою
 Already downloaded...	Уже завантажена...
 Always keep this game updated	Завжди оновлювати цю гру
 An account login is needed.	Потрібен вхід в акаунт.
@@ -206,13 +233,18 @@ Angola	Ангола
 Animated avatar	Анімований аватар
 Animated avatars	Анімовані аватари
 Animated avatars and frames are bought in the Points Shop.	Анімовані аватари і рамки купуються в магазині очок.
+Animated banners	Анімовані банери
 Animations	Анімації
 Announcements	Оголошення
 Another account...	Інший акаунт...
 Another download is running - the game will be queued	Зараз іде інше завантаження - гра стане в чергу
 Another download is running - update the game when it finishes.	Зараз іде інше завантаження - оновіть гру, коли воно закінчиться.
+Another file operation is running: see "Downloads".	Триває інша операція з файлами: перебіг видно в «Завантаженнях».
 Another game is downloading now - this one will be queued.	Зараз завантажується інша гра - ця стане в чергу.
 Another program uses these keys: choose others.	Ці клавіші зайняті іншою програмою: виберіть інші.
+Answer about access	Відповідь про доступ
+Answer about playtime	Відповідь про час
+Answer to a purchase request	Відповідь на прохання купити
 Any	Будь-який
 Any program or game not from Steam. It appears in the Vaporust library and is launched directly.	Будь-яка програма або гра не зі Steam. Вона з'явиться в бібліотеці Vaporust і запускатиметься напряму.
 Apply	Застосувати
@@ -227,6 +259,7 @@ Archives of game saves. To make one - the game's "Properties" -> "Steam Cloud".	
 Argentina	Аргентина
 Armenia	Вірменія
 Artwork	Ілюстрації
+As capsules	Картками
 As in Steam	Як у Steam
 As in Steam ({})	Як у Steam ({})
 As in Windows	Як у Windows
@@ -237,22 +270,23 @@ Asks the game to close, like the window's close button or Alt+F4. The game may a
 At the highest buy order: the item sells at once	За найвищою заявкою на купівлю: предмет продається одразу
 Aug	серп
 August	Серпень
-Aurelia error: {e:#}	Помилка Aurelia: {e:#}
 Australia	Австралія
 Austria	Австрія
 Auto	Авто
 Automatic	Автоматично
 Automatic updates	Автоматичні оновлення
+Autoplay videos	Автовідтворення
+Available	Вільно
 Avatar	Аватар
 Avatar frame	Рамка аватара
 Avatar frames	Рамки аватара
 Avatar updated (friend lists show it with a delay).	Аватар оновлено (у списках друзів з'явиться не одразу).
+Avatars, frames, stickers, GIFs, chat effects, loading icons	Аватари, рамки, стікери, GIF, ефекти в чаті, значки завантаження
 Award	Нагородити
 Award for {cost} points selected. Send?	Обрано нагороду за {cost} очок. Надіслати?
 Award sent.	Нагороду надіслано.
 Award the mod with Steam Points	Нагородити мод очками Steam
 Award the profile with Steam Points	Нагородити профіль очками Steam
-Award the review with Steam Points	Нагородити огляд очками Steam
 Award...	Нагородити...
 Award: {what}	Нагородити: {what}
 Awards	Нагороди
@@ -260,22 +294,29 @@ Awards given	Видані нагороди
 Awards received	Отримані нагороди
 Away	Відійшов
 Azerbaijan	Азербайджан
+BALANCE	БАЛАНС
+BUNDLE	НАБІР
 Back	Назад
+Back up	Зберегти копію
+Back up game files...	Резервна копія файлів гри...
+Back up...	Копіювати...
 Background	Тло сторінки
+Backup and Restore Games	Резервне копіювання та відновлення ігор
+Backup and Restore Games...	Резервні копії ігор...
 Backup made: {} (files: {n}).	Копію зроблено: {} (файлів: {n}).
+Backup: {name}	Копія: {name}
 Backups	Резервні копії
 Badge crafted.	Значок створено.
 Badges	Значки та картки
 Badges and cards	Значки і картки
 Bahrain	Бахрейн
+Balloons, snow, fireworks and others. If off, an effect starts only by a click in the conversation.	Кульки, сніг, салют та інші. Якщо вимкнути, ефект запускається лише клацанням у листуванні.
 Bangladesh	Бангладеш
 Because you played {name}	Бо ви грали в {name}
 Before every launch Vaporust tells Steam that the game is already up to date. File verification and updates are unavailable while the version is pinned.	Перед кожним запуском Vaporust повідомляє Steam, що гру вже оновлено. Перевірка файлів і оновлення недоступні, поки версію закріплено.
 Before launch	Перед запуском
 Belarus	Білорусь
 Belgium	Бельгія
-Best buy order	Найкраща заявка
-Best size: {size}	Найкращий розмір: {size}
 Beta participation	Участь у бета-тестуванні
 Better uncheck it: the game will be launched through Steam.	Позначку краще зняти: гра запускатиметься через Steam.
 Black (OLED)	Чорна (OLED)
@@ -283,26 +324,35 @@ Block "{name}"?	Заблокувати «{name}»?
 Block...	Заблокувати...
 Block?	Заблокувати?
 Blocked	Заблоковані
+Bold	Жирний
 Bolivia	Болівія
 Booster pack "{name}" made, it is in the Steam inventory.	Набір карток «{name}» створено, він в інвентарі Steam.
 Booster pack creator	Створення наборів карток
 Bosnia & Herzegovina	Боснія і Герцеговина
+Bottom-left	Ліворуч унизу
+Bottom-right	Праворуч унизу
 Bought	Куплено
 Bought: "{}". The item will appear in the inventory.	Куплено: «{}». Предмет з'явиться в інвентарі.
 Brazil	Бразилія
 Bring it back - Settings, "Library" section	Повернути - Налаштування, розділ «Бібліотека»
+Broadcasts	Трансляції
 Browse	Огляд
 Browse Files	Тека гри
+Browse all workshops	Усі майстерні
 Browse by category	Огляд за категоріями
 Browse local files	Відкрити теку гри
 Browse the store	Огляд магазину
 Browse...	Огляд...
 Browser	Браузер
 Bug in Vaporust	Помилка у Vaporust
+Build	Збірка
 Bulgaria	Болгарія
 Bulgarian	Болгарська
+Bundle info	Про набір
 Bundle {}	Набір {}
 Bundle · items: {}	Набір · товарів: {}
+Buy and sell items with community members for Steam Wallet funds.	Предмети продають і купують за гроші гаманця Steam.
+Buy and sell orders (cumulative)	Заявки та лоти з накопиченням
 Buy for {}	Купити за {}
 Buy on the market	Купити на майданчику
 Buy one more...	Купити такий самий...
@@ -316,7 +366,6 @@ Buy orders: {e}	Заявки: {e}
 Buy orders: {}	Заявки на купівлю: {}
 Buy {name}	Купити {name}
 Buy {}	Купити {}
-Buy {} bundle	Купити набір «{}»
 Buy...	Купити...
 Buyer pays (with the Steam fee)	Ціна для покупця (з комісією Steam)
 By day (last 30)	За днями (останні 30)
@@ -327,6 +376,7 @@ CREATE A COLLECTION	СТВОРИТИ КОЛЕКЦІЮ
 CREATED BY	АВТОР
 CSV table	Таблиця CSV
 Cambodia	Камбоджа
+Can be changed while Steam is closed.	Змінювати можна, коли Steam закритий.
 Can be switched later too, right above the game list.	Перемикається і потім, просто над списком ігор.
 Canada	Канада
 Cancel	Скасувати
@@ -337,6 +387,7 @@ Cancel the buy order? The money goes back to the wallet.	Скасувати за
 Cancel your offer?	Скасувати свою пропозицію?
 Cancel...	Скасувати...
 Card drops remaining: {drops}	Випаде карток: {drops}
+Card drops remaining: {}	Ще випаде карток: {}
 Cards drop while the game runs through Steam (the normal "Play" in Vaporust). When launched without Steam they do not drop.	Картки випадають, поки гру запущено через Steam (звичайне «Грати» у Vaporust). Під час запуску без Steam вони не випадають.
 Cards from the pack	З набору випали
 Cart	Кошик
@@ -353,6 +404,7 @@ Charts	Чарти
 Chat	Чат
 Chat animations	Анімації в чаті
 Chat effects	Ефекти чату
+Chat effects from friends	Ефекти чату від друзів
 Chat in the friends window	Чат у вікні друзів
 Chat keeps working. To bring it back - click the icon near the clock, to quit - right click -> "Exit".	Чат продовжує працювати. Повернути - клацання по значку біля годинника, вийти - правий клік -> «Вихід».
 Chat, downloads and notifications keep working; exit through the icon near the clock.	Чат, завантаження і сповіщення продовжують працювати; вийти - через значок біля годинника.
@@ -377,13 +429,20 @@ Chinese	Китайська
 Chinese (Simplified)	Китайська (спрощена)
 Chinese (Traditional)	Китайська (традиційна)
 Choose a friend	Оберіть друга
+Choose a game	Виберіть гру
+Choose a game to see its categories here.	Виберіть гру, і тут з'являться її категорії.
 Choose an image and upload...	Обрати зображення і завантажити...
+Choose the folder of a copy...	Вибрати папку з копією...
 Choose...	Обрати...
+Chosen listing: {} (the seller gets {}, fee {})	Вибраний лот: {} (продавець отримає {}, комісія {})
 Circle	Коло
 Clear	Очистити
 Clear All	Очистити
-Click - chat, right click - menu	Клацання - чат, правий клік - меню
+Clear all	Скинути все
+Clear filters	Скинути відбір
+Clear selection	Зняти вибір
 Click to copy	Натисніть, щоб скопіювати
+Click to open it in the browser	Клацніть, щоб відкрити його в браузері
 Click to remove	Натисніть, щоб прибрати
 Click to unsubscribe	Клацніть, щоб відписатися
 Clipboard unavailable: {e}	Буфер обміну недоступний: {e}
@@ -403,6 +462,8 @@ Close conversation	Закрити розмову
 Close the friend's list	Закрити список друга
 Closing Steam...	Закриваю Steam...
 Co-op	Кооператив
+Co-operative	Кооператив
+Code	Код
 Collapse	Згорнути
 Collection	Колекція
 Collections	Колекції
@@ -411,6 +472,7 @@ Collections from Steam. To add a game, right-click it. "Hidden" are not shown in
 Collections: {e}	Колекції: {e}
 Colombia	Колумбія
 Coming soon	Незабаром
+Coming: {d}	Вийде: {d}
 Commands as in cmd.exe, run in the game folder. The game starts when the "before launch" command finishes (at most 2 minutes). Variables: %VAPORUST_APPID%, %VAPORUST_GAME_NAME%, %VAPORUST_GAME_DIR%. Put them in quotes: "%VAPORUST_GAME_NAME%" (otherwise an & in the game name runs as a command).	Команди як у cmd.exe, виконуються в теці гри. Гра запускається, коли команда «перед запуском» закінчиться (не довше 2 хвилин). Є змінні %VAPORUST_APPID%, %VAPORUST_GAME_NAME%, %VAPORUST_GAME_DIR%. Беріть їх у лапки: "%VAPORUST_GAME_NAME%" (знак & у назві гри інакше виконається як команда).
 Commands for the game at launch. You can use %command%, as in Steam.	Команди для гри під час запуску. Можна використовувати %command%, як у Steam.
 Comment deleted.	Коментар видалено.
@@ -419,27 +481,41 @@ Comment not sent: {why}	Коментар не надіслано: {why}
 Comment posted.	Коментар опубліковано.
 Comments	Коментарі
 Comments and rating	Коментарі та оцінка
+Comments and replies	Коментарі та відповіді
+Comments are disabled for this review.	Коментарі до цієї рецензії закриті.
+Comments are shown after signing in.	Коментарі видно після входу в акаунт.
 Comments did not load: {e}	Коментарі не завантажилися: {e}
 Community	Спільнота
 Community Hub	Центр спільноти
 Community Market	Торговий майданчик
 Community activity	Активність спільноти
 Community and official content for all games on Steam.	Матеріали спільноти та розробників для всіх ігор Steam.
+Community content	Матеріали спільноти
 Community hubs	Центри спільноти
+Community-made mods for this game	Модифікації для цієї гри
+Compact friends list	Компактний список друзів
 Compare the files with Steam servers and re-download damaged ones. The progress is at the bottom of the main window.	Порівняти файли із серверами Steam і довантажити зіпсовані. Хід перевірки - внизу головного вікна.
 Compare with a friend	Порівняти з другом
 Compare with: {}	Порівняти з: {}
 Completed	Завершено
+Computer	Комп'ютер
 Confirmation needed in the mobile app	Потрібне підтвердження в мобільному застосунку
+Connect	Підключитися
+Connect to server	Підключитися
 Connect to the websites it lists	Звертатися до сайтів зі свого списку
-Content for this game ({})	Вміст для цієї гри ({})
+Content for this game	Контент для цієї гри
 Content warning	Попередження про вміст
 Continue from where it stopped	Довантажити з того місця, де зупинилася
+Continue shopping	Продовжити покупки
+Continue to gift options	Вибрати, кому подарувати
 Continue to payment	Перейти до оплати
 Continue without login	Продовжити без входу
+Controller-friendly	З геймпадом
 Controller:	Контролер:
+Cookies	Cookie
 Copied: paste it into the bug report (Ctrl+V).	Скопійовано: вставте в повідомлення про помилку (Ctrl+V).
 Copy	Копіювати
+Copy address	Копіювати адресу
 Copy diagnostics	Скопіювати діагностику
 Copy game title	Копіювати назву
 Copy link	Копіювати посилання
@@ -448,10 +524,13 @@ Copy text	Копіювати текст
 Copy text to the clipboard	Копіювати текст у буфер обміну
 Copy the diagnostics and paste them into the GitHub report. They contain no login, SteamID or keys.	Скопіюйте діагностику та вставте її у звіт на GitHub. У ній немає логіна, SteamID і ключів.
 Copy the profile address	Скопіювати адресу профілю
+Copy title and link	Копіювати назву й посилання
+Copying cancelled.	Копіювання скасовано.
+Copying files...	Копіюю файли...
 Cosmic	Космос
 Cost: {} gems.	Вартість: {} самоцвітів.
 Costa Rica	Коста-Рика
-Could not add the game: {e:#}	Не вдалося додати гру: {e:#}
+Could not add the game: {}	Не вдалося додати гру: {}
 Could not add the library folder: {e}	Не вдалося додати теку бібліотеки: {e}
 Could not check for updates: {e}	Не вдалося перевірити оновлення: {e}
 Could not check the friend's region: {e}	Не вдалося перевірити регіон друга: {e}
@@ -512,15 +591,8 @@ Could not send the launch command: {e}	Не вдалося надіслати к
 Could not show this	Не вдалося показати
 Could not start "{}": {e}	Не вдалося запустити «{}»: {e}
 Could not start Steam: {e}	Не вдалося запустити Steam: {e}
-Could not start downloading the language: {e:#}	Не вдалося почати завантаження мови: {e:#}
-Could not start moving: {e:#}	Не вдалося почати перенесення: {e:#}
 Could not start the game: {e}	Не вдалося запустити гру: {e}
-Could not start the installation: {e:#}	Не вдалося почати встановлення: {e:#}
 Could not start the network: {e}	Не вдалося запустити мережу: {e}
-Could not start the rollback: {e:#}	Не вдалося почати відкат: {e:#}
-Could not start the update: {e:#}	Не вдалося почати оновлення: {e:#}
-Could not start the verification: {e:#}	Не вдалося почати перевірку: {e:#}
-Could not subscribe: {failed} of {total}. {last}	Не вдалося підписатися: {failed} з {total}. {last}
 Could not switch Steam, will retry later: {e}	Steam не вдалося перемкнути, повторю пізніше: {e}
 Could not uninstall "{name}": {e}	Не вдалося видалити «{name}»: {e}
 Could not uninstall (nothing deleted): {e}	Не вдалося видалити (нічого не видалено): {e}
@@ -530,10 +602,12 @@ Could not write loginusers.vdf: {e}	Не вдалося записати loginus
 Could not write the game file: {err}	Не вдалося записати файл гри: {err}
 Could not write the game file: {e}	Не вдалося записати файл гри: {e}
 Could not write the settings: {e}	Не вдалося записати налаштування: {e}
+Counter details	Докладність лічильника
 Counting how much space games take...	Рахую, скільки займають ігри...
 Country	Країна
 Country by connection	Країна за підключенням
 Cover	Обкладинка
+Cover size	Розмір обкладинок
 Covers, backgrounds and game icons in the library	Обкладинки, тла і значки ігор у бібліотеці
 Craft	Створити
 Craft badge...	Створити значок...
@@ -541,34 +615,40 @@ Create	Створити
 Create a family...	Створити родину...
 Create a group chat	Створити груповий чат
 Create a group chat...	Створити груповий чат...
-Create a topic in the game's "General Discussions"	Створити тему в «Загальному обговоренні» гри
 Create the family	Створити родину
 Create topic	Створити тему
+Create, discover, and download player-created content for your game.	Моди, карти та предмети, зроблені гравцями, для ваших ігор.
 Create...	Створити...
+Created by followed authors	Від авторів, на яких ви підписані
+Created by friends	Зроблені друзями
 Credits	Подяки
 Croatia	Хорватія
+Cross-Platform Multiplayer	Між платформами
 Cuba	Куба
 Curator follow not changed: {e}	Підписку на куратора не змінено: {e}
 Curator reviews	Огляди куратора
-Curators	Куратори
 Current favorites	В обраному
 Current subscribers	Підписників зараз
 Current version	Версія зараз
+Currently In-Game	Зараз грає
 Custom URL	Своя адреса
 Custom artwork...	Свої зображення...
 Custom artwork: {name}	Свої зображення: {name}
-Customer reviews	Рецензії покупців
+Customer reviews for {}	Рецензії покупців: {}
+Customization	Оформлення
 Cut	Вирізати
 Cyprus	Кіпр
 Czech	Чеська
 Czechia	Чехія
+DATE	ДАТА
+DESKTOP	КЛІЄНТ
 DISK USAGE	ДИСК
 DLC	Доповнення
-DLC ({id})	Доповнення (DLC {id})
+DLC ({})	Додатковий вміст (DLC {})
+DLC added to the cart: {}	У кошику доповнень: {}
 DLC not switched: {e}	DLC не перемкнено: {e}
 DLC release	Вихід доповнення
 DLC without a name (No. {})	Доповнення без назви (№ {})
-DOWNLOAD COMPLETE	ЗАВАНТАЖЕННЯ ЗАВЕРШЕНО
 Daily, midweek and weekend deals, free weekends, new releases and updates.	Знижки дня, середини тижня та вихідних, безкоштовні вихідні, новинки й оновлення.
 Danish	Данська
 Dark blue	Темно-синя
@@ -587,41 +667,52 @@ Delete collection...	Видалити колекцію...
 Delete downloaded files...	Видалити завантажене...
 Delete forever	Видалити назавжди
 Delete from Steam...	Видалити зі Steam...
+Delete the Steam account	Видалити акаунт Steam
 Delete the comment	Видалити коментар
 Delete the downloaded files	Видалити завантажені файли
 Delete the screenshot from Steam?	Видалити скриншот зі Steam?
 Delete the smart collection	Видалити розумну колекцію
 Delete to the Recycle Bin	Видалити до Кошика
+Deleted.	Видалено.
 Deleting works while Steam is closed.	Видалення - при закритому Steam.
 Deleting...	Видаляю...
+Demos	Демоверсії
 Denmark	Данія
 Description	Опис
 Desktop shortcut	Ярлик на робочому столі
 Desktop shortcut: launch the game through Vaporust	Ярлик на робочому столі: запуск гри через Vaporust
+Details	Докладніше
 Developer	Розробник
+Developer support	Підтримка розробника
 Developer:	Розробник:
 Diagnostics	Діагностика
+Did not work: {e}	Не вийшло: {e}
 Differ (changed both on your PC and in the cloud): {}. Which copy to keep?	Розходяться (змінено і у вас, і в хмарі): {}. Яку копію залишити?
 Discounted only	Лише зі знижкою
-Discounts in your wishlist: {k}	Знижки у списку бажаного: {k}
 Discussion	Обговорення
 Discussions	Обговорення
 Discussions and guides	Обговорення та посібники
 Discussions and guides of the game	Обговорення і посібники гри
 Disk space	Місце на диску
 Dislike	Не подобається
+Display	Показувати
 Do not disturb	Не турбувати
+Do not filter friends	Не фільтрувати друзів
 Do not show	Не показувати
+Do not show news of this game	Не показувати новини цієї гри
 Do not start the next queued games (the current download continues).	Не починати наступні ігри з черги (поточне завантаження продовжиться).
 DoctorMcKay: how to send images and stickers to the chat	DoctorMcKay: як надсилати зображення і стікери в чат
 Dominican Republic	Домініканська Республіка
 Don't ask again	Більше не питати
 Done	Готово
 Done.	Готово.
+Done. Wallet balance: {balance}	Готово. Баланс гаманця: {balance}
 Done. {w}	Готово. {w}
+Done: the code was accepted.	Готово: код прийнято.
 Done: the game is now in {}.	Готово: гра тепер у {}.
 Done: you are friends now.	Готово: ви тепер друзі.
 Done: {what} added to the account.	Готово: до акаунта додано {what}.
+Double click connects through Steam.	Подвійне клацання - підключитися через Steam.
 Down	Нижче
 Download	Завантаження
 Download and install, then restart Vaporust	Завантажити і встановити, потім перезапустити Vaporust
@@ -649,15 +740,19 @@ Downloads	Завантаження
 Downloads ({n} queued)	Завантаження ({n} у черзі)
 Downloads Paused - {n} Items Queued	Завантаження на паузі - у черзі: {n}
 Drackrath: the base of Vaporust - login, game downloads, friends, chat, achievements	Drackrath: основа Vaporust - вхід, завантаження ігор, друзі, чат, досягнення
+Drives	Диски
+Drop	Крапля
 Duplicate installs	Дублі встановлень
 Dutch	Нідерландська
 Dynamic collection (by filter) - changes only in Steam	Динамічна колекція (за фільтром) - змінюється лише в Steam
+Early Access	Ранній доступ
 Earned	Отримані
 Ecuador	Еквадор
 Edit	Змінити
 Edit or remove...	Змінити або прибрати...
 Edit profile	Редагувати профіль
 Edit profile name and avatar...	Змінити ім'я та аватар...
+Edit review	Змінити рецензію
 Edit the caption...	Змінити підпис...
 Effects	Ефекти
 Egypt	Єгипет
@@ -667,6 +762,7 @@ Emoticons	Смайлики
 Emoticons, stickers and effects	Смайлики, стікери та ефекти
 Empty for now: the chart fills up as you play	Поки порожньо: графік наповниться, коли ви пограєте
 Empty or 0 - no limit. Applies right away, even to a running download. Only for downloads through Vaporust (install, rollback); Steam downloads game updates by its own settings.	Порожньо або 0 - без обмеження. Діє одразу, навіть на поточне завантаження. Лише для завантажень через Vaporust (встановлення, відкат); Steam під час оновлення ігор завантажує за своїми налаштуваннями.
+Enable the Steam Overlay while in-game	Оверлей Steam у цій грі
 Enable, disable or install DLC in "Properties"	Увімкнути, вимкнути або встановити DLC - у «Властивостях»
 English	Англійська
 Enter Chat Room	Увійти в чат
@@ -674,26 +770,32 @@ Enter a SteamID, a profile link or a friend code.	Введіть SteamID, пос
 Entries: {total}	Записів: {total}
 Error log	Журнал помилок
 Error. {e}	Помилка. {e}
+Error: {e:#}	Помилка: {e:#}
 Error: {e}	Помилка: {e}
-Error: {}	Помилка: {}
 Esc - cancel.	Esc - скасування.
 Estimated total	Разом
 Estimated {} remaining	Залишилося приблизно {}
 Estonia	Естонія
 Ethiopia	Ефіопія
+Every kind of notification has its own short tune. A click on a set plays it	У кожного виду сповіщень своя коротка мелодія. Клацання по набору одразу дає його послухати
+Everyone can see the topic.	Тему побачать усі.
 Everyone who opens your profile sees the changes.	Зміни побачать усі, хто відкриває ваш профіль.
 Everything matches already: the saves on the PC and in the cloud are the same.	Усе вже збігається: збереження на ПК і в хмарі однакові.
+Exclude games with this tag	Виключити ігри з цією міткою
+Exclude this tag	Без цієї мітки
 Exit	Вихід
 Exit full screen	Звичайний розмір
+Exit theater mode	Вийти з режиму кінотеатру
 Experimental	Експерименти
 Experimental feature	Експериментальна функція
 Experimental features	Експериментальні функції
-FREE TO KEEP	БЕЗКОШТОВНО
-FRIEND IS PLAYING	ДРУГ ГРАЄ
-FRIEND ONLINE	ДРУГ У МЕРЕЖІ
+FEED	СТРІЧКА
+FPS details	Докладно про кадри
+FPS, CPU and GPU	Кадри, процесор і відеокарта
 Failed: {e}	Не вийшло: {e}
 Failed: {}	Не вийшло: {}
 Family Library	Сімейна бібліотека
+Family Sharing	Сімейний доступ
 Family invitation sent (Steam asks to confirm by email).	Запрошення до сім'ї надіслано (Steam попросить підтвердити поштою).
 Family library	Сімейна бібліотека
 Family library (owner: {n})	Сімейна бібліотека (власник: {n})
@@ -704,23 +806,28 @@ Faster and lighter: Steam does not start at all. Cloud saves and the overlay do 
 Faster, Steam is not started	Швидше, Steam не запускається
 Favorite	В обране
 Favorites	Обране
+Feature access request	Прохання відкрити доступ
 Featured	Рекомендоване
 Featured & Recommended	Рекомендуємо вам
 Featured badge	Обраний значок
 Features	Особливості
 Feb	лют
 February	Лютий
+Fewest listings	Менше лотів
 File size	Розмір
 File, name, launch options	Файл, назва, параметри запуску
 Files downloaded: {}, uploaded: {}.	Завантажено файлів: {}, надіслано: {}.
 Files in the cloud: {}, total {}	Файлів у хмарі: {}, усього {}
 Files restored: {n}.	Відновлено файлів: {n}.
 Files restored: {n}. The previous saves are in the new backup at the top.	Відновлено файлів: {n}. Колишні збереження - у новій копії зверху.
+Filter by game	Предмети однієї гри
 Filters	Фільтри
 Filters ({active})	Фільтри ({active})
 Find	Знайти
 Find a game	Пошук гри
 Find a game's hub	Знайти центр гри
+Find a game's workshop	Знайти майстерню гри
+Find a group	Знайти групу
 Find a tag	Знайти мітку
 Find an item	Пошук предмета
 Find people	Знайти людей
@@ -734,19 +841,26 @@ Folder with the files of "{name}" (inside steamapps\\common)	Тека з фай�
 Folder {} moved to the Recycle Bin.	Теку {} переміщено до Кошика.
 Folder, shortcut, notes, support, trailer	Тека, ярлик, нотатка, підтримка, трейлер
 Follow	Підписатися
+Follow the creators	Стежити за авторами
+Followed games	Ігри
+Following	Ви підписані
 Following - unfollow	Ви підписані - відписатися
 For a weak PC: the library, launching, downloads and settings stay, light mode turns on. Friends' messages still arrive as notifications. Settings are in the "Vaporust" menu.	Для слабкого ПК: залишаються бібліотека, запуск, завантаження і налаштування, вмикається легкий режим. Повідомлення друзів, як і раніше, приходять сповіщеннями. Налаштування - у меню «Vaporust».
 For actions missing here: use an item, set a profile background	Для дій, яких тут немає: використати предмет, поставити фон профілю
-For all time Steam shows only the first 10 reviews. For more, choose a period (for example "this year") or "Newest".	За весь час Steam показує лише перші 10 відгуків. Більше - оберіть період (наприклад, «за рік») або «Нові».
 For example, from 01:00 to 07:00. "Download only during these hours": at other times the queue waits, and a started download pauses and continues by itself when these hours begin. "Speed": for example, unlimited at night (empty) and by the field above during the day. Vaporust must be running (the tray is fine). If "from" and "to" are equal - all day.	Наприклад, з 01:00 до 07:00. «Завантажувати лише в ці години»: в інший час черга чекає, а розпочате завантаження стає на паузу і саме продовжиться на початку цих годин. «Швидкість»: наприклад, вночі без обмеження (порожньо), а вдень - за полем вище. Vaporust має бути запущений (можна в треї). Якщо «з» і «до» збігаються - цілодобово.
 For example: AAAAA-BBBBB-CCCCC, AAAAA-BBBBB-CCCCC-DDDDD-EEEEE or 237ABCDGHJLPRST 23	Наприклад: AAAAA-BBBBB-CCCCC, AAAAA-BBBBB-CCCCC-DDDDD-EEEEE або 237ABCDGHJLPRST 23
 For my account	Для свого акаунта
+For my account: private	Для мого акаунта: приховано
+For sale at {v} or less: {}	Продається за {v} і дешевше: {}
 For store, download and community requests. Empty - no proxy. The connection to Steam itself (login, friends, chat) does not go through the proxy.	Для запитів магазину, завантажень і спільноти. Порожньо - без проксі. Підключення до самого Steam (вхід, друзі, чат) через проксі не йде.
+For the grid view	Для вигляду плиткою
 For you	Для вас
 Force-close the game	Закрити гру примусово
+Forums	Форуми
 Forward	Вперед
+Found this review funny: {funny}	Рецензія кумедна: {funny}
+Found this review helpful: {helpful}	Рецензія корисна: {helpful}
 Found: {n} (among {} loaded messages)	Знайдено: {n} (серед завантажених {} повідомлень)
-Found: {total}, shown {}	Знайдено: {total}, показано {}
 Found: {}	Знайдено: {}
 Founded	Заснована
 France	Франція
@@ -764,10 +878,13 @@ Free: {}	Безкоштовно: {}
 Freeze steamwebhelper	Заморожувати steamwebhelper
 Freeze the Steam interface during games	Заморожувати інтерфейс Steam під час гри
 French	Французька
+Frequent nudity or sexual content	Часта оголеність
+Frequent violence or gore	Часте насильство або жорстокість
 Friend	Друг
 Friend code	Код друга
 Friend code, SteamID64 or profile link (…/profiles/… or …/id/name)	Код друга, SteamID64 або посилання на профіль (…/profiles/… або …/id/ім'я)
 Friend code: {code}	Код друга: {code}
+Friend invite	Запрошення дружити
 Friend list	Список друзів
 Friend request	Запит у друзі
 Friend requests	Запити в друзі
@@ -781,38 +898,43 @@ Friends & Chat - Vaporust	Друзі та чат - Vaporust
 Friends - Vaporust	Друзі - Vaporust
 Friends activity	Активність друзів
 Friends and chat over a game	Друзі та чат поверх гри
-Friends and this game	Друзі та ця гра
 Friends get invitations; the chat appears in "Group chats".	Друзям прийдуть запрошення; чат з'явиться в «Групових чатах».
 Friends list	Список друзів
 Friends list ({online} online)	Список друзів ({online} у мережі)
 Friends only	Лише друзі
-Friends who have it: {}	Є у друзів: {}
+Friends who own this game: {}	Друзів із цією грою: {}
 Friends who play	Друзі, які грають
 Friends who want it: {}	Хочуть друзі: {}
+Friends will not see this game: neither in your library nor in your activity	Друзі не побачать цю гру у вас: ні в бібліотеці, ні в активності
+Friends' favorites	В обраному у друзів
 From a full card set: a badge, Steam XP, a background and an emoticon of the game	З повного набору карток: значок, досвід Steam, тло і смайлик гри
 From your games	З ваших ігор
 From your wishlist.	З вашого списку бажаного.
 From your wishlist. Now {}.	З вашого списку бажаного. Зараз {}.
 From: {}	Від: {}
-Full audio	Озвучення
-Full controller support	Повна підтримка контролера
+Full Audio	Озвучення
+Full Controller Support	Контролер повністю
 Full review	Повний огляд
 Full screen	На весь екран
+Full: FPS, CPU, GPU and RAM	Усе: кадри, процесор, відеокарта, пам'ять
 Fully	Повністю
 Fully - the Steam browser is suspended, almost all its memory is freed. Softly - the browser keeps working at low priority and in Windows efficiency mode, its memory is moved out every 10 s: the Steam overlay opens, but less memory is freed (the way NoSteamWebHelper-Reloaded does it).	Повністю - браузер Steam призупинено, пам'ять майже вся звільняється. М'яко - браузер працює з низьким пріоритетом і в режимі ефективності Windows, пам'ять вивантажується раз на 10 с: оверлей Steam відкривається, але пам'яті звільняється менше (спосіб із NoSteamWebHelper-Reloaded).
 Funny	Кумедні
-Funny: {funny_n}	Кумедно: {funny_n}
 GAME UPDATES	ОНОВЛЕННЯ ІГОР
 GUIDE INDEX	ЗМІСТ
 Game	Гра
+Game Forums	Форуми ігор
+Game Servers	Ігрові сервери
 Game covers, as in Steam	Обкладинки ігор, як у Steam
 Game downloaded	Гру завантажено
 Game file	Файл гри
 Game file not found: {}	Не знайдено файл гри: {}
 Game files	Файли гри
 Game folder without an installation	Тека гри без встановлення
+Game in the library	Гра в бібліотеці
 Game language	Мова гри
 Game list	Список ігор
+Game name	Назва гри
 Game news is shown after signing in.	Новини гри видно після входу в акаунт.
 Game page	Сторінка гри
 Game page in the library	Сторінка гри в бібліотеці
@@ -826,7 +948,6 @@ Game support: the developer's website or Steam Support	Підтримка гри
 Game tags from the Steam store	Мітки ігор з магазину Steam
 Game updates	Оновлення ігор
 Game version	Версія гри
-Game website ({})	Сайт гри ({})
 Game {appid}	Гра {appid}
 Game {id}: could not return the game file (maybe appmanifest_{id}.acf is already there).	Гра {id}: не вдалося повернути файл гри (можливо, поруч уже є appmanifest_{id}.acf).
 Game {id}: the game file is returned to Steam, it finishes the download itself.	Гра {id}: файл гри повернуто Steam, він довантажить її сам.
@@ -836,21 +957,26 @@ Games	Ігри
 Games Steam picked by your games and wishlist.	Ігри, які Steam підібрав за вашими іграми та списком бажаного.
 Games added to the real Steam as non-Steam games also appear in Vaporust	Ігри, додані до справжнього Steam як сторонні, з'являться і у Vaporust
 Games are picked by the rules, like Steam dynamic collections.	Ігри підбираються самі за правилами, як динамічні колекції Steam.
+Games found	Знайдені ігри
 Games go here if you press "Install" while another one is downloading.	Ігри потрапляють сюди, якщо натиснути «Встановити», поки завантажується інша.
 Games in the list: {}	Ігор у списку: {}
 Games launched without Steam	Ігор із запуском без Steam
+Games left: {}	Залишилося ігор: {}
 Games on this drive	Ігри на цьому диску
 Games saved: {} - {}	Збережено ігор: {} - {}
 Games shared with you by Steam Family members	Ігри, якими з вами діляться члени сім'ї Steam
 Games shared with you by Steam Family members. You can install and play them, but only while nobody else in the family plays them. They can be opened separately with "Family library" in the collection list.	Ігри, якими з вами діляться члени сім'ї Steam. Їх можна встановити і запустити, але лише поки в них не грає хтось інший із сім'ї. Окремо їх можна відкрити пунктом «Сімейна бібліотека» у списку колекцій.
 Games that the most people are playing right now.	Ігри, в які просто зараз грає найбільше людей.
+Games whose news are not shown in "What's new": {less}	Ігор, новини яких не показуються в «Що нового»: {less}
 Games with this tag	Ігри з цією міткою
+Games without my language	Ігри без моєї мови
 Games: {uname}	Ігри: {uname}
 Games: {} · shared with you: {shared}	Ігор: {} · спільних з вами: {shared}
 Gather friends in one chat: it has its own name and channels.	Зберіть друзів в одному чаті: у нього своя назва й канали.
 Gems and gifts	Самоцвіти і подарунки
 Gems: {} (tradable {}, untradable {})	Самоцвітів: {} (для обміну {}, без обміну {})
 General	Загальний
+General mature content	Загальний контент для дорослих
 Genre	Жанр
 Genre:	Жанр:
 Genre: any	Жанр: будь-який
@@ -869,38 +995,53 @@ Getting a QR code...	Отримую QR-код...
 Ghana	Гана
 Gift	Подарунок
 Gift accepted.	Подарунок прийнято.
+Gift cards	Подарункові картки
 Gift declined, the sender gets a refund.	Подарунок відхилено, відправник отримає гроші назад.
 Gift to a friend	Подарувати другові
-Gift: {who}	Подарунок: {who}
+Gift: {}	Подарунок: {}
+Gifts	Подарунки
 Gifts in the inventory	Подарунки в інвентарі
 GitHub answered {}	GitHub відповів {}
 GitHub page: describe what happened and attach the log	Сторінка GitHub: опишіть, що сталося, і додайте журнал
 Give memory back to the system in the tray and during games	Віддавати пам'ять системі в треї та під час гри
+Glass	Скло
 Go back to the previous version	Повернути попередню версію
+Go offline	Перейти в автономний режим
+Go online	Вийти в мережу
 Go to	Перейти
+Graphics card	Відеокарта
+Great on Deck	Для Steam Deck
 Greece	Греція
 Greek	Грецька
 Grid	Плитка
 Grid - game covers, table - compact rows.	Плитка - обкладинки ігор, таблиця - компактні рядки.
+Group by collection	Ділити за колекціями
 Group chat	Груповий чат
 Group chat "{name}" created, invitations sent.	Груповий чат «{name}» створено, запрошення надіслано.
 Group chats	Групові чати
+Group name	Назва групи
 Group not found.	Групу не знайдено.
 Groups	Групи
 Guatemala	Гватемала
 Guides	Посібники
 Handy for notifications and the download schedule. If you move vaporust.exe to another folder, turn the checkbox on again.	Зручно для сповіщень і розкладу завантажень. Якщо перенесете vaporust.exe до іншої теки - увімкніть позначку знову.
+Has users playing	Не порожні
 Help	Довідка
-Helpful	Корисний
-Helpful: {helpful_n}	Корисно: {helpful_n}
 Helps if downloads in Steam get stuck. Games and unfinished downloads are not touched.	Допомагає, якщо завантаження в Steam зависають. Ігри та незавантажені завантаження не чіпаються.
 Hidden	Приховані
 Hidden Steam flags	Прапорці прихованого Steam
 Hidden achievement	Приховане досягнення
 Hidden games	Приховані ігри
+Hidden news of games	Приховані новини ігор
 Hide	Приховати
+Hide free to play items	Приховати безкоштовні ігри
+Hide ignored items	Приховувати нецікаві ігри
+Hide in library	Приховати в бібліотеці
+Hide items in my library	Приховувати ігри з моєї бібліотеки
+Hide items in my wishlist	Приховати ігри зі списку бажаного
+Hide items on my wishlist	Приховувати ігри зі списку бажаного
+Hide language breakdown	Приховати таблицю мов
 Hide owned	Приховати придбані
-Hide the game from store recommendations (or bring it back)	Прибрати гру з рекомендацій магазину (або повернути)
 Hide the store, community, profile and friends	Приховати магазин, спільноту, профіль і друзів
 Hide this game	Приховати цю гру
 Hide this shelf	Прибрати цю полицю
@@ -922,15 +1063,19 @@ Hungary	Угорщина
 IN LIBRARY	У БІБЛІОТЕЦІ
 IN-GAME	У ГРІ
 INTERFACE SCALE	МАСШТАБ ІНТЕРФЕЙСУ
+ITEMS	ПРЕДМЕТИ
 Iceland	Ісландія
 Icon	Значок
 If Steam is closed and remembers the login of the same account, Steam switches to it too.	Якщо Steam закритий і в ньому збережено вхід того самого акаунта, Steam теж перемкнеться на нього.
+If Steam is open, it sees the game after a restart.	Якщо Steam відкритий, він побачить гру після перезапуску.
 If Vaporust was closed mid-download, it continues from the same place at the next start (unchecked - it is queued and paused). A download cut off by a lost connection continues when Steam is available again.	Якщо Vaporust закрили посеред завантаження, під час наступного запуску воно продовжиться з того самого місця (без позначки - стане в чергу на паузі). Завантаження, обірване зникненням зв'язку, продовжиться, коли Steam знову буде доступний.
 If it is not the network: sign in with login and password or a QR code	Якщо справа не в мережі: увійти в акаунт логіном і паролем або QR-кодом
+If off, a picture appears after a click on it.	Якщо вимкнути, картинка з'явиться після клацання по ній.
 If the PC has several Steam library folders (for example on drives C: and D:), the same game may have been installed twice and take space. The button finds such copies; the extra one can be deleted. With a single library there are no duplicates.	Якщо на ПК кілька тек бібліотек Steam (наприклад, на дисках C: і D:), та сама гра могла опинитися встановленою двічі і займати місце. Кнопка шукає такі копії; зайву можна видалити. Якщо бібліотека одна, дублів не буває.
 If you moved the game files manually: Steam and Vaporust will take the game\nfrom there. Files are not copied or deleted, only the installation record\nis moved. You can delete the old folder manually later.	Якщо ви перенесли файли гри вручну: Steam і Vaporust братимуть гру\nзвідти. Файли не копіюються і не видаляються, переноситься лише запис\nпро встановлення. Стару теку потім можна видалити вручну.
 Ignore	Не цікавить
 Ignored	Приховано
+Ignored games are not offered in the store	Приховані ігри не пропонуються в магазині
 Image	Зображення
 Image from {host}	Зображення з сайту {host}
 Image not sent: {e:#}	Зображення не надіслано: {e:#}
@@ -939,7 +1084,9 @@ Image uploaded but not sent: {e:#}	Зображення завантажено, 
 Images	Зображення
 Images in the store, Workshop and profiles are kept smaller and unloaded from memory more often.	Зображення в магазині, Майстерні та профілях зберігаються зменшеними і частіше вивантажуються з пам'яті.
 Import non-Steam games from Steam	Взяти сторонні ігри зі Steam
+In Game	У грі
 In a separate window	Окремим вікном
+In collections	Є в колекціях
 In game	У грі
 In game: {g}	У грі: {g}
 In game: {}	У грі: {}
@@ -953,6 +1100,7 @@ In the main window	У головному вікні
 In the same window, beside the friends list (as in Steam)	У тому самому вікні, поруч зі списком друзів (як у Steam)
 In the wallet: {}	У гаманці: {}
 In-Game	У грі
+In-game FPS counter	Лічильник кадрів
 In-game event	Подія в грі
 Includes {} Steam Achievements	Містить досягнень Steam: {}
 India	Індія
@@ -972,6 +1120,7 @@ Installed	Встановлені
 Installed files	Встановлені файли
 Installed games from Steam files, launched through Steam. The Steam password is not entered in Vaporust.	Встановлені ігри з файлів Steam, запуск через Steam. Пароль Steam у Vaporust не вводиться.
 Installed games only, launched through Steam: no Steam password needed. You can log in later.	Лише встановлені ігри та запуск через Steam: пароль Steam вводити не потрібно. Увійти можна пізніше.
+Installed games start without the network. Friends, the store and downloads wait until you go online.	Встановлені ігри запускаються без мережі. Друзі, магазин і завантаження чекають на вихід у мережу.
 Installed games that need no update	Встановлені ігри, яким не потрібне оновлення
 Installed games with an update available	Встановлені ігри, для яких вийшло оновлення
 Installed now: {}. The switch waits for a download through Steam.	Зараз встановлено: {}. Перемикання чекає завантаження через Steam.
@@ -985,12 +1134,15 @@ Instant sale for {}	Миттєвий продаж за {}
 Interface	Інтерфейс
 Interface language	Мова інтерфейсу
 Interface scale	Масштаб інтерфейсу
+Internet	Інтернет
 Into %LOCALAPPDATA%\\Programs\\Vaporust, a Start menu shortcut, removal through "Settings -> Apps". No administrator rights.	У %LOCALAPPDATA%\\Programs\\Vaporust, ярлик у меню «Пуск», видалення через «Параметри -> Застосунки». Без прав адміністратора.
+Invalid code: check that it was entered without mistakes.	Неправильний код: перевірте, чи введено його без помилок.
 Invalid key: check that it was entered without mistakes.	Невірний ключ: перевірте, що його введено без помилок.
 Inventory	Інвентар
 Inventory - Vaporust	Інвентар - Vaporust
 Invisible	Невидимка
 Invitation cancelled.	Запрошення скасовано.
+Invitation to a family	Запрошення в сім'ю
 Invite friends:	Запросити друзів:
 Invite link	Посилання-запрошення
 Invite...	Запросити...
@@ -998,21 +1150,29 @@ Invite:	Запросити:
 Iran	Іран
 Iraq	Ірак
 Ireland	Ірландія
+Is this game relevant to you?	Чи підійде вам ця гра?
 IsThereAnyDeal does not know this game	IsThereAnyDeal не знає цю гру
 IsThereAnyDeal key	ключ IsThereAnyDeal
 Israel	Ізраїль
 It did not work: {e}	Не вийшло: {e}
 It is not mine	Це не моя
 Italian	Італійська
+Italic	Курсив
 Italy	Італія
 Item	Предмет
-Item name, Enter - search	Назва предмета, Enter - шукати
+Items	Предмети
 Items ({})	Предмети в колекції ({})
+Items in the past week	Моди за останній тиждень
 Items included	Що входить
+Items included in this bundle: {}	Товари в наборі: {}
+Items of this game you add will show up here.	Роботи цієї гри, які ви додасте, з'являться тут.
+Items you've posted	Ваші роботи
 Items: {}	Предметів: {}
 Jamaica	Ямайка
 Jan	січ
+Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec	січ. лют. бер. кві. тра. чер. лип. сер. вер. жов. лис. гру.
 January	Січень
+January February March April May June July August September October November December	січня лютого березня квітня травня червня липня серпня вересня жовтня листопада грудня
 Japan	Японія
 Japanese	Японська
 Join	Вступити
@@ -1039,13 +1199,16 @@ Kuwait	Кувейт
 Kyrgyzstan	Киргизстан
 LAST PLAYED	ОСТАННІЙ ЗАПУСК
 LIBRARY	БІБЛІОТЕКА
+Language	Мова
 Language change cancelled.	Зміну мови скасовано.
 Language change: {name}	Зміна мови: {name}
 Language depot {d} was not downloaded	Мовне сховище {d} не завантажилося
 Language: {}	Мова: {}
 Language: {}. Press "Update now" (or Steam downloads the files at the next "Play").	Мова: {}. Натисніть «Оновити зараз» (або Steam довантажить файли під час наступного «Грати»).
-Languages	Мови
+Languages:	Мови:
 Laos	Лаос
+Large	Великі
+Large Mode	Великий режим
 Last played	Останній запуск
 Last two weeks (Steam data)	Останні два тижні (за даними Steam)
 Last updated	Оновлено
@@ -1066,6 +1229,7 @@ Leave the group? If it is private, you can only come back by invitation.	Вий�
 Lebanon	Ліван
 Leftovers that can be deleted	Залишки, які можна видалити
 Leftovers were not searched: some appmanifest file in this library could not be read (busy in Steam?). Close Steam and open the section again.	Залишки не шукалися: якийсь файл appmanifest у цій бібліотеці не прочитався (зайнятий Steam?). Закрийте Steam і відкрийте розділ знову.
+Legal Information	Правова інформація
 Less background work and no animations - for old and weak PCs.	Менше фонової роботи і без анімацій - для старих і слабких ПК.
 Level	Рівень
 Level {}	Рівень {}
@@ -1091,7 +1255,7 @@ Listing "{name}" removed, the item is back in the inventory.	Лот «{name}» �
 Listing canceled	Лот скасовано
 Listing created	Лот створено
 Listing for sale...	Виставляю на продаж...
-Listings and orders	Лоти і заявки
+Listings	Лоти
 Lithuania	Литва
 Livestream	Трансляція
 Load more activity	Показати ще події
@@ -1103,14 +1267,17 @@ Loading the list...	Завантажую список...
 Loading your effects...	Завантажую ваші ефекти...
 Loading your emoticons and stickers...	Завантажую ваші смайлики і стікери...
 Loading...	Завантаження...
+Local area network	Локальною мережею
+Local multiplayer & party	Спільний екран і вечірки
 Locked	Закрита
 Locked achievements	Не отримані досягнення
 Log	Журнал
 Log in to your Steam account to see its details.	Увійдіть в акаунт Steam, щоб побачити відомості про нього.
 Logging in to Steam...	Вхід у Steam...
 Logging in... If the mobile authenticator is on, confirm the login in the Steam app.	Вхід... Якщо увімкнено мобільний автентифікатор, підтвердьте вхід у застосунку Steam.
+Logical processors	Логічних ядер
 Login encrypted	Вхід зашифровано
-Login not encrypted	Вхід не зашифровано
+Login not saved	Вхід не збережено
 Login: {}	Логін: {}
 Logo	Логотип
 Look	Оформлення
@@ -1123,11 +1290,13 @@ MB/s	МБ/с
 MCI error {r}	помилка MCI {r}
 MEMBERS	УЧАСНИКІВ
 MEMBERS IN CHAT	УЧАСНИКІВ У ЧАТІ
+MOBILE	ТЕЛЕФОН
 Madagascar	Мадагаскар
 Main account	Основний акаунт
 Main game files	Основні файли гри
 Main version (public)	Основна версія (public)
 Maintenance	Обслуговування
+Major sales	Великі розпродажі
 Major update	Велике оновлення
 Make a backup	Зробити копію
 Make a booster pack	Створити набір карток
@@ -1139,6 +1308,7 @@ Malta	Мальта
 Manage	Керування
 Manage DLC	Керування
 Manage Downloads	Керування завантаженнями
+Manage Gifts and Guest Passes...	Подарунки та гостьові перепустки...
 Manage downloads: pause, reorder, cancel	Керувати завантаженнями: пауза, порядок, скасування
 Manage on the website	Керування на сайті
 Manage plugins...	Керування плагінами...
@@ -1148,16 +1318,22 @@ Map	Мапа
 Mar	берез
 March	Березень
 Mark all read	Прочитати всі
+Mark as private	Позначити як особисту
 Mark these games as viewed (like "Next" in Steam) and pick new ones	Позначити ці ігри переглянутими (як «Далі» в Steam) і підібрати нові
 Market	Ринок
+Market FAQ	Запитання та відповіді
 Market page	Сторінка на майданчику
 Marketable	Можна продати на майданчику
+Massively multiplayer	Масові багатокористувацькі
+Mature content	Делікатний контент
 Mature content description	Опис матеріалів для дорослих
 Maximize	Розгорнути
 May	трав
 Measure	Виміряти
 Median	Середня
+Median sale prices	Середня ціна продажів
 Members	Учасники
+Memory	Пам'ять
 Memory (Task Manager)	Пам'ять (Диспетчер завдань)
 Memory now	Пам'ять зараз
 Message	Написати
@@ -1172,9 +1348,8 @@ Mini profile backgrounds	Міні-тла профілю
 Mixed	Змішані
 Mobile authenticator	Мобільний автентифікатор
 Mod page	Сторінка мода
-Mod sets collected by players	Набори модів, зібрані гравцями
+Model	Модель
 Moderator message	Повідомлення модератора
-Mods	Моди
 Mods and items of the game	Моди і предмети гри
 Mods enabled: {} of {}	Увімкнено модів: {} з {}
 Moldova	Молдова
@@ -1182,8 +1357,9 @@ Mongolia	Монголія
 Montenegro	Чорногорія
 Month	Місяць
 More	Ще
+More from {d}	Інші ігри: {d}
 More in the Points Shop	Більше - у магазині очок
-More like this	Схожі ігри
+More like {}	Схожі на {}
 More...	Ще...
 Morocco	Марокко
 Most Played	Найбільше годин
@@ -1191,13 +1367,16 @@ Most common first	Спочатку часті
 Most helpful in 3 months	Корисні за 3 місяці
 Most helpful in 6 months	Корисні за пів року
 Most helpful of all time	Корисні за весь час
+Most helpful reviews	Найкорисніші
 Most helpful this month	Корисні за місяць
 Most helpful this week	Корисні за тиждень
 Most helpful this year	Корисні за рік
 Most hours	Найбільше годин
+Most listings	Більше лотів
 Most played	Найбільше гравців
 Most popular	Популярні
 Most recent	Найновіші
+Most required by other items	Найчастіше потрібні іншим модам
 Most subscribed	За підписками
 Mostly Negative	Переважно негативні
 Mostly Positive	Переважно позитивні
@@ -1208,23 +1387,26 @@ Move up	Вище
 Moving cancelled (the original files are in place).	Перенесення скасовано (вихідні файли на місці).
 Moving files	Перенесення файлів
 Moving: {name}	Перенесення: {name}
+Multi-player	Для кількох гравців
 Multiplayer	Для кількох гравців
 Music bought on Steam and "Soundtrack" folders of installed games appear here.	Тут з'являться саундтреки, куплені в Steam, і папки «Soundtrack» встановлених ігор.
-Muted	Звук вимк.
+Mute	Вимкнути звук
 My licenses	Мої ліцензії
 My licenses ({})	Мої ліцензії ({})
 My listings	Мої лоти
+My market history	Історія
 My profile	Мій профіль
 My requests	Мої звернення
 My wallet: {w}	Мій гаманець: {w}
+My watchlist	Відстежуване
 My wishlist	Мій список бажаного
 Myanmar (Burma)	Мʼянма (Бірма)
 NAME	НАЗВА
 NETWORK	МЕРЕЖА
-NEW MESSAGE	НОВЕ ПОВІДОМЛЕННЯ
 NEXT	НАСТУПНА
 Name	Назва
 Name or game	Назва або гра
+Name, backwards	За назвою, з кінця
 Name:	Назва:
 Need help?	Потрібна допомога?
 Needed for the list of all games, playtime, friends, the store and downloads.	Потрібен для списку всіх ігор, часу в грі, друзів, магазину і завантажень.
@@ -1243,20 +1425,23 @@ New collection	Нова колекція
 New comment	Новий коментар
 New from the cloud - here, new from the disk - to the cloud	Нове з хмари - сюди, нове з диска - в хмару
 New group chat	Новий груповий чат
+New inventory items	Нові предмети в інвентарі
 New item in the inventory	Новий предмет в інвентарі
 New message	Нове повідомлення
 New smart collection	Нова розумна колекція
 New smart collection...	Нова розумна колекція...
-New topic...	Нова тема...
 New topic: {game}	Нова тема: {game}
 New trade offer	Нова пропозиція обміну
 New trade offer...	Нова пропозиція обміну...
 New versions come from the Releases page on GitHub; installing is one button with a restart. If a new version fails to start twice, Vaporust puts the previous one back by itself.	Нові версії беруться зі сторінки Releases на GitHub; встановлення - однією кнопкою з перезапуском. Якщо нова версія двічі не запуститься, Vaporust сам поверне попередню.
+Newer news	Новіша новина
 Newest	Нові
+Newest first	Спочатку нові
 News	Новини
 Next	Наступний
 Next - three short steps with settings. Everything can be changed later: the "Vaporust" menu -> "Settings".	Далі - три короткі кроки з налаштуваннями. Усе можна змінити потім: меню «Vaporust» -> «Налаштування».
 Next >	Далі >
+Next news	Наступна новина
 Nicaragua	Нікарагуа
 Nickname removed.	Нік прибрано.
 Nickname saved.	Нік збережено.
@@ -1274,12 +1459,15 @@ No active listings.	Немає активних лотів.
 No active trades.	Активних обмінів немає.
 No announcements	Оголошень немає
 No badges	Значків немає
-No collections.	Колекцій немає.
+No card drops remaining	Усі картки цієї гри вже випали
 No comments yet.	Коментарів поки немає.
 No comparison	Без порівняння
 No connection to Steam	Немає зв'язку зі Steam
 No connection to Steam: {e:#}	Немає зв'язку зі Steam: {e:#}
 No events	Подій немає
+No filter	Не фільтрувати
+No free to play	Без безкоштовних
+No friend plays on a server visible to Steam right now.	Зараз ніхто з друзів не грає на сервері, який видно Steam.
 No friends yet	Друзів поки немає
 No games here yet.	Тут поки немає ігор.
 No games in the last two weeks.	За два тижні ігор не було.
@@ -1291,16 +1479,19 @@ No groups	Груп немає
 No guides found	Посібників не знайдено
 No installed games found	Встановлених ігор не знайдено
 No internet connection	Немає підключення до інтернету
+No longer available	Зараз не продається
 No messages in this channel yet. Write first.	У цьому каналі поки немає повідомлень. Напишіть першим.
 No messages yet. Write first.	Листування поки немає. Напишіть першим.
-No mods found	Модів не знайдено
+No mods	Модів немає
 No new non-Steam games in Steam.	Нових сторонніх ігор у Steam немає.
 No new requests	Нових заявок немає
 No news	Новин немає
 No news.	Новин немає.
 No notifications	Сповіщень немає
 No open buy orders.	Немає відкритих заявок.
+No password	Без пароля
 No plugins. Press "Add the examples" or put a plugin folder into the plugins folder.	Плагінів немає. Натисніть «Додати приклади» або покладіть теку плагіна до теки плагінів.
+No posts	Повідомлень немає
 No protection found: the game should run without Steam.	Захисту не знайдено: гра має запускатися без Steam.
 No recorded activity	Активності немає
 No requests.	Звернень немає.
@@ -1310,7 +1501,9 @@ No saved points	Немає збережених точок
 No screenshots	Знімків немає
 No screenshots on this PC	На цьому ПК знімків немає
 No sent requests	Надісланих заявок немає
+No servers	Серверів немає
 No soundtracks yet	Саундтреків поки немає
+No special filter	Без особливого відбору
 No subscribed mods.	Підписаних модів немає.
 No such file.	Такого файлу немає.
 No topics	Тем немає
@@ -1318,6 +1511,7 @@ No tradable items.	Немає предметів, якими можна обмі
 No version of language depot {d} on branch {branch}	Немає версії мовного сховища {d} на гілці {branch}
 No {} next to vaporust.exe.	Немає файлу {} поруч із vaporust.exe.
 Nobody	Ніхто
+Nobody except you sees that you have this game, that you play it and for how long. Steam itself keeps it.	Ніхто, крім вас, не побачить, що у вас є ця гра, що ви в неї граєте і скільки. Зберігає сам Steam.
 Nobody found	Нікого не знайдено
 Nobody is selling this item right now.	Зараз цей предмет ніхто не продає.
 Nobody yet: Steam has not recorded who you played with.	Поки нікого: Steam не запам'ятав, з ким ви грали.
@@ -1327,18 +1521,22 @@ Non-Steam games added from Steam: {added}.	Зі Steam додано сторон�
 None	Немає
 None of your friends played in the last two weeks (or they hide their game details).	Ніхто з друзів не грав останні два тижні (або приховав дані про ігри).
 None yet.	Поки немає.
+Normal	Звичайні
 Normal Windows	Звичайна Windows
 North Macedonia	Північна Македонія
 Norway	Норвегія
 Norwegian	Норвезька
+Not Recommended	Не рекомендую
+Not all subscriptions were changed: {failed} of {total} failed. {last}	Підписки змінено не всі: не вийшло {failed} з {total}. {last}
 Not bought: {e}	Не придбано: {e}
 Not cancelled: {e}	Не скасовано: {e}
 Not changed: launch options, game language and beta, collections, non-Steam games in Steam. Steam must be closed.	Не змінюються: параметри запуску, мова і бета ігор, колекції, сторонні ігри в Steam. Steam має бути закритим.
 Not enough disk space: {} needed, {} free.	Не вистачає місця на диску: потрібно {}, вільно {}.
 Not enough money in the wallet.	У гаманці не вистачає грошей.
 Not enough ratings	Оцінок поки замало
+Not enough space: {} needed, {} free.	Бракує місця: потрібно {}, вільно {}.
 Not finished	Не довантажені
-Not helpful	Некорисний
+Not full	Є місця
 Not listed: {e:#}	Не виставлено: {e:#}
 Not listed: {why}	Не виставлено: {why}
 Not logged in to Steam.	Немає входу в Steam.
@@ -1346,6 +1544,7 @@ Not logged in to the Steam website: {e}	Немає входу на сайт Stea
 Not many reviews yet.	Відгуків поки мало.
 Not marked: {e}	Не позначено: {e}
 Not marketable	Не можна продати на майданчику
+Not moved: several games share its folder.	Не перенесено: папку ділять кілька ігор.
 Not moved: {e}	Не перенесено: {e}
 Not owned	Немає у вас
 Not played yet	Ще не грали
@@ -1355,15 +1554,19 @@ Not removed: {e}	Не знято: {e}
 Not restored {}: {e}	Не відновлено {}: {e}
 Not restored: could not save a backup of the current saves first ({e}). The game files are untouched.	Не відновлено: не вдалося спочатку зберегти копію поточних збережень ({e}). Файли гри не зачеплено.
 Not sent: {e:#}	Не надіслано: {e:#}
+Not shown in the store and not used for recommendations.	Не показувати в магазині й не враховувати в рекомендаціях.
+Not shown, but used for recommendations.	Не показувати, але враховувати в рекомендаціях.
 Not started	Не розпочато
 Not tradable	Не можна обміняти
 Note...	Нотатка...
+Note: one or more of the items below have changed in price since you added them to your cart.	Ціна одного або кількох товарів змінилася відтоді, як ви поклали їх у кошик.
 Note: {name}	Нотатка: {name}
 Notes	Нотатка
 Nothing	Без нього
 Nothing found	Нічого не знайдено
 Nothing found.	Нічого не знайдено.
 Nothing has been discussed here yet.	У цьому розділі поки нічого не обговорювали.
+Nothing here	Тут порожньо
 Nothing here yet	Тут поки порожньо
 Nothing here.	Тут порожньо.
 Nothing restored: file {dest} from the backup is not one of this game's saves.	Нічого не відновлено: файл {dest} з копії не стосується збережень цієї гри.
@@ -1391,34 +1594,44 @@ Of this, leftovers of removed games: {}	З них залишки видален�
 Off	Вимкнені
 Offer made: confirm it in the Steam Mobile app.	Пропозицію створено: підтвердьте її в мобільному застосунку Steam.
 Offline	Не в мережі
+Offline mode	Автономний режим
 Offline mode: games from the saved list, launched through Steam without network.\n{}	Автономний режим: ігри зі збереженого списку, запуск через Steam без мережі.\n{}
+Older news	Старіша новина
 Oman	Оман
 On Steam since	У Steam з
 On Steam since {}	У Steam з {}
 On Wishlist	У списку бажаного
 On disk	На диску
-On sale	Зі знижкою
+On the Steam website	На сайті Steam
 On the website	На сайті
 On this PC ({})	На цьому ПК ({})
 Once steamwebhelper is frozen (about 40 s after the game starts), Vaporust closes itself and takes no memory. But after the game nobody unfreezes Steam or closes it: Steam stays open with a frozen interface. Its window, overlay and tray icon may not respond. To put everything back, start Vaporust again: it unfreezes Steam, then "Vaporust" -> "Close Steam". Playtime, achievements and cloud saves are handled by steam.exe itself, but after the game check that the saves reached the cloud. Only the "Fully" mode; Vaporust does not close during a download. Friends, chat and notifications do not work until the next start.	Коли steamwebhelper заморожено (приблизно через 40 с після запуску гри), Vaporust закривається сам і не займає пам'ять. Але після гри ніхто не розморозить Steam і не закриє його: Steam залишиться відкритим із замороженим інтерфейсом. Його вікно, оверлей і значок у треї можуть не відповідати. Щоб повернути все як було, знову запустіть Vaporust: він розморозить Steam, потім «Vaporust» -> «Закрити Steam». Час у грі, досягнення та хмарні збереження рахує сам steam.exe, але після гри перевірте, що збереження потрапили в хмару. Лише режим «Повністю»; під час завантаження Vaporust не закривається. Друзі, чат і сповіщення до наступного запуску не працюють.
+One line per friend: the name with the game or status beside it. Twice as many friends fit.	Один рядок на друга: ім'я і поруч гра або статус. Поміщається вдвічі більше друзів.
+One week	За тиждень
+One year	За рік
 Online	у мережі
+Online Co-op	Кооператив мережею
 Online Friends	Друзі в мережі
+Online co-op	Кооператив мережею
+Online competitive	Гравець проти гравця
 Only update when I launch it	Оновлювати лише під час запуску
+Only what someone is selling right now is here. Very expensive items (above the market limit, about $2000) are not listed.	Тут є лише те, що зараз хтось продає. Дуже дорогі предмети (дорожчі за межу майданчика, близько 2000 $) на ньому не виставляють.
 Only you see it: for example the friend's real name or how you met.	Видима лише вам: наприклад, як друга звуть насправді або звідки ви знайомі.
 Only you see it: for example where you stopped or settings. Kept as plain text in the settings file - do not put passwords here.	Видима лише вам: наприклад, де ви зупинилися або налаштування. Зберігається відкритим текстом у файлі налаштувань - не пишіть сюди паролі.
 Open	Відкрити
 Open Vaporust	Відкрити Vaporust
 Open a game in the store and press "Add to your wishlist": you will be notified about discounts.	Відкрийте гру в магазині та натисніть «До бажаного»: ви дізнаєтеся про знижки.
 Open at startup	Під час запуску відкривати
-Open cart	Відкрити кошик
 Open folder	Відкрити теку
 Open full size	Відкрити в повному розмірі
 Open full size in the browser	Відкрити в браузері в повному розмірі
 Open game folder	Відкрити теку гри
 Open in Steam	Відкрити в Steam
 Open in the Windows viewer	Відкрити в переглядачі Windows
+Open in the browser	Відкрити в браузері
 Open link	Відкрити посилання
 Open on the Steam website	Відкриються на сайті Steam
+Open on the site	Відкрити на сайті
 Open the Steam mobile app and scan the code.	Відкрийте мобільний застосунок Steam і відскануйте код.
 Open the backups folder	Відкрити теку копій
 Open the booster pack	Відкрити набір карток
@@ -1426,11 +1639,14 @@ Open the folder in Explorer	Відкрити теку в Провіднику
 Open the game folder in Explorer	Відкрити теку гри в Провіднику
 Open the game's store page	Відкрити сторінку гри в магазині
 Open the pack...	Відкрити набір...
+Open the page of an item and press "Add to watchlist": it will be here and on the market in Steam itself.	Відкрийте сторінку предмета і натисніть «Стежити»: він буде тут і на майданчику в самому Steam.
 Open the plugins folder	Відкрити теку плагінів
 Open the website	Відкрити сайт
 Opening the guide...	Відкриваю посібник...
 Opening the topic...	Відкриваю тему...
+Operating system	Система
 Other	Інше
+Other games have files in this folder too, so it cannot be moved alone: the other games would stop working.	У цій папці лежать файли й інших ігор, тому окремо її не перенести: інші ігри перестали б запускатися.
 Overview	Огляд
 Overwhelmingly Negative	Вкрай негативні
 Overwhelmingly Positive	Вкрай позитивні
@@ -1456,6 +1672,7 @@ Palestinian Territories	Палестинські території
 Panama	Панама
 Paraguay	Парагвай
 Part of the memory is taken by the graphics driver itself (on PCs with an NVIDIA card up to 30-40 MB even for an empty window).	Частину пам'яті займає сам драйвер відеокарти (на ПК з відеокартою NVIDIA до 30-40 МБ навіть у порожнього вікна).
+Partial Controller Support	Контролер частково
 Password	Пароль
 Password changed	Пароль змінено
 Password, email, Steam Guard	Пароль, пошта, Steam Guard
@@ -1465,6 +1682,8 @@ Pause queue	Пауза черги
 Pause the download: what was downloaded is kept	Поставити завантаження на паузу: завантажене збережеться
 Pause: what was downloaded is kept	Поставити на паузу: завантажене збережеться
 Paused	На паузі
+Payment is on the Steam website, it opens in the browser: Vaporust never enters payment details	Оплата - на сайті Steam, він відкриється в браузері: Vaporust не вводить платіжні дані
+Payment methods, email and phone	Способи оплати, пошта і телефон
 Pending gifts	Подарунки в очікуванні
 Pending invites	Запрошення
 People find you by it in "Add a friend"	За ним вас знаходять у «Додати друга»
@@ -1472,6 +1691,7 @@ People you recently played online games with (not all games report this to Steam
 Perfect games	Пройдено на 100%
 Performance	Продуктивність
 Permissions (given when turned on):	Дозволи (надаються під час увімкнення):
+Personal	Особисте
 Peru	Перу
 Philippines	Філіппіни
 Phone	Телефон
@@ -1483,14 +1703,19 @@ Pinned	Закріплено
 Pinning keeps Steam from updating the game - for example so that mods or saves do not break after an update.	Закріплення не дає Steam оновлювати гру - наприклад, щоб після оновлення не зламалися моди або збереження.
 Place an order for {}	Створити заявку на {}
 Place in the list: {}	Місце у списку: {}
+Place order...	Заявка...
 Planned release date: {}	Запланована дата виходу: {}
+Platforms	Платформи
 Play	Грати
 Play Next	У що зіграти далі
 Play Now	Грати
 Play in Vaporust	Грати у Vaporust
+Play state	Стан
 Play time	Час у грі
 Play {name}	Грати в {name}
+Playable	Придатно до гри
 Played	Запускалася
+Played on another platform	Грав на іншій платформі
 Played previously: {}	Грали раніше: {}
 Played recently: {}	Грали нещодавно: {}
 Players	Гравці
@@ -1499,24 +1724,28 @@ Playing now:	Грають зараз:
 Playing now: {who}. Press Play again to try anyway.	Зараз грає: {who}. Натисніть «Грати» ще раз, щоб усе одно спробувати.
 Playing now: {}	Зараз грають: {}
 Playtest invitation	Запрошення до плейтесту
+Playtests	Тестування
 Playtime	Час в іграх
 Playtime history from earlier Vaporust versions found	Знайдено історію часу з минулих версій Vaporust
+Playtime request	Прохання додати час
 Plugins	Плагіни
 Plugins are small Rhai scripts: friend alerts, picking an unplayed game, wishlist sales and so on. The format is the same as in SteamInRust. A plugin runs in a sandbox: no access to files or programs, only the permissions you see below.	Плагіни - невеликі скрипти мовою Rhai: сповіщення про друзів, вибір гри з непройдених, знижки бажаного тощо. Формат той самий, що в SteamInRust. Плагін працює в пісочниці: без доступу до файлів і програм, лише з дозволами, які ви бачите нижче.
 Point to a folder with already downloaded game files (for example copied from another PC)	Указати теку з уже завантаженими файлами гри (наприклад, скопійованою з іншого ПК)
 Points Shop	Магазин очок
+Points Shop items available	Товари в магазині очок
 Points are earned for purchases on Steam: 100 for every dollar. They do not expire.	Очки дають за покупки в Steam: 100 за кожен долар. Вони не згорають.
 Points missing: {}	Не вистачає очок: {}
 Poland	Польща
 Poland (zł)	Польща (zł)
 Polish	Польська
 Pop-up notifications	Спливаючі сповіщення
+Popular	Популярні
 Popular Upcoming	Очікувані
 Popular discounted	Популярне зі знижкою
 Popular new releases	Популярні новинки
 Popular tags	Популярні мітки
 Popular upcoming	Очікувані новинки
-Popular user-defined tags:	Популярні мітки цього продукту:
+Popular user-defined tags for this product:	Популярні мітки для цього продукту:
 Popular with friends	Популярне в друзів
 Portable copy (portable.txt): not installed.	Портативна версія (portable.txt): не встановлюється.
 Portable mode	Портативний режим
@@ -1524,25 +1753,38 @@ Portugal	Португалія
 Portuguese (Brazil)	Португальська (Бразилія)
 Portuguese (Portugal)	Португальська (Португалія)
 Positive	Позитивні
+Post	Надіслати
 Post Comment	Надіслати коментар
+Post History	Повідомлення на форумах
+Post a status to your friends	Напишіть статус для друзів
+Post status	Опублікувати
 Posted	Опубліковано
+Posted.	Опубліковано.
+Posted: {}	Опубліковано: {}
 Pre-launch command: {e}	Команда перед запуском: {e}
+Preferences	Вподобання
 Preload available	Доступне попереднє завантаження
 Preparing the download...	Підготовка завантаження...
 Preparing to launch without Steam...	Готую запуск без Steam...
 Preparing...	Підготовка...
+Prepurchase	Передзамовлення
 Press F12 in a game launched through Steam: the picture appears here. Ones uploaded before are on the "In the Steam cloud" tab.	Натисніть F12 у грі, запущеній через Steam: знімок з'явиться тут. Завантажені раніше - на вкладці «У хмарі Steam».
 Pressing "List" sends the listing to Steam. If Steam asks for confirmation, confirm the sale in the mobile app; otherwise the listing appears right away. The money goes to the Steam wallet.	Натискання «Виставити» надсилає лот до Steam. Якщо Steam попросить підтвердження, підтвердьте продаж у мобільному застосунку; інакше лот з'явиться одразу. Гроші прийдуть до гаманця Steam.
 Previous version	Попередня версія
+Price	Ціна
 Price history	Історія цін
 Price history comes from IsThereAnyDeal. It needs your own free key: sign in on isthereanydeal.com, open "My Apps", create an app and copy its API key.	Історія цін береться з IsThereAnyDeal. Потрібен свій безкоштовний ключ: увійдіть на isthereanydeal.com, відкрийте «My Apps», створіть застосунок і скопіюйте API key.
 Price over 30 days	Ціна за 30 днів
 Price per item (with fees):	Ціна за штуку (з комісією):
 Price region	Регіон цін
+Privacy	Приватність
+Privacy Policy	Політика конфіденційності
 Privacy Settings	Налаштування приватності
 Privacy settings saved.	Налаштування приватності збережено.
 Private (only me)	Приховано (лише я)
 Private betas with a password can only be turned on in Steam itself for now (game Properties -> Betas).	Закриті бети з паролем поки вмикаються лише в самому Steam (Властивості гри -> Бета-версії).
+Processor	Процесор
+Profanity and slurs	Лайка та образи
 Profile	Профіль
 Profile "{name}" not found.	Профіль «{name}» не знайдено.
 Profile background	Фон профілю
@@ -1550,6 +1792,7 @@ Profile backgrounds	Тла профілю
 Profile comments	Коментарі в профілі
 Profile name	Ім'я профілю
 Profile saved.	Профіль збережено.
+Profiles and emoticons	Для профілю: фони та смайлики
 Profiles found: {total}	Знайдено профілів: {total}
 Program	Програма
 Program icon	Значок програми
@@ -1561,14 +1804,18 @@ Proxy	Проксі
 Publish	Опублікувати
 Publisher	Видавець
 Publisher:	Видавець:
-Purchase and wallet history	Історія покупок і гаманця
+Purchase History	Історія покупок
+Purchase request	Прохання купити гру
 Purchased: {}.	Придбано: {}.
 Purchases	Покупки
 Purchases and refunds	Покупки та повернення
 Put Steam back as it was	Повернути Steam як було
 Put the saves from this PC into a zip archive ({})	Скласти збереження з цього ПК у zip-архів ({})
+PvP	Проти гравців
 QR login failed: {e:#}	Вхід за QR не вдався: {e:#}
 Qatar	Катар
+Quality	Якість
+Quantity	Скільки
 Quantity:	Скільки штук:
 Quantity: {}	Кількість: {}
 Queued	У черзі
@@ -1576,10 +1823,13 @@ Quick sale	Швидкий продаж
 Quick sale for {}	Швидкий продаж за {}
 Quick sale: cheaper than the cheapest listing by	Швидкий продаж: дешевше за найдешевший лот на
 Quit	Вийти
+Quote	Цитувати
 REQUIRED ITEMS	ПОТРІБНІ ДЛЯ РОБОТИ
 Rarest first	Спочатку рідкісні
+Rate down	Не подобається
 Rate it, like the "thumbs up" button in Steam	Поставити оцінку, як кнопка «палець угору» в Steam
 Rate the mod (the author sees it)	Оцінити мод (видно автору)
+Rate up	Подобається
 Reaction	Реакція
 Reaction not added: {e}	Реакцію не поставлено: {e}
 Read incoming chat messages	Читати вхідні повідомлення
@@ -1598,26 +1848,38 @@ Recent announcements	Останні оголошення
 Recent events & announcements	Недавні події та оголошення
 Recent first	Спочатку нещодавні
 Recent players	Нещодавні гравці
+Recent reviews in all languages:	Недавні всіма мовами:
+Recently played	Недавно запущені
 Recently played with	Нещодавні гравці
+Recently posted	Недавно опубліковані
+Recently sold	Недавно продано
 Recently unlocked	Нещодавно отримані
+Recently visited	Недавно переглянуті
 Recommendations	Рекомендації
+Recommendations for you	Рекомендуємо вам
 Recommended	Рекомендую
 Recommended by curators you follow:	Рекомендують куратори, на яких ви підписані:
 Reconnect	Перепідключитися
 Recount	Перерахувати
+Redeem	Активувати
+Redeem a Steam Wallet Code	Активувати код гаманця Steam
+Redeem a Steam Wallet Code...	Активувати код гаманця...
 Refresh	Оновити
+Refund policy	Правила повернення коштів
 Refundable: bought {} days ago, played {} min of 120. Deadline {}.	Можна повернути: придбано {} дн. тому, награно {} хв з 120. Термін до {}.
 Region No. {c}	Регіон №{c}
 Regular update	Звичайне оновлення
 Reinstall this version	Перевстановити цю версію
 Release date	Дата виходу
 Release date:	Дата виходу:
+Released: {d}	Дата виходу: {d}
 Released: {name}	Вийшла гра: {name}
 Relevance	За популярністю
 Reload	Перечитати
 Reload the list of owned games and playtime from Steam (for example after a purchase).	Заново завантажити зі Steam список придбаних ігор і час у грі (наприклад, після покупки).
-Reload the wallet, listings and items	Перечитати гаманець, лоти і предмети
+Reload the wallet and items	Перечитати гаманець і предмети
 Remember the window size and position	Пам'ятати розмір і місце вікна
+Remote Play Together	Remote Play Together
 Remove	Прибрати
 Remove "{name}" from the friend list?	Видалити «{name}» зі списку друзів?
 Remove "{name}" from the library?	Прибрати «{name}» з бібліотеки?
@@ -1639,25 +1901,34 @@ Remove from sale	Зняти з продажу
 Remove from sale? The item goes back to the inventory.	Зняти з продажу? Предмет повернеться до інвентарю.
 Remove from the list (the login to this account will be forgotten)	Прибрати зі списку (вхід у цей акаунт забудеться)
 Remove from the queue (the downloaded files stay on disk)	Прибрати з черги (завантажене залишиться на диску)
+Remove from the watchlist	Більше не стежити
 Remove from this list	Прибрати з цього списку
+Remove from watchlist	Не стежити
+Remove from your wishlist	Прибрати з бажаного
+Remove private mark	Більше не особиста
+Remove some of the tags or try other words.	Приберіть частину міток або спробуйте інші слова.
 Remove the shelf	Прибрати полицю
 Removed from favorites.	Прибрано з обраного.
-Removed from the cart.	Прибрано з кошика.
 Rename	Перейменувати
 Rename or delete this collection (it changes in Steam too)	Перейменувати або видалити цю колекцію (зміниться і в Steam)
 Replay effect	Повторити ефект
 Replies	Відповіді
 Reply	Відповісти
+Reply from Steam Support	Відповідь підтримки Steam
+Reply not deleted: {why}	Відповідь не видалено: {why}
 Reply not sent: {why}	Відповідь не надіслано: {why}
 Reply on the Steam website	Відповісти на сайті Steam
-Reply posted.	Відповідь опубліковано.
 Reply to {who}:	Відповідь {who}:
+Report (on the website)	Поскаржитися (на сайті)
 Report a bug	Повідомити про помилку
 Report a problem...	Повідомити про помилку...
 Request a refund	Оформити повернення
 Request not sent: {}	Запит не надіслано: {}
 Request sent. If the group is private, wait for approval.	Запит надіслано. Якщо група закрита, потрібно дочекатися схвалення.
 Request sent{}.	Запит надіслано{}.
+Requested game was added	Бажану гру додано
+Requests to buy at {v} or more: {}	Хочуть купити за {v} і дорожче: {}
+Required by other items	Потрібні іншим модам
 Reread the screenshot folder	Перечитати теку скриншотів
 Rescan	Пересканувати
 Reset	Скинути
@@ -1668,15 +1939,19 @@ Restore	Повернути
 Restore down	Згорнути у вікно
 Restore the previous Steam login	Повернути попередній вхід Steam
 Restore...	Відновити...
+Restoring: {}	Відновлення: {}
+Results for "{}"	Знайдено за словами «{}»
 Resume	Продовжити
 Resume download	Продовжити завантаження
 Resume interrupted downloads	Продовжувати перервані завантаження
 Resume queue	Продовжити чергу
 Revert	Повернути як було
+Review	Рецензія
+Review Type	Тип рецензії
 Review published.	Огляд опубліковано.
 Review: {game}	Огляд: {game}
 Reviews	Огляди
-Reviews:	Рецензії:
+Reviews: {}	Рецензії: {}
 Right click - group menu	Правий клік - меню групи
 Roll back to an older version	Відкотити на стару версію
 Rollback cancelled.	Відкат скасовано.
@@ -1685,6 +1960,7 @@ Romania	Румунія
 Romanian	Румунська
 Rosentti and contributors: an open Steam client, one of the inspirations	Rosentti та учасники: відкритий клієнт Steam, один із натхненників
 Rounded square	Заокруглений квадрат
+Rules and guidelines	Правила
 Running the pre-launch command...	Виконую команду перед запуском...
 Russia	Росія
 Russia (₽)	Росія (₽)
@@ -1694,14 +1970,14 @@ SETTINGS	НАЛАШТУВАННЯ
 SHOW	ПОКАЗАТИ
 SMART COLLECTION	РОЗУМНА КОЛЕКЦІЯ
 SOUND	ЗВУК
+SPECIAL PROMOTION! Offer ends {}	СПЕЦІАЛЬНА ПРОПОЗИЦІЯ! До {}
 STATUS	СТАН
 STEAM ACCOUNT NAME	ЛОГІН STEAM
 STEAM GROUP	ГРУПА STEAM
 STEAM GUARD CODE	КОД STEAM GUARD
 STOPPED	ЗУПИНЕНА
 Sale	Розпродаж
-Sale prices	Ціни продажів
-Sales tax, if any, is calculated at checkout. Payment is on the Steam website: Vaporust never enters payment details.	Податки, якщо є, рахуються під час оплати. Оплата - на сайті Steam: Vaporust не вводить платіжні дані.
+Sales tax will be calculated during checkout where applicable.	Податок, якщо він є, порахують під час оплати.
 Saudi Arabia	Саудівська Аравія
 Save	Зберегти
 Save backups	Копії збережень
@@ -1714,6 +1990,8 @@ Saved login	Збережений вхід
 Saved. Applies after restarting Vaporust.	Збережено. Діє після перезапуску Vaporust.
 Saved: {}	Збережено: {}
 Saves on this PC:	Збереження на цьому ПК:
+Say something about this game to your friends	Розкажіть друзям про цю гру
+Screen	Екран
 Screen (px)	Екран (пікс.)
 Screenshot - Vaporust	Скриншот - Vaporust
 Screenshot caption	Підпис скриншота
@@ -1722,24 +2000,31 @@ Screenshots: {name}	Скриншоти: {name}
 Scroll to top	Нагору
 Search	Шукати
 Search again	Знайти заново
+Search all discussions	Пошук по всіх форумах
+Search and tags	Пошук і мітки
 Search by name	Пошук за назвою
 Search by name or game	Пошук за назвою або грою
-Search collections	Пошук колекцій
+Search discussions	Пошук по обговореннях
+Search for items	Пошук предметів
 Search friends	Пошук друзів
 Search guides	Пошук посібників
 Search is not available right now	Пошук зараз недоступний
 Search items	Пошук за предметами
-Search mods	Пошук модів
+Search purchases	Пошук по покупках
 Search settings	Пошук налаштування
+Search the Workshop	Пошук у Майстерні
 Search the conversation (Ctrl+F)	Пошук у листуванні (Ctrl+F)
 Search the conversation, Esc - close	Пошук у листуванні, Esc - закрити
 Search the list	Пошук у списку
-Search the store	пошук у магазині
 Search: {q}	Пошук: {q}
+Search: {}	Пошук: {}
+Searching is key! Before you post a question, check whether your topic has already been covered.	Перш ніж поставити запитання, пошукайте: можливо, на нього вже відповіли.
 Security	Безпека
+See All	Показати всі
 See all	Показати все
 See all ({})	Показати все ({})
-See all {} languages	Усі мови ({})
+See all {} supported languages	Усі підтримувані мови ({})
+See language breakdown	Рецензії за мовами
 See more	Показати ще
 See your achievements	Бачити ваші досягнення
 See your downloads	Бачити завантаження
@@ -1749,8 +2034,11 @@ See your inventory and item prices	Бачити ваш інвентар і ці�
 See your profile name and SteamID	Бачити ім'я профілю і SteamID
 See your wishlist, store pages and prices	Бачити список бажаного, сторінки та ціни крамниці
 Select all	Виділити все
+Selected: {}, {}	Вибрано: {}, {}
 Selected: {}. Waits for a download through Steam.	Обрано: {}. Чекає завантаження через Steam.
+Sell (you have {mine})	Продати (у вас {mine})
 Sell at your own price...	Продати за своєю ціною...
+Sell items from your inventory, buy with wallet funds. Steam takes a fee from every sale.	Продати можна предмети з інвентарю, купити - за гроші гаманця. З кожної угоди Steam бере комісію.
 Selling and trades, version pinning and rollback, comments, ratings, awards, groups, blocking, profile editing. Little tested, many are visible to other people.	Продаж і обміни, закріплення і відкат версії, коментарі, оцінки, нагороди, групи, блокування, редагування профілю. Перевірено мало, багато що видно іншим людям.
 Selling is unavailable: Steam did not send the price rules for your currency. Refresh the wallet ("My listings" tab) or sell on the Steam website.	Продаж недоступний: Steam не надіслав правила цін для вашої валюти. Оновіть гаманець (вкладка «Мої лоти») або продайте на сайті Steam.
 Selling on the market	Продаж на майданчику
@@ -1766,7 +2054,6 @@ Send the link to someone: opening it makes them your friend right away. Works on
 Send...	Надіслати...
 Send: you give {}, you get {}?	Надіслати: віддаєте {}, отримуєте {}?
 Sending the image...	Надсилаю зображення...
-Sending the reply...	Надсилаю відповідь...
 Sending...	Надсилаю...
 Senegal	Сенегал
 Sent invitations	Надіслані запрошення
@@ -1777,26 +2064,41 @@ Sep	вер
 September	Вересень
 Serbia	Сербія
 Server info	Відомості про сервер
+Server name	Назва сервера
+Servers	Сервери
+Servers you join from Vaporust appear here.	Тут з'являться сервери, на які ви заходили з Vaporust.
 Set custom artwork...	Свої зображення...
 Settings	Налаштування
 Shader cache of a removed game	Кеш шейдерів видаленої гри
+Share	Поділитися
 Shared only ({shared})	Лише спільні ({shared})
-Shared screen	Спільний екран
+Shared/Split Screen	Спільний екран
+Short clips on hover	Короткі ролики при наведенні
 Shortcut "{file_name}" created on the desktop.	Ярлик «{file_name}» створено на робочому столі.
 Show	Показати
 Show "What's new" (news of your games) on the home page	Показувати «Що нового» (новини своїх ігор) на головній
 Show QR code	Показати QR-код
 Show a test notification	Показати пробне сповіщення
+Show all	Показувати всі
 Show all ({})	Показати всі ({})
+Show broadcasts	Показувати трансляції
 Show earlier	Показати раніше
 Show earlier messages	Показати давніші повідомлення
 Show family games in "All games"	Показувати ігри сім'ї в «Усі ігри»
 Show here	Показати тут
+Show in all languages	Показати всіма мовами
 Show in folder	Показати в теці
+Show in the store	Показувати в магазині
+Show in the store and in the community	Показувати в магазині та у спільноті
+Show less	Згорнути
 Show more	Показати ще
 Show notifications	Показувати сповіщення
 Show other games	Показати інші ігри
+Show pictures in the chat	Показувати картинки в чаті
+Show the ones I ignored	Показати приховані мною
 Showcase	Вітрина
+Showing {}-{} of {}	Показано {}-{} з {}
+Shown by the Steam Overlay	Показує оверлей Steam
 Shown: {} of {}	Показано: {} з {}
 Sign in	Увійти
 Sign in again	Увійти знову
@@ -1807,24 +2109,34 @@ Sign in without a password: with the Steam mobile app	Увійти без пар
 Sign out	Вийти з акаунта
 Signing in...	Входжу...
 Singapore	Сінгапур
+Single FPS value	Лише кадри
+Single-player	Для одного гравця
+Singleplayer	Для одного гравця
+Six months	За півроку
 Size of installation: {}	Розмір встановлення: {}
 Size of text and buttons in all windows. Also Ctrl+plus / Ctrl+minus, Ctrl+0 - back to 100%.	Розмір тексту і кнопок у всіх вікнах. Також Ctrl+плюс / Ctrl+мінус, Ctrl+0 - повернути 100%.
 Skip	Пропустити
 Skipped (unknown save folder): {}	Пропущено (невідома тека збережень): {}
 Slovakia	Словаччина
 Slovenia	Словенія
+Slurs only	Лише образи
+Small	Малі
+Small Mode	Малий режим
 Small cards in the lower right corner of the screen for 6 seconds (they stay while the mouse is over a card). A click opens the chat with the friend or the game page, the cross closes it. Each kind has its own sound. They work when Vaporust is in the tray too.	Невеликі картки в правому нижньому куті екрана на 6 секунд (поки над карткою миша - не зникають). Клацання відкриває чат із другом або сторінку гри, хрестик - закрити. У кожного виду свій звук. Працюють і коли Vaporust згорнуто в трей.
 Small update / patch notes	Невелике оновлення / список змін
 Smart collection: games are picked by rules	Розумна колекція: ігри підбираються за правилами
 Softly	М'яко
+Software	Програми
 Sold	Продано
 Sold in 24 hours	Продано за добу
 Some files stayed in place (used by another program?).	Частина файлів залишилася на місці (зайняті іншою програмою?).
+Some games have no Workshop at all.	У деяких ігор Майстерні немає зовсім.
 Some items did not load: {e}	Частина предметів не завантажилася: {e}
+Some nudity or sexual content	Оголеність або сексуальний контент
 Sort and filters	Сортування і фільтри
 Sort by	Сортування
 Sort: {}	Сортування: {}
-Sound	Звук
+Sound set	Набір звуків
 Soundtracks	Саундтреки
 South Africa	Південно-Африканська Республіка
 South Korea	Південна Корея
@@ -1832,12 +2144,16 @@ Spain	Іспанія
 Spanish	Іспанська
 Spanish (Latin America)	Іспанська (Латинська Америка)
 Spanish (Spain)	Іспанська (Іспанія)
+Spark	Іскра
+Special	Розділи
+Special Sections	Особливі розділи
 Special offers	Особливі пропозиції
-Special promotion! Offer ends {}	Знижка до {}
-Special sections	Особливі розділи
 Specials	Знижки
+Speed	Частота
+Spoiler	Спойлер
 Square with steam	Квадрат з парою
 Sri Lanka	Шрі-Ланка
+Start a new discussion...	Нова тема...
 Start the game through Steam and join where the friend is	Запустити гру через Steam і увійти туди ж, де друг
 Start with Windows (straight to the tray)	Запускати разом із Windows (одразу в трей)
 Start your installed games	Запускати встановлені ігри
@@ -1850,18 +2166,29 @@ Statistics	Статистика
 Status	Стан
 Stay	Залишитися
 Steam	Steam
+Steam Achievements	Досягнення
 Steam Cloud	Хмара Steam
+Steam Community Market	Торговий майданчик Steam
 Steam Curators	Куратори Steam
 Steam Deck and Big Picture	Steam Deck і Big Picture
+Steam Deck compatibility review date	За датою перевірки на Steam Deck
 Steam Family	Сім'я Steam
 Steam Family invitation	Запрошення до сім'ї Steam
 Steam Family library	Сімейна бібліотека Steam
+Steam Forums	Форуми Steam
+Steam Hardware	Пристрої Steam
+Steam Labs	Лабораторія Steam
+Steam Level	Рівень Steam
+Steam Overlay while in-game	Оверлей Steam в іграх
+Steam Replay	Підсумки року
 Steam Store - Vaporust	Магазин Steam - Vaporust
+Steam Subscriber Agreement	Угода підписника Steam
 Steam Support	Підтримка Steam
 Steam Support did not accept the Vaporust sign-in.	Підтримка Steam не прийняла вхід Vaporust.
 Steam Support did not accept the Vaporust sign-in. Open the requests in the browser.	Підтримка Steam не прийняла вхід Vaporust. Відкрийте звернення в браузері.
 Steam Support page for this game	Сторінка підтримки Steam для цієї гри
 Steam account folder not found.	Не знайдено теку акаунта Steam.
+Steam account notifications	Сповіщення акаунта Steam
 Steam and games	Steam та ігри
 Steam answered unexpectedly	Steam відповів не так, як очікувалося
 Steam answered with code {code}.	Steam відповів кодом {code}.
@@ -1875,6 +2202,7 @@ Steam asks for a billing address: make the first purchase on the Steam website.	
 Steam asks for a confirmation code. Enter the code from the email or the app and press "Log in" again (the password has to be entered again too).	Steam просить код підтвердження. Введіть код із листа або застосунку і знову натисніть «Увійти» (пароль теж потрібно ввести знову).
 Steam asks to confirm the invitation by email. The new member gets access to the shared library.	Steam попросить підтвердити запрошення листом на пошту. Той, хто вступив, отримає доступ до спільної бібліотеки.
 Steam asks to wait (too many requests)	Steam просить зачекати (часті запити)
+Steam asks who the gift is for at checkout	Кому подарувати, Steam запитає під час оплати
 Steam buys the item by itself when someone lists it at this price or cheaper. The order can be cancelled on the "My listings" tab.	Steam купить предмет сам, коли хтось виставить його за цією ціною або дешевше. Заявку можна скасувати на вкладці «Мої лоти».
 Steam checks the key itself. After several invalid keys in a row Steam blocks attempts for an hour.	Ключ перевіряє сам Steam. Після кількох невірних ключів поспіль Steam на годину забороняє спроби.
 Steam client	клієнт Steam
@@ -1887,6 +2215,7 @@ Steam could not open this booster pack. It may already be open.	Steam не ві�
 Steam did not accept the buy order.	Steam не прийняв заявку.
 Steam did not accept the login (log in again).	Steam не прийняв вхід (увійдіть знову).
 Steam did not accept the new order ({})	Steam не прийняв новий порядок ({})
+Steam did not accept the status (code {code})	Steam не прийняв статус (код {code})
 Steam did not accept the vote (code {status})	Steam не прийняв оцінку (код {status})
 Steam did not add the item ({})	Steam не додав товар ({})
 Steam did not answer (no connection?).	Steam не відповів (немає зв'язку?).
@@ -1907,16 +2236,20 @@ Steam did not report the depot versions of this game.	Steam не повідом�
 Steam did not report the price currency	Steam не повідомив валюту цін
 Steam did not return the profile data.	Steam не віддав дані профілю.
 Steam did not return this item (it may not be sold in your region)	Steam не віддав цей набір (можливо, він не продається у вашому регіоні)
+Steam did not save the setting (answer {code})	Steam не зберіг налаштування (відповідь {code})
 Steam did not say what this item is worth in gems.	Steam не сказав, скільки самоцвітів дадуть за предмет.
 Steam did not say which file to run for this game. Start it through Steam.	Steam не повідомив, який файл запускати в цієї гри. Запустіть її через Steam.
 Steam did not send the chart	Steam не надіслав чарт
+Steam did not send the filters	Steam не надіслав фільтри
 Steam did not send the list	Steam не надіслав список
 Steam did not send the offer.	Steam не надіслав пропозицію.
 Steam did not share your wallet details. Try again, or buy on the Steam website.	Steam не надіслав дані гаманця. Повторіть пізніше або купіть на сайті Steam.
+Steam did not show the store preferences	Steam не показав налаштування магазину
 Steam did not start the update itself - starting a file verification...	Steam не почав оновлення сам - запускаю перевірку файлів гри...
 Steam did not take the answer. The gift may already be answered.	Steam не прийняв відповідь на подарунок. Можливо, його вже отримано.
 Steam did not turn this item into gems.	Steam не перетворив предмет на самоцвіти.
 Steam does not allow creating topics in this discussion (you need the game on your account, or the forum is closed).	Steam не дозволяє створювати теми в цьому обговоренні (потрібна гра на акаунті або форум закритий).
+Steam does not let you create topics in this forum.	Створювати теми в цьому розділі Steam вам не дозволяє.
 Steam does not remember a login for this account	Steam не пам'ятає вхід у цей акаунт
 Steam does not remember a login for this account. Sign into it in Steam once yourself (with "Remember me" checked) - then switching will work.	Steam не пам'ятає вхід у цей акаунт. Увійдіть у нього в Steam один раз самі (з позначкою «Запам'ятати мене») - потім перемикання працюватиме.
 Steam does not report the language list of this game.	Steam не повідомляє список мов цієї гри.
@@ -1925,22 +2258,29 @@ Steam download cache cleared, {} freed.	Кеш завантажень Steam оч
 Steam downloads and updates the enabled mods the next time the game starts. Find new ones on the game page in the library.	Увімкнені моди Steam завантажить і оновить під час наступного запуску гри. Знайти нові - на сторінці гри в бібліотеці.
 Steam downloads the mod the next time the game starts.	Steam завантажить мод під час наступного запуску гри.
 Steam events	Акції Steam
+Steam feature discussions	Обговорення можливостей Steam
+Steam forum	Форум Steam
 Steam gave an unclear answer (session expired? log in again).	Steam відповів незрозуміло (сесія застаріла? увійдіть знову).
 Steam gave an unclear answer.	Steam відповів незрозуміло.
+Steam groups	Групи Steam
 Steam has a single library folder. Add another one in "Settings -> Library".	У Steam одна папка бібліотеки. Додати іншу: «Налаштування -> Бібліотека».
 Steam hold	утримання Steam
 Steam is not running. Vaporust: {:.0} MB.	Steam не запущено. Vaporust: {:.0} МБ.
 Steam is open	Steam відкрито
+Steam is open. Close it and try again.	Steam відкритий. Закрийте його й спробуйте знову.
 Steam is open: game settings and files can be changed when it is closed.	Steam відкрито: змінювати налаштування і файли гри можна, коли він закритий.
 Steam is open: it notices the removal after a restart.	Steam відкрито: він помітить видалення після перезапуску.
 Steam is open: it would overwrite the game file.	Steam відкритий: він перезапише файл гри.
 Steam is open: the game appears in Steam when you close it.	Steam відкрито: у Steam гра з'явиться, коли ви його закриєте.
+Steam is open: these settings can be changed while it is closed.	Steam відкритий: ці налаштування можна змінювати, коли він закритий.
 Steam is still busy (cloud or update), waiting...	Steam ще зайнятий (хмара або оновлення), чекаю...
 Steam is switched too: it signs into this account at the next start.	Steam теж перемкнено: під час наступного запуску він увійде в цей акаунт.
 Steam is updating itself, waiting...	Steam оновлює сам себе, чекаю...
 Steam is updating the game before launch{progress}	Steam оновлює гру перед запуском{progress}
 Steam is updating the game...	Steam оновлює гру...
 Steam is updating the game: {} of {}	Steam оновлює гру: {} з {}
+Steam itself is downloading this game now.	Цю гру зараз завантажує сам Steam.
+Steam itself keeps these settings: they work in its client and on the phone too.	Ці налаштування зберігає сам Steam: вони діють і в його клієнті, і на телефоні.
 Steam library folder not found.	Не знайдено теку бібліотеки Steam.
 Steam library folders not found	теки бібліотек Steam не знайдено
 Steam limits accounts that spent less than $5: you cannot add friends, trade and so on.	Steam обмежує акаунти, на яких витрачено менше 5 $: не можна додавати друзів, торгувати тощо.
@@ -1955,21 +2295,26 @@ Steam notification	Сповіщення Steam
 Steam notifications (gifts, items, trades)	Сповіщення Steam (подарунки, предмети, обміни)
 Steam offline mode removed.	Автономний режим Steam знято.
 Steam offline mode was not turned on: {e}	Автономний режим Steam не ввімкнено: {e}
-Steam only finds what someone is selling right now. Very expensive items (above the market limit, about $2000, for example AWP | Dragon Lore) are not listed there, so they cannot be found.	Steam знаходить лише те, що зараз хтось продає. Дуже дорогі предмети (дорожчі за межу майданчика, близько 2000 $, наприклад AWP | Dragon Lore) на ньому не виставляють, тому їх не знайти.
-Steam only searches items that someone is selling right now. Very expensive items (above the market limit, about $2000) are not listed there.	Steam шукає лише предмети, які зараз хтось продає. Дуже дорогі предмети (дорожчі за межу майданчика, близько 2000 $) на ньому не виставляють.
 Steam opens unnoticed, downloads the update and closes. The game does not start.	Steam відкриється непомітно, завантажить оновлення і закриється. Гра не запускається.
 Steam product key: a game, DLC, bundle	Ключ продукту Steam: гра, доповнення, набір
 Steam protection (SteamStub): the game will not start without Steam.	Захист Steam (SteamStub): без Steam гра не запуститься.
 Steam protocol research	дослідження протоколу Steam
+Steam puff	Пара
+Steam refused	Steam відмовив
 Steam refused (code {c}).	Steam відмовив (код {c}).
 Steam refused (code {})	Steam відмовив (код {})
 Steam rejected the request (try later)	Steam відхилив запит (спробуйте пізніше)
+Steam reports new replies	Steam повідомить про нові відповіді
 Steam rounds the price by the rules of your currency: the buyer pays {}.	Steam округлить ціну за правилами вашої валюти: покупець заплатить {}.
 Steam sees the new folder the next time it starts. Move games between folders in "Properties" -> "Installed files".	Steam побачить нову теку під час наступного запуску. Переносити ігри між теками - у «Властивості» -> «Встановлені файли».
+Steam sent a page of another kind.	Steam надіслав сторінку іншого виду.
+Steam sent a page without forums	Steam надіслав сторінку без форумів
 Steam sent an unclear answer	Steam надіслав незрозумілу відповідь
 Steam sent an unclear answer about buy orders	Steam надіслав незрозумілу відповідь про заявки
+Steam settings	Налаштування Steam
 Steam settings file (localconfig.vdf) not found.	Не знайдено файл налаштувань Steam (localconfig.vdf).
 Steam showed prices in another currency, refresh later	Steam показав ціни в іншій валюті, оновіть пізніше
+Steam shows no servers for this game. Many games have none: the game itself matches the players.	Для цієї гри Steam не показав серверів. У багатьох ігор їх немає: там гравців зводить сама гра.
 Steam splits a game into parts (depots): main files, languages, files for different systems - each has its own version history. Steam does not keep a list of old versions, the number you need (Manifest ID) is on SteamDB: open the link, find the date and copy the number. Rolling back the "Main game files" is usually enough. An empty field - the part does not change.	Steam ділить гру на частини (сховища): основні файли, мови, файли для різних систем - у кожної своя історія версій. Steam не зберігає список старих версій, номер потрібної (Manifest ID) є на SteamDB: відкрийте посилання, знайдіть дату і скопіюйте число. Зазвичай вистачає відкату «Основних файлів гри». Порожнє поле - частина не змінюється.
 Steam store	магазин Steam
 Steam store: protection {n}	Магазин Steam: захист {n}
@@ -1980,11 +2325,11 @@ Steam will ask which account to sign into again.	Steam знову запитає
 Steam will most likely refuse: the game is much cheaper in the friend's region{cc}{diff}.	Steam, найімовірніше, відмовить: у регіоні друга{cc} гра помітно дешевша{diff}.
 Steam will sign into "{login}" again.	Steam знову входитиме в «{login}».
 Steam's login file (loginusers.vdf) is damaged - nothing was changed. Sign into Steam once yourself, it rewrites the file.	файл входу Steam (loginusers.vdf) пошкоджено - нічого не змінено. Увійдіть у Steam один раз самі, він перепише файл.
+SteamOS + Linux	Для SteamOS і Linux
 Steel	Сталь
 Step {} of {STEPS}	Крок {} з {STEPS}
 Sticker: {name}	Стікер: {name}
 Stickers	Стікери
-Stickers, GIFs, chat effects, loading icons	Стікери, GIF, ефекти в чаті, значки завантаження
 Still waiting for your approval. If you approve it in the Steam Mobile app it can still go through, so deny it there if you changed your mind.	Досі чекаємо підтвердження. Якщо підтвердити його в мобільному застосунку Steam, покупка пройде, тож відхиліть її там, якщо передумали.
 Stop	Зупинити
 Stop following the game	Перестати стежити за грою
@@ -1992,17 +2337,24 @@ Storage	Сховище
 Store	Магазин
 Store Page	Сторінка в магазині
 Store home	Головна магазину
+Store news	Новини магазину
 Store page	Сторінка в магазині
-Store prices are shown for this region. By default - the region of your Steam wallet.	Ціни в магазині показуються для цього регіону. Типово - регіон вашого гаманця Steam.
+Store preferences	Вподобання магазину
+Store prices are shown for this region. By default - the region of your Steam wallet. The choice is remembered for each account separately.	Ціни в магазині показуються для цього регіону. За замовчуванням - регіон вашого гаманця Steam. Вибір запам'ятовується окремо для кожного акаунта.
+Strikethrough	Закреслений
+Sub forums	Розділи
 Subscribe	Підписатися
 Subscribe (Steam downloads the mod when the game starts)	Підписатися (Steam завантажить мод під час запуску гри)
 Subscribe to all ({})	Підписатися на всі ({})
+Subscribe to the topic	Стежити за темою
 Subscribe to {} mods? Steam downloads them when the game starts.	Підписатися на {} модів? Steam завантажить їх під час запуску гри.
 Subscribed	Ви підписані
+Subscribed items	Підписки
 Subscription not changed: {}	Підписку не змінено: {}
+Subscriptions	Підписки
+Subtitles	Субтитри
 Such actions are little tested, and many are visible to other people or spend money and items: selling and trades, comments, ratings, awards, profile editing.	Такі дії мало перевірені, і багато з них бачать інші люди або витрачають гроші й предмети: продаж та обміни, коментарі, оцінки, нагороди, редагування профілю.
 Summary	Про себе
-Summary:	Підсумок:
 Summer	Літо
 Support	Підтримка
 Sweden	Швеція
@@ -2011,10 +2363,16 @@ Switch	Перемкнутися
 Switzerland	Швейцарія
 Sync	Синхронізувати
 Syria	Сирія
+System Information	Відомості про систему
 System requirements	Системні вимоги
 TAGS	МІТКИ
 TODAY {time}	СЬОГОДНІ {time}
+TOTAL	СУМА
+TYPE	ТИП
 Table	Таблиця
+Tag name	Назва мітки
+Tags to exclude	Приховані мітки
+Tags: {tags}	Мітки: {tags}
 Taiwan	Тайвань
 Tajikistan	Таджикистан
 Take from cloud	Взяти з хмари
@@ -2023,18 +2381,20 @@ Tanzania	Танзанія
 Test	Перевірити
 Test notification {}	Пробне сповіщення {}
 Text	Текст
+Text filter	Фільтр тексту
 Thai	Тайська
 Thailand	Таїланд
 The Points Shop	Магазин очок
-The Steam cart opens in the browser	Відкриється кошик Steam у браузері
 The Steam cloud has no saves of this game.	У хмарі Steam немає збережень цієї гри.
 The Steam cloud has no uploaded screenshots. You can upload them in Steam itself (the screenshot manager).	У хмарі Steam немає завантажених скриншотів. Завантажити можна в самому Steam (менеджер скриншотів).
-The Windows key storage is unavailable, so the login file is stored as plain text. Do not give the Vaporust data folder to other people.	Сховище ключів Windows недоступне, тому файл входу лежить відкритим текстом. Не передавайте теку даних Vaporust іншим людям.
-The Windows key storage is unavailable: the saved login is stored unencrypted. Details - Settings -> Account.	Сховище ключів Windows недоступне: збережений вхід лежить відкритим. Докладніше - Налаштування -> Акаунт.
+The Steam window over the game on Shift+Tab	Вікно Steam поверх гри за Shift+Tab
+The Steam window over the game on Shift+Tab. It can be turned off for one game in its properties.	Вікно Steam поверх гри за Shift+Tab. Вимкнути для однієї гри можна в її властивостях.
+The Windows key storage is unavailable, and without it the login cannot be encrypted. You will have to log in again at the next start.	Сховище ключів Windows недоступне, а без нього вхід не зашифрувати. Під час наступного запуску доведеться увійти знову.
 The account has no games, and nothing is installed in the Steam folders.	На акаунті немає ігор, і в теках Steam нічого не встановлено.
 The account was not switched: {e}	Акаунт не перемкнено: {e}
 The account was not switched: {e}. The account choice could not be put back ({b}) - choose the account again.	Акаунт не перемкнено: {e}. Вибір акаунта не вдалося повернути ({b}) - оберіть акаунт знову.
 The after-exit command did not run: {e}	Команду після виходу не виконано: {e}
+The announcements of the game will be in your activity feed	Оголошення гри будуть у вашій стрічці активності
 The approval in the Steam Mobile app was declined or ran out of time.	Підтвердження в мобільному застосунку Steam відхилено або воно не прийшло вчасно.
 The apps section was not found in Steam settings. Start Steam once the usual way.	У налаштуваннях Steam не знайдено розділ apps. Запустіть Steam один раз звичайним способом.
 The archive has no file list - this is not a Vaporust backup.	В архіві немає списку файлів - це не копія Vaporust.
@@ -2052,15 +2412,17 @@ The buyer pays:	Покупець заплатить:
 The caption is shown on your profile and in the Steam cloud.	Підпис видно у вашому профілі та в хмарі Steam.
 The caption was not saved: {e}	Підпис не збережено: {e}
 The caption was saved.	Підпис збережено.
-The cart is shared with the Steam website and client: what you add here is there too.	Кошик спільний із сайтом і клієнтом Steam: що покладено тут, буде і там.
 The cheapest listing is already at the minimum price (or level with the best buy order): you cannot list cheaper, the listing will be at the same price	Найдешевший лот уже за мінімальною ціною (або нарівні з найкращою заявкою): дешевше виставити не можна, лот буде за тією самою ціною
 The close button hides to the tray	Хрестик згортає в трей
+The code has only Latin letters, digits and dashes.	У коді лише латинські літери, цифри та дефіси.
 The code is scanned. Confirm the login in the Steam app.	Код відскановано. Підтвердьте вхід у застосунку Steam.
 The color of selected items, links and progress bars	Колір виділення, посилань і смуг прогресу
 The colors of your profile page: everyone who opens it sees them.	Кольори вашої сторінки профілю: їх бачать усі, хто її відкриває.
+The copy cannot be put into the game's own folder.	Копію не можна покласти в папку самої гри.
 The copy is in use: {who} is playing	Копія зайнята: грає {who}
 The curator page did not open	Сторінка куратора не відкрилася
 The current saves will be replaced. Restore?	Поточні збереження буде замінено. Відновити?
+The developer has posted nothing.	Розробник нічого не публікував.
 The download of "{}" was interrupted by the connection: it continues by itself when Steam is available again.	Завантаження «{}» перервалося через зв'язок: продовжиться саме, коли Steam знову буде доступний.
 The download progress is at the bottom of the main window. After the rollback the version is pinned.	Хід завантаження - внизу головного вікна. Після відкату версія закріпиться.
 The download waits for Steam to close	Завантаження чекає закриття Steam
@@ -2070,7 +2432,11 @@ The family copy is in use	Сімейна копія зайнята
 The family was not created: {e}	Родину не створено: {e}
 The file is over 1 MB: Steam does not accept such an avatar.	Файл більший за 1 МБ: Steam такий аватар не прийме.
 The file is over 20 MB - Steam does not accept it.	Файл більший за 20 МБ - Steam такий не прийме.
+The files are current, but this game has settings only Steam understands. Update it through Steam.	Файли нові, але в цієї гри є налаштування, які розуміє лише Steam. Оновіть її через Steam.
+The files of an installed game are copied to a folder or another drive, so it need not be downloaded again.	Файли встановленої гри копіюються в папку або на інший диск: потім її не доведеться качати знову.
+The files of these games will be deleted from the disk. The games stay on the account.	З диска буде видалено файли цих ігор. Самі ігри залишаться на акаунті.
 The first launch without Steam needs an account login (to find out which file to run).	Для першого запуску без Steam потрібен вхід в акаунт (дізнатися, який файл запускати).
+The follow was not changed: {e}	Підписку не змінено: {e}
 The frame around the avatar - seen in the profile, chat and friend lists.	Рамка навколо аватара - видна в профілі, чаті та списках друзів.
 The friend code is in Steam: Friends, then "Add a Friend".	Код друга є в Steam: Друзі, потім «Додати друга».
 The friend has no screenshots shown to you.	У друга немає скриншотів, які він показує вам.
@@ -2086,16 +2452,15 @@ The game appears in Steam when you close it.	Гра з'явиться в Steam, 
 The game closed, letting Steam sync the saves...	Гру закрито, даю Steam синхронізувати збереження...
 The game did not appear within 120 s. The Steam window is opened: it may be asking something. Steam is left open - close it with the "Close Steam" button when you are done.	Гра не з'явилася за 120 с. Відкрив вікно Steam: можливо, він щось питає. Steam залишено відкритим - закрийте його кнопкою «Закрити Steam», коли закінчите.
 The game disappears from the Vaporust library. The game files on disk are not deleted.	Гра зникне з бібліотеки Vaporust. Файли гри на диску не видаляються.
+The game disappears from the lists. To find it: the View menu, "Hidden games".	Гра зникне зі списків. Знайти її: меню «Вигляд», «Приховані ігри».
 The game downloads into a temporary VaporustStaging folder inside the library (Steam does not see it) and is moved to the library when finished. Downloads started earlier in the library itself wait for Steam to close.	Гра завантажується до тимчасової теки VaporustStaging всередині бібліотеки (Steam її не бачить) і переноситься до бібліотеки, коли довантажиться. Розпочаті раніше в самій бібліотеці чекають закриття Steam.
 The game file has no depot list - it cannot be pinned.	У файлі гри немає списку сховищ - закріпити не можна.
 The game file has no depot list.	У файлі гри немає списку сховищ.
 The game folder ({}) will be deleted from the disk. The game stays on the account, it can be installed again. Saves in the Steam cloud are not affected.	З диска буде видалено теку гри ({}). Гра залишиться на акаунті, її можна встановити знову. Збереження в хмарі Steam не постраждають.
 The game folder must be in a Steam library: …\\steamapps\\common\\<game folder>. Move it there and try again.	Тека гри має лежати в бібліотеці Steam: …\\steamapps\\common\\<тека гри>. Перенесіть її туди і спробуйте знову.
-The game is added, but the verification did not start: {e:#}	Гру додано, але перевірка не почалася: {e:#}
 The game is already up to date.	Гру вже оновлено.
 The game is downloading now: press "Pause" or "Cancel" in "Downloads" first.	Гра зараз завантажується: спочатку натисніть «Пауза» або «Скасувати» в «Завантаженнях».
 The game is in two libraries at once - because of this Steam may update it endlessly. Delete the extra copy (the steamapps\\common\\<game> folder and the appmanifest_<number>.acf file) while Steam is closed.	Гра лежить у двох бібліотеках одразу - Steam через це може без кінця її оновлювати. Видаліть зайву копію (теку steamapps\\common\\<гра> і файл appmanifest_<номер>.acf) при закритому Steam.
-The game is installed in two libraries at once. Verifying and moving are unavailable until the extra copy is uninstalled.	Гра встановлена у двох бібліотеках одразу. Перевірка й перенесення недоступні, доки не видалено зайву копію.
 The game is not finished, and an open Steam may download it itself: close Steam first.	Гра не довантажена, і відкритий Steam може завантажувати її сам: спочатку закрийте Steam.
 The game is not installed.	Гру не встановлено.
 The game is not installed. Vaporust downloads it to the library:	Гру не встановлено. Vaporust завантажить її до бібліотеки:
@@ -2138,9 +2503,10 @@ The login is saved, no password needed	Вхід збережено, пароль
 The look of the profile is changed.	Оформлення профілю змінено.
 The market is busy. Try again in a minute.	Майданчик зайнятий, спробуйте через хвилину.
 The money is taken from the Steam wallet at once. Market purchases cannot be refunded.	Гроші буде списано з гаманця Steam одразу. Повернути покупку на майданчику не можна.
+The moving background of a profile and of the mini profile over a friend. Off when animations are off	Живий фон профілю та мініпрофілю при наведенні на друга. Без анімацій вимкнено
 The new version is installed	Нову версію встановлено
+The news of the game will be in your activity feed	Новини гри будуть у вашій стрічці
 The offer was not sent: {e}	Пропозицію не надіслано: {e}
-The operation stopped without a result.	Операція перервалася без результату.
 The order sum is too large.	Завелика сума заявки.
 The own steamclient is not used: {why}.	Свій steamclient не використовується: {why}.
 The pack appears in the Steam inventory. One pack per game a day.	Набір з'явиться в інвентарі Steam. Для однієї гри набір можна створювати раз на добу.
@@ -2158,52 +2524,65 @@ The pre-launch command did not run: {e}	Команду перед запуско
 The pre-launch command ended with code {}	Команда перед запуском завершилася з кодом {}
 The pre-launch command takes longer than 2 minutes: starting the game without waiting for it.	Команда перед запуском триває довше 2 хвилин: запускаю гру, не чекаючи на неї.
 The price equals the highest buy order: the item may be bought at once.	Ціна дорівнює найвищій заявці: предмет можуть купити одразу.
-The price is the lowest on the market right now. Click an item for its page: price chart and buying.	Ціна - найнижча на майданчику зараз. Натисніть предмет, щоб відкрити його сторінку: графік цін і купівля.
-The price when it was added to the cart	Ціна на момент додавання до кошика
+The price of this item has changed	Ціна цього товару змінилася
 The profile did not load	Профіль не завантажився
 The profile is hidden by privacy settings.	Профіль приховано налаштуваннями приватності.
 The queue is paused	Чергу призупинено
 The requested game was added	Запитану гру додано
 The review appears on the game's store page and in your profile.	Огляд з'явиться на сторінці гри в магазині та у вашому профілі.
+The review was removed or is hidden.	Рецензію видалено або приховано.
 The same as in Steam. Vaporust does not update games in the background itself: the "Update" button appears when an update is available.	Так само, як у Steam. Vaporust сам ігри у фоні не оновлює: кнопка «Оновити» з'являється, коли оновлення є.
 The screenshot disappears from the Steam cloud and your profile with its votes and comments. This cannot be undone. The file on this PC (if any) stays.	Скриншот зникне з хмари Steam і з вашого профілю разом з оцінками і коментарями. Скасувати це не можна. Файл на цьому ПК (якщо є) залишиться.
 The screenshot was deleted from Steam.	Скриншот видалено зі Steam.
 The screenshot was not deleted: {e}	Скриншот не видалено: {e}
 The search, collection, genre or "Installed only" hide all games.	Пошук, колекція, жанр або «Лише встановлені» ховають усі ігри.
 The server did not answer (it may block such queries).	Сервер не відповів (він може не приймати такі запити).
+The set is complete: a badge can be crafted.	Набір зібрано: можна створити значок.
 The set's cards will be used up	Картки набору буде витрачено
+The started game finishes, the others stay as they are	Розпочата гра закінчиться, решта залишаться як є
 The sticker was not sent: your Steam account does not have it.	Стікер не надіслано: його немає у вашому акаунті Steam.
-The topic appears in the game's "General Discussions", everyone can see it.	Тема з'явиться в «Загальному обговоренні» гри, її побачать усі.
+The store does not suggest games with these tags (up to ten)	Ігри з цими мітками магазин не пропонує (до десяти)
+The subscription was not changed: {e}	Підписку не змінено: {e}
+The text, the rating and who sees the review	Текст, оцінка та видимість рецензії
 The topic did not load: {e}	Тема не завантажилася: {e}
-The trailer opens in a separate program window, Windows itself decodes the video. Turned off, it opens in the browser.	Трейлер відкривається в окремому вікні програми, відео декодує сама Windows. Якщо вимкнути - відкриється в браузері.
+The trailer plays right on the game page, Windows itself decodes the video. Turned off, it opens in the browser.	Трейлер грає прямо на сторінці гри, відео декодує сама Windows. Якщо вимкнути - відкриється в браузері.
+The trailer starts by itself when a game page opens. In the light mode - only on a click.	Трейлер починається сам, коли відкривається сторінка гри. У легкому режимі - лише після клацання.
 The update has not moved for 10 minutes. Steam is left open.	Оновлення не рухається 10 хвилин. Steam залишено відкритим.
 The video does not play	Відео не відтворюється
 The window and taskbar icon change at once. The vaporust.exe file and shortcuts keep the usual icon.	Значок вікна і панелі завдань змінюється одразу. У самого файлу vaporust.exe і ярликів залишається звичайний значок.
 The window close button minimizes Vaporust to the tray	Хрестик згортає Vaporust у трей
 The window opens in the same place and size as when it was closed. If that monitor is disconnected or the window does not fit - a normal window in the middle of the screen.	Вікно відкриється там само і такого самого розміру, як під час закриття. Якщо той монітор вимкнено або вікно не вміщується, - звичайне вікно посередині екрана.
 The window repaints less often, friend statuses refresh every 15 s, the Steam connection is checked once a minute, Steam notifications every 30 minutes. The "What's new" shelf and friends activity on the game page are not loaded. Turning it on also turns animations off and memory saving on.	Вікно перемальовується рідше, статуси друзів оновлюються раз на 15 с, зв'язок зі Steam перевіряється раз на хвилину, сповіщення Steam - раз на 30 хвилин. Не завантажуються полиця «Що нового» і активність друзів на сторінці гри. Увімкнення також вимикає анімації і вмикає економію пам'яті.
+Theater mode	Режим кінотеатру
 Theme	Тема
 There are no Steam screenshots on this PC.	На цьому ПК немає скриншотів Steam.
 There are no downloads in the queue	У черзі немає завантажень
 There are no save files on this PC - nothing to copy.	Файлів збережень на цьому ПК немає - копіювати нічого.
+There is no game copy in this folder: it must have an appmanifest_....acf file.	У цій папці немає копії гри: потрібна папка з файлом appmanifest_....acf.
 There is no price history for this game.	Для цієї гри історії цін немає.
+There is not enough space on the disk.	На диску не вистачає місця.
+These pages open in the browser: money, email and password are changed only there.	Ці сторінки відкриються в браузері: гроші, пошта і пароль змінюються лише там.
 They appear here when you play games with achievements.	Вони з'являться тут, коли ви пограєте в ігри з досягненнями.
 They are changed only on the Steam website: never type your password for that into other programs.	Їх змінюють лише на сайті Steam: ніколи не вводьте для цього пароль в інших програмах.
 They can be turned off in "Settings -> Experimental".	Вимкнути їх можна в «Налаштування -> Експерименти».
 They will not be able to message you, invite you or comment on your profile. If they are a friend, they are removed from friends.	Він не зможе писати вам, запрошувати і коментувати ваш профіль. Якщо це друг, його буде видалено з друзів.
 Third-party protection: it checks the purchase through Steam, the game will not start without Steam.	Сторонній захист: він перевіряє покупку через Steam, без Steam гра не запуститься.
+Thirty days	За 30 днів
+This code has already been used.	Цей код уже використано.
 This does not look like a SteamID, a link or a friend code.	Це не схоже на SteamID, посилання або код друга.
 This does not look like a trade URL or a SteamID.	Не схоже на посилання на обмін або SteamID.
 This format is played by Windows Media Player	Цей формат відтворює програвач Windows
 This game has no DLC.	У цієї гри немає DLC.
 This game has no Workshop.	У цієї гри немає Майстерні.
 This game has no achievements.	У цієї гри немає досягнень.
+This game has no categories.	У цієї гри немає категорій.
 This game has no purchase options for the cart.	У цієї гри немає варіантів купівлі для кошика.
 This game is already in Steam.	Ця гра вже є в Steam.
 This game is not yet available on Steam	Гра ще не вийшла
 This game shares a folder with others: {}. Only the files of "{name}" itself{} are deleted, the other games are not affected. A connection to Steam is needed: it tells which files are its.	Ця гра лежить в одній теці з іншими: {}. Видаляться лише файли самої «{name}»{}, \n                         інші ігри не постраждають. Потрібен зв'язок зі Steam: він підкаже, які файли її.
 This game's folder is also in library {}.	Тека цієї гри є і в бібліотеці {}.
 This is a code for the wallet or another platform: redeem it on the Steam wallet page.	Це код для гаманця або іншої платформи: активуйте його на сторінці гаманця Steam.
+This is a gift	Це подарунок
 This is an estimate from regional prices; Steam decides at checkout.	Це оцінка за цінами регіонів; остаточно вирішує Steam під час оплати.
 This is an experimental feature: turn it on in "Settings -> Account".	Це експериментальна функція: увімкніть її в «Налаштування -> Акаунт».
 This is how notifications will look.	Так виглядатимуть сповіщення.
@@ -2212,14 +2591,15 @@ This is not a zip archive: {e}	Це не zip-архів: {e}
 This is not an image (or the format is not supported).	Це не зображення (або формат не підтримується).
 This item is currently unavailable in your region.	Гра недоступна для купівлі у вашому регіоні.
 This language is installed with another game (appid {owner}) that is not in this library or lacks this language. Change the language through Steam: "Properties" -> "Update via Steam".	Ця мова ставиться разом з іншою грою (appid {owner}), якої немає в цій бібліотеці або в ній немає цієї мови. Змініть мову через Steam: «Властивості» -> «Оновити через Steam».
+This library already has a folder or a record of this game.	У цій бібліотеці вже є папка або запис цієї гри.
 This listing's price is not in your wallet currency. Open it again to get a fresh price.	Ціна лота не у валюті гаманця. Відкрийте предмет ще раз, щоб отримати свіжу ціну.
 This looks like another account's history: its games or times do not match this account.	Схоже, це історія іншого акаунта: ігри або час у ній не збігаються з цим акаунтом.
 This page is hidden by privacy settings.	Сторінка прихована налаштуваннями приватності.
 This product is already on your account.	Цей продукт уже є на вашому акаунті.
 This profile is private	Профіль прихований
-This review is:	Цей огляд:
 This takes a few seconds.	Це займає кілька секунд.
 This will be done:	Буде зроблено:
+Three months	За три місяці
 Time in other members' games from the shared library (Steam counts it for each member).	Час у чужих іграх зі спільної бібліотеки (Steam рахує його для кожного учасника).
 Title	Заголовок
 Title:	Назва:
@@ -2229,17 +2609,26 @@ To the Windows Recycle Bin: you can restore it from there if needed.	До Кош
 To the bottom	У кінець
 To the profile	До профілю
 To the top	На початок
+Today	За сьогодні
 Together with Steam	Разом зі Steam
 Too low: at least {} per item.	Замало: не менше {} за штуку.
 Too low: in your currency the buyer price is at least {}.	Замало: у вашій валюті ціна для покупця не менше {}.
 Too many attempts. Wait an hour and try again.	Забагато спроб. Зачекайте годину і спробуйте знову.
+Tools	Інструменти
+Tools & Servers	Інструменти та сервери
 Toothed circle	Коло із зубцями
 Top Sellers	Лідери продажів
 Top curators	Популярні куратори
 Top rated	Найкращі за оцінками
+Top rated all time	Найкращі за весь час
 Top sellers	Лідери продажів
 Top sellers released in the last 3 months.	Лідери продажів, що вийшли за останні 3 місяці.
+Top-left	Ліворуч угорі
+Top-right	Праворуч угорі
 Topic created: {url}	Тему створено: {url}
+Topics: {}	Тем: {}
+Total	Усього
+Total reviews in all languages:	Усього всіма мовами:
 Total: {total}	Усього: {total}
 Total: {}	Усього: {}
 Tradable	Можна обміняти
@@ -2250,20 +2639,23 @@ Trade declined.	Обмін відхилено.
 Trade offer	Пропозиція обміну
 Trade offer cancelled.	Пропозицію обміну скасовано.
 Trade offer sent.	Пропозицію обміну надіслано.
+Trade offers	Пропозиції обміну
 Trades	Обміни
+Trading Cards	Картки
+Trading cards and booster packs	Колекційні картки та набори
 Trading, gifts, market	Торгівля, подарунки, майданчик
 Trailer	Трейлер
-Trailer: {}	Трейлер: {}
 Translations folder	Тека перекладів
 Try again	Ще раз
 Try another game or remove the filter.	Спробуйте іншу гру або приберіть фільтр.
-Try another name or order. Some games have no Workshop at all.	Спробуйте іншу назву або порядок. У деяких ігор Майстерні немає.
 Try another name.	Спробуйте інше ім'я.
+Try another order.	Спробуйте інший порядок.
 Try another section or order.	Спробуйте інший розділ або порядок.
-Try another section or remove the filters.	Спробуйте інший розділ або приберіть фільтри.
 Try another word	Спробуйте інше слово
 Try another word or another section.	Спробуйте інше слово або інший розділ.
 Try other words or another category.	Інші слова або інша категорія.
+Try other words or remove the filters.	Спробуйте інші слова або приберіть фільтри.
+Try other words.	Спробуйте інші слова.
 Tunisia	Туніс
 Turkey ($)	Туреччина ($)
 Turkish	Турецька
@@ -2274,7 +2666,8 @@ Turn into {n} gems	Перетворити на {n} самоцвітів
 Turn on	Увімкнути
 Turn on...	Увімкнути...
 Turns on the store, friends and chat, game downloads and updates without Steam	Увімкне магазин, друзів і чат, завантаження та оновлення ігор без Steam
-Type a game name above and press Enter.	Введіть назву гри вище та натисніть Enter.
+Type	Тип
+Type a name and press Enter.	Введіть назву й натисніть Enter.
 Türkiye	Туреччина
 USA ($)	США ($)
 Uganda	Уганда
@@ -2286,11 +2679,14 @@ Unblock	Розблокувати
 Unblock "{name}"?	Розблокувати «{name}»?
 Unblock...	Розблокувати...
 Unblock?	Розблокувати?
+Uncategorized	Без категорії
 Unexpected answer from the server	Незрозуміла відповідь сервера
 Unfavorite	Прибрати з обраного
 Unfinished download	Незавершене завантаження
+Unfollow	Відписатися
 Uninstall "{name}"?	Видалити «{name}»?
 Uninstall game	Видалення гри
+Uninstall games	Видалення ігор
 Uninstall the game	Видалити гру
 Uninstall...	Видалити...
 Uninstalling "{name}"...	Видаляю «{name}»...
@@ -2304,8 +2700,14 @@ United States	Сполучені Штати
 Unload images and give memory back to the system	Вивантажити зображення і віддати пам'ять системі
 Unlocked	Отримані
 Unlocked {}	Отримано {}
+Unmute	Увімкнути звук
 Unpin	Відкріпити
+Unplayed	Жодного разу
 Unsubscribe	Відписатися
+Unsubscribe from all ({})	Відписатися від усіх ({})
+Unsubscribe from the topic	Не стежити за темою
+Unsubscribe from {} mods? Steam deletes their files.	Відписатися від {} модів? Steam видалить їхні файли.
+Unsupported	Не підтримується
 Untitled	Без назви
 Up	Вище
 Up Next	Далі
@@ -2315,22 +2717,27 @@ Update available	Є оновлення
 Update cancelled.	Оновлення скасовано.
 Update failed: {e}	Оновлення не вдалося: {e}
 Update finished, closing Steam...	Оновлення готове, закриваю Steam...
+Update history and news	Історія оновлень і новини
 Update now	Оновити зараз
 Update setting saved.	Налаштування оновлень збережено.
 Update via Steam	Оновити через Steam
 Update: {name}	Оновлення: {name}
 Update: {}	Оновлення: {}
 Updated	Оновлено
+Updated: {}	Оновлено: {}
 Updates	Оновлення
 Upload to cloud	Надіслати в хмару
 Uploading the avatar...	Завантажую аватар...
 Uruguay	Уругвай
 User blocked.	Користувача заблоковано.
 User reviews	За відгуками
+User reviews: 	Рецензії користувачів: 
 User unblocked.	Користувача розблоковано.
 Using {:.0} MB (as in Task Manager), images {:.0} MB of it	Зайнято {:.0} МБ (як у Диспетчері завдань), з них зображення {:.0} МБ
 Uzbekistan	Узбекистан
-VR games	Ігри VR
+VR Supported	Підтримка VR
+VR titles	Для VR
+Valve	Клапан
 Vaporust - my games.csv	Vaporust - мої ігри.csv
 Vaporust - new messages	Vaporust - нові повідомлення
 Vaporust cannot write to the folder {} (only administrators can change it), so the game would download but never show as installed. Choose another library folder or allow writing in the folder's properties.	Vaporust не може записувати в папку {} (її можуть змінювати лише адміністратори), тому гра завантажилася б, але не з'явилася встановленою. Виберіть іншу папку бібліотеки або дозвольте запис у властивостях папки.
@@ -2350,6 +2757,7 @@ Vaporust: notifications	Vaporust: сповіщення
 Venezuela	Венесуела
 Verification cancelled (the game is added).	Перевірку скасовано (гру додано).
 Verification cancelled.	Перевірку скасовано.
+Verified	Перевірено
 Verify	Перевірити
 Verify integrity of game files	Перевірити цілісність файлів
 Verifying files	Перевірка файлів
@@ -2368,25 +2776,36 @@ Versions and betas	Версії та бети
 Very Negative	Дуже негативні
 Very Positive	Дуже позитивні
 Via Steam	Через Steam
+Video	Зображення
 Video on YouTube	Відео на YouTube
+Video on pages	Відео на сторінках
 Videos	Відео
+Videos in profiles	Відео у профілях
 Vietnam	Вʼєтнам
 Vietnamese	В'єтнамська
 View	Вигляд
+View Community Hub	Відкрити центр спільноти
+View Posts	Повідомлення на форумах
 View Profile	Відкрити профіль
+View Your Queue	Список рекомендацій
 View all	Показати всі
-View all achievements	Усі досягнення
+View all games...	Усі ігри...
 View games library	Бібліотека ігор
 View my achievements	Мої досягнення
+View my cart ({})	Відкрити кошик ({})
 View my profile	Відкрити профіль
 View page	Відкрити сторінку
 View server info	Відомості про сервер
-View the franchise	Уся серія
+View your review	Переглянути рецензію
+View your stats	Ваша статистика та досягнення
+Virtual reality	Віртуальна реальність
 Visible to everyone (otherwise only to friends)	Видно всім (інакше - лише друзям)
+Visit the Workshop	Майстерня
+Visit the website ({})	Відвідати сайт ({})
 Volume	Гучність
 Vote not sent (code {status}).	Оцінку не поставлено (код {status}).
 Vote sent.	Оцінку поставлено.
-WISHLIST DISCOUNT	ЗНИЖКА У СПИСКУ БАЖАНОГО
+WALLET	ГАМАНЕЦЬ
 Wait until the game closes first.	Спочатку дочекайтеся закриття гри.
 Wait until the running game closes first.	Спочатку дочекайтеся закриття запущеної гри.
 Waiting for Steam to close	Чекає закриття Steam
@@ -2398,20 +2817,27 @@ Wallet: no data	Гаманець: немає даних
 Wallet: {}	Гаманець: {}
 Want this game: {}	Хочуть цю гру: {}
 Wanted version	Потрібна версія
+Was this review helpful?	Чи була рецензія корисною?
 Watch trailers in Vaporust	Дивитися трейлери у Vaporust
+Ways to Play	Способи гри
 Websites: {}	Сайти: {}
+Week	Тиждень
 Welcome to Vaporust	Ласкаво просимо до Vaporust
+What Steam covers with asterisks in chats and games. Kept in the account	Що Steam закриває зірочками в чатах та іграх. Зберігається в акаунті
+What curators say	Що кажуть куратори
 What friends played in the last two weeks (those whose game details are visible to you).	У що друзі грали за останні два тижні (у кого дані про ігри відкриті вам).
-What is in it: {} items	Що входить: товарів - {}
 What the family played	У що грали в сім'ї
 What they played	У що грали
 What to add to the cart:	Що покласти в кошик:
 What to start	Що запускати
 What you liked and what you did not	Що сподобалося, що ні
+What you liked or not and whether you recommend the game	Що вам сподобалося чи ні і чи радите ви гру
 What's New	Що нового
 What's new	Що нового
 When Vaporust is in the tray or a game runs, it unloads images and gives its memory back to Windows: the game gets it. When you return to the window, images load again.	Коли Vaporust згорнуто в трей або йде гра, він вивантажує зображення і віддає свою пам'ять Windows: її отримає гра. Під час повернення у вікно зображення завантажаться знову.
+When added: {}	Під час додавання: {}
 When the game starts, Steam may replace the files with the cloud version itself. To keep the restored ones, press "Upload to cloud" above after restoring.	Steam під час запуску гри може сам замінити файли версією з хмари. Щоб залишити відновлені, після відновлення натисніть вище «Надіслати в хмару».
+Where to save the copy of the game	Куди зберегти копію гри
 Where you are logged in	Де виконано вхід
 Which Steam servers to download games from. "As in Steam" - the region chosen in Steam settings. If downloads are slow, choose the nearest city.	З яких серверів Steam завантажувати ігри. «Як у Steam» - регіон, обраний у налаштуваннях Steam. Якщо завантаження повільне, оберіть найближче місто.
 Who you recently played online games with	З ким ви нещодавно грали в мережевих іграх
@@ -2422,14 +2848,16 @@ Window frame	Рамка вікон
 Windows did not delete it (code {r}).	Windows не видалив (код {r}).
 Windows draws its own title bar ({m}): normal Windows frame turned on	Windows малює свій заголовок ({m}): увімкнено звичайну рамку Windows
 Windows files	Файли для Windows
-Windows may lack video codecs (N editions). Open the trailer in the browser.	У Windows може не бути відеокодеків (випуски N). Відкрийте трейлер у браузері.
 Windows only	Лише для Windows
 Windows only.	Лише для Windows.
 Wishlist	Список бажаного
+Wishlist discounts: {k}	Знижки в бажаному: {k}
+Wishlist item on sale	Знижка на бажане
 Wishlist not changed: {}	Список бажаного не змінено: {}
 Wishlist order saved.	Порядок бажаного збережено.
 Wishlist sale	Знижка у бажаному
 With Workshop	З Майстернею
+With achievements	З досягненнями
 With sound	Зі звуком
 With trading cards	З колекційними картками
 Without Steam	Без Steam
@@ -2438,18 +2866,21 @@ Without a trade URL the offer reaches only a friend.	Без посилання �
 Without animations stickers and GIFs show their first frame, chat effects do not start by themselves. Less work for the graphics card.	Без анімацій стікери і GIF показуються першим кадром, ефекти чату самі не запускаються. Менше роботи відеокарті.
 Without covers the library is a simple list, and the game page has no big background. This uses the least memory.	Без обкладинок бібліотека - простий список, а в сторінки гри немає великого тла. Так найменше пам'яті.
 Without signing in, only games installed in Steam folders are visible. Sign in to see all owned games, or add a library folder.	Без входу видно лише ігри, встановлені в теки Steam. Увійдіть в акаунт, щоб побачити всі придбані ігри, або додайте теку бібліотеки.
+Wood	Дерево
 Workshop	Майстерня
 Workshop mods of a removed game	Моди Майстерні видаленої гри
 Workshop: {name}	Майстерня: {name}
 Workshop: {name} - Vaporust	Майстерня: {name} - Vaporust
 Would you recommend this game to other players?	Чи порадили б ви цю гру іншим гравцям?
 Write a review	Написати огляд
+Write a review for {}	Напишіть рецензію на {}
 Write or edit a review	Написати або змінити рецензію
 Wrong number.	Невірний номер.
 Wrong price: digits only and up to two decimals, for example 12.50.	Невірна ціна: лише цифри і до двох знаків після коми, наприклад 12,50.
 Wrong price: for example 12.50.	Невірна ціна: наприклад 12,50.
 X / P - plugins	X / P - плагіни
 YOUR BALANCE	ВАШ БАЛАНС
+Year	Рік
 Yemen	Ємен
 Yes	Так
 Yes, award	Так, нагородити
@@ -2471,7 +2902,7 @@ You are offered a trade	Вам пропонують обмін
 You are subscribed to {} of {}.	Ви підписані на {} з {}.
 You become friends right away	Ви одразу станете друзями
 You can turn the question back on in Settings -> Store	Повернути питання можна в «Налаштування -> Магазин»
-You cannot reply in this topic (it is locked or you lack permission).	Відповідати в цій темі не можна (закрита або немає прав).
+You cannot write here: the topic is locked or the account lacks permission.	Писати тут не можна: тему закрито або акаунт не має прав.
 You do not follow anyone. Follow on a curator's page: their advice will be shown on game pages.	Ви ні на кого не підписані. Підписатися можна на сторінці куратора: його поради буде видно на сторінках ігор.
 You follow	Ваші підписки
 You get	Ви отримуєте
@@ -2498,8 +2929,11 @@ You've unlocked {}/{} ({:.0}%)	Отримано {} з {} ({:.0}%)
 Your Quick Invite link	Ваше посилання-запрошення
 Your cart is empty	Кошик порожній
 Your collections	Ваші колекції
+Your favorites	Обране
 Your friends	Ваші друзі
+Your games	Ваші ігри
 Your groups	Ваші групи
+Your items	Ваші предмети
 Your nickname for the friend: only you see it (in Steam and in Vaporust). Empty - remove.	Ваш нік для друга: видно лише вам (у Steam і у Vaporust). Порожньо - прибрати.
 Your offer	Ваша пропозиція
 Your own cover, background, logo and icon for the game	Своя обкладинка, тло, логотип і значок гри
@@ -2507,12 +2941,11 @@ Your own free IsThereAnyDeal key: game pages then show the Steam price history. 
 Your own note for the game (only you see it)	Своя нотатка до гри (видно лише вам)
 Your own translation: a <code>.tsv file in this folder (sample: lang/template.tsv on GitHub). It shows in the list after a restart.	Власний переклад: файл <код>.tsv у цій теці (зразок - lang/template.tsv на GitHub). З'явиться у списку після перезапуску.
 Your points: {}	У вас очок: {}
-Your reply	Ваша відповідь
 Your review	Ваша рецензія
-Your review of the game (or edit the one already written)	Ваша рецензія на гру (або змінити вже написану)
 Your screenshots of this game: on the PC and in the Steam cloud	Ваші скриншоти цієї гри: на ПК і в хмарі Steam
-Your shopping cart	Ваш кошик
+Your shopping cart (items: {n})	Ваш кошик (товарів: {n})
 Your turn in a game	Ваш хід у грі
+Your turn in an asynchronous game	Ваш хід у покроковій грі
 Your wishlist	Список бажаного
 Your wishlist is empty	Список бажаного порожній
 Your wishlist on sale	Знижки на бажане
@@ -2538,6 +2971,8 @@ already made today	уже створено сьогодні
 already released	уже вийшла
 an old piece in the temporary folder: {e}	старий залишок у тимчасовій теці: {e}
 analysis and implementation of the Steam network protocol	розбір і реалізація мережевого протоколу Steam
+and {left} more	і ще {left}
+and {left} more: start typing a name	і ще {left}: почніть вводити назву
 and {more} more	і ще {more}
 and {} more on sale	і ще {} зі знижкою
 answer {status}	відповідь {status}
@@ -2546,16 +2981,23 @@ appid;Name;Installed;Size, GB;Hours played;Family library;Collections	appid;На
 as Steam picks	як вирішить Steam
 as in Steam	як у Steam
 as the wallet	як у гаманця
+as the wallet ({name})	як у гаманця ({name})
+at {price} or lower	за {price} і дешевше
 at {}	за {}
+author	автор
 average game completion	у середньому за розпочатими іграми
 away	відійшов
 backup: {e}	копія: {e}
+best size: {size}	найкращий розмір: {size}
 browser	браузер
 busy	не турбувати
 buy orders did not load	заявки не завантажилися
+by Steam review score	за рецензіями Steam
 by discount	за розміром знижки
 by name	за назвою
 by playtime	за часом у грі
+by release date	за датою виходу
+by relevance	за збігом
 by reviews	за відгуками
 by rules	за правилами
 by size on disk	за розміром на диску
@@ -2567,12 +3009,13 @@ child	дитина
 choose a friend	оберіть друга
 code {status}	код {status}
 comments are closed	коментарі закрито
+community	спільнота
 connection to Steam lost (connection check)	зв'язок зі Steam зник (перевірка з'єднання)
+copied.	скопійовано.
 could not create the folder: {e}	не вдалося створити теку: {e}
 could not delete the game folder: {e}	не вдалося видалити теку гри: {e}
 could not delete {}: {err}	не вдалося видалити {}: {err}
 could not delete {}: {e}	не вдалося видалити {}: {e}
-could not encrypt the saved login: {e:#}	не вдалося зашифрувати збережений вхід: {e:#}
 could not find out	не вдалося дізнатися
 could not open the archive: {e}	не вдалося відкрити архів: {e}
 could not read libraryfolders.vdf: {e}	не вдалося прочитати libraryfolders.vdf: {e}
@@ -2598,12 +3041,13 @@ enter a number, for example 2 or 0.5	введіть число, наприкла
 extra data at the end of the file	зайві дані наприкінці файлу
 family	сімейна
 file cut off	обрив файлу
+file is missing	файлу немає
 file list of depot {depot}: {e:#}	список файлів сховища {depot}: {e:#}
 file {} is already in the library	файл {} вже є в бібліотеці
 folder {} is already in the library	тека {} уже є в бібліотеці
+following a creator	підписка на автора
 for example: -novid -high -w 1280 -h 720	наприклад: -novid -high -w 1280 -h 720
 for example: start "" "C:\\Tools\\mod.exe"	наприклад: start "" "C:\\Tools\\mod.exe"
-forum address not found	не знайдено адресу форуму
 found: {}	знайдено: {}
 frame {}, style {style:08x}, ex style {ex:08x}, window {}x{} ({},{}), client area {}x{}, program {:.0}x{:.0} at scale {:.2}, maximized {}	рамка {}, стиль {style:08x}, дод. стиль {ex:08x}, вікно {}x{} ({},{}), робоча область {}x{}, програма {:.0}x{:.0} при масштабі {:.2}, розгорнуто {}
 free	безкоштовно
@@ -2612,6 +3056,7 @@ freeze	заморожування
 friend	у друзях
 friends: {count} · {}	друзів: {count} · {}
 from	з
+from {price}	від {price}
 from {}	можна з {}
 full support	повна підтримка
 fully	повністю
@@ -2644,20 +3089,18 @@ launched	запускали
 launches	запускає
 libraryfolders.vdf is damaged	libraryfolders.vdf пошкоджено
 limited account	обмежений акаунт
-listings: {}	лотів: {}
 loading tags: {loaded} of {}	завантажую мітки: {loaded} з {}
 loading...	завантажується...
 loading…	завантаження…
 log	журнал
 log created	журнал створено
-login	вхід
 loginusers.vdf has no accounts	У loginusers.vdf немає акаунтів
+macOS	Для macOS
 macOS files	Файли для macOS
 madonchik123 and contributors (MIT): store suggestions, gifts, price history, bundles, curators, Big Picture, themes, invite links and much more follow their code	madonchik123 та учасники (MIT): підказки магазину, подарунки, історія цін, набори, куратори, Big Picture, теми, посилання-запрошення і багато іншого повторено за їхнім кодом
 marketable	можна продати
 midweek deal	знижка середини тижня
 mod "{}"	мод «{}»
-mods: {} · followers: {}	модів: {} · стежать: {}
 most expensive first	спочатку дорогі
 moved.	перенесено.
 moving appmanifest: {e}	перенесення appmanifest: {e}
@@ -2667,15 +3110,16 @@ nesting too deep	надто глибока вкладеність
 network	мережа
 never	жодного разу
 never launched	жодного разу не запускали
+new	нова
 new DLC	нове доповнення
 newest first	спочатку нові
 no	ні
 no Vaporust data folder	немає теки даних Vaporust
 no access to the registry: {e}	немає доступу до реєстру: {e}
+no answer	немає відповіді
 no connection to GitHub: {e}	немає зв'язку з GitHub: {e}
 no connection to Steam: {e:#}	немає зв'язку зі Steam: {e:#}
 no connection to Steam: {why}	немає зв'язку зі Steam: {why}
-no data	немає даних
 no data folder	немає теки даних
 no duplicates	дублів немає
 no exchange rate	немає курсу валюти
@@ -2690,7 +3134,6 @@ no price history	історії ціни немає
 no price in one of the regions	немає ціни в одному з регіонів
 none	немає
 not added	не додано
-not encrypted	не зашифровано
 not enough gems	мало самоцвітів
 not finished	не довантажена
 not installed	не встановлена
@@ -2698,8 +3141,10 @@ not logged in	немає входу
 not logged in to Steam	немає входу в Steam
 not on disk	немає на диску
 not owned	не придбано
+not saved	не збережено
 not tradable	не можна обміняти
 not written: {e}	не записано: {e}
+not: {}	крім: {}
 nothing	нічого
 now up to {} MB/s	зараз до {} МБ/с
 number cut off	обрив числа
@@ -2713,7 +3158,6 @@ online: {}	у мережі: {}
 only with an update available	лише з доступним оновленням
 open	відкрити
 optional	необов'язково
-orders: {}	заявок: {}
 other	інше
 own	своя
 owned	придбано
@@ -2721,6 +3165,7 @@ owns the game	має гру
 page {}	сторінка {}
 partial support	часткова підтримка
 partner's profile	профіль учасника
+pattern {n}	візерунок {n}
 perfect games	ігор пройдено на 100%
 play	грати
 played recently	нещодавно грав
@@ -2728,6 +3173,7 @@ playing	у грі
 pre-order	передзамовлення
 product	продукт
 program path not found	не знайдено шлях до програми
+put into	поставити в
 queued	у черзі
 rare	рідкісне
 recently played	нещодавно запущені
@@ -2739,11 +3185,13 @@ request already sent	запит уже надіслано
 request sent	запит надіслано
 required	потрібен
 restore Steam	повернути Steam
+restored.	відновлено.
 restoring appmanifest: {e}	повернення appmanifest: {e}
 review {}	огляд {}
 rolled back and pinned.	відкачено і закріплено.
 room effect: {}	ефект кімнати: {}
 sale	розпродаж
+saved search	збережений пошук
 search	пошук
 search the store	пошук у магазині
 secured	увімкнено
@@ -2761,8 +3209,10 @@ statistics	статистика
 steamwebhelper is frozen, Vaporust is closing...	steamwebhelper заморожено, Vaporust закривається...
 steamwebhelper takes no memory while you play. The Steam overlay (Shift+Tab) may not open at that time.	steamwebhelper не займає пам'ять, поки ви граєте. Оверлей Steam (Shift+Tab) у цей час може не відкритися.
 sticker	стікер
+store	магазин
 strange game folder name	дивна назва теки гри
 string cut off	обрив рядка
+subscribed	ви підписані
 tails	решка
 that is you	це ви
 the Steam browser took {:.0} MB, frozen - {:.0} MB ({}, processes: {})	браузер Steam займав {:.0} МБ, заморожений - {:.0} МБ ({}, процесів: {})
@@ -2796,6 +3246,7 @@ the real Steam is open	відкрито справжній Steam
 the release has no archive checksum (.sha256) - download the new version from the release page manually	у релізі немає контрольної суми архіву (.sha256) - завантажте нову версію зі сторінки релізу вручну
 the release has no archive for this Windows	у релізі немає архіву для цієї Windows
 the release has no archive for this Windows - download it from the page	архіву для цієї Windows у випуску немає - завантажте зі сторінки
+the review by {}	рецензія гравця {}
 the temporary folder already has {}	у тимчасовій теці вже є {}
 the temporary folder has no appmanifest	у тимчасовій теці немає appmanifest
 there is no {DLL_NAME} next to vaporust.exe	поруч із vaporust.exe немає файлу {DLL_NAME}
@@ -2827,6 +3278,7 @@ updated {}	оновлено {}
 updated.	оновлено.
 waiting for confirmation in the mobile app	чекає підтвердження в мобільному застосунку
 waits for your answer (requests are in the friends panel)	чекає вашої відповіді (запити - на панелі друзів)
+wear {}	знос {}
 weekend deal	знижка на вихідні
 weter11: the project Aurelia grew from	weter11: проєкт, з якого виросла Aurelia
 window	вікно
@@ -2836,6 +3288,7 @@ wrong game folder	невірна тека гри
 yes	так
 yesterday	учора
 you receive {}	ви отримаєте {}
+yours	ваш лот
 {:.0} KB	{:.0} КБ
 {:.0} MB	{:.0} МБ
 {:.0}% ({:.2} points per pixel)	{:.0}% (точок на піксель {:.2})
@@ -2844,11 +3297,16 @@ you receive {}	ви отримаєте {}
 {:.1} MB	{:.1} МБ
 {:.1} h	{:.1} год
 {:.1} h played	{:.1} год у грі
+{:.1} hours played	{:.1} год. у грі
 {:.1} hrs on record	{:.1} год у грі
 {:.1}% of players	{:.1}% гравців
 {:.2} GB	{:.2} ГБ
 {a} wrote:	{a} пише:
 {cost} points	{cost} очок
+{count} for sale	Продається: {count}
+{count} requests to buy	Хочуть купити: {count}
+{day} {month}	{day} {month}
+{day} {month}, {y}	{day} {month} {y}
 {d}: {} ({} sold)	{d}: {} (продано {})
 {e} Launch cancelled so that Steam does not update the pinned game.	{e} Запуск скасовано, щоб Steam не оновив закріплену гру.
 {e}. Could not put back: {} - take them from the safety backup.	{e}. Не вдалося повернути: {} - візьміть їх зі страхувальної копії.
@@ -2857,6 +3315,7 @@ you receive {}	ви отримаєте {}
 {method}: code {status}	{method}: код {status}
 {method}: login not accepted ({status})	{method}: вхід не прийнято ({status})
 {min} min	{min} хв
+{name}  (password)	{name}  (з паролем)
 {name} - Properties	{name} - Властивості
 {name}: click to add the same	{name}: клацання - поставити таку саму
 {name}: your reaction, click to remove	{name}: ваша реакція, клацання - прибрати
@@ -2864,6 +3323,8 @@ you receive {}	ви отримаєте {}
 {on} of {} online	{on} з {} у мережі
 {owned} of {} owned	придбано {owned} з {}
 {own} on the account	{own} на акаунті
+{p} or less	{p} і дешевше
+{p} or more	{p} і дорожче
 {secs} s	{secs} с
 {sender}: room effect "{name}"	{sender}: ефект кімнати «{name}»
 {shown} - send	{shown} - надіслати
@@ -2878,7 +3339,8 @@ you receive {}	ви отримаєте {}
 {who} kicked {whom} from the chat	{who} вилучає з чату {whom}
 {who} left the chat	{who} виходить із чату
 {who} renamed the chat to {text}	{who}: нова назва чату - {text}
-{} (does not work in Vaporust yet)	{} (у Vaporust поки не працює)
+{xp} XP	{xp} од. досвіду
+{}  ({} free)	{}  (вільно {})
 {} (foil)	{} (металева)
 {} ({} listings)	{} ({} лотів)
 {} ({} orders)	{} ({} заявок)
@@ -2887,16 +3349,23 @@ you receive {}	ви отримаєте {}
 {} XP to reach level {}	{} XP до рівня {}
 {} XP, badges: {}	{} XP, значків: {}
 {} available	доступно: {}
+{} comments	Коментарів: {}
 {} followers	{} підписників
 {} followers · reviews: {}	{} підписників · оглядів: {}
+{} for sale	{} шт.
 {} frames, {:.1} ms on frames; process polls {}, {:.1} ms; image cache {:.1} MB\n	{} кадрів, {:.1} мс на кадри; опитувань процесів {}, {:.1} мс; кеш зображень {:.1} МБ\n
+{} free	вільно {}
 {} gems	{} самоцв.
 {} h ago	{} год тому
 {} h {} min	{} год {} хв
 {} has no game folder.	У {} немає теки гри.
 {} in 2 weeks, total {}	{} за 2 тижні, усього {}
+{} in game	Зараз грають: {}
 {} in total, {owned} owned	усього {}, є {owned}
+{} is already in your Steam library	{} уже є у вашій бібліотеці Steam
 {} is typing...	{} друкує...
+{} items	Робіт: {}
+{} listings	лотів: {}
 {} members	{} учасників
 {} min	{} хв
 {} min ago	{} хв тому
@@ -2912,8 +3381,9 @@ you receive {}	ви отримаєте {}
 {} {month} at {}	{} {month} о {}
 {} {month} {} at {}	{} {month} {} о {}
 {} {}, build {}	{} {}, збірка {}
-{} · listings: {}	{} · лотів: {}
+{}% positive	{}% позитивних
 {}'s wishlist	Бажане: {}
+{}-{} of {}	{}-{} з {}
 {}/s	{}/с
 {}: could not unpin: {e}	{}: відкріпити не вдалося: {e}
 {}: version unpinned.	{}: версію відкріплено.

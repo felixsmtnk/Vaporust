@@ -7,7 +7,7 @@ already shipped - in [CHANGELOG.md](CHANGELOG.md).
 
 Icons: 📋 planned · ⏸ postponed · ⛔ not possible for now · 💭 idea for the future.
 
-Much here relies on [Aurelia](https://github.com/Drackrath/Aurelia), which Vaporust is built on.
+Much here started from [Aurelia](https://github.com/Drackrath/Aurelia), on which Vaporust grew.
 
 **Contents**
 - [Plans](#plans): [measurements](#-next-measurements-on-a-weak-laptop), [new design](#-now-new-design)
@@ -59,12 +59,19 @@ downloads, chat, Workshop, community pages, achievements. Still to do - these pr
 - Steam Cloud on/off per game.
 - The full list of download regions, as in Steam (Steam keeps it only inside its client).
 
-**Store and market**
+- A shelf with what friends play, grouping the list, sorting by Metacritic and friends.
 
+**Store and market**
 - Your own game tags.
+- The personal calendar of releases, a preview when hovering a game, shelves by price, weekly and monthly charts,
+  pages of events.
+- Reviews by the kind of purchase and hours played, the review graph: Steam gives them only to its own site.
+- The wishlist: filters by kind and platform, the public link.
 
 **Profile and community**
 - Likes and comments in the activity feed; Steam Family restrictions.
+- Workshop: discussions of an item, the required DLC. Forums: editing your own posts, "mark as answer".
+- Groups: events and the tools of administrators.
 
 **Program**
 - A light theme.
@@ -113,7 +120,8 @@ We will come back if a way is found.
 - **Steam voice chat.** A closed protocol over WebRTC: a lot of work, and the program would get heavier.
 - **Windows 7.** Steam itself has not worked on Windows 7 since January 1, 2024, so only launching
   without Steam is left there; plus a special Rust build is needed.
-- **New Aurelia versions.** Follow them and bring them in (0.7.1 inside now).
+- **Fixes in Aurelia and SteamInRust.** Follow them and check our own code for the same problems
+  (looked through up to Aurelia 0.7.1 and SteamInRust 0.24.1).
 
 ---
 

@@ -3,7 +3,7 @@
 //! (/profiles/<me>/ajaxgetusernews/?start=<time>), each contains ready HTML.
 
 use crate::webapi;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
@@ -149,6 +149,19 @@ pub async fn load(client: &SteamClient, me: u64, start: u64) -> Result<FeedPage,
     Ok(FeedPage { entries: parse(j["blotter_html"].as_str().unwrap_or("")), next })
 }
 
+/// A status for the friends' feeds, about a game or not (0).
+pub async fn post_status(client: &SteamClient, me: u64, text: &str, app: u32) -> Result<(), String> {
+    let web = webapi::web_session(client).await?;
+    let home = format!("https://steamcommunity.com/profiles/{me}/");
+    let fields = [("sessionid", web.sessionid().to_string()), ("status_text", text.to_string()), ("appid", app.to_string())];
+    let (code, body) = web.post_form_text(&format!("{home}ajaxpostuserstatus/"), &fields, &format!("{home}home/")).await.map_err(|e| format!("{e:#}"))?;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    if code == 200 && (v["success"] == 1 || v["success"] == true || v["blotter_html"].is_string()) {
+        return Ok(());
+    }
+    Err(v["message"].as_str().or(v["error"].as_str()).map(str::to_string).unwrap_or_else(|| trf!("Steam не принял статус (код {code})", "Steam did not accept the status (code {code})")))
+}
+
 /// Several days in a row (the feed can be empty on some days).
 pub async fn load_days(client: &SteamClient, me: u64, start: u64, min_entries: usize) -> Result<FeedPage, String> {
     let mut page = load(client, me, start).await?;
@@ -191,9 +204,9 @@ mod tests {
     fn feed_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let p = load_days(&c, me, 0, 20).await.unwrap();
             let days: std::collections::BTreeSet<&str> = p.entries.iter().map(|e| e.day.as_str()).collect();
             println!(
@@ -230,9 +243,9 @@ mod dump {
         let path = std::env::var("VAPORUST_DUMP").unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let web = crate::webapi::web_session(&c).await.unwrap();
             let t = web.get_text(&format!("https://steamcommunity.com/profiles/{me}/ajaxgetusernews/?l=russian")).await.unwrap();
             let j: serde_json::Value = serde_json::from_str(&t).unwrap();

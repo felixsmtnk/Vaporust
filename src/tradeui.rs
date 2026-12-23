@@ -35,8 +35,12 @@ pub struct MarketUi {
     pub sell: Option<SellDlg>,
     /// The market page of an item that is open.
     pub item: Option<MarketItem>,
-    /// Its chart: the last month or everything.
-    pub chart_all: bool,
+    /// The pages of the market.
+    pub pages: crate::marketui::Ui,
+    /// The item page asks to leave it for the search or the home page.
+    pub to_search: bool,
+    /// "Sell" on the page of an item: (game, hash) to find in the inventory.
+    pub sell_from: Option<(u32, String)>,
     /// Waiting for a second click: remove listing / cancel order (id).
     pub confirm: Option<String>,
     pub offers_asked: bool,
@@ -49,6 +53,14 @@ pub struct MarketUi {
     pub econ: crate::econui::EconUi,
 }
 
+impl MarketUi {
+    /// Open the page of an item.
+    pub fn open(&mut self, it: MarketItem) {
+        self.pages.item_opened();
+        self.item = Some(it);
+    }
+}
+
 /// An item of the market: enough to show its page.
 #[derive(Clone, Default, PartialEq)]
 pub struct MarketItem {
@@ -58,92 +70,6 @@ pub struct MarketItem {
     pub icon: Option<String>,
     /// The game and the kind of the item.
     pub about: String,
-}
-
-/// The page of an item: prices now, the chart, buying. Everything the market page of Steam shows
-/// except the list of single listings.
-pub fn item_page(ui: &mut egui::Ui, mk: &mut MarketUi, st: &crate::invent::InvState) {
-    let Some(it) = mk.item.clone() else { return };
-    let key = (it.appid, it.hash.clone());
-    if st.wallet.is_some() && mk.asked.insert(key.clone()) {
-        req(MarketCmd::Spread { appid: it.appid, hash: it.hash.clone() });
-        req(MarketCmd::History { appid: it.appid, hash: it.hash.clone() });
-    }
-    let cur = crate::invent::wallet_currency(st);
-    let m = |c: i64| crate::invent::money(c, cur);
-    let back = crate::theme::page_head(ui, Some(tr!("< Назад", "< Back")), tr!("Торговая площадка", "Community Market"), |ui| {
-        if crate::theme::text_link(ui, tr!("На сайте", "On the website")).clicked() {
-            crate::util::open_url(ui.ctx(), crate::invent::listing_url(it.appid, &it.hash));
-        }
-        ui.add_space(8.0);
-        if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
-            mk.asked.remove(&key);
-        }
-    });
-    crate::theme::block(ui, |ui| {
-        ui.horizontal_top(|ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(150.0, 150.0), egui::Sense::hover());
-            crate::theme::vgradient_rect(ui.painter(), r, egui::Color32::from_rgb(52, 60, 72), egui::Color32::from_rgb(29, 34, 41));
-            if let Some(u) = &it.icon {
-                use crate::theme::QuietImage;
-                egui::Image::new(format!("{u}/256fx256f")).paint_quiet(ui, r.shrink(8.0));
-            }
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &it.name)).font(crate::theme::semibold(18.0)).color(egui::Color32::WHITE)).wrap());
-                ui.label(egui::RichText::new(&it.about).size(12.5).color(crate::theme::WEAK));
-                ui.add_space(10.0);
-                match st.trade.spread.get(&key) {
-                    None => {
-                        crate::spin::spinner(ui);
-                    }
-                    Some(Err(e)) => {
-                        ui.label(egui::RichText::new(e).color(crate::theme::WEAK));
-                    }
-                    Some(Ok(sp)) => {
-                        ui.horizontal_wrapped(|ui| {
-                            for (title, price, count) in [
-                                (tr!("Самый дешевый лот", "Cheapest listing"), sp.lowest_sell, trf!("лотов: {}", "listings: {}", crate::store::group_digits(sp.sell_count))),
-                                (tr!("Лучшая заявка", "Best buy order"), sp.highest_buy, trf!("заявок: {}", "orders: {}", crate::store::group_digits(sp.buy_count))),
-                            ] {
-                                ui.vertical(|ui| {
-                                    ui.set_width(150.0);
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.label(egui::RichText::new(title).size(12.0).color(crate::theme::WEAK));
-                                    ui.label(egui::RichText::new(if price > 0 { m(price) } else { "-".into() }).font(crate::theme::semibold(19.0)).color(egui::Color32::WHITE));
-                                    ui.label(egui::RichText::new(count).size(12.0).color(crate::theme::DIM));
-                                });
-                            }
-                        });
-                        ui.add_space(8.0);
-                        crate::econui::search_buy(ui, mk, st, it.appid, &it.hash, &it.name);
-                    }
-                }
-            });
-        });
-    });
-    ui.add_space(14.0);
-    ui.horizontal(|ui| {
-        crate::theme::caps_title(ui, tr!("Цены продаж", "Sale prices"), None);
-        ui.add_space(8.0);
-        crate::theme::segment(ui, &mut mk.chart_all, &[(false, tr!("Месяц", "Month")), (true, tr!("За все время", "Lifetime"))]);
-    });
-    ui.add_space(6.0);
-    match st.trade.history.get(&key) {
-        None => {
-            crate::spin::spinner(ui);
-        }
-        Some(Err(e)) => {
-            ui.label(egui::RichText::new(e).color(crate::theme::WEAK));
-        }
-        Some(Ok(h)) => {
-            let w = ui.available_width();
-            price_chart(ui, h, cur, egui::vec2(w, 200.0), mk.chart_all);
-        }
-    }
-    if back {
-        mk.item = None;
-    }
 }
 
 /// Price from the input field, in kopecks/cents. Strict: only digits and at most one
@@ -180,7 +106,7 @@ fn fmt_plain(cents: i64) -> String {
 }
 
 /// Market block of the selected item: orders, price chart, selling.
-pub fn market_block(ui: &mut egui::Ui, mk: &mut MarketUi, st: &crate::invent::InvState, appid: u32, ctx: u32, it: &aurelia::steam_client::InventoryItem) {
+pub fn market_block(ui: &mut egui::Ui, mk: &mut MarketUi, st: &crate::invent::InvState, appid: u32, ctx: u32, it: &steam::steam_client::InventoryItem) {
     let key = (appid, it.market_hash_name.clone());
     if st.wallet.is_some() && mk.asked.insert(key.clone()) {
         req(MarketCmd::Spread { appid, hash: key.1.clone() });
@@ -217,7 +143,7 @@ pub fn market_block(ui: &mut egui::Ui, mk: &mut MarketUi, st: &crate::invent::In
     if let Some(Ok(h)) = st.trade.history.get(&key) {
         ui.weak(tr!("Цена за 30 дней", "Price over 30 days"));
         let w = ui.available_width();
-        price_chart(ui, h, cur, egui::vec2(w, 90.0), false);
+        price_chart(ui, h, cur, egui::vec2(w, 90.0), 30, false);
     }
     crate::econui::item_actions(ui, mk, st, appid, ctx, it);
     if it.marketable && !crate::exp::on() {
@@ -423,10 +349,12 @@ fn sell_window(ctx: &egui::Context, mk: &mut MarketUi, st: &crate::invent::InvSt
     }
 }
 
-/// Price line for the last 30 days, with a tooltip on hover.
-fn price_chart(ui: &mut egui::Ui, h: &[(i64, f64, u64)], cur: u32, size: egui::Vec2, all: bool) {
+/// Sales of the last `days` (-1 - all): the line of the median price with a tooltip, under it, if
+/// `bars`, how many were sold.
+pub fn price_chart(ui: &mut egui::Ui, h: &[(i64, f64, u64)], cur: u32, size: egui::Vec2, days: i64, bars: bool) {
+    use chrono::TimeZone;
     let now = chrono::Utc::now().timestamp();
-    let pts: Vec<&(i64, f64, u64)> = h.iter().filter(|p| all || p.0 > now - 30 * 86400).collect();
+    let pts: Vec<&(i64, f64, u64)> = h.iter().filter(|p| days < 0 || p.0 > now - days * 86400).collect();
     if pts.len() < 2 {
         ui.label(egui::RichText::new(tr!("За это время продаж не было.", "No sales in this period.")).color(crate::theme::WEAK));
         return;
@@ -437,24 +365,50 @@ fn price_chart(ui: &mut egui::Ui, h: &[(i64, f64, u64)], cur: u32, size: egui::V
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, 3.0, egui::Color32::from_rgb(20, 26, 34));
-    let to = |t: i64, v: f64| {
-        egui::pos2(
-            rect.left() + 4.0 + (t - t0) as f32 / (t1 - t0).max(1) as f32 * (rect.width() - 8.0),
-            rect.bottom() - 4.0 - ((v - min) / span) as f32 * (rect.height() - 8.0),
-        )
-    };
+    let plot = egui::Rect::from_min_max(rect.min + egui::vec2(6.0, 14.0), rect.max - egui::vec2(6.0, if bars { 18.0 } else { 14.0 }));
+    // The bars have their own strip: they do not hide the line.
+    let strip = if bars { plot.height() * 0.24 } else { 0.0 };
+    let x = |t: i64| plot.left() + (t - t0) as f32 / (t1 - t0).max(1) as f32 * plot.width();
+    let to = |t: i64, v: f64| egui::pos2(x(t), plot.bottom() - strip - ((v - min) / span) as f32 * (plot.height() - strip));
+    if bars {
+        // One bar per 3 points of the screen: a year has more days than the chart has room.
+        let n = (plot.width() / 3.0) as usize + 1;
+        let mut sold = vec![0u64; n];
+        for q in &pts {
+            sold[(((x(q.0) - plot.left()) / 3.0) as usize).min(n - 1)] += q.2;
+        }
+        let top = sold.iter().copied().max().unwrap_or(1).max(1) as f32;
+        let mut m = egui::Mesh::default();
+        for (i, s) in sold.iter().enumerate().filter(|s| *s.1 > 0) {
+            let l = plot.left() + i as f32 * 3.0;
+            m.add_colored_rect(egui::Rect::from_min_max(egui::pos2(l, plot.bottom() - (*s as f32 / top * (strip - 4.0)).max(1.0)), egui::pos2(l + 2.0, plot.bottom())), egui::Color32::from_rgb(52, 74, 94));
+        }
+        p.add(egui::Shape::mesh(m));
+    }
     let line: Vec<egui::Pos2> = pts.iter().map(|q| to(q.0, q.1)).collect();
     p.add(egui::Shape::line(line, egui::Stroke::new(1.5_f32, crate::theme::LINK)));
     let fmt = |v: f64| crate::invent::money((v * 100.0).round() as i64, cur);
-    p.text(rect.left_top() + egui::vec2(4.0, 2.0), egui::Align2::LEFT_TOP, fmt(max), egui::FontId::proportional(10.0), crate::theme::WEAK);
-    p.text(rect.left_bottom() + egui::vec2(4.0, -2.0), egui::Align2::LEFT_BOTTOM, fmt(min), egui::FontId::proportional(10.0), crate::theme::WEAK);
+    let small = egui::FontId::proportional(10.0);
+    p.text(rect.left_top() + egui::vec2(6.0, 2.0), egui::Align2::LEFT_TOP, fmt(max), small.clone(), crate::theme::WEAK);
+    let day = |t: i64, f: &str| chrono::Local.timestamp_opt(t, 0).single().map(|d| d.format(f).to_string()).unwrap_or_default();
+    let low = if bars { plot.bottom() - strip - 2.0 } else { rect.bottom() - 2.0 };
+    p.text(egui::pos2(rect.left() + 6.0, low), egui::Align2::LEFT_BOTTOM, fmt(min), small.clone(), crate::theme::WEAK);
+    if bars {
+        for i in 0..=4 {
+            let t = t0 + (t1 - t0) * i / 4;
+            let a = match i {
+                0 => egui::Align2::LEFT_BOTTOM,
+                4 => egui::Align2::RIGHT_BOTTOM,
+                _ => egui::Align2::CENTER_BOTTOM,
+            };
+            p.text(egui::pos2(x(t), rect.bottom() - 3.0), a, day(t, if (0..=60).contains(&days) { "%d.%m" } else { "%m.%Y" }), small.clone(), crate::theme::WEAK);
+        }
+    }
     if let Some(pos) = resp.hover_pos() {
-        let frac = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-        let t = t0 + ((t1 - t0) as f32 * frac) as i64;
+        let t = t0 + ((t1 - t0) as f32 * ((pos.x - plot.left()) / plot.width()).clamp(0.0, 1.0)) as i64;
         if let Some(q) = pts.iter().min_by_key(|q| (q.0 - t).abs()) {
-            use chrono::TimeZone;
-            let d = chrono::Local.timestamp_opt(q.0, 0).single().map(|d| d.format(if all { "%d.%m.%Y" } else { "%d.%m %H:00" }).to_string()).unwrap_or_default();
-            p.vline(pos.x, rect.y_range(), egui::Stroke::new(1.0_f32, crate::theme::DIM));
+            let d = day(q.0, if (0..=60).contains(&days) { "%d.%m %H:00" } else { "%d.%m.%Y" });
+            p.vline(x(q.0), plot.y_range(), egui::Stroke::new(1.0_f32, crate::theme::DIM));
             p.circle_filled(to(q.0, q.1), 3.0, egui::Color32::WHITE);
             resp.on_hover_text(trf!("{d}: {} (продано {})", "{d}: {} ({} sold)", fmt(q.1), q.2));
         }

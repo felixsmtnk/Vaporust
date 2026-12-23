@@ -4,7 +4,8 @@
 
 ## Automated tests
 
-They run on every build in GitHub Actions (`cargo test`), together with the tests of the Aurelia library.
+They run on every build in GitHub Actions (`cargo test`), together with the tests of our libraries
+(`crates/`: Steam, plugins, the trailer player, the steamclient DLL).
 
 - **Parsing Steam pages** on saved samples (`testdata/steam`, captured without logging in):
   a profile, a group, discussions, a guide, a Workshop mod, reviews, curators, store data,

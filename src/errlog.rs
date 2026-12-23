@@ -16,7 +16,7 @@ pub fn path() -> Option<PathBuf> {
 /// Remove login keys: values of access_token=, sessionid=, key= and the like, the login and password
 /// inside an address (a proxy) and the JWT keys themselves (eyJ...). Such text could end up in an error
 /// together with the request URL.
-fn hide_keys(s: &str) -> String {
+pub(crate) fn hide_keys(s: &str) -> String {
     let hidden = tr!("<скрыт>", "<hidden>");
     let mut out = s.to_string();
     // "key=" also covers api_key=, itad_key=...; "token=" covers access_token= and refresh_token=.

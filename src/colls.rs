@@ -1,13 +1,8 @@
-//! Steam collections (library categories) via Aurelia: "Favorites", "Hidden" and custom ones.
+//! Steam collections (library categories): "Favorites", "Hidden" and custom ones.
 //!
-//! The Steam cloud keeps service records next to collections (showcases, NewContentRollup...),
-//! we do not show them: only the built-in favorite/hidden and user `uc-...`.
 //! Dynamic collections (by filter) are not changed - only shown.
-//! Before every change we fetch the fresh version from the cloud (pull), then send it (push),
-//! so we do not overwrite edits made in the official Steam client.
 
-use aurelia::library::collections::{self, CollectionsStore};
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::{Collection, CollectionChange, SteamClient};
 use eframe::egui;
 
 #[derive(Clone, Debug)]
@@ -36,23 +31,21 @@ pub enum CollCmd {
     Delete { id: String },
 }
 
-fn visible(store: &CollectionsStore) -> Vec<Coll> {
-    let mut out: Vec<Coll> = store
-        .collections
-        .iter()
-        .filter(|c| !c.deleted && (c.is_builtin() || c.id.starts_with("uc-")))
+fn visible(list: Vec<Collection>) -> Vec<Coll> {
+    let mut out: Vec<Coll> = list
+        .into_iter()
         .map(|c| Coll {
-            id: c.id.clone(),
+            apps: c.added.iter().copied().filter(|a| c.contains(*a)).collect(),
+            dynamic: c.filter.is_some(),
+            filter: c.filter.as_ref().and_then(crate::dynfilter::DynamicFilter::parse),
             name: match c.id.as_str() {
                 "favorite" => tr!("Избранное", "Favorites").into(),
                 "hidden" => tr!("Скрытые", "Hidden").into(),
-                _ => c.name.clone(),
+                _ => c.name,
             },
-            apps: c.added.iter().copied().filter(|a| c.contains(*a)).collect(),
-            dynamic: c.is_dynamic(),
-            filter: c.filter_spec.as_ref().and_then(crate::dynfilter::DynamicFilter::parse),
-            added: c.added.clone(),
-            removed: c.removed.clone(),
+            id: c.id,
+            added: c.added,
+            removed: c.removed,
         })
         .collect();
     // Favorites first, Hidden last, custom ones alphabetically in between.
@@ -70,31 +63,17 @@ fn es<E: std::fmt::Display>(e: E) -> String {
 }
 
 async fn run(client: &SteamClient, cmd: CollCmd) -> Result<Vec<Coll>, String> {
-    // Aurelia 0.2.5: pull downloads Steam collections and stores them locally; edits are made
-    // in the stored copy (CollectionsStore::edit), push sends it to Steam.
-    let mut store = collections::pull(client).await.map_err(es)?;
-    let edit: Option<Box<dyn FnOnce(&mut CollectionsStore) -> anyhow::Result<()> + Send>> = match cmd {
-        CollCmd::Load => None,
-        CollCmd::Toggle { id, appid, add } => Some(Box::new(move |s| if add { s.add(&id, &[appid]) } else { s.remove(&id, &[appid]) })),
-        CollCmd::Rename { id, name } => Some(Box::new(move |s| s.rename(&id, &name))),
-        CollCmd::Delete { id } => Some(Box::new(move |s| s.delete(&id))),
-        CollCmd::Create { name, appid } => Some(Box::new(move |s| {
-            let id = s.create(&name)?;
-            if let Some(a) = appid {
-                s.add(&id, &[a])?;
-            }
-            Ok(())
-        })),
+    let change = match cmd {
+        CollCmd::Load => return client.collections().await.map(visible).map_err(es),
+        CollCmd::Toggle { id, appid, add } => CollectionChange::Put { id, app: appid, inside: add },
+        CollCmd::Create { name, appid } => CollectionChange::Create { name, app: appid },
+        CollCmd::Rename { id, name } => CollectionChange::Rename { id, name },
+        CollCmd::Delete { id } => CollectionChange::Delete { id },
     };
-    if let Some(f) = edit {
-        CollectionsStore::edit(f).map_err(es)?;
-        store = collections::push(client, false).await.map_err(es)?;
-    }
-    Ok(visible(&store))
+    client.change_collections(&change).await.map(visible).map_err(es)
 }
 
-/// One collection change at a time: each one is pull -> edit -> push of the same stored file, so two
-/// quick clicks run one after another instead of the second overwriting the first.
+/// One collection change at a time: the answers come back in the order of the clicks.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn handle(client: &SteamClient, cmd: CollCmd, st: &crate::net::Shared, ctx: &egui::Context) {
@@ -132,7 +111,7 @@ mod live {
     fn rename_delete_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
             let before = run(&c, CollCmd::Load).await.unwrap();
             let names = |v: &[Coll]| v.iter().map(|c| (c.id.clone(), c.name.clone(), c.apps.len())).collect::<Vec<_>>();

@@ -357,7 +357,14 @@ impl LauncherApp {
                     let n = if all { lib.games.len() } else { lib.games.len().min(8) };
                     let max = lib.games.first().map_or(1, |g| g.size).max(1);
                     for g in &lib.games[..n] {
-                        let row = crate::theme::game_bar(ui, g.appid, &g.name, &net::fmt_bytes(g.size), g.size as f32 / max as f32);
+                        let marks = &mut self.bulk.marked;
+                        let row = ui.horizontal(|ui| {
+                            let mut on = marks.contains(&g.appid);
+                            if ui.checkbox(&mut on, "").changed() && !marks.remove(&g.appid) {
+                                marks.insert(g.appid);
+                            }
+                            crate::theme::game_bar(ui, g.appid, &g.name, &net::fmt_bytes(g.size), g.size as f32 / max as f32)
+                        }).inner;
                         row.context_menu(|ui| {
                             crate::theme::menu_style(ui);
                             if ui.button(tr!("Страница игры", "Game page")).clicked() {

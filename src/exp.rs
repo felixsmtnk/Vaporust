@@ -41,6 +41,16 @@ pub fn ask(name: &str) {
     *ASK.lock().unwrap() = Some(name.to_string());
 }
 
+/// A click on a button of an experimental action drawn in its own way: true - do it; with the
+/// features off the question is asked instead.
+pub fn clicked(r: &egui::Response, name: &str) -> bool {
+    if r.clicked() && !on() {
+        ask(name);
+        return false;
+    }
+    r.clicked()
+}
+
 fn gate(ui: &mut egui::Ui, text: egui::WidgetText, small: bool) -> egui::Response {
     let name = text.text().to_string();
     let b = egui::Button::new(text);
@@ -105,9 +115,12 @@ pub fn guarded(cmd: &Cmd) -> bool {
         cmd,
         Cmd::GroupMembership { .. }
             | Cmd::ThreadPost { .. }
+            | Cmd::PostStatus(..)
             | Cmd::ThreadDelete { .. }
             | Cmd::ShotVote { .. }
             | Cmd::CommReply { .. }
+            | Cmd::CommSubscribe(..)
+            | Cmd::NewsVote { up: Some(_), .. }
             | Cmd::CreateTopic { .. }
             | Cmd::Award { .. }
             | Cmd::ReviewSave { .. }

@@ -5,7 +5,7 @@
 //! do that and does not bypass it.
 
 use crate::invent::SharedInv;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 use serde_json::Value;
 
@@ -18,6 +18,9 @@ pub struct Spread {
     pub lowest_sell: i64,
     pub buy_count: u64,
     pub sell_count: u64,
+    /// (price, units) from the best price on.
+    pub buy: Vec<(i64, u64)>,
+    pub sell: Vec<(i64, u64)>,
 }
 
 /// A trade item.
@@ -62,6 +65,8 @@ pub struct TradeState {
     pub my_history: Option<Result<(Vec<HistoryRow>, u32), String>>,
     /// Buying, gems, boosters, gifts, new trade offers (economy.rs).
     pub econ: crate::economy::EconState,
+    /// Search, games, watchlist, pages of items (market.rs).
+    pub browse: crate::market::Browse,
 }
 
 pub enum MarketCmd {
@@ -78,6 +83,8 @@ pub enum MarketCmd {
     Offer { id: String, partner: u64, act: u8 },
     /// Buying, gems, boosters, gifts, new trade offers.
     Econ(crate::economy::EconCmd),
+    /// Pages of the market: only reading, and the watchlist.
+    Browse(crate::market::BrowseCmd),
 }
 
 // ---------- Prices and fees, as on the Steam site (economy_common.js) ----------
@@ -89,7 +96,7 @@ pub enum MarketCmd {
 // Previously Vaporust computed as for the dollar (minimum 0.01), and for the hryvnia the preview was wrong:
 // "the buyer pays 1,02 ₴" instead of 3,00 ₴.
 
-pub use aurelia::steam_client::MarketFeeRules as FeeRules;
+pub use steam::steam_client::MarketFeeRules as FeeRules;
 
 /// Rules when the wallet did not send them: as for the dollar. Only for tests and hints -
 /// selling without real rules is forbidden (see tradeui).
@@ -201,12 +208,19 @@ pub fn parse_spread_page(body: &str) -> Result<(Spread, u32), String> {
     if d.get("amtMinSellOrder").is_none() && d.get("amtMaxBuyOrder").is_none() {
         return Err(tr!("предмет не продается на площадке", "the item is not sold on the market").into());
     }
+    // [price, units, price, units, ...]
+    let pairs = |k: &str| {
+        let a: Vec<i64> = d[k].as_array().into_iter().flatten().map(num).collect();
+        a.chunks_exact(2).map(|c| (c[0], c[1].max(0) as u64)).collect()
+    };
     Ok((
         Spread {
             highest_buy: int("amtMaxBuyOrder").unwrap_or(0),
             lowest_sell: int("amtMinSellOrder").unwrap_or(0),
             buy_count: int("cBuyOrders").unwrap_or(0).max(0) as u64,
             sell_count: int("cSellOrders").unwrap_or(0).max(0) as u64,
+            buy: pairs("rgCompactBuyOrders"),
+            sell: pairs("rgCompactSellOrders"),
         },
         currency,
     ))
@@ -227,6 +241,7 @@ pub fn parse_spread(body: &str) -> Result<Spread, String> {
         lowest_sell: num(&v["lowest_sell_order"]),
         buy_count: count("buy_order_graph"),
         sell_count: count("sell_order_graph"),
+        ..Default::default()
     })
 }
 
@@ -238,7 +253,7 @@ fn wallet(st: &SharedInv) -> (u32, String) {
 }
 
 /// Own listings and orders again after a change. A failure keeps what is shown.
-async fn reload_market(web: &aurelia::web::web_session::WebSession, st: &SharedInv) {
+async fn reload_market(web: &steam::web::WebSession, st: &SharedInv) {
     if let Ok(m) = crate::market::my_market(web).await {
         st.lock().unwrap().listings = Some(Ok(m));
     }
@@ -343,7 +358,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                 set_msg(m);
                 // Reread the inventory of this context and own listings.
                 st.lock().unwrap().items.remove(&(appid, cx));
-                if let Ok(items) = aurelia::steam_client::inventory_via_lang(&web, appid, cx, crate::lang::steam()).await {
+                if let Ok(items) = steam::steam_client::inventory_via_lang(&web, appid, cx, crate::lang::steam()).await {
                     st.lock().unwrap().items.insert((appid, cx), Ok(items));
                 }
                 reload_market(&web, &st).await;
@@ -361,6 +376,12 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                     Err(e) => trf!("Не отменена: {e}", "Not cancelled: {e}"),
                 });
                 reload_market(&web, &st).await;
+            }
+            MarketCmd::Browse(b) => {
+                let (cur, _) = wallet(&st);
+                if let Some(e) = crate::market::browse(&web, b, cur, &st).await {
+                    set_msg(trf!("Не получилось: {e}", "Did not work: {e}"));
+                }
             }
             MarketCmd::Econ(e) => {
                 use crate::economy::EconCmd as E;
@@ -385,13 +406,13 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                         open.push((753, 6));
                     }
                     for (app, cx) in open {
-                        if let Ok(items) = aurelia::steam_client::inventory_via_lang(&web, app, cx, crate::lang::steam()).await {
+                        if let Ok(items) = steam::steam_client::inventory_via_lang(&web, app, cx, crate::lang::steam()).await {
                             st.lock().unwrap().items.insert((app, cx), Ok(items));
                         }
                     }
                 }
                 if reload_wallet {
-                    if let Ok(w) = aurelia::steam_client::wallet_via(&web).await {
+                    if let Ok(w) = steam::steam_client::wallet_via(&web).await {
                         st.lock().unwrap().wallet = Some(Ok(w));
                     }
                 }
@@ -484,7 +505,7 @@ pub async fn load_offers(c: &SteamClient) -> Result<Vec<Offer>, String> {
     for d in v["descriptions"].as_array().into_iter().flatten() {
         let key = (num(&d["classid"]).to_string(), num(&d["instanceid"]).to_string());
         let name = d["market_name"].as_str().or(d["name"].as_str()).unwrap_or("").to_string();
-        let icon = d["icon_url"].as_str().filter(|s| !s.is_empty()).map(|s| format!("{}{s}/96fx96f", aurelia::web::web_session::ECON_IMAGE_BASE));
+        let icon = d["icon_url"].as_str().filter(|s| !s.is_empty()).map(|s| format!("{}{s}/96fx96f", steam::web::ECON_IMAGE_BASE));
         desc.insert(key, (name, icon));
     }
     let items = |a: &Value| -> Vec<OfferItem> {
@@ -585,7 +606,7 @@ mod tests {
     fn market_read_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
             let web = crate::webapi::web_session(&c).await.unwrap();
             let hash = "Mann Co. Supply Crate Key";
@@ -615,10 +636,10 @@ mod rules_live {
     fn wallet_rules_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let web = crate::webapi::web_session(&c).await.unwrap();
-            let w = aurelia::steam_client::wallet_via(&web).await.unwrap();
+            let w = steam::steam_client::wallet_via(&web).await.unwrap();
             println!("currency {}: {:?}", w.currency, w.fee_rules);
             if let Some(r) = w.fee_rules {
                 for receive in [1, 50, 100, 101, 1000] {
@@ -637,10 +658,10 @@ mod spread_live {
     fn cs2_spread_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let web = crate::webapi::web_session(&c).await.unwrap();
-            let items = aurelia::steam_client::inventory_via_lang(&web, 730, 2, "english").await.unwrap();
+            let items = steam::steam_client::inventory_via_lang(&web, 730, 2, "english").await.unwrap();
             for it in items.iter().filter(|i| i.marketable).take(2) {
                 println!("hash: {}", it.market_hash_name);
                 let qp = serde_json::json!([730, it.market_hash_name]).to_string();
@@ -660,7 +681,7 @@ mod pubfee_live {
     fn pubfee_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let web = crate::webapi::web_session(&c).await.unwrap();
             let html = web.get_text(&format!("https://steamcommunity.com/profiles/{}/inventory/?l=english", web.steam_id())).await.unwrap();

@@ -10,8 +10,8 @@ use eframe::egui;
 pub struct Dialogs {
     /// Own review: (appid, game name, draft, draft filled from Steam).
     pub review: Option<(u32, String, MyReview, bool)>,
-    /// New topic: (appid, game name, title, text).
-    pub topic: Option<(u32, String, String, String)>,
+    /// New topic: (address of the forum, its name, title, text).
+    pub topic: Option<(String, String, String, String)>,
     /// Last shown action message (a new one becomes a popup notification).
     pub last_msg: Option<String>,
     /// A review or a topic is on its way: a second click must not send it twice.
@@ -33,9 +33,9 @@ impl LauncherApp {
         self.dialogs.review = Some((appid, name, MyReview { up: true, public: true, ..Default::default() }, false));
     }
 
-    pub(crate) fn open_topic(&mut self, appid: u32, name: String) {
+    pub(crate) fn open_topic(&mut self, forum: String, name: String) {
         self.net.lock().unwrap().action_msg = None;
-        self.dialogs.topic = Some((appid, name, String::new(), String::new()));
+        self.dialogs.topic = Some((forum, name, String::new(), String::new()));
     }
 
     pub(crate) fn second_plan_dialogs(&mut self, ctx: &egui::Context, net: &NetState) {
@@ -51,6 +51,8 @@ impl LauncherApp {
             self.dialogs.last_msg = net.action_msg.clone();
         }
         self.cart_pick_dialog(ctx, net);
+        self.review_window(ctx, net);
+        self.cart_added_dialog(ctx, net);
         // Friend nickname.
         if let Some((id, name, mut nick)) = self.social_ui.nick_edit.take() {
             let mut keep = !crate::theme::esc(ctx); // Esc - cancel
@@ -231,19 +233,19 @@ impl LauncherApp {
             }
         }
 
-        // New topic in the game's discussions.
-        if let Some((appid, game, mut title, mut text)) = self.dialogs.topic.take() {
+        // New topic in a forum.
+        if let Some((forum, game, mut title, mut text)) = self.dialogs.topic.take() {
             let mut keep = !crate::theme::esc(ctx); // Esc - cancel
             window(&trf!("Новая тема: {game}", "New topic: {game}")).show(ctx, |ui| {
                 ui.add(egui::TextEdit::singleline(&mut title).desired_width(460.0).hint_text(tr!("Заголовок", "Title")));
                 ui.add(egui::TextEdit::multiline(&mut text).desired_rows(8).desired_width(460.0).hint_text(tr!("Текст", "Text")));
-                ui.weak(tr!("Тема появится в «Общем обсуждении» игры, ее увидят все.", "The topic appears in the game's \"General Discussions\", everyone can see it."));
+                ui.weak(tr!("Тему увидят все.", "Everyone can see the topic."));
                 crate::theme::dialog_buttons(ui, |ui| {
                     let ok = !title.trim().is_empty() && !text.trim().is_empty();
                     if ui.add_enabled(ok && !self.dialogs.sending, crate::theme::main_button(tr!("Создать тему", "Create topic"))).clicked() {
                         self.net.lock().unwrap().action_msg = None;
                         self.dialogs.sending = true;
-                        let _ = self.tx.send(Cmd::CreateTopic { appid, title: title.trim().to_string(), text: text.trim().to_string() });
+                        let _ = self.tx.send(Cmd::CreateTopic { forum: forum.clone(), title: title.trim().to_string(), text: text.trim().to_string() });
                     }
                     if ui.button(tr!("Закрыть", "Close")).clicked() {
                         keep = false;
@@ -254,7 +256,7 @@ impl LauncherApp {
                 }
             });
             if keep {
-                self.dialogs.topic = Some((appid, game, title, text));
+                self.dialogs.topic = Some((forum, game, title, text));
             }
         }
     }
@@ -305,6 +307,10 @@ impl LauncherApp {
                 }
                 UiReq::Points(class) => self.open_points_class(class),
                 UiReq::News(item) => self.open_news_item(item),
+                UiReq::HubNews(id, name) => {
+                    self.open_community(id, name);
+                    self.community_ui.tab = crate::community::NEWS;
+                }
                 UiReq::Cart(appid) => {
                     self.net.lock().unwrap().action_msg = None;
                     let _ = self.tx.send(Cmd::AppPackages(appid));

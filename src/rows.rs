@@ -111,7 +111,10 @@ impl LauncherApp {
         let map = self.row_map(net);
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (self.row_map_key(), &self.filter, self.only_installed, &self.collection, &self.genre, self.settings.show_family).hash(&mut h);
-        (self.settings.sort as u8).hash(&mut h);
+        (self.settings.sort as u8, &self.want).hash(&mut h);
+        if self.facts_used() {
+            net.store.lock().unwrap().facts.len().hash(&mut h);
+        }
         net.collections.as_ref().map(|c| c.iter().map(|x| (x.id.clone(), x.apps.len())).collect::<Vec<_>>()).hash(&mut h);
         net.updates.as_ref().map(|u| u.len()).hash(&mut h);
         // Smart collections: their rules are part of the key; with a genre the loaded store tags too.
@@ -197,6 +200,11 @@ impl LauncherApp {
         n
     }
 
+    /// The shown list depends on the store data about the games (libfacts.rs).
+    pub(crate) fn facts_used(&self) -> bool {
+        self.want.needs_facts() || matches!(self.settings.sort, settings::Sort::Release | settings::Sort::Score)
+    }
+
     pub(crate) fn build_rows(&self, map: &HashMap<u32, Row>, net: &NetState) -> Vec<Row> {
         let filter = self.filter.to_lowercase();
         let in_coll = self.coll_pred(self.collection.as_deref(), net);
@@ -212,6 +220,10 @@ impl LauncherApp {
         if let Some(g) = &self.genre {
             rows.retain(|r| top_tags(net, r.appid).is_some_and(|t| t.contains(g)));
         }
+        if self.want.any() {
+            let st = net.store.lock().unwrap();
+            rows.retain(|r| self.want.fits(r.playtime_min.unwrap_or(0) > 0 || r.last_played > 0, st.facts.get(&r.appid)));
+        }
         // Names in lower case once per row (not two new strings on every comparison).
         let lower: HashMap<u32, String> = rows.iter().map(|r| (r.appid, r.name.to_lowercase())).collect();
         let by_name = |a: &Row, b: &Row| lower[&a.appid].cmp(&lower[&b.appid]);
@@ -224,6 +236,12 @@ impl LauncherApp {
             settings::Sort::Playtime => rows.sort_by(|a, b| {
                 b.playtime_min.unwrap_or(0).cmp(&a.playtime_min.unwrap_or(0)).then(by_name(a, b))
             }),
+            settings::Sort::Release | settings::Sort::Score => {
+                let st = net.store.lock().unwrap();
+                let score = self.settings.sort == settings::Sort::Score;
+                let v = |r: &Row| st.facts.get(&r.appid).map_or(0, |f| if score { f.score as u64 } else { f.released });
+                rows.sort_by(|a, b| v(b).cmp(&v(a)).then(by_name(a, b)));
+            }
             settings::Sort::Size => rows.sort_by(|a, b| b.size.cmp(&a.size).then(by_name(a, b))),
         }
         rows

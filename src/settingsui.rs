@@ -101,7 +101,7 @@ thread_local! {
     static SEARCH: std::cell::RefCell<(String, Option<&'static str>)> = const { std::cell::RefCell::new((String::new(), None)) };
 }
 
-fn searching() -> bool {
+pub(crate) fn searching() -> bool {
     SEARCH.with(|s| !s.borrow().0.is_empty())
 }
 
@@ -132,7 +132,7 @@ fn section_title(ui: &mut egui::Ui, text: &str) {
 }
 
 /// A heading inside a section ("Purchases", "Schedule"). Hidden while searching.
-fn sub(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn sub(ui: &mut egui::Ui, text: &str) {
     if searching() {
         return;
     }
@@ -212,7 +212,7 @@ pub(crate) fn card_item(ui: &mut egui::Ui, title: &str, desc: &str, add: impl Fn
 }
 
 /// An on/off setting. True when switched.
-fn on_off(ui: &mut egui::Ui, title: &str, desc: &str, on: &mut bool) -> bool {
+pub(crate) fn on_off(ui: &mut egui::Ui, title: &str, desc: &str, on: &mut bool) -> bool {
     let mut changed = false;
     item(ui, title, desc, |ui| changed = theme::toggle(ui, on).changed());
     changed
@@ -297,7 +297,8 @@ impl LauncherApp {
         // the scale, so - on the next frame, once the scale is applied.)
         let ppp = ctx.pixels_per_point();
         let screen = ctx.input(|i| i.viewport().monitor_size).unwrap_or(egui::vec2(1920.0, 1080.0));
-        let min = egui::vec2(760.0f32.min(screen.x * 0.95), 460.0f32.min(screen.y * 0.9));
+        // In small mode the window may be as narrow as the game list.
+        let min = if self.small.is_some() { crate::smallmode::MIN } else { egui::vec2(760.0f32.min(screen.x * 0.95), 460.0f32.min(screen.y * 0.9)) };
         if (ppp - self.min_ppp_sent).abs() > 0.001 {
             self.min_ppp_sent = ppp;
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min));
@@ -315,13 +316,13 @@ impl LauncherApp {
         }
     }
 
-    /// Pass the download speed limit and proxy to Aurelia.
-    pub(crate) fn send_aurelia_config(&mut self) {
+    /// Pass the download speed limit and proxy to the network thread.
+    pub(crate) fn send_net_config(&mut self) {
         let proxy = Some(self.settings.proxy.trim().to_string()).filter(|p| !p.is_empty());
         // With the schedule taken into account: in its hours a separate speed may apply.
         let kb = crate::schedule::effective_limit_kb(&self.settings);
         self.sent_limit = Some(kb);
-        let _ = self.tx.send(Cmd::AureliaConfig { limit_kbit: kb * 8, proxy, region: self.settings.download_cell });
+        let _ = self.tx.send(Cmd::NetConfig { limit_kbit: kb * 8, proxy, region: self.settings.download_cell });
     }
     /// Open the settings at a section.
     pub(crate) fn open_settings(&mut self, s: Sect) {
@@ -385,10 +386,19 @@ impl LauncherApp {
         match s {
             Sect::Account => self.set_account(ui, net),
             Sect::Security => self.set_security(ui, net),
-            Sect::Friends => self.set_friends(ui),
-            Sect::Notifications => self.set_notifications(ui),
+            Sect::Friends => {
+                self.set_friends(ui);
+                self.text_filter_pref(ui, net);
+            }
+            Sect::Notifications => {
+                self.set_notifications(ui);
+                self.steam_notif_settings(ui, net);
+            }
             Sect::Interface => self.set_interface(ui),
-            Sect::Store => self.set_store(ui, net),
+            Sect::Store => {
+                self.set_store(ui, net);
+                self.store_prefs(ui, net);
+            }
             Sect::Library => self.set_library(ui, net),
             Sect::Downloads => self.set_downloads(ui),
             Sect::Storage => self.set_storage(ui),
@@ -492,8 +502,8 @@ impl LauncherApp {
         if let Some(c) = profile.and_then(|p| p.created) {
             info(ui, tr!("В Steam с", "On Steam since"), &crate::socialwin::fmt_date(c));
         }
-        if let Some(d) = net.account_data.as_ref().filter(|d| !d.country.is_empty()) {
-            info(ui, tr!("Страна по подключению", "Country by connection"), &d.country);
+        if let Some(country) = &net.ip_country {
+            info(ui, tr!("Страна по подключению", "Country by connection"), country);
         }
         if profile.is_some_and(|p| p.is_limited) {
             item(ui, tr!("ограниченный аккаунт", "limited account"), tr!("Steam ограничивает аккаунты, на которых потрачено меньше 5 $: нельзя добавлять друзей, торговать и т.п.", "Steam limits accounts that spent less than $5: you cannot add friends, trade and so on."), |ui| {
@@ -516,6 +526,31 @@ impl LauncherApp {
                 self.account_asked = false;
                 net.inv.lock().unwrap().wallet = None;
             }
+        });
+
+        // What Steam lets change only on its own site: payments, mail, account data.
+        sub(ui, tr!("На сайте Steam", "On the Steam website"));
+        free(ui, |ui| {
+            ui.label(egui::RichText::new(tr!("Эти страницы откроются в браузере: деньги, почта и пароль меняются только там.", "These pages open in the browser: money, email and password are changed only there.")).size(12.0).color(theme::WEAK));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                for (name, url) in [
+                    (tr!("Пополнить кошелек", "Add funds to the wallet"), "https://store.steampowered.com/steamaccount/addfunds"),
+                    (tr!("Подарочные карты", "Gift cards"), "https://store.steampowered.com/digitalgiftcards/"),
+                    (tr!("Способы оплаты, почта и телефон", "Payment methods, email and phone"), "https://store.steampowered.com/account/"),
+                    (tr!("Подписки", "Subscriptions"), "https://store.steampowered.com/account/subscriptions"),
+                    (tr!("Cookie", "Cookies"), "https://store.steampowered.com/account/cookiepreferences/"),
+                    (tr!("Итоги года", "Steam Replay"), "https://store.steampowered.com/replay"),
+                    (tr!("Лаборатория Steam", "Steam Labs"), "https://store.steampowered.com/labs/"),
+                    (tr!("Устройства Steam", "Steam Hardware"), "https://store.steampowered.com/hardware"),
+                    (tr!("Данные аккаунта", "Account data"), "https://help.steampowered.com/accountdata"),
+                    (tr!("Удалить аккаунт Steam", "Delete the Steam account"), "https://help.steampowered.com/wizard/HelpDeleteAccount"),
+                ] {
+                    if theme::text_link(ui, name).clicked() {
+                        crate::util::open_url(ui.ctx(), url);
+                    }
+                }
+            });
         });
 
         // Licenses and purchase history - like "Account details" in Steam (view only).
@@ -560,43 +595,16 @@ impl LauncherApp {
                         self.licenses_asked = true;
                         let _ = self.tx.send(Cmd::Licenses);
                     }
-                    let hist = egui::CollapsingHeader::new(tr!("История покупок и кошелька", "Purchase and wallet history")).id_salt("wallet_hist").show(ui, |ui| {
-                        match &net.wallet_history {
-                            None => {
-                                crate::spin::spinner(ui);
-                            }
-                            Some(Err(e)) => {
-                                ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
-                            }
-                            Some(Ok(rows)) => {
-                                egui::ScrollArea::vertical().id_salt("wallet_scroll").max_height(320.0).show(ui, |ui| {
-                                    egui::Grid::new("wallet_grid").num_columns(4).spacing([14.0, 3.0]).striped(true).show(ui, |ui| {
-                                        for r in rows {
-                                            ui.weak(&r.date);
-                                            ui.add(egui::Label::new(&r.items).truncate());
-                                            ui.weak(&r.kind);
-                                            ui.label(if r.change.is_empty() { &r.total } else { &r.change });
-                                            ui.end_row();
-                                        }
-                                    });
-                                });
-                            }
-                        }
-                    });
-                    if hist.fully_open() && net.wallet_history.is_none() && !self.wallet_asked {
-                        self.wallet_asked = true;
-                        let _ = self.tx.send(Cmd::WalletHistory);
-                    }
         });
     }
 
     fn set_security(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        match net.session_secure {
+        match net.session_saved {
             Some(true) => item(ui, tr!("Сохраненный вход", "Saved login"), tr!("Ключ шифрования хранится в диспетчере учетных данных Windows и доступен только вашему пользователю Windows.", "The encryption key is kept in the Windows Credential Manager and is available only to your Windows user."), |ui| {
                 ui.colored_label(theme::GOOD, tr!("зашифрован", "encrypted"));
             }),
-            Some(false) => item(ui, tr!("Сохраненный вход", "Saved login"), tr!("Хранилище ключей Windows недоступно, поэтому файл входа лежит открытым текстом. Не передавайте папку данных Vaporust другим людям.", "The Windows key storage is unavailable, so the login file is stored as plain text. Do not give the Vaporust data folder to other people."), |ui| {
-                ui.colored_label(theme::WARN, tr!("не зашифрован", "not encrypted"));
+            Some(false) => item(ui, tr!("Сохраненный вход", "Saved login"), tr!("Хранилище ключей Windows недоступно, а без него вход не зашифровать. При следующем запуске войти придется заново.", "The Windows key storage is unavailable, and without it the login cannot be encrypted. You will have to log in again at the next start."), |ui| {
+                ui.colored_label(theme::WARN, tr!("не сохранен", "not saved"));
             }),
             None => {}
         }
@@ -699,6 +707,7 @@ impl LauncherApp {
                     ), |ui| {
             segment(ui, &mut self.settings.friends_window, &[(false, tr!("В главном окне", "In the main window")), (true, tr!("Отдельным окном", "In a separate window"))]);
         });
+        on_off(ui, tr!("Компактный список друзей", "Compact friends list"), tr!("Одна строка на друга: имя и рядом игра или статус. Помещается вдвое больше друзей.", "One line per friend: the name with the game or status beside it. Twice as many friends fit."), &mut self.settings.friends_compact);
         if self.settings.friends_window {
             on_off(ui, tr!("Чат в окне друзей", "Chat in the friends window"), tr!("В том же окне, рядом со списком друзей (как в Steam)", "In the same window, beside the friends list (as in Steam)"), &mut self.settings.chat_docked);
         }
@@ -713,6 +722,8 @@ impl LauncherApp {
             ui.label(egui::RichText::new(tr!("Эти клавиши занимает другая программа: выберите другие.", "Another program uses these keys: choose others.")).size(12.5).color(theme::WARN));
         }
         on_off(ui, tr!("Анимации в чате", "Chat animations"), tr!("Без анимаций стикеры и GIF показываются первым кадром, эффекты чата сами не запускаются. Меньше работы видеокарте.", "Without animations stickers and GIFs show their first frame, chat effects do not start by themselves. Less work for the graphics card."), &mut self.settings.animations);
+        on_off(ui, tr!("Эффекты чата от друзей", "Chat effects from friends"), tr!("Шарики, снег, салют и другие. Если выключить, эффект запускается только щелчком в переписке.", "Balloons, snow, fireworks and others. If off, an effect starts only by a click in the conversation."), &mut self.settings.room_effects);
+        on_off(ui, tr!("Показывать картинки в чате", "Show pictures in the chat"), tr!("Если выключить, картинка появится после щелчка по ней.", "If off, a picture appears after a click on it."), &mut self.settings.chat_pictures);
         item(ui, tr!("Уведомления", "Notifications"), tr!("О сообщениях, играх друзей и их появлении в сети", "About messages, friends' games and friends coming online"), |ui| {
             if ui.button(tr!("Открыть", "Open")).clicked() {
                 self.settings_section = Sect::Notifications;
@@ -728,6 +739,21 @@ impl LauncherApp {
         item(ui, tr!("Проверка", "Test"), tr!("Показать пробное уведомление", "Show a test notification"), |ui| {
             if ui.button(tr!("Проверить", "Test")) .clicked() {
                 crate::popup::push(crate::popup::Kind::Info, "Vaporust", tr!("Так будут выглядеть уведомления.", "This is how notifications will look."));
+            }
+        });
+        item(ui, tr!("Набор звуков", "Sound set"), tr!("У каждого вида уведомлений своя короткая мелодия. Щелчок по набору сразу дает его послушать", "Every kind of notification has its own short tune. A click on a set plays it"), |ui| {
+            for (i, name) in crate::popup::sound::names().into_iter().enumerate() {
+                if ui.selectable_label(self.settings.notify_voice as usize == i, name).clicked() {
+                    self.settings.notify_voice = i as u8;
+                    crate::popup::sound::choose(i);
+                    std::thread::spawn(|| {
+                        use crate::popup::Kind;
+                        for k in [Kind::Message(0), Kind::FriendGame(0), Kind::Download(0)] {
+                            crate::popup::sound::play(k);
+                            std::thread::sleep(std::time::Duration::from_millis(900));
+                        }
+                    });
+                }
             }
         });
         if searching() {
@@ -902,23 +928,32 @@ impl LauncherApp {
     }
 
     fn set_store(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        item(ui, tr!("Регион цен", "Price region"), tr!("Цены в магазине показываются для этого региона. По умолчанию - регион вашего кошелька Steam.", "Store prices are shown for this region. By default - the region of your Steam wallet."), |ui| {
+        item(ui, tr!("Регион цен", "Price region"), tr!("Цены в магазине показываются для этого региона. По умолчанию - регион вашего кошелька Steam. Выбор запоминается отдельно для каждого аккаунта.", "Store prices are shown for this region. By default - the region of your Steam wallet. The choice is remembered for each account separately."), |ui| {
                     let current = net.store.lock().unwrap().country.clone();
                     let mut picked = None;
-                    let label = crate::store::COUNTRIES()
-                        .iter()
-                        .find(|(c, _)| *c == current)
-                        .map(|(_, n)| n.to_string())
-                        .unwrap_or_else(|| if current.is_empty() { tr!("как у кошелька", "as the wallet").into() } else { current.clone() });
+                    let name = crate::store::COUNTRIES().iter().find(|(c, _)| *c == current).map_or_else(|| current.clone(), |(_, n)| n.to_string());
+                    let by_hand = net.my_id.is_some_and(|id| self.settings.store_countries.contains_key(&id));
+                    let label = match (by_hand, name.is_empty()) {
+                        (true, _) => name,
+                        (false, true) => tr!("как у кошелька", "as the wallet").into(),
+                        (false, false) => trf!("как у кошелька ({name})", "as the wallet ({name})"),
+                    };
                     egui::ComboBox::from_id_salt("settings_country").selected_text(label).width(220.0).show_ui(ui, |ui| {
+                        if ui.selectable_label(!by_hand, tr!("как у кошелька", "as the wallet")).clicked() && by_hand {
+                            picked = Some(String::new());
+                        }
                         for &(cc, name) in crate::store::COUNTRIES().iter() {
-                            if ui.selectable_label(current == cc, name).clicked() && current != cc {
+                            if ui.selectable_label(by_hand && current == cc, name).clicked() {
                                 picked = Some(cc.to_string());
                             }
                         }
                     });
-                    if let Some(cc) = picked {
-                        self.settings.store_country = Some(cc.clone());
+                    if let (Some(cc), Some(id)) = (picked, net.my_id) {
+                        if cc.is_empty() {
+                            self.settings.store_countries.remove(&id);
+                        } else {
+                            self.settings.store_countries.insert(id, cc.clone());
+                        }
                         let _ = self.tx.send(Cmd::Store(crate::store::StoreCmd::Country(cc)));
                         // Prices of the shown lists are asked again in the new region.
                         self.store_win = None;
@@ -928,7 +963,10 @@ impl LauncherApp {
         if on_off(ui, tr!("Спрашивать перед страницей 18+", "Ask before opening mature content"), "", &mut ask) {
             self.settings.mature_ok = !ask;
         }
-        on_off(ui, tr!("Смотреть трейлеры в Vaporust", "Watch trailers in Vaporust"), tr!("Трейлер открывается в отдельном окне программы, видео декодирует сама Windows. Если выключить - откроется в браузере.", "The trailer opens in a separate program window, Windows itself decodes the video. Turned off, it opens in the browser."), &mut self.settings.trailer_in_app);
+        on_off(ui, tr!("Смотреть трейлеры в Vaporust", "Watch trailers in Vaporust"), tr!("Трейлер играет прямо на странице игры, видео декодирует сама Windows. Если выключить - откроется в браузере.", "The trailer plays right on the game page, Windows itself decodes the video. Turned off, it opens in the browser."), &mut self.settings.trailer_in_app);
+        if self.settings.trailer_in_app {
+            on_off(ui, tr!("Автовоспроизведение", "Autoplay videos"), tr!("Трейлер начинается сам, когда открывается страница игры. В легком режиме - только по щелчку.", "The trailer starts by itself when a game page opens. In the light mode - only on a click."), &mut self.settings.trailer_autoplay);
+        }
         item(ui, tr!("История цен", "Price history"), tr!(
                         "Свой бесплатный ключ IsThereAnyDeal: на странице игры появится история цен в Steam. Ключ хранится только на этом ПК и уходит только на isthereanydeal.com.",
                         "Your own free IsThereAnyDeal key: game pages then show the Steam price history. The key stays on this PC and is sent only to isthereanydeal.com."
@@ -965,6 +1003,17 @@ impl LauncherApp {
             segment(ui, &mut self.settings.view, &[(settings::View::Grid, tr!("Плитка", "Grid")), (settings::View::List, tr!("Таблица", "Table"))]);
         });
         on_off(ui, tr!("Показывать «Что нового» (новости своих игр) на главной", "Show \"What's new\" (news of your games) on the home page"), "", &mut self.settings.whats_new);
+        let less = self.settings.news_less.len();
+        if less > 0 {
+            item(ui, tr!("Скрытые новости игр", "Hidden news of games"), &trf!("Игр, чьи новости не показываются в «Что нового»: {less}", "Games whose news are not shown in \"What's new\": {less}"), |ui| {
+                if ui.button(tr!("Показывать все", "Show all")).clicked() {
+                    self.settings.news_less.clear();
+                }
+            });
+        }
+        item(ui, tr!("Размер обложек", "Cover size"), tr!("Для вида плиткой", "For the grid view"), |ui| {
+            segment(ui, &mut self.settings.cover_size, &[(0, tr!("Мелкие", "Small")), (1, tr!("Обычные", "Normal")), (2, tr!("Крупные", "Large"))]);
+        });
         on_off(ui, tr!("Обложки, фоны и значки игр в библиотеке", "Covers, backgrounds and game icons in the library"), tr!("Без обложек библиотека - простой список, а у страницы игры нет большого фона. Так меньше всего памяти.", "Without covers the library is a simple list, and the game page has no big background. This uses the least memory."), &mut self.settings.covers);
         let n = net.family.len();
         let mut d = tr!("Игры, которыми с вами делятся члены семьи Steam. Их можно установить и запустить, но только \
@@ -988,7 +1037,7 @@ impl LauncherApp {
     fn set_downloads(&mut self, ui: &mut egui::Ui) {
         let cur = self.settings.download_cell;
         item(ui, tr!("Регион загрузки", "Download region"), tr!("С каких серверов Steam скачивать игры. «Как в Steam» - регион, выбранный в настройках Steam. Если загрузка медленная, выберите ближайший город.", "Which Steam servers to download games from. \"As in Steam\" - the region chosen in Steam settings. If downloads are slow, choose the nearest city."), |ui| {
-                    use aurelia::core::regions::{by_id, REGIONS};
+                    use steam::core::regions::{by_id, REGIONS};
                     let label = |c: u32| -> String {
                         match by_id(c) {
                             Some(r) => r.name(),
@@ -1009,7 +1058,7 @@ impl LauncherApp {
                     });
         });
         if self.settings.download_cell != cur {
-            self.send_aurelia_config();
+            self.send_net_config();
         }
         let mut apply = false;
         item(ui, tr!("Ограничить скорость до", "Limit speed to"), tr!("Пусто или 0 - без ограничения. Действует сразу, даже на идущую загрузку. Только для загрузок \
@@ -1047,7 +1096,7 @@ impl LauncherApp {
             apply |= theme::toggle(ui, &mut self.settings.sched_limit_on).changed();
         });
         if apply {
-            self.send_aurelia_config();
+            self.send_net_config();
         }
 
         sub(ui, tr!("Обслуживание", "Maintenance"));
@@ -1189,6 +1238,7 @@ impl LauncherApp {
                             r.processes
                         ), |_| {});
         }
+        self.steam_in_game(ui);
         item(ui, tr!("Флаги скрытого Steam", "Hidden Steam flags"), tr!("-silent - без окна; -no-browser и -cef-disable-gpu - облегченный встроенный браузер; \
                      -nofriendsui - без окна друзей Steam. Действует со следующего запуска Steam.", "-silent - no window; -no-browser and -cef-disable-gpu - a lighter built-in browser; -nofriendsui - no Steam friends window. Applies from the next Steam start."), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.settings.steam_args).desired_width(330.0));
@@ -1197,6 +1247,69 @@ impl LauncherApp {
                         self.settings.steam_args = local::DEFAULT_STEAM_ARGS.to_string();
                     }
         });
+    }
+
+    /// Steam's own page "In Game": the overlay and the frame counter. Steam keeps them in
+    /// localconfig.vdf and rewrites the file on exit, so they change only while it is closed.
+    fn steam_in_game(&mut self, ui: &mut egui::Ui) {
+        use crate::launchopts::{self, read_key, write_key, SYSTEM};
+        let Some(p) = self.steam.as_ref().and_then(|s| launchopts::find_localconfig(&s.dir)) else { return };
+        // The file is read once per opening of the page and after a change, not every frame.
+        type Read = (f64, Option<bool>, u8, u8);
+        let id = egui::Id::new("steam_in_game");
+        let now = ui.input(|i| i.time);
+        let (_, mut overlay, mut corner, mut detail) = ui.data(|d| d.get_temp::<Read>(id)).filter(|r| now - r.0 < 5.0).unwrap_or_else(|| {
+            let get = |k: &str| read_key(&p, &SYSTEM, k).ok().flatten();
+            let n = |k: &str| get(k).and_then(|v| v.parse().ok()).unwrap_or(0);
+            let r: Read = (now, Some(get("EnableGameOverlay").as_deref() != Some("0")), n("InGameOverlayShowFPSCorner"), n("InGameOverlayShowFPSDetailLevel"));
+            ui.data_mut(|d| d.insert_temp(id, r));
+            r
+        });
+        sub(ui, tr!("В игре", "In Game"));
+        let closed = !local::steam_running();
+        if !closed {
+            ui.label(egui::RichText::new(tr!("Steam открыт: эти настройки можно менять, когда он закрыт.", "Steam is open: these settings can be changed while it is closed.")).size(12.0).color(crate::theme::WARN));
+        }
+        let mut save: Vec<(&str, String)> = Vec::new();
+        ui.add_enabled_ui(closed, |ui| {
+            let mut on = overlay.unwrap_or(true);
+            if on_off(ui, tr!("Оверлей Steam в играх", "Steam Overlay while in-game"), tr!("Окно Steam поверх игры по Shift+Tab. Выключить для одной игры можно в ее свойствах.", "The Steam window over the game on Shift+Tab. It can be turned off for one game in its properties."), &mut on) {
+                overlay = Some(on);
+                save.push(("EnableGameOverlay", (on as u8).to_string()));
+            }
+            item(ui, tr!("Счетчик кадров", "In-game FPS counter"), tr!("Показывает оверлей Steam", "Shown by the Steam Overlay"), |ui| {
+                let corners = [tr!("Выключен", "Off"), tr!("Слева вверху", "Top-left"), tr!("Справа вверху", "Top-right"), tr!("Справа внизу", "Bottom-right"), tr!("Слева внизу", "Bottom-left")];
+                egui::ComboBox::from_id_salt("fps_corner").width(150.0).selected_text(corners[(corner as usize).min(4)]).show_ui(ui, |ui| {
+                    for (i, n) in corners.iter().enumerate() {
+                        if ui.selectable_value(&mut corner, i as u8, *n).clicked() {
+                            save.push(("InGameOverlayShowFPSCorner", i.to_string()));
+                        }
+                    }
+                });
+            });
+            if corner > 0 {
+                item(ui, tr!("Подробность счетчика", "Counter details"), "", |ui| {
+                    let levels = [tr!("Только кадры", "Single FPS value"), tr!("Подробно о кадрах", "FPS details"), tr!("Кадры, процессор и видеокарта", "FPS, CPU and GPU"), tr!("Все: кадры, процессор, видеокарта, память", "Full: FPS, CPU, GPU and RAM")];
+                    let cur = (detail.max(1) as usize - 1).min(3);
+                    egui::ComboBox::from_id_salt("fps_detail").width(230.0).truncate().selected_text(levels[cur]).show_ui(ui, |ui| {
+                        for (i, n) in levels.iter().enumerate() {
+                            if ui.selectable_label(cur == i, *n).clicked() {
+                                detail = i as u8 + 1;
+                                save.push(("InGameOverlayShowFPSDetailLevel", detail.to_string()));
+                            }
+                        }
+                    });
+                });
+            }
+        });
+        for (k, v) in &save {
+            if let Err(e) = write_key(&p, &SYSTEM, k, v) {
+                crate::popup::push(crate::popup::Kind::Info, tr!("Настройки Steam", "Steam settings"), e);
+            }
+        }
+        if !save.is_empty() {
+            ui.data_mut(|d| d.remove::<Read>(id));
+        }
     }
 
     fn set_performance(&mut self, ui: &mut egui::Ui) {
@@ -1209,7 +1322,8 @@ impl LauncherApp {
             ui.ctx().forget_all_images();
             self.covers.clear();
         }
-        on_off(ui, tr!("Анимации", "Animations"), tr!("Стикеры, GIF, эффекты в чате, значки загрузки", "Stickers, GIFs, chat effects, loading icons"), &mut self.settings.animations);
+        on_off(ui, tr!("Анимации", "Animations"), tr!("Аватары, рамки, стикеры, GIF, эффекты в чате, значки загрузки", "Avatars, frames, stickers, GIFs, chat effects, loading icons"), &mut self.settings.animations);
+        on_off(ui, tr!("Видео в профилях", "Videos in profiles"), tr!("Живой фон профиля и мини-профиля при наведении на друга. Без анимаций выключено", "The moving background of a profile and of the mini profile over a friend. Off when animations are off"), &mut self.settings.profile_videos);
         if on_off(ui, tr!("Экономия памяти на картинках", "Save memory on images"), tr!("Картинки в магазине, Мастерской и профилях хранятся уменьшенными и чаще выгружаются из памяти.", "Images in the store, Workshop and profiles are kept smaller and unloaded from memory more often."), &mut self.settings.economy) {
             ui.ctx().forget_all_images();
             self.covers.clear();
@@ -1272,7 +1386,7 @@ impl LauncherApp {
                             .desired_width(300.0),
                     );
                     if ui.button(tr!("Применить", "Apply")).clicked() {
-                        self.send_aurelia_config();
+                        self.send_net_config();
                         self.proxy_note = true;
                     }
         });
@@ -1432,7 +1546,7 @@ impl LauncherApp {
                             (tr!("Рамка окон", "Window frame"), if self.settings.system_frame { "Windows" } else { tr!("своя", "own") }.into()),
                             (tr!("Память (Диспетчер задач)", "Memory (Task Manager)"), trf!("{:.0} МБ", "{:.0} MB", taskmgr as f64 / 1048576.0)),
                             (tr!("Портативный режим", "Portable mode"), crate::portable::enabled().to_string()),
-                            (tr!("Вход зашифрован", "Login encrypted"), format!("{:?}", net.session_secure)),
+                            (tr!("Вход зашифрован", "Login encrypted"), format!("{:?}", net.session_saved)),
                             (tr!("Нет связи со Steam", "No connection to Steam"), net.offline.to_string()),
                             (tr!("Игр с запуском без Steam", "Games launched without Steam"), self.settings.no_steam.len().to_string()),
                         ]);
@@ -1581,9 +1695,9 @@ impl LauncherApp {
         if old.is_none_or(|o| o == id) {
             return;
         }
+        crate::looks::forget(None);
         self.own_profile_asked = false;
         self.security_asked = false;
-        self.wallet_asked = false;
         self.account_asked = false;
         self.licenses_asked = false;
         self.genre_asked = false;
@@ -1599,6 +1713,7 @@ impl LauncherApp {
         self.plugin_host.data = Default::default();
         self.stats_ui = Default::default();
         self.community_ui = Default::default();
+        self.forums_ui = Default::default();
         self.hub_ui = Default::default();
         self.person_ui = Default::default();
         self.groups_ui = Default::default();

@@ -5,7 +5,7 @@
 use crate::net::{Cmd, NetState};
 use crate::theme::QuietImage;
 use crate::{webapi, LauncherApp};
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 
 /// Where a click on a notification leads.
@@ -430,7 +430,7 @@ mod tests {
     fn notifs_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
             let ns = load(&c).await.unwrap();
             println!("total {}, unread {}", ns.list.len(), ns.unread);

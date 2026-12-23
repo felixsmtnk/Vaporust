@@ -3,7 +3,7 @@
 
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
-use aurelia::steam_client::GroupMessage;
+use steam::steam_client::GroupMessage;
 use eframe::egui;
 use std::time::{Duration, Instant};
 
@@ -291,7 +291,7 @@ mod tests {
         use super::*;
         let mut m = GroupMessage { sender: 1, time: 1, ordinal: 0, text: String::new(), deleted: false, event: None };
         assert_eq!(event_line(&m, "Ann", &Default::default()), None);
-        m.event = Some(aurelia::steam_client::GroupEvent { kind: 5, text: String::new(), account: 7 });
+        m.event = Some(steam::steam_client::GroupEvent { kind: 5, text: String::new(), account: 7 });
         let names = [(7, "Bob".to_string())].into_iter().collect();
         let l = event_line(&m, "Ann", &names).unwrap();
         assert!(l.starts_with("Ann") && l.contains("Bob"), "{l}");
@@ -305,7 +305,7 @@ mod tests {
     fn groups_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let g = c.my_chat_groups().await.unwrap();
             c.activate_chat_groups(&g.iter().map(|x| x.group_id).collect::<Vec<_>>()).await.unwrap();
@@ -314,9 +314,7 @@ mod tests {
                 println!("group: has name {}, icon {:?}, members listed {}", !x.name.is_empty(), x.avatar_url, x.top_members.len());
             }
             for x in &g {
-                for ch in &x.channels {
-                    println!("channel: has last message {}, time {}", !ch.last_message.is_empty(), ch.last_time);
-                }
+                println!("channels: {}", x.channels.len());
             }
             for x in &g {
                 for ch in &x.channels {

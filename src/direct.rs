@@ -1,6 +1,6 @@
 //! Launching games without Steam - for games without Steam protection (DRM-free).
 //!
-//! What to launch comes from Steam's launch table (PICS config/launch via Aurelia):
+//! What to launch comes from Steam's launch table (PICS config/launch):
 //! exe, arguments, working folder, OS. The table is remembered in settings so that
 //! the game also starts without internet. Achievements, cloud and playtime do not work
 //! without Steam - the "Properties" window warns about this.
@@ -30,7 +30,7 @@ pub struct Choice {
 }
 
 /// The Windows entries of Steam's launch table, the best one (the main "0") first.
-pub fn choices(options: &[aurelia::steam_client::LaunchOptionInfo]) -> Vec<Choice> {
+pub fn choices(options: &[steam::steam_client::LaunchOptionInfo]) -> Vec<Choice> {
     let mine = if cfg!(target_pointer_width = "64") { "64" } else { "32" };
     // Smaller is better: own bitness, unspecified, 32 bit; 64 bit on a 32-bit system is not allowed.
     let arch_rank = |a: &str| match a {
@@ -390,7 +390,7 @@ impl LauncherApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aurelia::steam_client::LaunchOptionInfo;
+    use steam::steam_client::LaunchOptionInfo;
 
     fn opt(id: &str, exe: &str, os: &str, arch: &str) -> LaunchOptionInfo {
         LaunchOptionInfo { id: id.into(), executable: exe.into(), oslist: os.into(), osarch: arch.into(), ..Default::default() }
@@ -430,10 +430,10 @@ mod live {
         let games = crate::local::scan_games(&steam.dir);
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             for g in games.iter().filter(|g| g.ready) {
-                let spec = c.fetch_launch_options(g.appid).await.ok().and_then(|o| super::choices(&o).into_iter().next().map(|c| c.spec));
+                let spec = c.app_info(g.appid).await.ok().and_then(|i| super::choices(&i.launch_options()).into_iter().next().map(|c| c.spec));
                 let exists = spec.as_ref().map(|s| super::join(&g.dir, &s.exe).exists());
                 println!("{} | steam_api: {} | {:?} | exe exists: {:?}", g.name, super::scan_drm(&g.dir).steam_api, spec.map(|s| s.exe), exists);
             }

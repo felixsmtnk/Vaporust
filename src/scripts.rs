@@ -1,6 +1,6 @@
 //! Launch scripts: own commands before a game launches and after it exits (per game).
 //!
-//! In Aurelia a script wraps the launch command (Linux). Vaporust launches games through Steam,
+//! In Aurelia (Linux) a script wraps the launch command. Vaporust launches games through Steam,
 //! so instead of a wrapper there are commands before and after: for example start a mod tool,
 //! change the screen resolution, close unneeded programs. The command runs as in cmd.exe
 //! (several via && are allowed, a .bat can be started), in the game folder. Environment variables:

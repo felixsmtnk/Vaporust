@@ -6,7 +6,7 @@ use crate::net::{self, Cmd, NetState};
 use crate::social::{SocialCmd, WorkshopState};
 use crate::theme::{self, QuietImage};
 use crate::workshopui::{stars, WsUi};
-use aurelia::core::models::{WorkshopItem, WorkshopItemKind, WorkshopItemPage};
+use steam::steam_client::{WorkshopItem, WorkshopItemKind, WorkshopItemPage, WorkshopMedia};
 use eframe::egui::{self, Color32};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,8 +23,8 @@ pub struct ModUi {
     tab: Tab,
     preview: usize,
     comments: CommentsUi,
-    /// Confirmation of "subscribe to the whole collection".
-    sub_all: bool,
+    /// Confirmation of "subscribe to the whole collection" (true) or "unsubscribe" (false).
+    sub_all: Option<bool>,
 }
 
 fn head(ui: &mut egui::Ui, t: &str) {
@@ -124,7 +124,10 @@ fn main_column(ui: &mut egui::Ui, d: &WorkshopItemPage, w: &mut WsUi, ws: &Works
     let (id, appid) = (it.id, w.appid);
     // The main picture first; a video is a link to YouTube.
     let mut shots: Vec<&str> = vec![it.preview_url.as_str()];
-    shots.extend(d.media.iter().map(|m| m.url.as_str()));
+    shots.extend(d.media.iter().filter_map(|m| match m {
+        WorkshopMedia::Picture(url) => Some(url.as_str()),
+        WorkshopMedia::Video(_) => None,
+    }));
     let mut seen = std::collections::HashSet::new();
     shots.retain(|u| !u.is_empty() && seen.insert(*u));
     let cur = w.page.preview.min(shots.len().saturating_sub(1));
@@ -146,7 +149,10 @@ fn main_column(ui: &mut egui::Ui, d: &WorkshopItemPage, w: &mut WsUi, ws: &Works
             crate::viewer::open_one(ui.ctx(), u.to_string(), it.title.clone());
         }
     }
-    let videos: Vec<&str> = d.media.iter().map(|m| m.youtube_id.as_str()).filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))).collect();
+    let videos: Vec<&str> = d.media.iter().filter_map(|m| match m {
+        WorkshopMedia::Video(id) => Some(id.as_str()),
+        WorkshopMedia::Picture(_) => None,
+    }).collect();
     if shots.len() + videos.len() > 1 {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -172,12 +178,12 @@ fn main_column(ui: &mut egui::Ui, d: &WorkshopItemPage, w: &mut WsUi, ws: &Works
     }
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
-        let vote = d.user_vote.as_deref();
+        let vote = d.user_vote;
         let mark = |on: bool, t: &str| if on { egui::RichText::new(t).color(theme::GOOD) } else { egui::RichText::new(t) };
-        if crate::exp::button(ui, mark(vote == Some("up"), tr!("Нравится", "Like"))).on_hover_text(tr!("Оценить мод (видно автору)", "Rate the mod (the author sees it)")).clicked() {
+        if crate::exp::button(ui, mark(vote == Some(true), tr!("Нравится", "Like"))).on_hover_text(tr!("Оценить мод (видно автору)", "Rate the mod (the author sees it)")).clicked() {
             cmds.push(Cmd::WsVote { id, up: true });
         }
-        if crate::exp::button(ui, mark(vote == Some("down"), tr!("Не нравится", "Dislike"))).clicked() {
+        if crate::exp::button(ui, mark(vote == Some(false), tr!("Не нравится", "Dislike"))).clicked() {
             cmds.push(Cmd::WsVote { id, up: false });
         }
         let fav = w.favorites.get(&id).copied().unwrap_or(d.favorited);
@@ -314,22 +320,33 @@ fn collection_items(ui: &mut egui::Ui, d: &WorkshopItemPage, w: &mut WsUi, ws: &
     let subs = ws.sub_ids.get(&appid).cloned().unwrap_or_default();
     let items: Vec<WorkshopItem> = d.collection_items.clone();
     let missing: Vec<u64> = items.iter().filter(|i| i.kind == WorkshopItemKind::Item && !subs.contains(&i.id)).map(|i| i.id).collect();
+    let mine: Vec<u64> = items.iter().filter(|i| i.kind == WorkshopItemKind::Item && subs.contains(&i.id)).map(|i| i.id).collect();
     head(ui, &trf!("Предметы в коллекции ({})", "Items ({})", items.len()));
     ui.horizontal_wrapped(|ui| {
         ui.weak(trf!("Вы подписаны на {} из {}.", "You are subscribed to {} of {}.", items.len() - missing.len(), items.len()));
-        if missing.is_empty() {
-        } else if !w.page.sub_all {
-            if ui.button(trf!("Подписаться на все ({})", "Subscribe to all ({})", missing.len())).clicked() {
-                w.page.sub_all = true;
+        match w.page.sub_all {
+            None => {
+                if !missing.is_empty() && ui.button(trf!("Подписаться на все ({})", "Subscribe to all ({})", missing.len())).clicked() {
+                    w.page.sub_all = Some(true);
+                }
+                if !mine.is_empty() && ui.button(trf!("Отписаться от всех ({})", "Unsubscribe from all ({})", mine.len())).clicked() {
+                    w.page.sub_all = Some(false);
+                }
             }
-        } else {
-            ui.label(trf!("Подписаться на {} модов? Steam скачает их при запуске игры.", "Subscribe to {} mods? Steam downloads them when the game starts.", missing.len()));
-            if theme::accent_button(ui, tr!("Да", "Yes")).clicked() {
-                cmds.push(Cmd::Social(SocialCmd::WorkshopSubscribeAll { appid, ids: missing }));
-                w.page.sub_all = false;
-            }
-            if ui.button(tr!("Нет", "No")).clicked() {
-                w.page.sub_all = false;
+            Some(on) => {
+                let ids = if on { missing } else { mine };
+                ui.label(if on {
+                    trf!("Подписаться на {} модов? Steam скачает их при запуске игры.", "Subscribe to {} mods? Steam downloads them when the game starts.", ids.len())
+                } else {
+                    trf!("Отписаться от {} модов? Steam удалит их файлы.", "Unsubscribe from {} mods? Steam deletes their files.", ids.len())
+                });
+                if theme::accent_button(ui, tr!("Да", "Yes")).clicked() {
+                    cmds.push(Cmd::Social(SocialCmd::WorkshopSubscribeAll { appid, ids, on }));
+                    w.page.sub_all = None;
+                }
+                if ui.button(tr!("Нет", "No")).clicked() {
+                    w.page.sub_all = None;
+                }
             }
         }
     });
@@ -350,7 +367,7 @@ mod live {
     fn mod_page_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let p = c.workshop_item_page(121088946).await.unwrap();
             println!(
@@ -358,7 +375,7 @@ mod live {
                 p.item.title, !p.item.creator_name.is_empty(), p.media.len(), p.item.tags, p.comments_total, p.changes.len(), p.changes_total, p.required_items.len(), p.item.votes_up, p.item.votes_down
             );
             assert!(p.item.creator != 0 && !p.description.is_empty());
-            let colls = crate::actions::ws_collections(&c, 550, "").await.unwrap();
+            let colls = crate::workshop::load(&c, &crate::workshop::Key::new(550, crate::workshop::Kind::Collections)).await.unwrap().items;
             let k = c.workshop_item_page(colls[0].id).await.unwrap();
             println!("collection: {} items, first {}", k.collection_items.len(), k.collection_items.first().map_or("", |i| i.title.as_str()));
             assert!(!k.collection_items.is_empty());

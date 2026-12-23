@@ -5,7 +5,7 @@
 use crate::net::{Cmd, NetState};
 use crate::theme::QuietImage;
 use crate::{theme, webapi, LauncherApp};
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 
 /// Item kinds: (community_item_class, name).
@@ -139,14 +139,14 @@ pub async fn owned(client: &SteamClient) -> Result<Owned, String> {
         }
     }
     let web = webapi::web_session(client).await?;
-    if let Ok(items) = aurelia::steam_client::inventory_via_lang(&web, 753, 6, "english").await {
+    if let Ok(items) = steam::steam_client::inventory_via_lang(&web, 753, 6, "english").await {
         for i in items {
             o.names.insert(i.name.to_lowercase());
         }
     }
     // The inventory has display names ("Steam Happy"), the catalog internal ones ("SteamHappy").
     if let Ok(c) = client.chat_items().await {
-        o.names.extend(c.emoticons.into_iter().chain(c.stickers).chain(c.effects.unwrap_or_default()).map(|n| n.to_lowercase()));
+        o.names.extend(c.emoticons.into_iter().chain(c.stickers).chain(c.effects).map(|n| n.to_lowercase()));
     }
     Ok(o)
 }
@@ -517,15 +517,15 @@ mod tests {
     fn points_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             println!("points: {}", balance(&c, me).await.unwrap());
             for (cl, name) in CLASSES() {
                 let p = query(&c, cl, "", None, &[], 60).await.unwrap();
                 println!("{name}: {} total, on the page {}, cursor {}", p.total, p.items.len(), p.cursor.is_some());
                 for it in p.items.iter().take(2) {
-                    let r = crate::http::get(&it.image, 20 << 20, &|| true);
+                    let r = tokio::task::block_in_place(|| crate::http::get(&it.image, 20 << 20, &|| true));
                     println!("  {} -> {:?}", it.image, r.map(|(b, mime)| (mime, b.len(), b.iter().take(8).copied().collect::<Vec<u8>>())));
                 }
             }
@@ -543,7 +543,7 @@ mod owned_live {
     fn owned_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = super::SteamClient::new().unwrap();
+            let mut c = super::SteamClient::new();
             c.restore_session().await.unwrap();
             let o = super::owned(&c).await.unwrap();
             println!("profile items {}, in inventory {}", o.profile.len(), o.names.len());
@@ -570,7 +570,7 @@ mod tag_live {
     fn tag_stickers_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let cl: u32 = std::env::var("VAPORUST_CLASS").ok().and_then(|v| v.parse().ok()).unwrap_or(11);
             let p = super::query(&c, cl, "", None, &[], 60).await.unwrap();

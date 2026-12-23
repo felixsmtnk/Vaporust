@@ -1,0 +1,44 @@
+[package]
+name = "vaporust-steam"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Vaporust's side of the talk with Steam"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "steam"
+
+[dependencies]
+anyhow = "1"
+protobuf = "3.7.2" # The one steam-vent uses: its messages are built here
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "socks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+steam-vdf-parser = "0.1.1" # The binary trees of Steam
+steam-vent = { package = "aurelia-steam-vent", version = "0.8.0" } # The connection to Steam
+steam-vent-proto = { package = "aurelia-steam-vent-proto", version = "0.6.1" }
+steam-vent-proto-common = { package = "aurelia-steam-vent-proto-common", version = "0.6.1" } # For the messages of `proto`
+tokio = { version = "1", features = ["fs", "macros", "rt", "sync", "time"] }
+tokio-stream = "0.1"
+tracing = "0.1"
+walkdir = "3"
+zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # Saves in the cloud are packed
+hex = "0.4"
+sha1 = "0.11"
+steam-cdn = { package = "aurelia-steam-cdn", version = "5.4.1" } # Downloads of the files
+chacha20poly1305 = "0.11"
+argon2 = "0.6"
+zeroize = "1"
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Com", "Win32_UI_Shell"] }
+
+[build-dependencies]
+protobuf-codegen = "3.7.2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread"] }
+

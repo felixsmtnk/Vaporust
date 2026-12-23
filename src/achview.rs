@@ -124,7 +124,7 @@ impl LauncherApp {
                         None => None,
                     };
                     ui.add_space(2.0);
-                    let mut rows: Vec<&aurelia::steam_client::GameAchievement> = list
+                    let mut rows: Vec<&steam::steam_client::GameAchievement> = list
                         .iter()
                         .filter(|a| match st.filter {
                             1 => a.unlocked,

@@ -1,11 +1,11 @@
-//! What plugins see (vendor/plugins, API of SteamInRust 0.23): the snapshot of the account, friends,
+//! What plugins see (crates/plugins): the snapshot of the account, friends,
 //! library, downloads, wishlist, achievements and inventory, and the lookups plugins ask for (store
 //! pages, store search, market prices). Only the parts that some running plugin has a permission for
 //! are collected.
 
 use crate::net::{Cmd, NetState};
 use crate::{LauncherApp, Row};
-use plugins::{model, DownloadInfo, GameInfo, HostEvent, Permission, Snapshot, StoreApp, StoreHit, StorePrice};
+use plugins::{Achievement, DownloadInfo, InventoryItem, GameInfo, HostEvent, Permission, Snapshot, StoreApp, StoreHit, StorePrice};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -48,14 +48,14 @@ pub struct Data {
     flying: usize,
     channel: Option<(Sender<Found>, Receiver<Found>)>,
     /// Achievement lists as plugins see them, and the lists they were made from.
-    achievements: Option<(Lists<aurelia::steam_client::GameAchievement>, Lists<model::Achievement>)>,
+    achievements: Option<(Lists<steam::steam_client::GameAchievement>, Lists<Achievement>)>,
     unlocks: plugins::AchievementWatch,
     ach_asked: HashSet<u32>,
     progress_asked: HashSet<u32>,
     progress_seen: usize,
     /// Inventories the plugins asked for.
     inv_asked: HashSet<(u32, u32)>,
-    inventory: Arc<HashMap<(u32, u64), Vec<model::InventoryItem>>>,
+    inventory: Arc<HashMap<(u32, u64), Vec<InventoryItem>>>,
     prices: Arc<HashMap<(u32, String), u64>>,
     prices_seen: usize,
     price_queue: VecDeque<(u32, String)>,
@@ -185,7 +185,7 @@ pub fn collect(app: &mut LauncherApp, ctx: &eframe::egui::Context, net: &NetStat
                 .values()
                 .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
                 .map(|f| {
-                    let game = f.game_name.clone().filter(|g| !g.is_empty()).or_else(|| f.game_app_id.filter(|a| *a > 0).and_then(|a| net.app_names.get(&a).cloned()));
+                    let game = net.friend_game(f);
                     (f.steam_id, f.persona_name.clone().unwrap_or_default(), status_name(f.persona_state).to_string(), game)
                 })
                 .collect();
@@ -219,13 +219,7 @@ pub fn collect(app: &mut LauncherApp, ctx: &eframe::egui::Context, net: &NetStat
 
     let downloads = if has(Permission::DownloadsRead) || has(Permission::DownloadsWrite) { downloads(app, net) } else { Vec::new() };
     changed |= downloads != d.downloads;
-    for x in &downloads {
-        let phase = if x.queued { model::DownloadPhase::Queued } else { model::DownloadPhase::Downloading };
-        events.extend(d.watch.update(&model::DownloadStatus { app_id: x.app_id, phase, paused: x.paused }));
-    }
-    for old in d.downloads.iter().filter(|o| !downloads.iter().any(|x| x.app_id == o.app_id)) {
-        d.watch.forget(old.app_id);
-    }
+    events.extend(d.watch.update(&downloads));
     d.downloads.clone_from(&downloads);
 
     let mut snap = Snapshot { me, friends, library, downloads, language: crate::lang::code().into(), ..Default::default() };
@@ -292,8 +286,7 @@ pub fn collect(app: &mut LauncherApp, ctx: &eframe::egui::Context, net: &NetStat
             changed = true;
         }
         if let Some(Ok(w)) = &s.wallet {
-            // "12.34 EUR"; a currency Aurelia has no code for ends with "(currency 37)".
-            snap.currency = w.formatted.rsplit(' ').next().filter(|c| c.chars().all(char::is_alphabetic)).unwrap_or_default().to_string();
+            snap.currency = steam::steam_client::currency_code(w.currency).unwrap_or_default().to_string();
             // Prices come in the wallet's currency, so they wait until it is known.
             if d.price_at.is_none_or(|t| t.elapsed() > PRICE_PAUSE) {
                 while let Some((appid, name)) = d.price_queue.pop_front() {
@@ -323,9 +316,6 @@ fn game_info(r: &Row) -> GameInfo {
         last_played: known(r.last_played),
         size_on_disk: known(r.size),
         update_required: r.needs_update,
-        kind: "game".into(),
-        os_list: String::new(),
-        ..Default::default()
     }
 }
 
@@ -350,8 +340,8 @@ fn downloads(app: &LauncherApp, net: &NetState) -> Vec<DownloadInfo> {
     now.into_iter().chain(queue.map(|q| DownloadInfo { app_id: q.appid, name: q.name.clone(), paused: q.paused, queued: true, phase: "queued", ..Default::default() })).collect()
 }
 
-fn achievement(a: &aurelia::steam_client::GameAchievement) -> model::Achievement {
-    model::Achievement {
+fn achievement(a: &steam::steam_client::GameAchievement) -> Achievement {
+    Achievement {
         name: a.name.clone(),
         description: a.description.clone(),
         icon: a.icon_unlocked.clone(),
@@ -363,21 +353,20 @@ fn achievement(a: &aurelia::steam_client::GameAchievement) -> model::Achievement
     }
 }
 
-fn item(i: &aurelia::steam_client::InventoryItem, ctx: u32) -> model::InventoryItem {
-    model::InventoryItem {
+fn item(i: &steam::steam_client::InventoryItem, ctx: u32) -> InventoryItem {
+    InventoryItem {
         asset_id: i.asset_id.parse().unwrap_or(0),
         class_id: i.class_id.parse().unwrap_or(0),
         amount: i.amount,
         name: i.name.clone(),
         kind: i.item_type.clone(),
-        name_color: i.name_color.clone(),
+        name_color: i.name_color.clone().unwrap_or_default(),
         icon: i.icon_url.clone().unwrap_or_default(),
         tradable: i.tradable,
         marketable: i.marketable,
         market_hash_name: i.market_hash_name.clone(),
-        description: i.description.iter().map(|t| (t.clone(), None)).collect(),
+        description: i.description.clone(),
         context_id: ctx as u64,
-        ..Default::default()
     }
 }
 
@@ -419,7 +408,6 @@ fn parse_app(v: &serde_json::Value, appid: u32) -> Option<StoreApp> {
     let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     let names = |k: &str| -> Vec<String> { v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().or(x["description"].as_str()).map(str::to_string)).collect() };
     let p = &v["price_overview"];
-    let on = |k: &str| v["platforms"][k].as_bool().unwrap_or(false);
     Some(StoreApp {
         app_id: appid,
         name: text("name"),
@@ -441,7 +429,7 @@ fn parse_app(v: &serde_json::Value, appid: u32) -> Option<StoreApp> {
         }),
         metacritic: v["metacritic"]["score"].as_u64().map(|n| n as u32),
         recommendations: v["recommendations"]["total"].as_u64(),
-        platforms: (on("windows"), on("mac"), on("linux")),
+        platforms: [("windows", "windows"), ("mac", "macos"), ("linux", "linux")].into_iter().filter(|(k, _)| v["platforms"][k] == true).map(|(_, name)| name).collect(),
         website: v["website"].as_str().map(str::to_string),
         header: text("header_image"),
         background: text("background_raw"),

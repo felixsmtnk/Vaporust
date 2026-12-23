@@ -26,10 +26,28 @@ pub struct FeedItem {
     /// Steam's number of the event kind (12 - small update, 13 - update, 14 - major update...).
     pub kind: u32,
     pub likes: u32,
+    pub dislikes: u32,
     pub comments: u32,
+    pub subtitle: String,
+    /// The event and its group (votes), the topic with the comments (0 - none).
+    pub gid: u64,
+    pub clan: u32,
+    pub topic: u64,
 }
 
 impl FeedItem {
+    /// The page with the comments: a forum topic of the game's (or the group's) own forum.
+    pub fn topic_url(&self) -> Option<String> {
+        if self.topic == 0 {
+            return None;
+        }
+        Some(if self.appid != 0 {
+            format!("https://steamcommunity.com/app/{}/eventcomments/{}/", self.appid, self.topic)
+        } else {
+            format!("https://steamcommunity.com/gid/{}/eventcomments/{}/", crate::social::GROUP_BASE + self.clan as u64, self.topic)
+        })
+    }
+
     /// The label over the title, as in Steam: "SMALL UPDATE / PATCH NOTES", "NEWS"...
     pub fn kind_name(&self) -> &'static str {
         match self.kind {
@@ -131,7 +149,7 @@ async fn partner_events(clan: u64, appid: u32, count: u32) -> Result<Vec<FeedIte
         "https://store.steampowered.com/events/ajaxgetpartnereventspageable/?clan_accountid={clan}&appid={appid}&offset=0&count={count}&l={lang}&origin=https:%2F%2Fstore.steampowered.com",
         lang = crate::lang::steam()
     );
-    let http = aurelia::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
+    let http = steam::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
     let r = http.get(url).send().await.map_err(|e| format!("{e:#}"))?;
     let v: serde_json::Value = r.json().await.map_err(|e| format!("{e:#}"))?;
     Ok(v["events"]
@@ -142,6 +160,13 @@ async fn partner_events(clan: u64, appid: u32, count: u32) -> Result<Vec<FeedIte
             let body = e.get("announcement_body")?;
             let raw = body["body"].as_str().unwrap_or("").replace(r"\[", "[").replace(r"\]", "]");
             let gid = body["gid"].as_str().unwrap_or("").to_string();
+            let num = |v: &serde_json::Value| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
+            let data: serde_json::Value = e["jsondata"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+            let subtitle = ["localized_subtitle", "localized_summary"].iter().find_map(|k| {
+                let l = data[*k].as_array()?;
+                let at = |i: usize| l.get(i).and_then(|x| x.as_str()).filter(|s| !s.trim().is_empty());
+                at(crate::lang::steam_number() as usize).or_else(|| at(0)).map(str::to_string)
+            });
             Some(FeedItem {
                 appid,
                 game: String::new(),
@@ -155,8 +180,14 @@ async fn partner_events(clan: u64, appid: u32, count: u32) -> Result<Vec<FeedIte
                 excerpt: excerpt(&raw),
                 image: event_image(e, &raw),
                 kind: e["event_type"].as_u64().unwrap_or(0) as u32,
-                likes: e["votes_up"].as_u64().unwrap_or(0) as u32,
-                comments: e["comment_count"].as_u64().unwrap_or(0) as u32,
+                likes: num(&e["votes_up"]).max(num(&body["voteupcount"])) as u32,
+                dislikes: num(&e["votes_down"]).max(num(&body["votedowncount"])) as u32,
+                // The count of the event itself is always 0, the real one is in the announcement.
+                comments: num(&body["commentcount"]).max(num(&e["comment_count"])) as u32,
+                subtitle: subtitle.unwrap_or_default(),
+                gid: num(&e["gid"]),
+                clan: (num(&e["clan_steamid"]) & 0xffff_ffff) as u32,
+                topic: num(&e["forum_topic_id"]),
                 body: raw,
             })
         })
@@ -187,6 +218,10 @@ pub struct NewsUi {
     pub only_installed: bool,
     /// The news item being read (part of the back / forward history, see nav::Place).
     pub reader: Option<std::sync::Arc<FeedItem>>,
+    /// What the comments were asked for, the comment being written, own votes when first seen.
+    opened: Option<(u32, u64, u64)>,
+    draft: String,
+    my_first: std::collections::HashMap<u64, u8>,
 }
 
 impl LauncherApp {
@@ -218,7 +253,7 @@ impl LauncherApp {
 
     pub(crate) fn news_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         if let Some(n) = self.news_ui.reader.clone() {
-            self.news_reader(ui, &n);
+            self.news_reader(ui, net, &n);
             return;
         }
         self.ask_news(net);
@@ -312,12 +347,49 @@ impl LauncherApp {
         self.news_ui.reader = Some(std::sync::Arc::new(item));
     }
 
-    /// The open news item in full: the picture, the date and the kind, the text with its pictures.
-    fn news_reader(&mut self, ui: &mut egui::Ui, n: &FeedItem) {
+    /// The open news item in full, as in Steam: the picture, the date and the kind, the text with its
+    /// pictures, the votes, the comments; the newer and the older news of the same game.
+    fn news_reader(&mut self, ui: &mut egui::Ui, net: &NetState, n: &FeedItem) {
         let mut back = false;
+        let mut go: Option<FeedItem> = None;
+        let url = n.topic_url();
+        let key = (n.appid, n.gid, n.date);
+        if self.news_ui.opened != Some(key) {
+            self.news_ui.opened = Some(key);
+            self.news_ui.draft.clear();
+            self.net.lock().unwrap().news_msg = None;
+            if let Some(url) = &url {
+                let _ = self.tx.send(Cmd::NewsTalk { url: url.clone(), page: 0 });
+            }
+            if n.gid != 0 && net.account.is_some() && !net.news_votes.contains_key(&n.gid) {
+                let _ = self.tx.send(Cmd::NewsVote { gid: n.gid, clan: n.clan, up: None });
+            }
+            if n.appid != 0 && !net.news_of.contains_key(&n.appid) {
+                let _ = self.tx.send(Cmd::NewsOf { appid: n.appid, name: n.game.clone() });
+            }
+        }
+        let around = net.news_of.get(&n.appid).filter(|_| n.appid != 0);
+        let at = around.and_then(|l| l.iter().position(|x| x.gid == n.gid && x.gid != 0));
+        let newer = at.and_then(|i| i.checked_sub(1)).and_then(|i| around?.get(i));
+        let older = at.and_then(|i| around?.get(i + 1));
         egui::ScrollArea::vertical().id_salt(("news_item", n.appid, n.date)).auto_shrink([false, false]).show(ui, |ui| {
             theme::centered(ui, 860.0, |ui| {
-                back = theme::page_head(ui, Some(tr!("Назад", "Back")), &n.game, |_| {});
+                let mut hub = false;
+                back = theme::page_head(ui, Some(tr!("Назад", "Back")), &n.game, |ui| {
+                    if theme::bare_icon(ui, theme::icon_forward, 20.0, older.is_some(), false).on_hover_text(tr!("Более старая новость", "Older news")).clicked() {
+                        go = older.cloned();
+                    }
+                    if theme::bare_icon(ui, theme::icon_back, 20.0, newer.is_some(), false).on_hover_text(tr!("Более новая новость", "Newer news")).clicked() {
+                        go = newer.cloned();
+                    }
+                    if n.appid != 0 {
+                        ui.add_space(6.0);
+                        hub = theme::text_link(ui, tr!("Все новости игры", "All news of the game")).clicked();
+                    }
+                });
+                if hub {
+                    crate::storewin::ask(crate::storewin::UiReq::HubNews(n.appid, n.game.clone()));
+                }
                 egui::Frame::none().fill(theme::CARD()).rounding(4.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if let Some(u) = &n.image {
@@ -336,17 +408,161 @@ impl LauncherApp {
                         ui.add_space(2.0);
                         let title = crate::richtext::fix(ui, &n.title);
                         ui.add(egui::Label::new(egui::RichText::new(title).font(theme::semibold(22.0)).color(egui::Color32::WHITE)).wrap());
+                        if !n.subtitle.is_empty() {
+                            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &n.subtitle)).size(14.0).color(theme::TEXT2)).wrap());
+                        }
                         ui.add_space(10.0);
                         crate::richtext::show_blocks(ui, &crate::store::description_blocks(&n.body));
-                        counters(ui, n);
                     });
+                    self.news_bar(ui, net, n);
                 });
                 ui.add_space(16.0);
+                if let Some(url) = &url {
+                    self.news_comments(ui, net, url);
+                    ui.add_space(16.0);
+                }
+                if let Some(o) = older {
+                    theme::caps_title(ui, tr!("Следующая новость", "Next news"), None);
+                    if news_card(ui, o, false, true) == CardClick::Read {
+                        go = Some(o.clone());
+                    }
+                    ui.add_space(16.0);
+                }
             });
         });
-        if back || theme::esc(ui.ctx()) {
+        if let Some(to) = go {
+            self.news_ui.reader = Some(std::sync::Arc::new(to));
+        } else if back || theme::esc(ui.ctx()) {
             self.step_back();
         }
+    }
+}
+
+impl LauncherApp {
+    /// The strip under the text, as in Steam: rate up / down with the count, the comments, "Share".
+    fn news_bar(&mut self, ui: &mut egui::Ui, net: &NetState, n: &FeedItem) {
+        egui::Frame::none().fill(egui::Color32::from_black_alpha(55)).inner_margin(egui::Margin::symmetric(18.0, 9.0)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let mine = net.news_votes.get(&n.gid).copied().unwrap_or(0);
+                let first = self.news_ui.my_first.get(&n.gid).copied().unwrap_or(mine);
+                if n.gid != 0 {
+                    if net.news_votes.contains_key(&n.gid) {
+                        self.news_ui.my_first.entry(n.gid).or_insert(mine);
+                    }
+                    // The count came with the own vote of that moment in it.
+                    let likes = n.likes + u32::from(mine == 1 && first != 1) - u32::from(mine != 1 && first == 1 && n.likes > 0);
+                    let vote = |ui: &mut egui::Ui, up: bool, text: &str, tip: &str| {
+                        let on = mine == if up { 1 } else { 2 };
+                        let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.5), theme::TEXT);
+                        let w = if text.is_empty() { 34.0 } else { g.size().x + 42.0 };
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
+                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if crate::exp::on() { tip } else { crate::exp::HINT() });
+                        ui.painter().rect_filled(r, 2.0, if on { theme::ACCENT() } else if resp.hovered() { theme::BUTTON_HOVER() } else { theme::BUTTON() });
+                        let i = egui::Rect::from_center_size(egui::pos2(r.left() + 17.0, r.center().y), egui::vec2(14.0, 14.0));
+                        crate::hub::icon_thumb(ui.painter(), i, egui::Color32::WHITE, up);
+                        ui.painter().galley(egui::pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, theme::TEXT);
+                        if resp.clicked() && !on {
+                            if crate::exp::on() {
+                                let _ = self.tx.send(Cmd::NewsVote { gid: n.gid, clan: n.clan, up: Some(up) });
+                            } else {
+                                crate::exp::ask(tip);
+                            }
+                        }
+                    };
+                    vote(ui, true, &crate::store::group_digits(likes.into()), tr!("Нравится", "Rate up"));
+                    vote(ui, false, "", tr!("Не нравится", "Rate down"));
+                    ui.add_space(10.0);
+                }
+                let (r, _) = ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());
+                theme::icon_chat(ui.painter(), r, theme::TEXT2);
+                ui.label(egui::RichText::new(trf!("Комментариев: {}", "{} comments", crate::store::group_digits(n.comments.into()))).size(12.5).color(theme::TEXT2));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button(tr!("Поделиться", "Share"), |ui| {
+                        theme::menu_style(ui);
+                        if theme::menu_item(ui, tr!("Копировать ссылку", "Copy link")) {
+                            ui.ctx().copy_text(n.url.clone());
+                            ui.close_menu();
+                        }
+                        if theme::menu_item(ui, tr!("Копировать название и ссылку", "Copy title and link")) {
+                            ui.ctx().copy_text(format!("{} - {}\n{}", n.game, n.title, n.url));
+                            ui.close_menu();
+                        }
+                        if theme::menu_item(ui, tr!("Открыть в браузере", "Open in the browser")) {
+                            crate::util::open_url(ui.ctx(), &n.url);
+                            ui.close_menu();
+                        }
+                    });
+                });
+            });
+        });
+    }
+
+    fn news_comments(&mut self, ui: &mut egui::Ui, net: &NetState, url: &str) {
+        let title = tr!("Комментарии", "Comments");
+        match net.news_talk.as_ref().filter(|t| t.0 == url).map(|t| &t.1) {
+            None => {
+                theme::caps_title(ui, title, None);
+                if net.account.is_none() {
+                    ui.weak(tr!("Комментарии видны после входа в аккаунт.", "Comments are shown after signing in."));
+                } else {
+                    crate::spin::spinner(ui);
+                }
+            }
+            Some(Err(e)) => {
+                theme::caps_title(ui, title, None);
+                ui.weak(trf!("Комментарии не загрузились: {e}", "Comments did not load: {e}"));
+                if theme::text_link(ui, tr!("Повторить", "Try again")).clicked() {
+                    self.news_ui.opened = None;
+                }
+            }
+            Some(Ok(t)) => {
+                use crate::community::TalkAct;
+                let send = |text: String, delete: bool| Cmd::CommReply { topic: Box::new((**t).clone()), text, delete, news: true };
+                let cmd = match crate::community::talk(ui, t, title, net.news_msg.as_deref(), &mut self.news_ui.draft) {
+                    Some(TalkAct::Page(page)) => Cmd::NewsTalk { url: url.to_string(), page },
+                    Some(TalkAct::Reply(text)) => send(text, false),
+                    Some(TalkAct::Delete(gid)) => send(gid, true),
+                    None => return,
+                };
+                let _ = self.tx.send(cmd);
+            }
+        }
+    }
+}
+
+/// Own vote on an event: 0 - none, 1 - up, 2 - down.
+pub async fn my_vote(client: &steam::steam_client::SteamClient, gid: u64) -> Result<u8, String> {
+    let web = crate::webapi::web_session(client).await?;
+    let t = web.get_text(&format!("https://store.steampowered.com/partnereventaction/myvote?gid={gid}")).await.map_err(|e| format!("{e:#}"))?;
+    Ok(parse_vote(&t))
+}
+
+fn parse_vote(json: &str) -> u8 {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    match &v["vote"] {
+        serde_json::Value::String(s) if s == "up" => 1,
+        serde_json::Value::String(s) if s == "down" => 2,
+        serde_json::Value::Number(n) if (1..=2).contains(&n.as_u64().unwrap_or(0)) => n.as_u64().unwrap_or(0) as u8,
+        serde_json::Value::Bool(up) => if *up { 1 } else { 2 },
+        _ => 0,
+    }
+}
+
+/// Rate an event up or down; returns the vote.
+pub async fn vote(client: &steam::steam_client::SteamClient, gid: u64, clan: u32, up: bool) -> Result<u8, String> {
+    let web = crate::webapi::web_session(client).await?;
+    let fields = [("gid", gid.to_string()), ("clanaccountid", clan.to_string()), ("voteup", u8::from(up).to_string()), ("sessionid", web.sessionid().to_string())];
+    let (status, body) = web
+        .post_form_text("https://store.steampowered.com/partnereventaction/rateevent", &fields, "https://store.steampowered.com/news/")
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    if status == 200 && v["success"].as_i64() == Some(1) {
+        Ok(if up { 1 } else { 2 })
+    } else {
+        Err(trf!("Оценка не поставлена (код {status}).", "Vote not sent (code {status})."))
     }
 }
 
@@ -465,7 +681,7 @@ impl LauncherApp {
         }
         self.ask_news(net);
         match &net.news_feed {
-            Some(Ok(v)) => v.iter().take(16).cloned().collect(),
+            Some(Ok(v)) => v.iter().filter(|n| !self.settings.news_less.contains(&n.appid)).take(16).cloned().collect(),
             _ => Vec::new(),
         }
     }
@@ -473,6 +689,9 @@ impl LauncherApp {
     pub(crate) fn whats_new_act(&mut self, act: WhatsNew) {
         match act {
             WhatsNew::Hide => self.settings.whats_new = false,
+            WhatsNew::Less(appid) => {
+                self.settings.news_less.insert(appid);
+            }
             WhatsNew::All => {
                 self.close_extras(crate::View::News);
                 self.view = crate::View::News;
@@ -485,6 +704,8 @@ impl LauncherApp {
 /// What was clicked on the "What's new" shelf.
 pub enum WhatsNew {
     Hide,
+    /// No more news of this game here.
+    Less(u32),
     All,
     Open(FeedItem),
 }
@@ -550,6 +771,13 @@ pub fn whats_new(ui: &mut egui::Ui, items: &[FeedItem], width: f32) -> Option<Wh
             c.add(egui::Label::new(egui::RichText::new(it.kind_name().to_uppercase()).size(10.0).color(theme::LIGHT_BLUE)).truncate());
             c.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &it.title)).font(theme::semibold(12.5)).color(egui::Color32::WHITE)).truncate());
             c.add(egui::Label::new(egui::RichText::new(format!("{} · {}", crate::richtext::fix(ui, &it.game), crate::socialwin::fmt_date(it.date))).size(11.0).color(theme::WEAK)).truncate());
+            resp.context_menu(|ui| {
+                theme::menu_style(ui);
+                if theme::menu_item(ui, tr!("Не показывать новости этой игры", "Do not show news of this game")) {
+                    out = Some(WhatsNew::Less(it.appid));
+                    ui.close_menu();
+                }
+            });
             if resp.on_hover_text(&it.title).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 out = Some(WhatsNew::Open(it.clone()));
             }

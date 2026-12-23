@@ -37,6 +37,8 @@ pub struct OfferDlg {
 #[derive(Default)]
 pub struct EconUi {
     buy: Option<(u32, String, String)>,
+    /// The listing chosen from the list; None - the cheapest one.
+    lot: Option<crate::economy::Listing>,
     order: Option<OrderDlg>,
     grind: Option<(u32, u32, String, String)>,
     open_booster: Option<(u32, String, String)>,
@@ -67,7 +69,7 @@ fn cur(st: &crate::invent::InvState) -> u32 {
 }
 
 /// Buttons under an item of the own inventory: buy another one, buy order, gems, open a booster.
-pub fn item_actions(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &crate::invent::InvState, appid: u32, ctx: u32, it: &aurelia::steam_client::InventoryItem) {
+pub fn item_actions(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &crate::invent::InvState, appid: u32, ctx: u32, it: &steam::steam_client::InventoryItem) {
     let e = &mut mk.econ;
     if it.marketable && !it.market_hash_name.is_empty() {
         ui.horizontal_wrapped(|ui| {
@@ -93,12 +95,27 @@ pub fn item_actions(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &c
         }
 }
 
-/// "Buy" next to a market search result.
-pub fn search_buy(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &crate::invent::InvState, appid: u32, hash: &str, name: &str) {
-    if crate::exp::small_button(ui, tr!("Купить...", "Buy...")).clicked() {
+impl EconUi {
+    /// "Buy...": the window with the cheapest listing.
+    pub fn ask_buy(&mut self, st: &crate::invent::InvState, appid: u32, hash: &str, name: &str) {
         ask_info(st);
         req(EconCmd::Listing { appid, hash: hash.to_string(), name: name.to_string() });
-        mk.econ.buy = Some((appid, hash.to_string(), name.to_string()));
+        self.lot = None;
+        self.buy = Some((appid, hash.to_string(), name.to_string()));
+    }
+
+    /// "Buy..." on a listing of the list: exactly this one.
+    pub fn ask_buy_unit(&mut self, st: &crate::invent::InvState, lot: &crate::economy::Listing) {
+        ask_info(st);
+        self.lot = Some(lot.clone());
+        self.buy = Some((lot.appid, lot.hash.clone(), lot.name.clone()));
+    }
+
+    /// "Place an order..." with this price to begin from.
+    pub fn ask_order(&mut self, st: &crate::invent::InvState, appid: u32, hash: &str, name: &str, price: i64) {
+        ask_info(st);
+        let price_text = if price > 0 { format!("{}.{:02}", price / 100, price % 100) } else { String::new() };
+        self.order = Some(OrderDlg { appid, hash: hash.to_string(), name: name.to_string(), price_text, quantity: 1 });
     }
 }
 
@@ -153,7 +170,9 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
         window(tr!("Купить на площадке", "Buy on the market")).show(ctx, |ui| {
             ui.strong(&name);
             let info = wallet_line(ui, st);
-            match st.trade.econ.listings.get(&(appid, hash.clone())) {
+            let lot = e.lot.clone().map(Ok);
+            let chosen = lot.is_some();
+            match lot.as_ref().or_else(|| st.trade.econ.listings.get(&(appid, hash.clone()))) {
                 None => {
                     crate::spin::spinner(ui);
                 }
@@ -164,7 +183,11 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
                     let tax = info.as_ref().map(|i| i.tax_percent).unwrap_or(0.0);
                     let c = l.cost(tax);
                     let m = |c: i64| crate::invent::money(c, if l.currency > 0 { l.currency as u32 } else { cur(st) });
-                    ui.label(trf!("Самый дешевый лот: {} (продавец получит {}, комиссия {})", "Cheapest listing: {} (the seller gets {}, fee {})", m(c.total as i64), m(c.subtotal as i64), m((c.fee + c.tax) as i64)));
+                    ui.label(if chosen {
+                        trf!("Выбранный лот: {} (продавец получит {}, комиссия {})", "Chosen listing: {} (the seller gets {}, fee {})", m(c.total as i64), m(c.subtotal as i64), m((c.fee + c.tax) as i64))
+                    } else {
+                        trf!("Самый дешевый лот: {} (продавец получит {}, комиссия {})", "Cheapest listing: {} (the seller gets {}, fee {})", m(c.total as i64), m(c.subtotal as i64), m((c.fee + c.tax) as i64))
+                    });
                     if let Some(i) = &info {
                         let enough = i.wallet_balance >= c.total as i64;
                         if !enough {
@@ -191,6 +214,7 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
         });
         if !keep {
             e.buy = None;
+            e.lot = None;
         }
     }
 
@@ -219,7 +243,7 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
                     ui.colored_label(crate::theme::ERROR, trf!("Нужно {} в кошельке.", "You need {} in the wallet.", m(total as i64)));
                 } else {
                     ui.label(trf!("Будет зарезервировано: {}", "Will be held: {}", m(total as i64)));
-                    ui.weak(tr!("Steam купит предмет сам, когда кто-то выставит его по этой цене или дешевле. Заявку можно отменить во вкладке «Мои лоты».", "Steam buys the item by itself when someone lists it at this price or cheaper. The order can be cancelled on the \"My listings\" tab."));
+                    ui.weak(tr!("Steam купит предмет сам, когда кто-то выставит его по этой цене или дешевле. Заявку можно отменить на площадке, вкладка «Мои лоты».", "Steam buys the item by itself when someone lists it at this price or cheaper. The order can be cancelled on the \"My listings\" tab."));
 
                     if ui.add_enabled(!busy, egui::Button::new(trf!("Создать заявку на {}", "Place an order for {}", m(total as i64)))).clicked() {
                         req(EconCmd::BuyOrder { appid: d.appid, hash: d.hash.clone(), name: d.name.clone(), price: p, quantity: d.quantity, info: i.clone() });
@@ -593,7 +617,7 @@ pub fn offer_window(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: 
 fn pick_list(
     ui: &mut egui::Ui,
     id: &str,
-    items: Option<&Result<Vec<aurelia::steam_client::InventoryItem>, String>>,
+    items: Option<&Result<Vec<steam::steam_client::InventoryItem>, String>>,
     chosen: &mut std::collections::BTreeSet<String>,
     q: &str,
 ) {

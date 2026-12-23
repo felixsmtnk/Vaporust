@@ -91,7 +91,7 @@ impl LauncherApp {
                     crate::pluginhost::emit(if online { plugins::HostEvent::FriendOnline { steam_id: *id, name: pname.clone() } } else { plugins::HostEvent::FriendOffline { steam_id: *id, name: pname.clone() } });
                 }
                 if now.1 != was_game {
-                    let game = now.1.map(|g| f.game_name.clone().filter(|t| !t.is_empty()).or_else(|| net.app_names.get(&g).cloned()).unwrap_or_else(|| g.to_string()));
+                    let game = net.friend_game(f);
                     crate::pluginhost::emit(plugins::HostEvent::FriendGame { steam_id: *id, name: pname, game });
                 }
             }
@@ -103,9 +103,7 @@ impl LauncherApp {
             if let Some(game) = now.1.filter(|g| Some(*g) != was_game) {
                 if s.notify_friend_game {
                     // Game name: from Steam, from the cache, or request it and wait (see below).
-                    if let Some(t) =
-                        f.game_name.clone().filter(|t| !t.is_empty()).or_else(|| net.app_names.get(&game).cloned())
-                    {
+                    if let Some(t) = net.friend_game_name(f) {
                         popup::push_full(Kind::FriendGame(*id), name, trf!("играет в {t}", "is playing {t}"), None, popup::status_color(f.persona_state, true));
                     } else {
                         n.pending.push((*id, name, game, Instant::now()));
@@ -182,7 +180,11 @@ impl LauncherApp {
                 let names: Vec<String> =
                     fresh.iter().take(4).map(|s| format!("{} (-{}%)", s.name, s.pct)).collect();
                 let more = if k > 4 { trf!(" и еще {}", " and {} more", k - 4) } else { String::new() };
-                popup::push(Kind::Sale(0), trf!("Скидки в списке желаемого: {k}", "Discounts in your wishlist: {k}"), format!("{}{more}", names.join(", ")));
+                popup::push(
+                    Kind::Sale(0),
+                    trf!("Скидки в желаемом: {k}", "Wishlist discounts: {k}"),
+                    format!("{}{more}", names.join(", ")),
+                );
             }
         }
         for s in fresh {

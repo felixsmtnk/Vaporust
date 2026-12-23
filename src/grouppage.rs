@@ -9,7 +9,7 @@ use crate::newsfeed::FeedItem;
 use crate::theme::{self, QuietImage};
 use crate::util::between;
 use crate::LauncherApp;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui::{self, Color32};
 
 #[derive(Clone, Debug, Default)]
@@ -164,7 +164,7 @@ pub async fn membership(client: &SteamClient, g: &GroupInfo, join: bool) -> Resu
     let r = if join {
         web.post_form_text(&format!("{page}/"), &[("action", "join".into()), ("sessionID", sid)], &page).await
     } else {
-        let me = client.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
+        let me = client.steam_id().ok_or(tr!("нет входа", "not logged in"))?;
         web.post_form_text(
             &format!("https://steamcommunity.com/profiles/{me}/home_process"),
             &[("sessionID", sid), ("action", "leaveGroup".into()), ("groupId", g.id64.to_string())],
@@ -627,7 +627,7 @@ mod tests {
     fn group_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let url = "https://steamcommunity.com/groups/steamuniverse";
             let g = super::load(&c, url).await.unwrap();

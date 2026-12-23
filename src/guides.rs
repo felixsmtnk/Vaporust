@@ -6,7 +6,7 @@ use crate::net::{Cmd, NetState};
 use crate::richtext::Item;
 use crate::theme::{self, QuietImage};
 use crate::util::between;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui::{self, Color32};
 
 #[derive(Clone, Debug, Default)]
@@ -575,7 +575,7 @@ mod tests {
     fn guides_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
             let q = Query { order: "toprated", tag: "Co-op".into(), page: 1, ..Default::default() };
             let l = load_list(&c, 550, &q).await.unwrap();

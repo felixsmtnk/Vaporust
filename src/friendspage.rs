@@ -2,20 +2,21 @@
 //! "Sent" and an "Add friend" button.
 
 use crate::net::{Cmd, NetState};
-use crate::theme::QuietImage;
 use crate::social::SocialCmd;
 use crate::{theme, LauncherApp, View};
 use eframe::egui;
 
 #[derive(Default)]
 pub struct FriendsPage {
-    /// 0 - my friends, 1 - requests, 2 - sent, 3 - recent players, 4 - blocked, 5 - groups.
+    /// 0 - my friends, 1 - requests, 2 - sent, 3 - recent players, 4 - blocked, 5 - groups, 6 - group search, 7 - followed games.
     pub tab: u8,
     pub filter: String,
     /// Whose profiles were already requested (names and avatars of those in requests).
     pub asked: std::collections::HashSet<u64>,
     /// "Recent players" already requested.
     pub coplay_asked: bool,
+    /// "Find a group": the text.
+    group_text: String,
 }
 
 /// Person in the list: id, name, avatar, status line and its color.
@@ -74,15 +75,16 @@ impl LauncherApp {
                     .map(|h| format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"))
                     .or_else(|| prof.and_then(|p| p.avatar_url.clone()));
                 let state = f.persona_state.unwrap_or(0);
-                let (status, color) = match (state, &f.game_name) {
-                    (_, Some(g)) if !g.is_empty() => (trf!("В игре: {g}", "In game: {g}"), crate::theme::IN_GAME),
+                let game = net.friend_game(f);
+                let (status, color) = match (state, &game) {
+                    (_, Some(g)) => (trf!("В игре: {g}", "In game: {g}"), crate::theme::IN_GAME),
                     (0, _) => (tr!("не в сети", "offline").into(), crate::theme::OFFLINE),
                     (2, _) => (tr!("не беспокоить", "busy").into(), crate::theme::ONLINE.gamma_multiply(0.7)),
                     (3 | 4, _) => (tr!("отошел", "away").into(), crate::theme::ONLINE.gamma_multiply(0.7)),
                     _ => (tr!("в сети", "online").into(), crate::theme::ONLINE),
                 };
                 let status = if slot == 0 { status } else { String::new() };
-                let group = if f.game_name.as_ref().is_some_and(|g| !g.is_empty()) { 0 } else if state == 0 { 2 } else { 1 };
+                let group = if game.is_some() { 0 } else if state == 0 { 2 } else { 1 };
                 lists[slot].push(Person { id: f.steam_id, name, avatar, status, color, group });
             }
         }
@@ -127,9 +129,14 @@ impl LauncherApp {
             item(ui, 3, tr!("Недавние игроки", "Recently played with"), 0);
             item(ui, 4, tr!("Заблокированные", "Blocked"), lists[3].len());
             ui.add_space(12.0);
+            theme::caps_title(ui, tr!("Подписки", "Following"), None);
+            ui.add_space(4.0);
+            item(ui, 7, tr!("Игры", "Followed games"), 0);
+            ui.add_space(12.0);
             theme::caps_title(ui, tr!("Группы", "Groups"), None);
             ui.add_space(4.0);
             item(ui, 5, tr!("Мои группы", "Your groups"), 0);
+            item(ui, 6, tr!("Найти группу", "Find a group"), 0);
             if theme::side_item(ui, false, tr!("Групповые чаты", "Group chats"), None).clicked() {
                 self.open_groups();
             }
@@ -143,6 +150,14 @@ impl LauncherApp {
             }
             if tab == 5 {
                 self.own_groups(ui, net);
+                return;
+            }
+            if tab == 7 {
+                self.followed_games(ui, net);
+                return;
+            }
+            if tab == 6 {
+                self.group_search(ui, net);
                 return;
             }
             let people = &lists[match tab {
@@ -237,6 +252,82 @@ impl LauncherApp {
     }
 
     /// "Your groups": the same list as in the profile.
+    fn followed_games(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        use crate::store::StoreCmd;
+        theme::caps_title(ui, tr!("Игры, на которые вы подписаны", "Followed games"), None);
+        ui.add_space(6.0);
+        let st = net.store.lock().unwrap();
+        let Some(list) = &st.followed_apps else {
+            if st.first_ask("userdata") {
+                let _ = self.tx.send(Cmd::Store(StoreCmd::IgnoredList));
+            }
+            drop(st);
+            crate::spin::spinner(ui);
+            return;
+        };
+        if list.is_empty() {
+            theme::empty(ui, theme::icon_news, tr!("Подписок пока нет", "Nothing here yet"), tr!("Кнопка «Подписаться» есть на странице игры в магазине и в ее центре сообщества.", "\"Follow\" is on the store page of a game and in its community hub."));
+            return;
+        }
+        let mut ids: Vec<u32> = list.iter().copied().collect();
+        ids.sort_unstable();
+        let unknown: Vec<u32> = ids.iter().copied().filter(|i| !st.apps.contains_key(i)).collect();
+        if !unknown.is_empty() && st.first_ask(format!("followed {}", unknown.len())) {
+            let _ = self.tx.send(Cmd::Store(StoreCmd::Details(unknown)));
+        }
+        egui::ScrollArea::vertical().id_salt("followed_games").auto_shrink([false, false]).show(ui, |ui| {
+            for id in ids {
+                let name = st.apps.get(&id).map(|a| a.name.clone()).unwrap_or_default();
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 52.0), egui::Sense::click());
+                if !ui.is_rect_visible(r) {
+                    continue;
+                }
+                ui.painter().rect_filled(r, 2.0, if resp.hovered() { theme::BUTTON() } else { theme::CARD() });
+                let pic = egui::Rect::from_min_size(r.min + egui::vec2(5.0, 5.0), egui::vec2(112.0, 42.0));
+                theme::game_pic(ui, pic, &format!("https://cdn.akamai.steamstatic.com/steam/apps/{id}/capsule_184x69.jpg"), &name);
+                ui.painter().text(egui::pos2(pic.right() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, crate::richtext::fix(ui, &name), theme::semibold(14.0), egui::Color32::WHITE);
+                let b = egui::Rect::from_min_max(egui::pos2(r.right() - 130.0, r.top()), r.max - egui::vec2(10.0, 0.0));
+                let mut right = ui.new_child(egui::UiBuilder::new().max_rect(b).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                if theme::text_link(&mut right, tr!("Отписаться", "Unfollow")).clicked() {
+                    let _ = self.tx.send(Cmd::Store(StoreCmd::Follow(id, false)));
+                } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    crate::storewin::ask(crate::storewin::UiReq::Hub(id, name));
+                }
+            }
+        });
+    }
+
+    fn group_search(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        theme::caps_title(ui, tr!("Найти группу", "Find a group"), None);
+        ui.add_space(6.0);
+        let e = theme::search_field(ui, &mut self.friends_page.group_text, tr!("Название группы", "Group name"), 320.0);
+        let q = self.friends_page.group_text.trim().to_string();
+        if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !q.is_empty() {
+            let _ = self.tx.send(Cmd::GroupSearch(q, 0));
+        }
+        ui.add_space(8.0);
+        let Some((text, page, found)) = &net.groups_found else {
+            theme::empty(ui, theme::icon_friends, tr!("Группы Steam", "Steam groups"), tr!("Введите название и нажмите Enter.", "Type a name and press Enter."));
+            return;
+        };
+        match found {
+            None => {
+                crate::spin::spinner(ui);
+            }
+            Some(Err(e)) => theme::empty(ui, theme::icon_friends, tr!("Не удалось загрузить", "Could not load"), e),
+            Some(Ok((list, _))) if list.is_empty() => theme::empty(ui, theme::icon_friends, tr!("Ничего не найдено", "Nothing found"), ""),
+            Some(Ok((list, total))) => {
+                egui::ScrollArea::vertical().id_salt(("group_search", text, page)).auto_shrink([false, false]).show(ui, |ui| {
+                    ui.label(egui::RichText::new(trf!("Найдено: {}", "Found: {}", crate::store::group_digits(u64::from(*total)))).size(12.0).color(theme::WEAK));
+                    crate::person::groups(ui, list);
+                    if let Some(n) = theme::pager(ui, egui::Align::Center, *page, total.div_ceil(crate::person::GROUPS_PAGE)) {
+                        let _ = self.tx.send(Cmd::GroupSearch(text.clone(), n));
+                    }
+                });
+            }
+        }
+    }
+
     fn own_groups(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let Some(me) = net.my_id else {
             crate::spin::spinner(ui);
@@ -287,14 +378,12 @@ fn card(ui: &mut egui::Ui, p: &Person, w: f32, tab: u8) -> Option<Do> {
     let over = ui.rect_contains_pointer(r);
     ui.painter().rect_filled(r, 2.0, if over { theme::BUTTON() } else { theme::CARD() });
     let a = egui::Rect::from_min_size(r.min + egui::vec2(5.0, 5.0), egui::vec2(40.0, 40.0));
-    ui.painter().rect_filled(a, 0.0, theme::SIDEBAR());
-    if let Some(u) = &p.avatar {
-        egui::Image::new(u.as_str()).paint_quiet(ui, a);
-    }
+    crate::looks::face(ui, a, p.id, p.avatar.as_deref().unwrap_or(""));
     let color = if tab == 0 { p.color } else { egui::Color32::WHITE };
     if tab == 0 {
         ui.painter().rect_filled(egui::Rect::from_min_size(a.right_top(), egui::vec2(2.0, 40.0)), 0.0, p.color);
     }
+    crate::looks::frame(ui, a, p.id);
     let left = a.right() + 11.0;
     let room = r.right() - left - if tab == 0 && over { 38.0 } else { 8.0 };
     let line = |y: f32, t: &str, size: f32, c: egui::Color32| {

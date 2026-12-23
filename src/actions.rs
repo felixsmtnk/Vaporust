@@ -4,7 +4,7 @@
 //! Almost all of these actions are visible to other people - each one asks for confirmation in the UI.
 
 use crate::webapi;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 
 fn ok_json(status: u16, body: &str) -> Result<serde_json::Value, String> {
     if status >= 400 {
@@ -30,7 +30,7 @@ pub struct MyReview {
 
 /// Own review of a game (None - not written yet): page /profiles/<me>/recommended/<appid>/.
 pub async fn review_load(c: &SteamClient, appid: u32) -> Result<Option<MyReview>, String> {
-    let me = c.my_steam_id().ok_or(tr!("нет входа", "not logged in"))?;
+    let me = c.steam_id().ok_or(tr!("нет входа", "not logged in"))?;
     let web = webapi::web_session(c).await?;
     let t = web
         .get_text(&format!("https://steamcommunity.com/profiles/{me}/recommended/{appid}/?l=english"))
@@ -74,38 +74,26 @@ pub async fn review_save(c: &SteamClient, appid: u32, r: &MyReview) -> Result<()
 
 // ---------- New discussion topic ----------
 
-/// Create a topic in the game's "General Discussions". Returns the new topic's URL.
-pub async fn create_topic(c: &SteamClient, appid: u32, title: &str, text: &str) -> Result<String, String> {
+/// Create a topic in a forum. Returns the new topic's URL.
+pub async fn create_topic(c: &SteamClient, forum: &str, title: &str, text: &str) -> Result<String, String> {
     let web = webapi::web_session(c).await?;
-    let page = format!("https://steamcommunity.com/app/{appid}/discussions/0/?l=english");
-    let html = web.get_text(&page).await.map_err(|e| format!("{e:#}"))?;
-    // InitializeForum( "General_<owner>", {... "feature":"0" ...}, 'https://steamcommunity.com/forum/<owner>/General/' );
-    let i = html.find("InitializeForum(").ok_or(tr!("на странице обсуждений нет формы новой темы", "the discussions page has no new topic form"))?;
-    let tail = &html[i..];
-    let url = tail
-        .split("'https://steamcommunity.com/forum/")
-        .nth(1)
-        .and_then(|s| s.split('\'').next())
-        .map(|s| format!("https://steamcommunity.com/forum/{s}"))
-        .ok_or(tr!("не найден адрес форума", "forum address not found"))?;
-    let feature = tail.split("\"feature\":\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or("");
-    let can_post = tail.contains("\"can_post\":1");
-    if !can_post {
+    let html = web.get_text(&format!("{forum}?l=english")).await.map_err(|e| format!("{e:#}"))?;
+    let f = crate::forum::parse_forum(&html);
+    if f.post_url.is_empty() {
+        return Err(tr!("на странице обсуждений нет формы новой темы", "the discussions page has no new topic form").into());
+    }
+    if !f.can_post {
         return Err(tr!("Steam не разрешает создавать темы в этом обсуждении (нужна игра на аккаунте или форум закрыт).", "Steam does not allow creating topics in this discussion (you need the game on your account, or the forum is closed).").into());
     }
-    let mut action = format!("{url}createtopic/");
-    if !feature.is_empty() {
-        action.push_str(feature);
-        action.push('/');
-    }
+    let feature = f.post_url.trim_end_matches('/').rsplit('/').next().unwrap_or("0");
     let fields = [
         ("sessionid", web.sessionid().to_string()),
-        ("appid", appid.to_string()),
+        ("appid", f.appid.to_string()),
         ("topic", title.to_string()),
         ("text", text.to_string()),
-        ("subforum", format!("General_{}", if feature.is_empty() { "0" } else { feature })),
+        ("subforum", format!("General_{feature}")),
     ];
-    let (st, body) = web.post_form_text(&action, &fields, &page).await.map_err(|e| format!("{e:#}"))?;
+    let (st, body) = web.post_form_text(&f.post_url, &fields, forum).await.map_err(|e| format!("{e:#}"))?;
     let v = ok_json(st, &body)?;
     v["topic_url"].as_str().map(String::from).ok_or_else(|| {
         v["error"].as_str().map(String::from).unwrap_or_else(|| trf!("Steam отказал (код {})", "Steam refused (code {})", v["success"]))
@@ -171,25 +159,55 @@ pub struct CartLine {
     pub line_id: u64,
     pub packageid: u32,
     pub bundleid: u32,
-
-    pub price: String,
-    /// A gift: the friend's account number (0 - for my account).
+    /// The price at the moment it was put into the cart.
+    pub added: String,
+    /// A gift: the friend's account number (0 - not chosen yet).
     pub gift_to: u32,
+    pub gift: bool,
+    /// Bought for the account, hidden from friends.
+    pub private: bool,
+    /// Can still be bought.
+    pub valid: bool,
+    // From the store: what it is and what it costs today.
+    pub name: String,
+    pub app: u32,
+    pub art: String,
+    pub now: String,
+    pub old: String,
+    pub off: u32,
+    /// Windows, macOS, Linux.
+    pub os: [bool; 3],
+    /// Developers with a page on Steam: (group number, name).
+    pub makers: Vec<(u64, String)>,
+}
+
+impl CartLine {
+    /// The price is not the one it was added with. Prices in different currencies are not compared.
+    pub fn changed(&self) -> bool {
+        let sign = |s: &str| -> String { s.chars().filter(|c| !c.is_ascii_digit() && !matches!(c, '.' | ',' | ' ' | '\u{a0}')).collect() };
+        let sum = |s: &str| -> f64 {
+            let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+            // "69" and "69,00" are the same price.
+            let cents = s.trim_end_matches(|c: char| !c.is_ascii_digit()).chars().rev().take(3).last().is_some_and(|c| matches!(c, '.' | ','));
+            digits.parse::<f64>().unwrap_or(0.0) / if cents { 100.0 } else { 1.0 }
+        };
+        !self.now.is_empty() && !self.added.is_empty() && sign(&self.now) == sign(&self.added) && (sum(&self.now) - sum(&self.added)).abs() > 0.001
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Cart {
     pub lines: Vec<CartLine>,
     pub total: String,
+    /// The region its prices are in.
+    pub country: String,
 }
 
 fn money(v: &serde_json::Value) -> String {
     v["formatted_amount"].as_str().unwrap_or("").to_string()
 }
 
-pub async fn cart_get(c: &SteamClient, country: &str) -> Result<Cart, String> {
-    let v = webapi::get(c, "IAccountCartService/GetCart/v1", &[("user_country", country.to_string())]).await?;
-    let cart = &v["cart"];
+pub fn parse_cart(cart: &serde_json::Value) -> Cart {
     let lines = cart["line_items"]
         .as_array()
         .into_iter()
@@ -198,17 +216,79 @@ pub async fn cart_get(c: &SteamClient, country: &str) -> Result<Cart, String> {
             line_id: num(&l["line_item_id"]),
             packageid: num(&l["packageid"]) as u32,
             bundleid: num(&l["bundleid"]) as u32,
-            price: money(&l["price_when_added"]),
+            added: money(&l["price_when_added"]),
             gift_to: num(&l["gift_info"]["accountid_giftee"]) as u32,
+            gift: l["flags"]["is_gift"].as_bool().unwrap_or(false),
+            private: l["flags"]["is_private"].as_bool().unwrap_or(false),
+            valid: l["is_valid"].as_bool().unwrap_or(true),
+            ..Default::default()
         })
         .collect();
-    Ok(Cart { lines, total: money(&cart["subtotal"]) })
+    Cart { lines, total: money(&cart["subtotal"]), country: String::new() }
 }
 
-/// Put a game package into the cart (first purchase option from the store page).
+/// Fills a cart line from the store's answer about its package or bundle.
+fn describe(l: &mut CartLine, i: &serde_json::Value) {
+    l.name = i["name"].as_str().unwrap_or("").to_string();
+    l.app = i["included_appids"].as_array().and_then(|a| a.first()).map(num).or_else(|| i["appid"].as_u64()).unwrap_or(0) as u32;
+    if let (Some(path), Some(file)) = (i["assets"]["asset_url_format"].as_str(), i["assets"]["header"].as_str()) {
+        l.art = crate::storeextra::asset(path, file);
+    }
+    let o = &i["best_purchase_option"];
+    l.now = o["formatted_final_price"].as_str().unwrap_or("").to_string();
+    l.off = ["discount_pct", "bundle_discount_pct"].iter().filter_map(|k| o[*k].as_u64()).max().unwrap_or(0) as u32;
+    if l.off > 0 {
+        l.old = o["formatted_price_before_bundle_discount"].as_str().or(o["formatted_original_price"].as_str()).unwrap_or("").to_string();
+    }
+    let on = |k: &str| i["platforms"][k].as_bool().unwrap_or(false);
+    l.os = [on("windows"), on("mac"), on("steamos_linux")];
+    l.makers = i["basic_info"]["developers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| Some((d["creator_clan_account_id"].as_u64().filter(|c| *c > 0)?, d["name"].as_str()?.to_string())))
+        .collect();
+}
+
+pub async fn cart_get(c: &SteamClient, country: &str) -> Result<Cart, String> {
+    let v = webapi::get(c, "IAccountCartService/GetCart/v1", &[("user_country", country.to_string())]).await?;
+    let mut cart = parse_cart(&v["cart"]);
+    cart.country = country.to_string();
+    if cart.lines.is_empty() {
+        return Ok(cart);
+    }
+    let ids: Vec<_> = cart.lines.iter().map(|l| if l.packageid > 0 { serde_json::json!({ "packageid": l.packageid }) } else { serde_json::json!({ "bundleid": l.bundleid }) }).collect();
+    let what = serde_json::json!({ "include_assets": true, "include_platforms": true, "include_basic_info": true, "include_included_items": false });
+    // Without this answer the cart still shows its lines, only without pictures.
+    let items = crate::storeextra::store_items(serde_json::Value::Array(ids), what, country).await.unwrap_or_default();
+    for l in &mut cart.lines {
+        let (kind, id) = if l.packageid > 0 { (1, l.packageid) } else { (2, l.bundleid) };
+        if let Some(i) = items.iter().find(|i| i["item_type"].as_u64() == Some(kind) && i["id"].as_u64() == Some(id.into())) {
+            describe(l, i);
+        }
+        if l.name.is_empty() {
+            l.name = if l.bundleid > 0 { trf!("Набор {}", "Bundle {}", l.bundleid) } else { trf!("Пакет {}", "Package {}", l.packageid) };
+        }
+    }
+    // Packages come without pictures: the ones of their games.
+    let apps: Vec<_> = cart.lines.iter().filter(|l| l.art.is_empty() && l.app > 0).map(|l| serde_json::json!({ "appid": l.app })).collect();
+    if !apps.is_empty() {
+        let found = crate::storeextra::store_items(serde_json::Value::Array(apps), serde_json::json!({ "include_assets": true }), country).await.unwrap_or_default();
+        for l in cart.lines.iter_mut().filter(|l| l.art.is_empty()) {
+            if let Some(a) = found.iter().find(|i| i["id"].as_u64() == Some(l.app.into())).map(|i| &i["assets"]) {
+                if let (Some(path), Some(file)) = (a["asset_url_format"].as_str(), a["header"].as_str()) {
+                    l.art = crate::storeextra::asset(path, file);
+                }
+            }
+        }
+    }
+    Ok(cart)
+}
+
+/// Put a game package into the cart; returns the number of its line.
 /// `gift_to` - a friend's SteamID: the copy is a gift for them (as Steam's own cart does it:
 /// gift_info.accountid_giftee + flags.is_gift).
-pub async fn cart_add(c: &SteamClient, packageid: u32, country: &str, gift_to: Option<u64>, bundle: bool) -> Result<(), String> {
+pub async fn cart_add(c: &SteamClient, packageid: u32, country: &str, gift_to: Option<u64>, bundle: bool) -> Result<u64, String> {
     // The Web API accepts a nested item list only via input_json.
     let mut item = if bundle { serde_json::json!({ "bundleid": packageid }) } else { serde_json::json!({ "packageid": packageid }) };
     if let Some(id) = gift_to {
@@ -217,13 +297,32 @@ pub async fn cart_add(c: &SteamClient, packageid: u32, country: &str, gift_to: O
     }
     let input = serde_json::json!({ "user_country": country, "items": [item] }).to_string();
     let v = webapi::post(c, "IAccountCartService/AddItemsToCart/v1", &[("input_json", input)]).await?;
-    let added = v["line_item_ids"].as_array().is_some_and(|a| !a.is_empty())
-        || v["cart"]["line_items"].as_array().is_some_and(|a| !a.is_empty());
-    if added {
-        Ok(())
-    } else {
-        Err(trf!("Steam не добавил товар ({})", "Steam did not add the item ({})", v.to_string().chars().take(120).collect::<String>()))
+    if let Some(line) = v["line_item_ids"].as_array().and_then(|a| a.first()) {
+        return Ok(num(line));
     }
+    // Already in the cart: Steam answers with the cart and no new line.
+    let key = if bundle { "bundleid" } else { "packageid" };
+    v["cart"]["line_items"]
+        .as_array()
+        .and_then(|a| a.iter().find(|l| num(&l[key]) as u32 == packageid))
+        .map(|l| num(&l["line_item_id"]))
+        .ok_or_else(|| trf!("Steam не добавил товар ({})", "Steam did not add the item ({})", v.to_string().chars().take(120).collect::<String>()))
+}
+
+pub async fn cart_add_all(c: &SteamClient, packages: &[u32], country: &str) -> Result<(), String> {
+    let items: Vec<_> = packages.iter().map(|p| serde_json::json!({ "packageid": p })).collect();
+    let input = serde_json::json!({ "user_country": country, "items": items }).to_string();
+    webapi::post(c, "IAccountCartService/AddItemsToCart/v1", &[("input_json", input)]).await.map(|_| ())
+}
+
+/// Who a line of the cart is for: the own account, the account privately, or a gift.
+pub async fn cart_for(c: &SteamClient, line_id: u64, country: &str, private: bool, gift: bool) -> Result<(), String> {
+    let input = serde_json::json!({
+        "line_item_id": line_id.to_string(),
+        "user_country": country,
+        "flags": { "is_gift": gift, "is_private": private },
+    });
+    webapi::post(c, "IAccountCartService/ModifyLineItem/v1", &[("input_json", input.to_string())]).await.map(|_| ())
 }
 
 pub async fn cart_remove(c: &SteamClient, line_id: u64, country: &str) -> Result<(), String> {
@@ -235,7 +334,7 @@ pub async fn cart_remove(c: &SteamClient, line_id: u64, country: &str) -> Result
 
 /// Game packages for the cart: (packageid, option name, price) from appdetails.
 pub async fn app_packages(appid: u32, cc: &str) -> Result<Vec<(u32, String, String)>, String> {
-    let http = aurelia::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
+    let http = steam::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
     let url = format!("https://store.steampowered.com/api/appdetails?appids={appid}&cc={cc}&l={lang}", lang = crate::lang::steam());
     let v: serde_json::Value = http.get(url).send().await.map_err(|e| format!("{e:#}"))?.json().await.map_err(|e| format!("{e:#}"))?;
     let groups = &v[appid.to_string()]["data"]["package_groups"];
@@ -270,7 +369,7 @@ pub struct Curator {
 
 /// Curators who reviewed the game (like "Curators" on the store page).
 pub async fn curators_for_app(appid: u32) -> Result<Vec<Curator>, String> {
-    let http = aurelia::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
+    let http = steam::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
     let url = format!(
         "https://store.steampowered.com/curators/ajaxgetcurators/render/?query=&start=0&count=10&filter=top_curators_reviewing&appid={appid}&l={lang}",
         lang = crate::lang::steam()
@@ -370,48 +469,7 @@ pub async fn create_chat_group(c: &SteamClient, name: &str, invitees: &[u64]) ->
 }
 
 
-// ---------- Workshop: collections, votes, favorites ----------
-
-#[derive(Clone, Debug, Default)]
-pub struct WsCollection {
-    pub id: u64,
-    pub title: String,
-    pub preview: String,
-    pub items: u32,
-    pub subscriptions: u64,
-}
-
-/// Workshop collections of a game (most popular or by search text).
-pub async fn ws_collections(c: &SteamClient, appid: u32, text: &str) -> Result<Vec<WsCollection>, String> {
-    let mut params = vec![
-        ("appid", appid.to_string()),
-        ("creator_appid", appid.to_string()),
-        ("filetype", "1".to_string()),
-        ("numperpage", "30".to_string()),
-        ("return_previews", "true".to_string()),
-        ("return_details", "true".to_string()),
-        ("return_vote_data", "true".to_string()),
-        ("return_children", "true".to_string()),
-        ("return_short_description", "true".to_string()),
-        ("query_type", if text.trim().is_empty() { "0" } else { "12" }.to_string()),
-    ];
-    if !text.trim().is_empty() {
-        params.push(("search_text", text.trim().to_string()));
-    }
-    let v = webapi::get(c, "IPublishedFileService/QueryFiles/v1", &params).await?;
-    Ok(v["publishedfiledetails"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|f| WsCollection {
-            id: num(&f["publishedfileid"]),
-            title: f["title"].as_str().unwrap_or("").to_string(),
-            preview: f["preview_url"].as_str().unwrap_or("").to_string(),
-            items: f["children"].as_array().map_or(num(&f["num_children"]) as u32, |a| a.len() as u32),
-            subscriptions: num(&f["followers"]).max(num(&f["lifetime_followers"])),
-        })
-        .collect())
-}
+// ---------- Workshop: votes, favorites ----------
 
 /// Vote on a mod (like the thumbs up/down buttons on the mod page).
 pub async fn ws_vote(c: &SteamClient, id: u64, up: bool) -> Result<(), String> {
@@ -452,7 +510,7 @@ mod tests {
         assert_eq!(v[0].followers, 20);
     }
 
-    /// Read only: curators, Workshop collections, cart, awards.
+    /// Read only: curators, cart, awards.
     #[test]
     #[ignore]
     fn actions_read_live() {
@@ -463,13 +521,8 @@ mod tests {
             for c in cur.iter().take(3) {
                 println!("  {} [{}] {}", c.name, c.state, c.blurb.chars().take(60).collect::<String>());
             }
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let colls = super::ws_collections(&c, 550, "").await.unwrap();
-            println!("L4D2 collections: {}", colls.len());
-            if let Some(f) = colls.first() {
-                println!("  \"{}\": mods {}, subscribers {}, image {}", f.title, f.items, f.subscriptions, !f.preview.is_empty());
-            }
             match super::cart_get(&c, "UA").await {
                 Ok(cart) => println!("cart: lines {}, total {}", cart.lines.len(), cart.total),
                 Err(e) => println!("cart: error {e}"),
@@ -491,31 +544,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod dump {
-    /// Read only: which fields Steam returns for a Workshop collection.
-    #[test]
-    #[ignore]
-    fn collection_fields_live() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
-            c.restore_session().await.unwrap();
-            let v = crate::webapi::get(
-                &c,
-                "IPublishedFileService/QueryFiles/v1",
-                &[("appid", "550".into()), ("filetype", "1".into()), ("numperpage", "2".into()), ("return_previews", "true".into()), ("return_vote_data", "true".into()), ("query_type", "0".into())],
-            )
-            .await
-            .unwrap();
-            let f = &v["publishedfiledetails"][0];
-            let keys: Vec<String> = f.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-            println!("keys: {keys:?}");
-            println!("subscriptions={} lifetime={} preview_url={} file_url={}", f["subscriptions"], f["lifetime_subscriptions"], f["preview_url"], f["file_url"]);
-        });
-    }
-}
-
-#[cfg(test)]
 mod cart_dump {
     /// Read only: raw cart response.
     #[test]
@@ -523,13 +551,13 @@ mod cart_dump {
     fn cart_raw_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             for cc in ["UA", "US"] {
                 let v = crate::webapi::get(&c, "IAccountCartService/GetCart/v1", &[("user_country", cc.into())]).await;
                 println!("{cc}: {}", v.map(|v| v.to_string().chars().take(700).collect::<String>()).unwrap_or_else(|e| e));
             }
-            let w = crate::webapi::get(&c, "IWishlistService/GetWishlist/v1", &[("steamid", c.my_steam_id().unwrap().to_string())]).await;
+            let w = crate::webapi::get(&c, "IWishlistService/GetWishlist/v1", &[("steamid", c.steam_id().unwrap().to_string())]).await;
             let w = w.unwrap(); let items = w["items"].as_array().unwrap(); let mut ranked: Vec<(u64,u64)> = items.iter().map(|i| (i["priority"].as_u64().unwrap_or(0), i["appid"].as_u64().unwrap_or(0))).filter(|p| p.0 > 0).collect(); ranked.sort(); println!("wishlist: total {}, with priority {}, first {:?}", items.len(), ranked.len(), ranked.iter().take(5).collect::<Vec<_>>());
         });
     }
@@ -543,9 +571,9 @@ mod cart_live {
     fn cart_add_remove_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
-            let me = c.my_steam_id().unwrap();
+            let me = c.steam_id().unwrap();
             let wl = crate::store::wishlist_ranked(&c, me).await.unwrap();
             println!("wishlist in Steam order, first: {:?}", wl.iter().take(3).collect::<Vec<_>>());
             let mut pkg = None;

@@ -180,7 +180,7 @@ impl LauncherApp {
                 if net.install.as_ref().is_some_and(|i| i.active()) {
                     ui.weak(tr!("Сейчас качается другая игра - эта встанет в очередь.", "Another game is downloading now - this one will be queued."));
                 }
-                // The game language, as Steam offers it (Aurelia install_preview): asked once per game.
+                // The game language, as Steam offers it: asked once per game.
                 if net.account.is_some() && !crate::custom::is_custom(appid) {
                     if !net.install_langs.contains_key(&appid) && self.lang_asked.insert(appid) {
                         let _ = self.tx.send(Cmd::InstallPreview(appid));
@@ -202,8 +202,7 @@ impl LauncherApp {
                                     .clone()
                                     .filter(|(a, _)| *a == appid)
                                     .map(|(_, l)| l)
-                                    .or_else(|| default.clone())
-                                    .unwrap_or_else(|| "english".into());
+                                    .unwrap_or_else(|| default.clone());
                                 egui::ComboBox::from_id_salt(("install_lang", appid)).selected_text(steam_language_name(&pick)).height(300.0).show_ui(ui, |ui| {
                                     for l in langs {
                                         ui.selectable_value(&mut pick, l.clone(), steam_language_name(l));

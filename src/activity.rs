@@ -3,9 +3,8 @@
 //! At the top - games popular among friends.
 
 use crate::net::{Cmd, NetState};
-use crate::theme::QuietImage;
 use crate::{webapi, LauncherApp};
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 use eframe::egui;
 use std::collections::HashMap;
 
@@ -97,6 +96,10 @@ pub struct ActivityUi {
     /// 0 - activity feed, 1 - what they played.
     pub tab: u8,
     pub feed_asked: bool,
+    /// The status being written, the game it is about, the one being sent.
+    status: String,
+    status_app: u32,
+    sent: Option<String>,
 }
 
 fn hours(min: u32) -> String {
@@ -123,6 +126,43 @@ impl LauncherApp {
         let _ = self.tx.send(Cmd::Activity(friends));
     }
 
+    /// "Post a status to your friends...": the text and the game it is about.
+    fn status_box(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        let u = &mut self.activity_ui;
+        crate::theme::block(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let rows = if u.status.is_empty() { 1 } else { 3 };
+            ui.add(egui::TextEdit::multiline(&mut u.status).hint_text(tr!("Напишите статус для друзей", "Post a status to your friends")).margin(egui::Margin::symmetric(8.0, 7.0)).desired_rows(rows).desired_width(f32::INFINITY));
+            if !u.status.trim().is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(tr!("Об игре:", "About a game:")).size(12.5).color(crate::theme::WEAK));
+                    let mut games: Vec<(u32, String)> = net.owned.iter().map(|g| (g.app_id, g.name.clone())).collect();
+                    let name = games.iter().find(|g| g.0 == u.status_app).map_or(tr!("без игры", "none").to_string(), |g| g.1.clone());
+                    egui::ComboBox::from_id_salt("status_game").width(220.0).truncate().selected_text(name).show_ui(ui, |ui| {
+                        games.sort_by_key(|g| g.1.to_lowercase());
+                        ui.selectable_value(&mut u.status_app, 0, tr!("без игры", "none"));
+                        for (id, n) in games {
+                            ui.selectable_value(&mut u.status_app, id, n);
+                        }
+                    });
+                    if crate::exp::button(ui, tr!("Опубликовать", "Post status")).clicked() {
+                        let text = std::mem::take(&mut u.status).trim().to_string();
+                        u.sent = Some(text.clone());
+                        let _ = self.tx.send(Cmd::PostStatus(text, u.status_app));
+                    }
+                });
+            }
+            if let Some(Err(e)) = &net.status_posted {
+                // The text comes back: it is not lost with the refusal.
+                if let Some(t) = u.sent.take().filter(|_| u.status.is_empty()) {
+                    u.status = t;
+                }
+                ui.label(egui::RichText::new(e).size(12.0).color(crate::theme::WARN));
+            }
+        });
+        ui.add_space(8.0);
+    }
+
     /// "Activity feed" tab in "Activity".
     fn feed_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         if !self.activity_ui.feed_asked && net.account.is_some() {
@@ -130,6 +170,7 @@ impl LauncherApp {
             let _ = self.tx.send(Cmd::Feed { start: 0 });
         }
 
+        self.status_box(ui, net);
         let page = match &net.feed {
             None => {
                 crate::spin::spinner(ui);
@@ -160,11 +201,8 @@ impl LauncherApp {
                     ui.set_width(w - 16.0);
                     ui.horizontal_top(|ui| {
                         let (a, who) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::click());
-                        ui.painter().rect_filled(a, 0.0, crate::theme::SIDEBAR());
-                        if !e.avatar.is_empty() {
-                            egui::Image::new(e.avatar.as_str()).paint_quiet(ui, a);
-                        }
                         let person = net.roster.read().unwrap().values().find(|f| f.avatar_hash.as_ref().is_some_and(|h| e.avatar.contains(h.as_str()))).map(|f| f.steam_id);
+                        crate::looks::person(ui, a, person.unwrap_or(0), &e.avatar);
                         if person.is_some() && who.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             open_person = person;
                         }
@@ -347,10 +385,10 @@ mod tests {
     fn activity_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
-            let friends = c.collect_friends(std::time::Duration::from_secs(5)).await.unwrap();
-            let ids: Vec<(u64, String)> = friends.iter().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).map(|f| (f.steam_id, String::new())).collect();
+            let friends = crate::net::livetests::live::friends(&c).await;
+            let ids: Vec<(u64, String)> = friends.iter().map(|f| (f.steam_id, String::new())).collect();
             let n = ids.len();
             let v = load(&c, ids).await.unwrap();
             println!("friends {n}, played in 2 weeks {}, popular games {}", v.len(), popular(&v).len());

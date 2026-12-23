@@ -135,56 +135,13 @@ mod tests {
     fn latest_versions_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let (latest, buildid) = c.latest_depot_versions(70, "public").await.unwrap();
             println!("buildid {buildid:?}");
             let path = std::path::Path::new(r"C:\Program Files (x86)\Steam\steamapps\appmanifest_70.acf");
             for (d, m) in crate::local::installed_depots(path) {
                 println!("depot {d}: installed {m}, latest {:?}", latest.get(&d));
-            }
-        });
-    }
-}
-
-#[cfg(test)]
-mod names_test {
-    /// Live test (read only): Half-Life depot names.
-    #[test]
-    #[ignore]
-    fn depot_names_live() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
-            c.restore_session().await.unwrap();
-            let d = c.depot_descriptions(70).await.unwrap();
-            let mut v: Vec<_> = d.into_iter().collect();
-            v.sort_by_key(|x| x.0);
-            for (id, info) in v {
-                println!("depot {id} {info:?}");
-            }
-        });
-    }
-}
-
-#[cfg(test)]
-mod branches_test {
-    /// Live test (read only): private branches of installed games.
-    #[test]
-    #[ignore]
-    fn private_branches_live() {
-        let ids = [10u32, 100, 1002300, 105600, 1294760, 130, 1427890, 1451940, 1540210, 206440, 223710, 2280, 250820, 282800, 338300, 354240, 3590, 3620, 368570, 38130, 388080, 438100, 50, 550, 555160, 597170, 620980, 629520, 70, 702050, 823500];
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
-            c.restore_session().await.unwrap();
-            for id in ids {
-                if let Ok(b) = c.branches_detailed(id).await {
-                    let p: Vec<_> = b.iter().map(|x| format!("{} ({:?})", x.0, x.1)).collect();
-                    if !p.is_empty() {
-                        println!("app {id}: {}", p.join(", "));
-                    }
-                }
             }
         });
     }

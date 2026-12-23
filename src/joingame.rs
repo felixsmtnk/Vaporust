@@ -3,7 +3,7 @@
 //! joining goes through the real Steam (a steam:// command after the hidden Steam starts), the
 //! server info is Valve's server query (A2S_INFO over UDP), as Steam's server info window asks it.
 
-use aurelia::steam_client::JoinInfo;
+use steam::steam_client::JoinInfo;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,7 @@ pub fn query_addr(j: &JoinInfo) -> Option<String> {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ServerInfo {
+    pub appid: u32,
     pub name: String,
     pub map: String,
     pub game: String,
@@ -92,6 +93,7 @@ pub fn parse(b: &[u8]) -> Result<ServerInfo, String> {
     // app id (2 bytes), players, max, bots, type, os, visibility, vac
     let at = i + 2;
     Ok(ServerInfo {
+        appid: u32::from(byte(i)) | u32::from(byte(i + 1)) << 8,
         name,
         map,
         game,

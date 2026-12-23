@@ -6,6 +6,7 @@ mod http;
 mod util;
 mod viewer;
 mod hub;
+mod reviewpage;
 mod route;
 mod person;
 mod profilelook;
@@ -27,13 +28,19 @@ mod libside;
 mod queue;
 mod rows;
 mod community;
+mod forum;
 #[cfg(all(windows, target_arch = "x86"))]
 mod compat32;
 mod covers;
 mod effects;
 mod groupchat;
 mod errlog;
+mod gamecopy;
 mod gamemisc;
+mod gameshots;
+mod helpdocs;
+mod servers;
+mod smallmode;
 mod export;
 mod family;
 mod feed;
@@ -62,11 +69,17 @@ mod invent;
 mod invwin;
 mod exp;
 mod lite;
+mod looks;
 mod market;
+mod marketui;
 mod loginui;
 mod restore;
 mod logo;
 mod launchopts;
+mod libfacts;
+mod steamprefs;
+mod history;
+mod bulk;
 mod libview;
 mod local;
 mod net;
@@ -106,6 +119,8 @@ mod storage;
 mod support;
 mod store;
 mod storeextra;
+mod storepage;
+mod storesearch;
 mod spin;
 mod storewin;
 mod tour;
@@ -130,6 +145,7 @@ mod uninstall;
 mod wallet;
 mod updater;
 mod webapi;
+mod workshop;
 mod workshopui;
 
 /// What is shown in the center of the main window.
@@ -154,6 +170,8 @@ pub enum View {
     Community,
     /// The community home page: content of all games.
     Hub,
+    /// Discussions: the forums of Steam and of games.
+    Forums,
     /// Badges, reviews, friends... of one person.
     Person,
     Groups,
@@ -169,6 +187,12 @@ pub enum View {
     Music,
     /// Steam Support requests.
     Support,
+    /// Legal documents and the system information.
+    Help,
+    /// "View -> Game Servers".
+    Servers,
+    /// Purchase history of the account.
+    History,
     /// A plugin page (pluginhost.rs).
     Plugin,
 }
@@ -203,7 +227,7 @@ struct Row {
     installed: bool,
     /// Fully installed, playable.
     ready: bool,
-    /// Needs an update (by Steam's mark or a check via Aurelia).
+    /// Needs an update (by Steam's mark or our check).
     needs_update: bool,
     playtime_min: Option<u32>,
     /// Size on disk, bytes (0 - not installed).
@@ -268,7 +292,7 @@ struct LauncherApp {
     stash_check: Option<std::time::Instant>,
     freeze_webhelper: bool,
 
-    // Network (Aurelia)
+    // Network
     net: Shared,
     /// Copy of the network state for frames and the change number it was taken at.
     net_snap: NetState,
@@ -300,7 +324,6 @@ struct LauncherApp {
     /// The "Custom artwork" window: (appid, name).
     pub(crate) art_edit: Option<(u32, String)>,
     pub(crate) support: crate::support::SupportUi,
-    pub(crate) trailer: Option<crate::trailer::TrailerWin>,
     pub(crate) plugin_host: crate::pluginhost::Host,
     /// Big Picture (full screen for a controller).
     pub(crate) bp: bigpicture::BigPicture,
@@ -315,7 +338,6 @@ struct LauncherApp {
     run_check: Option<std::time::Instant>,
     /// "My licenses": search; wallet history already requested.
     lic_filter: String,
-    wallet_asked: bool,
     /// The startup section is already chosen.
     start_applied: bool,
     /// Scale that Vaporust set itself (otherwise it was changed with Ctrl+plus/minus).
@@ -339,6 +361,8 @@ struct LauncherApp {
     filter: String,
     /// Genre filter (store tag) and a flag that game details were already requested.
     genre: Option<String>,
+    /// The filter panel of the library: type, players, features.
+    pub(crate) want: libfacts::Want,
     genre_asked: bool,
     /// Interface language of the previous frame (true - English): on a change the cached Steam texts are dropped.
     lang_seen: Option<&'static str>,
@@ -379,6 +403,7 @@ struct LauncherApp {
     covers: covers::Covers,
     /// Workshop search on the game page.
     ws_ui: workshopui::WsUi,
+    shops_ui: workshopui::ShopsUi,
     /// Open Workshop window: (appid, game name).
     ws_open: Option<(u32, String)>,
     /// "Screenshots" section (open while Some).
@@ -405,6 +430,19 @@ struct LauncherApp {
     edit_ui: profileedit::EditUi,
     cart_ui: cartui::CartUi,
     music: music::Music,
+    pub(crate) backup_ui: gamecopy::Ui,
+    pub(crate) help_ui: helpdocs::Ui,
+    pub(crate) servers_ui: servers::Ui,
+    /// Small mode: a narrow window with the game list only.
+    pub(crate) small: Option<smallmode::Small>,
+    /// Name of the graphics card (for "System Information").
+    pub(crate) gpu_name: String,
+    /// "Redeem a Steam Wallet Code...": the typed code.
+    pub(crate) wallet_input: Option<String>,
+    pub(crate) history_ui: history::Ui,
+    pub(crate) bulk: bulk::Bulk,
+    /// A tag typed to hide it in the store.
+    pub(crate) tag_input: String,
     /// Install confirmation on double click: (appid, name).
     install_ask: Option<(u32, String)>,
     /// Games whose install languages were asked (the "Install game" window).
@@ -424,7 +462,9 @@ struct LauncherApp {
     shot_comments: Option<shotcomments::ShotComments>,
     /// Game "Community" tab.
     community_ui: community::CommunityUi,
+    forums_ui: forum::ForumsUi,
     hub_ui: hub::HubUi,
+    review_comments: comments::CommentsUi,
     person_ui: person::PersonUi,
     /// "Group chats" tab.
     groups_ui: groupchat::GroupsUi,
@@ -477,7 +517,7 @@ struct LauncherApp {
     offline_retry: Option<std::time::Instant>,
     /// Notifications about friends, discounts and downloads.
     notices: notices::Notices,
-    /// Speed limit sent to Aurelia (KB/s).
+    /// Speed limit sent to the network thread (KB/s).
     sent_limit: Option<u64>,
     install_note: String,
     /// The operation shown when the last download was started: its result is not the new download's.
@@ -503,6 +543,10 @@ impl LauncherApp {
         // title bar on top (a black bar, the mouse misses). There the normal Windows frame is the
         // default; checked once, then it is the user's choice in "Settings -> Window".
         let mut saved = saved;
+        let gpu_name = cc.gl.as_ref().map_or(String::new(), |gl| {
+            use eframe::glow::HasContext;
+            unsafe { gl.get_parameter_string(eframe::glow::RENDERER) }
+        });
         if !saved.frame_checked {
             // Without OpenGL it cannot be checked - we will try on the next run.
             if let Some(gl) = cc.gl.as_ref() {
@@ -546,14 +590,18 @@ impl LauncherApp {
             if let Ok(h) = cc.window_handle() {
                 if let RawWindowHandle::Win32(w) = h.as_raw() {
                     notify::init(w.hwnd.get());
+                    tour::keep_hidden();
                     icons::set_taskbar_icon(w.hwnd.get());
                 }
             }
         }
         popup::set_sound(saved.notify_sound);
+        popup::sound::choose(saved.notify_voice as usize);
         popup::init(&cc.egui_ctx);
         tray::set_close_to_tray(saved.close_to_tray);
-        tray::start();
+        if !tour::hidden() {
+            tray::start();
+        }
 
         let mut app = Self {
             steam: None,
@@ -604,7 +652,6 @@ impl LauncherApp {
             note_edit: None,
             art_edit: None,
             support: Default::default(),
-            trailer: None,
             plugin_host: Default::default(),
             bp: Default::default(),
             bp_started: false,
@@ -613,7 +660,6 @@ impl LauncherApp {
             quit_ok: false,
             run_check: None,
             lic_filter: String::new(),
-            wallet_asked: false,
             start_applied: false,
             zoom_applied: 1.0,
             min_ppp_sent: 0.0,
@@ -626,6 +672,7 @@ impl LauncherApp {
             tx,
             filter: String::new(),
             genre: None,
+            want: Default::default(),
             genre_asked: false,
             lang_seen: None,
             account_seen: None,
@@ -661,6 +708,7 @@ impl LauncherApp {
             covers: covers::Covers::new(ctx, local::find_steam().map(|s| s.dir)),
             social_ui: Default::default(),
             ws_ui: Default::default(),
+            shops_ui: Default::default(),
             ws_open: None,
             shots_win: None,
             storage_win: None,
@@ -677,6 +725,15 @@ impl LauncherApp {
             edit_ui: Default::default(),
             cart_ui: Default::default(),
             music: Default::default(),
+            backup_ui: Default::default(),
+            help_ui: Default::default(),
+            servers_ui: Default::default(),
+            small: None,
+            gpu_name,
+            wallet_input: None,
+            history_ui: Default::default(),
+            bulk: Default::default(),
+            tag_input: String::new(),
             install_ask: None,
             lang_asked: Default::default(),
             lang_pick: None,
@@ -689,7 +746,9 @@ impl LauncherApp {
             stats_ui: Default::default(),
             shot_comments: None,
             community_ui: Default::default(),
+            forums_ui: Default::default(),
             hub_ui: Default::default(),
+            review_comments: Default::default(),
             person_ui: Default::default(),
             groups_ui: Default::default(),
             start_hidden: autostart::started_in_tray(),
@@ -826,7 +885,13 @@ impl LauncherApp {
             View::Workshop => self.workshop_contents(ui, net),
             View::Settings => self.settings_contents(ui, net),
             View::Screenshots => self.shots_contents(ui, net),
-            View::Storage => self.storage_contents(ui),
+            View::Storage => {
+                if self.storage_win.is_none() {
+                    self.open_storage();
+                }
+                self.bulk_bar(ui, net);
+                self.storage_contents(ui);
+            }
             View::News => {
                 // A news item opened from the library or a game page is not a store page.
                 if self.news_ui.reader.is_none() {
@@ -846,6 +911,7 @@ impl LauncherApp {
             View::Stats => self.stats_contents(ui, net),
             View::Community => self.community_contents(ui, net),
             View::Hub => self.hub_contents(ui, net),
+            View::Forums => self.forums_contents(ui, net),
             View::Person => self.person_contents(ui, net),
             View::Groups => self.groups_contents(ui, net),
             View::Group => self.group_contents(ui, net),
@@ -858,6 +924,9 @@ impl LauncherApp {
             }
             View::Music => self.music_contents(ui),
             View::Support => self.support_contents(ui, net),
+            View::Help => self.help_contents(ui, net),
+            View::Servers => self.servers_contents(ui, net),
+            View::History => self.history_contents(ui, net),
             View::Plugin => self.plugin_page_contents(ui, net),
             View::Profile => self.profile_contents(ui, net),
             View::Friends => self.friends_page_contents(ui, net),
@@ -951,6 +1020,28 @@ impl LauncherApp {
                         s.message.clear();
                     }
                     None => {}
+                }
+            });
+        } else if net.offline && net.stay_offline {
+            // "Go offline" was chosen: nothing is wrong, so no warning colour and no reconnecting.
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if nav::top_item(ui, self.view == View::Library, tr!("БИБЛИОТЕКА", "LIBRARY")).clicked() {
+                    self.view = View::Library;
+                    self.lib_page = None;
+                }
+                if nav::top_item(ui, self.view == View::Settings, tr!("НАСТРОЙКИ", "SETTINGS")).clicked() {
+                    self.view = View::Settings;
+                }
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(tr!("Автономный режим", "Offline mode")).color(theme::WEAK)).on_hover_text(tr!(
+                    "Установленные игры запускаются без сети. Друзья, магазин и загрузки ждут выхода в сеть.",
+                    "Installed games start without the network. Friends, the store and downloads wait until you go online."
+                ));
+                if net.busy {
+                    crate::spin::spinner(ui);
+                } else if crate::theme::accent_button(ui, tr!("Выйти в сеть", "Go online")).clicked() {
+                    self.go_online();
                 }
             });
         } else if net.offline {
@@ -1186,7 +1277,7 @@ pub(crate) fn draw_seg(ui: &mut egui::Ui, seg: chatfmt::Seg, anims: &mut anim::C
                 .show(ui, &chatfmt::sticker_url(&name), egui::vec2(128.0, 128.0))
                 .on_hover_text(trf!("Стикер: {name}", "Sticker: {name}"));
         }
-        Seg::Image { url, .. } if !chatfmt::trusted_image(&url) && !chatwin::image_revealed(&url) => {
+        Seg::Image { url, .. } if !(chatfmt::trusted_image(&url) && chatwin::PICTURES.load(Ordering::Relaxed)) && !chatwin::image_revealed(&url) => {
             // Not a Steam site: do not load it by ourselves (the sender would see our IP address).
             let host = chatfmt::host_of(&url);
             ui.horizontal_wrapped(|ui| {
@@ -1333,12 +1424,21 @@ impl eframe::App for LauncherApp {
         }
         crate::exp::set(self.settings.experimental);
         crate::lite::set(self.settings.light_mode);
-        // The chosen price region before any page asks for prices (otherwise Steam decides by the address).
-        if let Some(cc) = &self.settings.store_country {
-            let store = self.net.lock().unwrap().store.clone();
-            let mut st = store.lock().unwrap();
-            if st.country.is_empty() {
-                st.country = cc.clone();
+        // The price region chosen for this account, before the pages ask for prices.
+        if !self.settings.store_countries.is_empty() {
+            let (me, store) = {
+                let net = self.net.lock().unwrap();
+                (net.my_id, net.store.clone())
+            };
+            if let Some(cc) = me.and_then(|id| self.settings.store_countries.get(&id)) {
+                let mut st = store.lock().unwrap();
+                if st.country != *cc {
+                    let late = !st.country.is_empty();
+                    st.country = cc.clone();
+                    if late {
+                        st.forget_texts();
+                    }
+                }
             }
         }
         crate::lang::set_code(crate::lang::resolve(&self.settings.language));
@@ -1380,7 +1480,7 @@ impl eframe::App for LauncherApp {
         // Window size and position from the previous run (before going to the tray on autostart).
         if !self.window_placed && notify::main_hwnd() != 0 {
             self.window_placed = true;
-            if let Some(p) = self.settings.window.filter(|_| self.settings.remember_window) {
+            if let Some(p) = self.settings.window.filter(|_| self.settings.remember_window && !tour::hidden()) {
                 // Started into the tray (--tray): not maximized, or eframe would unfold it on the screen.
                 if winpos::apply(p) && !self.start_hidden {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
@@ -1418,6 +1518,9 @@ impl eframe::App for LauncherApp {
             tray::show_main();
             self.quit_ask = true;
         }
+        tour::keep_hidden();
+        chatwin::ROOM_EFFECTS.store(self.settings.room_effects, Ordering::Relaxed);
+        chatwin::PICTURES.store(self.settings.chat_pictures, Ordering::Relaxed);
         viewer::tick(ctx);
         if crate::exp::ask_window(ctx) {
             self.settings.experimental = true;
@@ -1488,7 +1591,7 @@ impl eframe::App for LauncherApp {
         } else if !self.persona_sent {
             self.persona_sent = true;
             let _ = self.tx.send(Cmd::SetPersona(self.settings.persona));
-            self.send_aurelia_config();
+            self.send_net_config();
             // Own room effects: right away from the saved list, a fresh one from the inventory in the background.
             if net.chat_effects.is_none() {
                 self.net.lock().unwrap().chat_effects = Some(self.settings.chat_effects.clone());
@@ -1503,7 +1606,7 @@ impl eframe::App for LauncherApp {
             self.updates_checked = false;
         } else if !self.updates_checked && !self.games.is_empty() {
             self.updates_checked = true;
-            let list = self.games.iter().filter(|g| g.ready).map(|g| (g.appid, g.dir.clone())).collect();
+            let list = self.games.iter().filter(|g| g.ready).map(local::appmanifest_path).collect();
             let _ = self.tx.send(Cmd::CheckUpdates(list));
         }
         // Pinned versions: launch after preparation, rollback, outdated masking.
@@ -1551,14 +1654,18 @@ impl eframe::App for LauncherApp {
             let drag_id = egui::Id::new("vaporust_top_drag");
             let top = egui::TopBottomPanel::top("account").frame(top_frame).show_separator_line(false).show(ctx, |ui| {
                 winframe::drag_behind(ui, drag_id);
-                self.title_rows(ui, &net);
+                if self.small.is_some() {
+                    self.small_title(ui, &net);
+                } else {
+                    self.title_rows(ui, &net);
+                }
             });
             winframe::remember_drag(ctx, drag_id, top.response.rect);
             self.update_banner(ctx);
 
             let bottom_frame = egui::Frame::none().fill(theme::TOP());
             // No bottom bar on the login page and in the first-run wizard: only the card is there.
-            let bottom_bar = !(self.login_screen(&net) || self.wizard_active(&net));
+            let bottom_bar = !(self.login_screen(&net) || self.wizard_active(&net)) && self.small.is_none();
             egui::TopBottomPanel::bottom("status").frame(bottom_frame).exact_height(34.0).show_separator_line(false).show_animated(ctx, bottom_bar, |ui| {
                 // A thin light line on top, as the inset border of the Steam bottom bar.
                 let bar = ui.max_rect();
@@ -1605,7 +1712,7 @@ impl eframe::App for LauncherApp {
                 self.downloads_button(ui, bar, &net);
             });
 
-            if net.account.is_some() && self.show_friends && !self.settings.games_only && !self.settings.friends_window {
+            if net.account.is_some() && self.small.is_none() && self.show_friends && !self.settings.games_only && !self.settings.friends_window {
                 egui::SidePanel::right("friends")
                     .resizable(true)
                     .default_width(230.0)
@@ -1637,6 +1744,7 @@ impl eframe::App for LauncherApp {
                 update_via_steam: self.settings.update_via_steam,
                 running: local::RUNNING.lock().unwrap().as_ref().map(|r| r.0),
                 status_app: self.status_app,
+                cover_size: self.settings.cover_size,
                 status: &status_text,
             };
             let mut side_action = None;
@@ -1644,7 +1752,11 @@ impl eframe::App for LauncherApp {
             let table_mode = self.settings.view == settings::View::List || !self.settings.covers;
             let login_screen = self.login_screen(&net);
             let wizard = !login_screen && self.wizard_active(&net);
-            if self.view == View::Library && !table_mode && !login_screen && !wizard {
+            let small = self.small.is_some() && !login_screen && !wizard;
+            if small {
+                self.small_bottom(ctx, &rows, &vc, &mut side_action);
+            }
+            if self.view == View::Library && !table_mode && !login_screen && !wizard && !small {
                 let side = egui::Frame::none().fill(theme::SIDEBAR()).inner_margin(egui::Margin::ZERO);
                 egui::SidePanel::left("games")
                     .frame(side)
@@ -1653,7 +1765,8 @@ impl eframe::App for LauncherApp {
                     .width_range(if ctx.screen_rect().width() < 900.0 { 170.0..=200.0 } else { 180.0..=420.0 })
                     .show(ctx, |ui| side_action = self.library_sidebar(ui, &net, &rows, &vc));
             }
-            egui::CentralPanel::default().show(ctx, |ui| {
+            let page_frame = if small { egui::Frame::none().fill(theme::SIDEBAR()) } else { egui::Frame::central_panel(&ctx.style()) };
+            egui::CentralPanel::default().frame(page_frame).show(ctx, |ui| {
                 // Store, inventory, Workshop - instead of the library, in the same window.
                 // Each page (and each game) has its own scroll: otherwise a new page opened
                 // at the position the previous one was scrolled to (egui tells scroll areas apart by id).
@@ -1684,7 +1797,9 @@ impl eframe::App for LauncherApp {
                 if page_row.is_some() && table_mode && crate::theme::text_link(ui, tr!("< Все игры", "< All games")).clicked() {
                     self.lib_page = None;
                 }
-                let action = if let Some(r) = &page_row {
+                let action = if small {
+                    self.small_list(ui, &net, &rows, &vc)
+                } else if let Some(r) = &page_row {
                     // Game page: news and player count from store data, achievements from the network.
                     let store = net.store.lock().unwrap();
                     let ex = store.extras.get(&r.appid);
@@ -1726,7 +1841,7 @@ impl eframe::App for LauncherApp {
                         libview::list(ui, &rows, &vc, &self.covers, &mut self.settings.sort, self.settings.covers)
                     } else {
                         // The home shelves - on "All games" without a search or genre, as in Steam.
-                        let home = self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none();
+                        let home = self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none() && !self.want.any();
                         let (shelves, kinds) = if home {
                             let map = self.row_map(&net);
                             let shelves: Vec<libview::Shelf> = self
@@ -1757,6 +1872,10 @@ impl eframe::App for LauncherApp {
                         let _ = self.tx.send(Cmd::Store(store::StoreCmd::Details(vec![p])));
                         // Game DLC (what is owned) - for the page.
                         let _ = self.tx.send(Cmd::PageDlc(p));
+                        // The trading cards of the game; the list of all badges comes at once.
+                        if net.badges.is_none() && !lite::on() && net.store.lock().unwrap().first_ask("badges for pages") {
+                            let _ = self.tx.send(Cmd::Badges);
+                        }
                     }
                 } else {
                     self.page_loaded = None;
@@ -1784,6 +1903,27 @@ impl eframe::App for LauncherApp {
                     Some(libview::Action::Workshop(appid, name)) => self.open_workshop(appid, name, ctrl),
                     Some(libview::Action::Community(appid, name)) => self.open_community(appid, name),
                     Some(libview::Action::Shots(appid)) => self.open_shots(Some(appid)),
+                    Some(libview::Action::Backup(appid)) => self.backup_game(appid),
+                    Some(libview::Action::Private(appid, on)) => self.set_private(appid, on),
+                    Some(libview::Action::Hub(appid, name, tab)) => {
+                        self.open_community(appid, name);
+                        self.community_ui.tab = tab;
+                    }
+                    Some(libview::Action::HubFeed(appid)) => {
+                        let key = hub::Key { app: appid, sub: 1, order: "trend" };
+                        let mut s = self.net.lock().unwrap();
+                        if s.hub.key != key {
+                            s.hub = Arc::new(hub::Feed { key: key.clone(), busy: true, ..Default::default() });
+                            drop(s);
+                            let _ = self.tx.send(Cmd::Hub { key, more: false });
+                        }
+                    }
+                    Some(libview::Action::Badges) => self.open_badges(),
+                    Some(libview::Action::Points) => self.open_points(),
+                    Some(libview::Action::Market) => self.open_market(),
+                    Some(libview::Action::Status(appid, text)) => {
+                        let _ = self.tx.send(Cmd::PostStatus(text, appid));
+                    }
                     Some(libview::Action::Folder(appid)) => {
                         if let Some(g) = self.games.iter().find(|g| g.appid == appid) {
                             local::open_folder(&g.dir);
@@ -1845,12 +1985,15 @@ impl eframe::App for LauncherApp {
         self.popups_ui(ctx);
         self.custom_tick(ctx);
         self.uninstall_dialog(ctx, &net);
+        self.bulk_tick(ctx, &net);
         self.note_dialog(ctx);
         self.art_dialog(ctx);
         self.shot_delete_dialog(ctx);
         self.shot_caption_dialog(ctx);
-        crate::trailer::set_in_app(self.settings.trailer_in_app);
-        crate::trailer::tick(ctx, &mut self.trailer, &mut self.settings.trailer_volume);
+        crate::trailer::tick(ctx, &mut self.settings);
+        for c in looks::tick(ctx, self.settings.profile_videos, net.account.is_some()) {
+            let _ = self.tx.send(c);
+        }
         self.group_leave_dialog(ctx);
         editmenu::tick(ctx);
         // A Store link card clicked in the chat: the game's page in the store.
@@ -1870,6 +2013,7 @@ impl eframe::App for LauncherApp {
                 .map(|i| (i.name.clone(), i.done as f32 / i.total as f32)),
         );
         self.zoom_tick(ctx);
+        self.small_tick(ctx);
         // Startup section (the "Open on startup" setting).
         if !self.start_applied {
             self.start_applied = true;
@@ -1908,6 +2052,9 @@ impl eframe::App for LauncherApp {
             let ids: Vec<u32> = self.row_map(&net).keys().copied().filter(|id| *id < crate::custom::BASE).collect();
             let _ = self.tx.send(Cmd::Store(store::StoreCmd::Details(ids)));
         }
+        if self.facts_used() {
+            self.ask_facts(&net);
+        }
         if self.smart_edit.open {
             let genres = self.known_genres(&net);
             self.smart_dialog(ctx, &genres);
@@ -1915,6 +2062,8 @@ impl eframe::App for LauncherApp {
         self.accounts_window(ctx, &net);
         self.install_ask_dialog(ctx, &net);
         self.key_window(ctx, &net);
+        self.wallet_window(ctx, &net);
+        self.backup_window(ctx, &net);
         self.shot_comments_window(ctx, &net);
         self.workshop_window(ctx, &net);
         // In the "Friends & Chat" window the chat is drawn beside the friends list (friends_window).
@@ -1963,6 +2112,8 @@ fn main() -> eframe::Result<()> {
         std::thread::sleep(std::time::Duration::from_secs(15));
         updater::confirm_update();
     });
+    // The screenshot tour works beyond the edge of the screen: it must not disturb whoever sits at it.
+    let hidden = tour::hidden();
     let options = eframe::NativeOptions {
         persistence_path,
         viewport: egui::ViewportBuilder::default()
@@ -1974,14 +2125,20 @@ fn main() -> eframe::Result<()> {
             .with_app_id("Vaporust")
             // Own frame (winframe); the normal Windows one is enabled in settings from the first frame.
             .with_decorations(false)
-            .with_icon(icons::icon(icons::Kind::Launcher)),
+            .with_icon(icons::icon(icons::Kind::Launcher))
+            .with_active(!hidden)
+            .with_taskbar(!hidden),
         // First - a normal window in the middle; saved size and position are applied by winpos (with
         // a check that the window fits on the monitor). eframe's built-in memory is off: the window
         // opened either tiny or full screen.
         persist_window: false,
-        centered: true,
+        centered: !hidden,
         ..Default::default()
     };
+    let mut options = options;
+    if hidden {
+        options.viewport = options.viewport.with_position([-9000.0, 100.0]);
+    }
     eframe::run_native(
         concat!("Vaporust ", env!("CARGO_PKG_VERSION")),
         options,

@@ -3,7 +3,7 @@
 //! is done on the Steam site ("Authorized devices").
 
 use crate::webapi;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 
 #[derive(Clone, Debug, Default)]
 pub struct Session {
@@ -90,7 +90,7 @@ pub struct Security {
     pub email_changed: u64,
 }
 
-pub async fn security(c: &aurelia::steam_client::SteamClient) -> Result<Security, String> {
+pub async fn security(c: &steam::steam_client::SteamClient) -> Result<Security, String> {
     let d = c.guard_details().await.map_err(|e| e.to_string())?;
     Ok(Security {
         guard: d.guard,

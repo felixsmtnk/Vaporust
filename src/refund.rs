@@ -3,7 +3,7 @@
 //! since purchase and at most 2 hours played (Steam itself decides, we only give a hint).
 
 use crate::webapi;
-use aurelia::steam_client::SteamClient;
+use steam::steam_client::SteamClient;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct License {
@@ -144,7 +144,7 @@ mod tests {
     fn licenses_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let mut c = SteamClient::new().unwrap();
+            let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
             let v = load(&c).await.unwrap();
             let store = v.iter().filter(|l| l.method == "Steam Store").count();

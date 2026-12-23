@@ -10,11 +10,26 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
         Ok(()) => ok.to_string(),
         Err(e) => trf!("Не получилось: {e}", "Failed: {e}"),
     };
-    let country = {
-        let s = st.lock().unwrap().store.clone();
-        let c = s.lock().unwrap().country.clone();
-        if c.is_empty() { "US".to_string() } else { c }
+    let (store, inv) = {
+        let s = st.lock().unwrap();
+        (s.store.clone(), s.inv.clone())
     };
+    let mut country = store.lock().unwrap().country.clone();
+    // The cart is paid from the account, so its prices are in the wallet's region, whatever region
+    // was chosen for the store pages.
+    if matches!(cmd, Cmd::CartLoad | Cmd::CartAdd { .. } | Cmd::CartAddAll(_) | Cmd::CartRemove(_) | Cmd::CartFor { .. }) {
+        let known = inv.lock().unwrap().wallet.as_ref().and_then(|w| w.as_ref().ok()).map(|w| w.country.to_uppercase());
+        let wallet = match known.filter(|c| !c.is_empty()) {
+            Some(c) => c,
+            None => crate::store::wallet_country(client).await,
+        };
+        if !wallet.is_empty() {
+            country = wallet;
+        }
+    }
+    if country.is_empty() {
+        country = client.ip_country().unwrap_or_default().to_string();
+    }
     match cmd {
         Cmd::ProfileEditLoad => {
             let r = crate::profileedit::load(client).await;
@@ -94,8 +109,8 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
                 s.my_reviews.insert(appid, fresh);
             });
         }
-        Cmd::CreateTopic { appid, title, text } => {
-            let r = a::create_topic(client, appid, &title, &text).await;
+        Cmd::CreateTopic { forum, title, text } => {
+            let r = a::create_topic(client, &forum, &title, &text).await;
             upd(st, ctx, |s| {
                 s.action_msg = Some(match r {
                     Ok(url) => trf!("Тема создана: {url}", "Topic created: {url}"),
@@ -123,15 +138,42 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             let r = a::cart_add(client, packageid, &country, gift_to, bundle).await;
             let cart = a::cart_get(client, &country).await;
             upd(st, ctx, |s| {
-                s.action_msg = Some(msg(r, tr!("Добавлено в корзину.", "Added to the cart.")));
+                match r {
+                    Ok(line) => s.cart_added = Some(line),
+                    Err(e) => s.action_msg = Some(trf!("Не получилось: {e}", "Failed: {e}")),
+                }
                 s.cart = Some(cart);
             });
         }
-        Cmd::CartRemove(line) => {
-            let r = a::cart_remove(client, line, &country).await;
+        Cmd::CartAddAll(pkgs) => {
+            let r = a::cart_add_all(client, &pkgs, &country).await;
             let cart = a::cart_get(client, &country).await;
             upd(st, ctx, |s| {
-                s.action_msg = Some(msg(r, tr!("Убрано из корзины.", "Removed from the cart.")));
+                s.action_msg = Some(match r {
+                    Ok(()) => trf!("В корзине дополнений: {}", "DLC added to the cart: {}", pkgs.len()),
+                    Err(e) => trf!("Не получилось: {e}", "Failed: {e}"),
+                });
+                s.cart = Some(cart);
+            });
+        }
+        Cmd::CartRemove(lines) => {
+            let mut failed = None;
+            for line in lines {
+                if let Err(e) = a::cart_remove(client, line, &country).await {
+                    failed = Some(trf!("Не получилось: {e}", "Failed: {e}"));
+                }
+            }
+            let cart = a::cart_get(client, &country).await;
+            upd(st, ctx, |s| {
+                s.action_msg = failed;
+                s.cart = Some(cart);
+            });
+        }
+        Cmd::CartFor { line, private, gift } => {
+            let r = a::cart_for(client, line, &country, private, gift).await;
+            let cart = a::cart_get(client, &country).await;
+            upd(st, ctx, |s| {
+                s.action_msg = r.err().map(|e| trf!("Не получилось: {e}", "Failed: {e}"));
                 s.cart = Some(cart);
             });
         }
@@ -149,7 +191,7 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
         }
         Cmd::FamilyInvite { family, steamid, role } => {
             let r = a::family_invite(client, &family, steamid, role).await;
-            let me = client.my_steam_id().unwrap_or(0);
+            let me = client.steam_id().unwrap_or(0);
             let fresh = crate::family::load(client, me).await;
             upd(st, ctx, |s| {
                 s.action_msg = Some(msg(r, tr!("Приглашение в семью отправлено (Steam попросит подтвердить по почте).", "Family invitation sent (Steam asks to confirm by email).")));
@@ -187,7 +229,7 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
                 s.profile_look = Some(fresh);
             });
             // The profile page shows the new look right away.
-            if let Some(me) = client.my_steam_id() {
+            if let Some(me) = client.steam_id() {
                 let x = crate::profile_extra::load(client, me).await;
                 upd(st, ctx, |s| {
                     if let Ok(x) = x {
@@ -197,11 +239,11 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             }
         }
         Cmd::FamilyCreate(name) => {
-            let r = match client.my_steam_id() {
+            let r = match client.steam_id() {
                 Some(me) => a::family_create(client, &name, me).await,
                 None => Err(tr!("нет входа", "not logged in").into()),
             };
-            let fam = match (&r, client.my_steam_id()) {
+            let fam = match (&r, client.steam_id()) {
                 (Ok(()), Some(me)) => Some(crate::family::load(client, me).await),
                 _ => None,
             };
@@ -214,17 +256,11 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
         }
         Cmd::FamilyCancel { family, steamid } => {
             let r = a::family_cancel(client, &family, steamid).await;
-            let me = client.my_steam_id().unwrap_or(0);
+            let me = client.steam_id().unwrap_or(0);
             let fresh = crate::family::load(client, me).await;
             upd(st, ctx, |s| {
                 s.action_msg = Some(msg(r, tr!("Приглашение отменено.", "Invitation cancelled.")));
                 s.family_group = Some(fresh);
-            });
-        }
-        Cmd::WsCollections { appid, text } => {
-            let r = a::ws_collections(client, appid, &text).await;
-            upd(st, ctx, |s| {
-                s.ws_collections.insert((appid, text), r);
             });
         }
         Cmd::WsVote { id, up } => {

@@ -225,7 +225,7 @@ impl Page<'_> {
             }
             Widget::Image { url, width, height } => {
                 // A picture from any other server would carry what the plugin knows in its address.
-                if crate::chatfmt::trusted_image(url) || plugins::host_allowed(url, self.sites).is_ok() {
+                if crate::chatfmt::trusted_image(url) || plugins::site_allowed(url, self.sites).is_ok() {
                     ui.add(egui::Image::new(url.as_str()).fit_to_exact_size(egui::vec2(width.clamp(8.0, 800.0), height.clamp(8.0, 800.0))));
                 }
             }
@@ -336,6 +336,6 @@ fn chart(ui: &mut egui::Ui, kind: ChartKind, values: &[f64], labels: &[String], 
     if let Some(pos) = ui.input(|i| i.pointer.hover_pos()).filter(|q| area.contains(*q) && ui.rect_contains_pointer(rect)) {
         let i = (((pos.x - area.left()) / step) as usize).min(values.len() - 1);
         let name = labels.get(i).map(|l| format!("{l}: ")).unwrap_or_default();
-        egui::show_tooltip_text(ui.ctx(), ui.layer_id(), ui.id().with("chart_tip"), format!("{name}{}", plugins::format_number((values[i] * 100.0).round() / 100.0)));
+        egui::show_tooltip_text(ui.ctx(), ui.layer_id(), ui.id().with("chart_tip"), format!("{name}{}", (values[i] * 100.0).round() / 100.0));
     }
 }

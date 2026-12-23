@@ -1,5 +1,5 @@
 //! Multiple Steam accounts and quick switching (like "Change account" in Steam).
-//! Each account has its own Aurelia login folder (the main one uses the usual folder, others use
+//! Each account has its own login folder (the main one uses the usual folder, others use
 //! <Vaporust data>\accounts\<number>); the list is in accounts.json. Switching = restarting
 //! Vaporust with another folder; if Steam is closed and has a saved login for this account, Steam
 //! is switched to it as well (loginusers.vdf flags and AutoLoginUser in the registry, with a restore point
@@ -64,7 +64,7 @@ pub fn save(a: &Accounts) -> Result<(), String> {
     crate::util::write_atomic(&f, body.as_bytes()).map_err(|e| trf!("список аккаунтов не записан: {e}", "the account list was not written: {e}"))
 }
 
-/// At the very start of main (after portable::init): point Aurelia to the selected account's folder.
+/// At the very start of main (after portable::init): point the Steam library to the selected account's folder.
 pub fn init() {
     let a = load();
     STEAM_PENDING.store(a.steam_pending, std::sync::atomic::Ordering::Relaxed);
