@@ -78,23 +78,8 @@ fn put(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn start_menu_shortcut(target: &std::path::Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let script = "$d=[Environment]::GetFolderPath('Programs'); \
-                  $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Vaporust.lnk')); \
-                  $s.TargetPath=$env:VP_TARGET; $s.IconLocation=$env:VP_TARGET + ',0'; \
-                  $s.WorkingDirectory=(Split-Path $env:VP_TARGET); $s.Save()";
-    let out = crate::http::command(crate::util::system_exe("powershell.exe"))
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-        .env("VP_TARGET", target)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect())
-    }
+    let menu = crate::util::start_menu().ok_or("no Start menu folder")?;
+    crate::shelllink::create(&menu.join("Vaporust.lnk"), target, "", target)
 }
 
 #[cfg(windows)]

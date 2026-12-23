@@ -26,6 +26,8 @@ What went into each released version, newest first. Plans for the future are in
   Steam are not asked again, and Steam knows about those accepted in Vaporust.
 - "Install" in the store opens this window too (before, the game went to the default folder at once).
 - When a game is uninstalled, its shortcuts made by Vaporust go with it.
+- A shortcut of a game with a name in another language could not be created (for example a Russian name on an English
+  Windows).
 
 **Chat**
 - Tabs with the avatar, status and number of new messages; a field of several lines (Shift+Enter - new line); "Recent"

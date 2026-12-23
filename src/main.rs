@@ -50,6 +50,7 @@ mod feed;
 mod failtests;
 mod fixtures;
 mod coplay;
+mod shelllink;
 mod shortcuts;
 mod grouppage;
 mod wizard;

@@ -224,7 +224,7 @@ impl LauncherApp {
         }
         .unwrap_or_else(|| exe.clone());
         let file_name = crate::util::safe_filename(name);
-        // PowerShell takes a second or more to start: not in the window's thread.
+        // The disk or an antivirus may be slow: not in the window's thread.
         std::thread::spawn(move || {
             let args = format!("{RUN_ARG} {appid}");
             let made = link_folders(places).iter().try_for_each(|dir| create_lnk(dir, &exe, &args, &icon, &file_name));
@@ -286,37 +286,10 @@ fn first_exe(dir: &std::path::Path) -> Option<PathBuf> {
     exes.into_iter().next()
 }
 
-/// Create a .lnk in a folder via WScript.Shell (PowerShell without a window). Paths and the name
-/// are passed via environment variables - so quotes and Russian letters need no escaping.
-#[cfg(windows)]
+/// Create a .lnk in a folder (the folder appears if it is missing).
 fn create_lnk(dir: &std::path::Path, target: &std::path::Path, args: &str, icon: &std::path::Path, name: &str) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:VP_DIR ($env:VP_NAME + '.lnk'))); \
-                  $s.TargetPath=$env:VP_TARGET; $s.Arguments=$env:VP_ARGS; \
-                  if (-not $env:VP_ICON.Contains(',')) { $s.IconLocation=$env:VP_ICON + ',0' }; \
-                  $s.WorkingDirectory=(Split-Path $env:VP_TARGET); $s.Save()";
-    let out = crate::http::command(crate::util::system_exe("powershell.exe"))
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-        .env("VP_DIR", dir)
-        .env("VP_NAME", name)
-        .env("VP_TARGET", target)
-        .env("VP_ARGS", args)
-        .env("VP_ICON", icon)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect())
-    }
-}
-
-#[cfg(not(windows))]
-fn create_lnk(_d: &std::path::Path, _t: &std::path::Path, _a: &str, _i: &std::path::Path, _n: &str) -> Result<(), String> {
-    Err(tr!("только Windows", "Windows only").into())
+    crate::shelllink::create(&dir.join(format!("{name}.lnk")), target, args, icon)
 }
 
 /// The rows of "Custom artwork": a dialog and a section of the game properties. True - something changed.
@@ -369,10 +342,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn shortcut_is_known_as_ours() {
+        // Letters that no single old code page of Windows has.
+        const NAME: &str = "Игра ñ 遊戲";
         let dir = std::env::temp_dir().join(format!("vaporust_lnk_{}", std::process::id()));
         let exe = std::env::current_exe().unwrap();
-        create_lnk(&dir, &exe, &format!("{RUN_ARG} 48000"), &exe, "Игра").unwrap();
-        let lnk = std::fs::read(dir.join("Игра.lnk")).unwrap();
+        create_lnk(&dir, &exe, &format!("{RUN_ARG} 48000"), &exe, NAME).unwrap();
+        let lnk = std::fs::read(dir.join(format!("{NAME}.lnk"))).unwrap();
         assert!(is_our_link(&lnk, 48000));
         assert!(!is_our_link(&lnk, 4800), "a part of the number is another game");
         assert!(!is_our_link(&lnk, 70));
