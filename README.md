@@ -159,7 +159,7 @@ including an old laptop, but bugs are quite likely.
   off by default: turn it on with "Settings -> Account -> Experimental features". If something is
   wrong - [open an issue](../../issues).
 - **Not yet:** private betas with a password (turn them on in Steam itself).
-- **Automated tests** (over 180) on every build: parsing Steam pages, damaged Steam files,
+- **Automated tests** (over 200) on every build: parsing Steam pages, damaged Steam files,
   restoring saves, market prices. A weekly job also downloads fresh public Steam pages and
   checks that the parsers still understand them. Details - in [TESTING.md](TESTING.md).
 - **Found a bug?** "Settings -> About -> Copy diagnostics" and paste the text into an

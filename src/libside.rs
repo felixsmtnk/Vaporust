@@ -64,8 +64,7 @@ impl LauncherApp {
                         self.rescan();
                     }
                     if self.steam.is_some() && ui.button(tr!("Добавить папку библиотеки...", "Add a library folder...")).clicked() {
-                        self.settings_section = 1; // "Library"
-                        self.view = View::Settings;
+                        self.open_settings(crate::settingsui::Sect::Storage);
                     }
                     if ui.button(tr!("Добавить стороннюю игру...", "Add a non-Steam game...")).clicked() {
                         self.custom_edit = Some(custom::Edit { to_steam: self.settings.custom_to_steam, ..Default::default() });
@@ -98,7 +97,7 @@ impl LauncherApp {
                                 self.settings.smart.get(i).map(|s| format!("{} *", s.name))
                             })
                             .unwrap_or_else(|| tr!("Все игры", "All games").into());
-                        let family_n = self.row_map(&net).values().filter(|r| r.family).count();
+                        let family_n = self.row_map(net).values().filter(|r| r.family).count();
                         // Own collection (not built-in and not filter-based): rename, delete.
                         let own = self
                             .collection
@@ -153,6 +152,7 @@ impl LauncherApp {
                             .on_hover_text(tr!("Коллекции из Steam. Добавить игру - правый щелчок по ней. «Скрытые» в «Все игры» не показываются.", "Collections from Steam. To add a game, right-click it. \"Hidden\" are not shown in \"All games\"."));
                         if let Some(c) = own {
                             ui.menu_button("...", |ui| {
+                                crate::theme::menu_style(ui);
                                 let key = egui::Id::new(("coll_rename", &c.id));
                                 let mut name: String =
                                     ui.data_mut(|d| d.get_temp(key)).unwrap_or_else(|| c.name.clone());
@@ -179,7 +179,7 @@ impl LauncherApp {
                                 } else {
                                     ui.label(trf!("Удалить «{}»? Игры останутся в библиотеке.", "Delete \"{}\"? The games stay in the library.", c.name));
                                     ui.horizontal(|ui| {
-                                        if ui.button(tr!("Удалить", "Delete")).clicked() {
+                                        if crate::theme::accent_button(ui, tr!("Удалить", "Delete")).clicked() {
                                             let _ = self.tx.send(Cmd::Coll(colls::CollCmd::Delete { id: c.id.clone() }));
                                             self.collection = None;
                                             ui.data_mut(|d| d.remove::<String>(confirm));
@@ -202,9 +202,11 @@ impl LauncherApp {
         // No count: the search covers all library games (own, family, non-Steam), and the count
         // of "own" ones (228) next to the "All games (345)" title was confusing.
         let hint = tr!("Поиск по названию", "Search by name");
-        let w = if toolbar { 220.0 } else { ui.available_width() };
+        // The table toolbar shrinks with the window: a list does not wrap to the next line by itself.
+        let k = (ui.available_width() / 640.0).clamp(0.62, 1.0);
+        let w = if toolbar { 220.0 * k } else { ui.available_width() };
         theme::search_field(ui, &mut self.filter, hint, w);
-        self.collection_combo(ui, net, if toolbar { 190.0 } else { ui.available_width() });
+        self.collection_combo(ui, net, if toolbar { 190.0 * k } else { ui.available_width() });
         if !toolbar {
         egui::ComboBox::from_id_salt("sort")
             .width(ui.available_width() - 4.0)
@@ -216,7 +218,7 @@ impl LauncherApp {
                 }
             });
         }
-        self.genre_combo(ui, net, toolbar);
+        self.genre_combo(ui, net, toolbar.then_some(170.0 * k));
         theme::switch(ui, true, &mut self.only_installed, tr!("Только установленные", "Installed only"));
         if let Some(e) = &net.collections_error {
             ui.colored_label(crate::theme::ERROR, e);
@@ -225,7 +227,7 @@ impl LauncherApp {
 
     /// Genre choice. Tags come from the store: the first time the list is opened, details of
     /// all library games are requested (50 per request).
-    pub(crate) fn genre_combo(&mut self, ui: &mut egui::Ui, net: &NetState, toolbar: bool) {
+    pub(crate) fn genre_combo(&mut self, ui: &mut egui::Ui, net: &NetState, width: Option<f32>) {
         let ids: Vec<u32> = self.row_map(net).keys().copied().filter(|id| *id < crate::custom::BASE).collect();
         // Counted only while the list is open (and once when it opens).
         let open = ui.memory(|m| m.is_popup_open(ui.make_persistent_id("genre").with("popup")));
@@ -255,7 +257,7 @@ impl LauncherApp {
             None => tr!("Жанр: любой", "Genre: any").to_string(),
         };
         let resp = egui::ComboBox::from_id_salt("genre")
-            .width(if toolbar { 170.0 } else { ui.available_width() - 4.0 })
+            .width(width.unwrap_or_else(|| ui.available_width() - 4.0))
             .truncate()
             .selected_text(text)
             .show_ui(ui, |ui| {
@@ -331,13 +333,18 @@ impl LauncherApp {
                 egui::popup::popup_below_widget(ui, fid, &f, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                     ui.set_min_width(230.0);
                     theme::caps_title(ui, tr!("Сортировка", "Sort by"), None);
-                    for s in settings::Sort::ALL {
-                        ui.radio_value(&mut self.settings.sort, s, s.label());
-                    }
+                    ui.scope(|ui| {
+                        theme::menu_style(ui);
+                        for s in settings::Sort::ALL {
+                            if theme::menu_check(ui, self.settings.sort == s, s.label()) {
+                                self.settings.sort = s;
+                            }
+                        }
+                    });
                     ui.separator();
                     theme::caps_title(ui, tr!("Фильтры", "Filters"), None);
                     theme::switch(ui, true, &mut self.only_installed, tr!("Только установленные", "Installed only"));
-                    self.genre_combo(ui, net, false);
+                    self.genre_combo(ui, net, None);
                 });
             });
             if let Some(e) = &net.collections_error {
@@ -348,8 +355,7 @@ impl LauncherApp {
         if table {
             return out;
         }
-        // The group header, as in Steam: "- ALL GAMES (shown/total)".
-        let total = self.row_map(net).len();
+        // The group headers, as in Steam: "- ALL GAMES (n)", by date - "RECENT", months, years.
         let title = match self.collection.as_deref() {
             None => tr!("Все игры", "All games").to_string(),
             Some(FAMILY) => tr!("Семейная библиотека", "Family library").to_string(),
@@ -359,17 +365,55 @@ impl LauncherApp {
             Some(id) if id.starts_with(smartcoll::PREFIX) => id.strip_prefix(smartcoll::PREFIX).and_then(|i| i.parse::<usize>().ok()).and_then(|i| self.settings.smart.get(i)).map(|s| s.name.clone()).unwrap_or_default(),
             Some(id) => net.collections.as_ref().and_then(|c| c.iter().find(|c| c.id == id)).map(|c| c.name.clone()).unwrap_or_default(),
         };
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            let mut job = theme::spaced(&format!("- {}", title.to_uppercase()), theme::semibold(11.5), theme::TEXT2, 0.8);
-            job.append(&format!("  ({}/{total})", rows.len()), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(11.0), color: theme::DIM, ..Default::default() });
-            ui.add(egui::Label::new(job).selectable(false).truncate());
-        });
-        ui.add_space(2.0);
-        if let Some(a) = libview::sidebar(ui, rows, vc, &self.covers, self.lib_page, self.settings.covers) {
+        let groups = if self.settings.sort == settings::Sort::LastPlayed { date_groups(rows) } else { vec![(0, title)] };
+        ui.add_space(4.0);
+        if let Some(a) = libview::sidebar(ui, rows, &groups, vc, &self.covers, self.lib_page, self.settings.covers) {
             out = Some(a);
         }
         out
+    }
+}
+
+/// Headers of the list sorted by the last launch, as in Steam: recent, months of this year, years,
+/// games never launched. `rows` are sorted already.
+fn date_groups(rows: &[Row]) -> Vec<(usize, String)> {
+    use chrono::{Datelike, Local, TimeZone};
+    let now = Local::now();
+    let title = |t: u64| -> String {
+        let Some(d) = (t > 0).then(|| Local.timestamp_opt(t as i64, 0).single()).flatten() else {
+            return tr!("Не запускались", "No recorded activity").into();
+        };
+        if (now - d).num_days() <= 14 {
+            tr!("Недавние", "Recent").into()
+        } else if d.year() == now.year() {
+            month_name(d.month()).into()
+        } else {
+            d.year().to_string()
+        }
+    };
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        let t = title(r.last_played);
+        if out.last().is_none_or(|l| l.1 != t) {
+            out.push((i, t));
+        }
+    }
+    out
+}
+
+fn month_name(m: u32) -> &'static str {
+    match m {
+        1 => tr!("Январь", "January"),
+        2 => tr!("Февраль", "February"),
+        3 => tr!("Март", "March"),
+        4 => tr!("Апрель", "April"),
+        5 => tr!("Май", "May"),
+        6 => tr!("Июнь", "June"),
+        7 => tr!("Июль", "July"),
+        8 => tr!("Август", "August"),
+        9 => tr!("Сентябрь", "September"),
+        10 => tr!("Октябрь", "October"),
+        11 => tr!("Ноябрь", "November"),
+        _ => tr!("Декабрь", "December"),
     }
 }

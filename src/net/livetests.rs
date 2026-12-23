@@ -229,6 +229,49 @@ mod family_live {
 }
 
 #[cfg(test)]
+mod family_busy {
+    use std::{collections::HashMap, sync::Arc};
+
+    /// A shared game is busy only when others play every copy of it.
+    #[test]
+    fn copies_of_a_shared_game() {
+        let shared = |app_id| aurelia::steam_client::SharedApp { app_id, name: String::new(), owner_steamid: None, last_played: None };
+        let mut n = crate::NetState { my_id: Some(1), family: Arc::new(vec![shared(420)]), ..Default::default() };
+        let set = |v: &[u64]| Arc::new(HashMap::from([(420, v.to_vec())]));
+        // Nobody plays; the owners are not known yet.
+        assert_eq!(crate::family_busy(&n, 420), None);
+        n.family_running = set(&[2]);
+        assert_eq!(crate::family_busy(&n, 420), None);
+        n.family_owners = set(&[2]);
+        assert_eq!(crate::family_busy(&n, 420), Some(vec![2]));
+        // Two copies, one is free; I play one myself.
+        n.family_owners = set(&[2, 3]);
+        assert_eq!(crate::family_busy(&n, 420), None);
+        n.family_running = set(&[1, 2]);
+        assert_eq!(crate::family_busy(&n, 420), None);
+        n.family_running = set(&[2, 3]);
+        assert_eq!(crate::family_busy(&n, 420), Some(vec![2, 3]));
+        // Not a shared game.
+        assert_eq!(crate::family_busy(&n, 70), None);
+    }
+
+    /// Live: Steam answers with the owners and the list of what is played now (numbers only).
+    #[test]
+    #[ignore]
+    fn family_running_live() {
+        use tokio_stream::StreamExt;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            let Some((owners, s)) = c.family_running().await.unwrap() else { return println!("not in a family") };
+            let mut s = std::pin::pin!(s);
+            let first = tokio::time::timeout(std::time::Duration::from_secs(15), s.next()).await;
+            println!("shared {}, most copies {:?}, playing now {:?}", owners.len(), owners.values().map(|o| o.len()).max(), first.map(|l| l.map(|l| l.len())));
+        });
+    }
+}
+
+#[cfg(test)]
 mod effects_live {
     /// Live test: which item types are in the Steam inventory (753/6) - looking for chat effects.
     #[test]
@@ -796,5 +839,67 @@ mod merge_tests {
             let m = merge_history(vec![x(from_self, "[sticker]", 1000, 0)], vec![x(from_self, "/sticker A", 1000, 0)]);
             assert_eq!(m.len(), 1, "text changed by the server");
         }
+    }
+}
+
+#[cfg(test)]
+mod sticker_live {
+    /// Read only: how Steam names the stickers and effects of the account (raw inventory + catalog + the client's list).
+    #[test]
+    #[ignore]
+    fn sticker_names_live() {
+        use steam_vent::ConnectionTrait;
+        use steam_vent_proto::steammessages_clientserver_friends::{CMsgClientEmoticonList, CMsgClientGetEmoticonList};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            let conn = c.connection().unwrap();
+            let mut l = std::pin::pin!(conn.on::<CMsgClientEmoticonList>());
+            let _ = conn.send(CMsgClientGetEmoticonList::new()).await;
+            let r = tokio::time::timeout(std::time::Duration::from_secs(12), tokio_stream::StreamExt::next(&mut l)).await;
+            match r {
+                Ok(Some(Ok(m))) => println!(
+                    "client list: stickers {:?}, effects {:?}, emoticons {}",
+                    m.stickers.iter().map(|s| s.name().to_string()).collect::<Vec<_>>(),
+                    m.effects.iter().map(|s| s.name().to_string()).collect::<Vec<_>>(),
+                    m.emoticons.len()
+                ),
+                other => println!("client list: none ({})", if other.is_err() { "timeout" } else { "closed / unreadable" }),
+            }
+            let web = crate::webapi::web_session(&c).await.unwrap();
+            let body = web.get_text(&format!("https://steamcommunity.com/inventory/{}/753/6?l=english&count=2000", web.steam_id())).await.unwrap();
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+            for d in v["descriptions"].as_array().unwrap() {
+                let t = d["type"].as_str().unwrap_or("");
+                if t.contains("Sticker") || t.contains("Effect") {
+                    println!("{} | {} | {} | fee {} | {} | {}", d["name"], t, d["market_hash_name"], d["market_fee_app"], d["owner_actions"], d["icon_url"].as_str().unwrap_or("").chars().take(40).collect::<String>());
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod roster_live {
+    /// The friends list is filled by one request, without announcing a status (counts only).
+    #[test]
+    #[ignore]
+    fn roster_fill_live() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            let r: std::sync::Arc<std::sync::RwLock<aurelia::steam_client::Roster>> = Default::default();
+            let (c2, r2) = (c.clone(), r.clone());
+            tokio::spawn(async move { let _ = c2.run_friends_watcher(r2).await; });
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            crate::net::fill_roster(&c, &r).await.unwrap();
+            let g = r.read().unwrap();
+            let fr: Vec<_> = g.values().filter(|f| f.is_friend()).collect();
+            let named = fr.iter().filter(|f| f.persona_name.is_some()).count();
+            println!("friends {}, named {named}, online {}", fr.len(), fr.iter().filter(|f| f.persona_state.unwrap_or(0) > 0).count());
+            assert!(!fr.is_empty() && named == fr.len());
+        });
     }
 }

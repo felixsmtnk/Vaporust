@@ -12,6 +12,8 @@ enum TrayCmd {
     Download(Option<(String, f32)>),
     /// The interface language or the program icon changed: menu texts and pictures again.
     Refresh,
+    /// The hot key of the settings changed.
+    HotKey,
     /// The last played games for the menu.
     Recent(Vec<(u32, String)>),
 }
@@ -36,10 +38,10 @@ static THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static UNREAD: AtomicBool = AtomicBool::new(false);
 /// The user chose "Exit" in the tray menu: the close button no longer hides the window.
 static EXIT: AtomicBool = AtomicBool::new(false);
-/// The window close button hides Vaporust to the tray (checkbox in the tray menu).
+/// The window close button hides Vaporust to the tray (a switch in the settings).
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
 
-/// Initial value of the checkbox (from settings) - before `start`.
+/// From the settings.
 pub fn set_close_to_tray(on: bool) {
     CLOSE_TO_TRAY.store(on, Ordering::Relaxed);
 }
@@ -95,6 +97,11 @@ fn with_progress(base: &eframe::egui::IconData, frac: f32) -> Vec<u8> {
         }
     }
     px
+}
+
+/// Register the hot key of `overlay` again.
+pub fn hot_key() {
+    send(TrayCmd::HotKey);
 }
 
 fn send(cmd: TrayCmd) {
@@ -208,11 +215,11 @@ pub fn show_main() {}
 /// Start the tray icon (once, at program start).
 #[cfg(windows)]
 pub fn start() {
-    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, GetMessageW, PeekMessageW, PostMessageW, TranslateMessage, MSG,
-        PM_NOREMOVE, WM_APP, WM_CLOSE,
+        PM_NOREMOVE, WM_APP, WM_CLOSE, WM_HOTKEY,
     };
 
     let (tx, rx) = mpsc::channel::<TrayCmd>();
@@ -238,7 +245,7 @@ pub fn start() {
         }
 
         let open = MenuItem::new(tr!("Открыть Vaporust", "Open Vaporust"), true, None);
-        let tray_close = CheckMenuItem::new(tr!("Крестик сворачивает в трей", "Close button minimizes to the tray"), true, close_to_tray(), None);
+
         let quit = MenuItem::new(tr!("Выход", "Exit"), true, None);
         let menu = Menu::new();
         // The menu lives in the icon; this handle adds the last played games to it.
@@ -248,11 +255,9 @@ pub fn start() {
         let _ = menu.append_items(&[
             &open,
             &PredefinedMenuItem::separator(),
-            &tray_close,
-            &PredefinedMenuItem::separator(),
             &quit,
         ]);
-        let (open_id, quit_id, close_id) = (open.id().clone(), quit.id().clone(), tray_close.id().clone());
+        let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
 
         let mut builder = TrayIconBuilder::new()
             .with_tooltip("Vaporust")
@@ -268,9 +273,7 @@ pub fn start() {
                 crate::gamemisc::run_from_tray(appid);
             } else if e.id == open_id {
                 show_main();
-            } else if e.id == close_id {
-                // Windows toggles the menu checkbox itself; here only the setting.
-                CLOSE_TO_TRAY.fetch_xor(true, Ordering::Relaxed);
+
             } else if e.id == quit_id {
                 // Really close the program: the window receives a normal close request.
                 EXIT.store(true, Ordering::Relaxed);
@@ -296,6 +299,10 @@ pub fn start() {
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                if msg.message == WM_HOTKEY && msg.hwnd.is_null() {
+                    crate::overlay::toggle();
+                    continue;
+                }
                 if msg.message == WM_APP && msg.hwnd.is_null() {
                     while let Ok(cmd) = rx.try_recv() {
                         match cmd {
@@ -318,9 +325,10 @@ pub fn start() {
                                     let _ = games_menu.insert(&games_end, games.len());
                                 }
                             }
+                            TrayCmd::HotKey => crate::overlay::register(),
                             TrayCmd::Refresh => {
                                 open.set_text(tr!("Открыть Vaporust", "Open Vaporust"));
-                                tray_close.set_text(tr!("Крестик сворачивает в трей", "Close button minimizes to the tray"));
+
                                 quit.set_text(tr!("Выход", "Exit"));
                                 (normal, unread) = (to_icon(crate::icons::Kind::Tray), to_icon(crate::icons::Kind::TrayUnread));
                                 base = crate::icons::icon(crate::icons::Kind::Tray);
@@ -342,10 +350,7 @@ pub fn start() {
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
-                // The menu checkbox always matches the setting.
-                if tray_close.is_checked() != close_to_tray() {
-                    tray_close.set_checked(close_to_tray());
-                }
+
             }
         }
     });

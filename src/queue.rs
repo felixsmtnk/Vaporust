@@ -26,7 +26,7 @@ impl LauncherApp {
             if !self.settings.holding.contains(&appid) {
                 self.settings.holding.push(appid);
             }
-            self.settings.current_download = Some(settings::QueueItem { appid, name: name.clone(), paused: false });
+            self.settings.current_download = Some(settings::QueueItem::new(appid, name.clone(), false));
             let staging = local::staging_dir(std::path::Path::new(&real));
             let _ = std::fs::create_dir_all(staging.join("steamapps").join("common"));
             let language = self.settings.install_lang.get(&appid).cloned();
@@ -71,7 +71,7 @@ impl LauncherApp {
             self.settings.holding.push(appid);
         }
         // If Vaporust is closed mid-download, it resumes on the next run.
-        self.settings.current_download = Some(settings::QueueItem { appid, name: name.clone(), paused: false });
+        self.settings.current_download = Some(settings::QueueItem::new(appid, name.clone(), false));
         // A game already lying in VaporustStaging continues there (with or without Steam open): its real
         // library is the parent folder, and it is moved there when finished.
         let (library, staged_already) = if library.file_name().is_some_and(|n| n == "VaporustStaging") {
@@ -138,7 +138,7 @@ impl LauncherApp {
         // "Install" in this case did nothing visible.
         let partial_real = self.games.iter().any(|g| g.appid == appid) && !self.settings.staged.contains_key(&appid) && self.movable_partial(appid).is_none();
         if self.steam_running() && !self.launching.load(Ordering::Relaxed) && (!self.settings.download_with_steam || partial_real) {
-            self.settings.downloads.push(settings::QueueItem { appid, name: name.clone(), paused: false });
+            self.settings.downloads.push(settings::QueueItem::new(appid, name.clone(), false));
             popup::push(
                 popup::Kind::Game(appid),
                 tr!("Загрузка ждет закрытия Steam", "The download waits for Steam to close"),
@@ -162,7 +162,7 @@ impl LauncherApp {
                 self.not_started(self.settings.downloads.len(), appid, name);
             }
         } else {
-            self.settings.downloads.push(settings::QueueItem { appid, name, paused: false });
+            self.settings.downloads.push(settings::QueueItem::new(appid, name, false));
         }
     }
 
@@ -187,7 +187,7 @@ impl LauncherApp {
             Err(e) if should_resume(e, user_stop, self.resume_tries) => {
                 self.resume_tries += 1;
                 if !self.settings.downloads.iter().any(|q| q.appid == cur.appid) {
-                    self.settings.downloads.insert(0, cur.clone());
+                    self.settings.downloads.insert(0, settings::QueueItem { done: inst.done, total: inst.total, ..cur.clone() });
                 }
                 self.install_note = trf!(
                     "Загрузка «{}» прервалась из-за связи: продолжится сама, когда Steam снова будет доступен.", "The download of \"{}\" was interrupted by the connection: it continues by itself when Steam is available again.",
@@ -261,7 +261,7 @@ impl LauncherApp {
         let note = std::mem::take(&mut self.install_note);
         popup::push(popup::Kind::Game(appid), tr!("Загрузка", "Download"), format!("{name}: {note}"));
         let at = at.min(self.settings.downloads.len());
-        self.settings.downloads.insert(at, settings::QueueItem { appid, name, paused: true });
+        self.settings.downloads.insert(at, settings::QueueItem::new(appid, name, true));
     }
 
     /// "Already downloaded...": pick the game folder in steamapps\common and add it to Steam.

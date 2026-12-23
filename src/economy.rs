@@ -651,7 +651,7 @@ pub fn parse_trade_url(s: &str) -> Option<(u64, String)> {
         }
     }
     let account = partner.filter(|a| *a > 0 && *a < (1 << 32))?;
-    Some((account + 76561197960265728, token))
+    Some((account.checked_add(76561197960265728)?, token))
 }
 
 // ---------- Running ----------

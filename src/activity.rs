@@ -3,6 +3,7 @@
 //! At the top - games popular among friends.
 
 use crate::net::{Cmd, NetState};
+use crate::theme::QuietImage;
 use crate::{webapi, LauncherApp};
 use aurelia::steam_client::SteamClient;
 use eframe::egui;
@@ -141,6 +142,7 @@ impl LauncherApp {
             Some(Ok(p)) => p,
         };
         let mut open_store = None;
+        let mut open_person = None;
         let mut more = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let mut day = String::new();
@@ -152,33 +154,61 @@ impl LauncherApp {
                     crate::theme::caps_title(ui, &day, None);
                     ui.add_space(2.0);
                 }
-                // Each event is a card, as on the Steam community activity page.
+                // Each event is a card, as on the Steam community activity page: who, what and the game.
+                let w = ui.available_width();
                 egui::Frame::none().fill(crate::theme::CARD()).rounding(2.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_top(|ui| {
-                    if !e.avatar.is_empty() {
-                        ui.add(egui::Image::new(e.avatar.as_str()).fit_to_exact_size(egui::vec2(32.0, 32.0)).rounding(2.0));
-                    }
-                    ui.vertical(|ui| {
-                        let r = ui.add(egui::Label::new(egui::RichText::new(&e.text).size(13.0).color(crate::theme::TEXT)).wrap().sense(egui::Sense::click()));
-                        if let Some(a) = e.appid {
-                            if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Страница игры в магазине", "Game page in the store")).clicked() {
-                                open_store = Some(a);
-                            }
+                    ui.set_width(w - 16.0);
+                    ui.horizontal_top(|ui| {
+                        let (a, who) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::click());
+                        ui.painter().rect_filled(a, 0.0, crate::theme::SIDEBAR());
+                        if !e.avatar.is_empty() {
+                            egui::Image::new(e.avatar.as_str()).paint_quiet(ui, a);
                         }
-                        if !e.images.is_empty() {
-                            ui.horizontal(|ui| {
-                                for img in &e.images {
-                                    ui.add(egui::Image::new(crate::richtext::ugc_small(img, 320)).max_height(90.0).max_width(160.0));
+                        let person = net.roster.read().unwrap().values().find(|f| f.avatar_hash.as_ref().is_some_and(|h| e.avatar.contains(h.as_str()))).map(|f| f.steam_id);
+                        if person.is_some() && who.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            open_person = person;
+                        }
+                        ui.add_space(4.0);
+                        let right = if e.appid.is_some() { 128.0 } else { 0.0 };
+                        ui.vertical(|ui| {
+                            ui.set_width((ui.available_width() - right).max(80.0));
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            // The name of the person stands out, the rest is plain.
+                            let mut j = egui::text::LayoutJob::default();
+                            j.wrap.max_width = ui.available_width();
+                            let t = crate::richtext::fix(ui, &e.text);
+                            let name = net.roster.read().unwrap().values().filter_map(|f| f.persona_name.as_ref()).map(|n| crate::richtext::fix(ui, n)).filter(|n| !n.is_empty() && t.starts_with(n.as_str())).max_by_key(|n| n.len()).unwrap_or_default();
+                            j.append(&name, 0.0, egui::TextFormat::simple(crate::theme::semibold(13.5), crate::theme::LIGHT_BLUE));
+                            j.append(&t[name.len()..], 0.0, egui::TextFormat::simple(egui::FontId::proportional(13.5), crate::theme::TEXT));
+                            ui.add_space(1.0);
+                            ui.label(j);
+                            let pics: Vec<&String> = e.images.iter().filter(|i| i.contains("steamusercontent") || i.contains("/ugc/")).collect();
+                            if !pics.is_empty() {
+                                ui.horizontal_wrapped(|ui| {
+                                    for (n, img) in pics.iter().enumerate() {
+                                        let (r, resp) = ui.allocate_exact_size(egui::vec2(200.0, 113.0), egui::Sense::click());
+                                        ui.painter().rect_filled(r, 0.0, egui::Color32::from_black_alpha(90));
+                                        crate::newsfeed::cover_image(ui, r, &crate::richtext::ugc_small(img, 400));
+                                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                            crate::viewer::open(ui.ctx(), pics.iter().map(|p| (p.split('?').next().unwrap_or("").to_string(), String::new())).collect(), n);
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                        if let Some(app) = e.appid {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                let pic = crate::theme::game_tile(ui, egui::vec2(102.0, 38.0), &format!("https://cdn.akamai.steamstatic.com/steam/apps/{app}/capsule_184x69.jpg"), "");
+                                if pic.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Страница игры в магазине", "Game page in the store")).clicked() {
+                                    open_store = Some(app);
                                 }
                             });
                         }
                     });
                 });
-                });
             }
             if page.entries.is_empty() {
-                ui.weak(tr!("Событий нет.", "No events."));
+                crate::theme::empty(ui, crate::theme::icon_friends, tr!("Событий нет", "No events"), "");
             }
             if let Some(n) = page.next {
                 if ui.add_enabled(!net.feed_busy, egui::Button::new(tr!("Показать раньше", "Show earlier"))).clicked() {
@@ -188,6 +218,9 @@ impl LauncherApp {
         });
         if let Some(a) = open_store {
             self.open_store(Some(a), false);
+        }
+        if let Some(id) = open_person {
+            self.open_profile(id, net);
         }
         if let Some(n) = more {
             let _ = self.tx.send(Cmd::Feed { start: n });
@@ -242,7 +275,7 @@ impl LauncherApp {
             // A shelf of capsules, as "Friends are playing" in Steam.
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for (appid, name, count, total) in popular(&list).into_iter().take(15) {
+                for (appid, name, count, total) in popular(list).into_iter().take(15) {
                     ui.allocate_ui(egui::vec2(184.0, 118.0), |ui| {
                     egui::Frame::none().fill(crate::theme::CARD()).show(ui, |ui| {
                         ui.set_width(184.0);

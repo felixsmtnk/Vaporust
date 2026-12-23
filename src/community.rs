@@ -1,9 +1,9 @@
 //! Game "Community": discussions (topic list, topic with replies, own reply) and guides.
 //! Discussions - Steam community pages (as a browser sees them), replies - via the same
-//! comment mechanism as on the site; guides - Web API IPublishedFileService/QueryFiles.
+//! comment mechanism as on the site. Guides are in guides.rs.
 
 use crate::net::{Cmd, NetState};
-use crate::profile_extra::{parse_comments, Comment};
+use crate::comments::{parse_comments, Comment};
 use crate::{theme, webapi, LauncherApp};
 use aurelia::steam_client::SteamClient;
 use eframe::egui;
@@ -34,17 +34,9 @@ pub struct TopicView {
     pub extended: String,
     pub can_reply: bool,
     pub total: u32,
+    /// Page of the replies, from 0, and how many are on a page.
+    pub page: u32,
     pub replies: Vec<Comment>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Guide {
-    pub id: u64,
-    pub title: String,
-    pub desc: String,
-    pub preview: String,
-    pub votes_up: u32,
-    pub views: u64,
 }
 
 use crate::util::between;
@@ -127,15 +119,19 @@ pub async fn load_topics(client: &SteamClient, appid: u32, page: u32) -> Result<
     Ok(parse_topics(&html))
 }
 
-pub async fn load_topic(client: &SteamClient, url: &str) -> Result<TopicView, String> {
+/// Replies on a page of a topic, as on the site.
+pub const REPLIES: u32 = 15;
+
+pub async fn load_topic(client: &SteamClient, url: &str, page: u32) -> Result<TopicView, String> {
     let web = webapi::web_session(client).await?;
     let html = web.get_text(&format!("{url}?l=english")).await.map_err(|e| format!("{e:#}"))?;
     let mut v = parse_topic(&html, url);
-    // The rest - the way the site loads them (POST render with the thread data).
-    if !v.owner.is_empty() && (v.replies.len() as u32) < v.total {
+    v.page = page;
+    // Other pages - the way the site loads them (POST render with the thread data).
+    if !v.owner.is_empty() && page > 0 {
         let fields = [
-            ("start", "0".to_string()),
-            ("count", "50".to_string()),
+            ("start", (page * REPLIES).to_string()),
+            ("count", REPLIES.to_string()),
             ("sessionid", web.sessionid().to_string()),
             ("extended_data", v.extended.clone()),
             ("feature2", v.topic.clone()),
@@ -147,10 +143,7 @@ pub async fn load_topic(client: &SteamClient, url: &str) -> Result<TopicView, St
             .await;
         if let Ok((200, t)) = r {
             if let Ok(j) = serde_json::from_str::<serde_json::Value>(&t) {
-                let more = parse_comments(j["comments_html"].as_str().unwrap_or(""));
-                if more.len() > v.replies.len() {
-                    v.replies = more;
-                }
+                v.replies = parse_comments(j["comments_html"].as_str().unwrap_or(""));
             }
         }
     }
@@ -181,97 +174,66 @@ pub async fn reply(client: &SteamClient, t: &TopicView, msg: &str) -> Result<(),
     }
 }
 
-/// Game guides: top rated or by text (in Russian if available, otherwise all languages).
-pub async fn load_guides(client: &SteamClient, appid: u32, search: &str) -> Result<Vec<Guide>, String> {
-    let mut p = vec![
-        ("appid", appid.to_string()),
-        ("filetype", "10".to_string()),
-        ("numperpage", "40".to_string()),
-        ("return_short_description", "true".to_string()),
-        ("return_vote_data", "true".to_string()),
-        ("return_previews", "true".to_string()),
-        ("language", crate::lang::steam_number().to_string()),
-    ];
-    if search.trim().is_empty() {
-        p.push(("query_type", "0".to_string()));
-    } else {
-        p.push(("query_type", "12".to_string()));
-        p.push(("search_text", search.trim().to_string()));
-    }
-    let v = webapi::get(client, "IPublishedFileService/QueryFiles/v1", &p).await?;
-    let num = |x: &serde_json::Value| x.as_u64().or_else(|| x.as_str()?.parse().ok()).unwrap_or(0);
-    Ok(v["publishedfiledetails"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|d| Guide {
-            id: num(&d["publishedfileid"]),
-            title: d["title"].as_str().unwrap_or("").to_string(),
-            desc: text(d["short_description"].as_str().unwrap_or("")),
-            preview: d["preview_url"].as_str().unwrap_or("").to_string(),
-            votes_up: num(&d["vote_data"]["votes_up"]) as u32,
-            views: num(&d["views"]),
-        })
-        .collect())
-}
-
-/// Whole guide: title and sections (heading + text with images).
-#[derive(Clone, Debug, Default)]
-pub struct GuideView {
-    pub id: u64,
-    pub title: String,
-    pub intro: Vec<crate::richtext::Item>,
-    pub sections: Vec<(String, Vec<crate::richtext::Item>)>,
-}
-
-/// Parse a guide page (sharedfiles/filedetails).
-pub fn parse_guide(html: &str, id: u64) -> GuideView {
-    let title = between(html, "class=\"workshopItemTitle\">", "<").map(text).unwrap_or_default();
-    let intro = between(html, "class=\"guideTopDescription\">", "</div>").map(crate::richtext::parse).unwrap_or_default();
-    let sections = html
-        .split("class=\"subSectionTitle\">")
-        .skip(1)
-        .map(|s| {
-            let name = s.split("</div>").next().map(text).unwrap_or_default();
-            let desc = s
-                .split("class=\"subSectionDesc\">")
-                .nth(1)
-                .map(|d| d.split("<div class=\"subSection detailBox\"").next().unwrap_or(d))
-                .unwrap_or("");
-            (name, crate::richtext::parse(desc))
-        })
-        .collect();
-    GuideView { id, title, intro, sections }
-}
-
-pub async fn load_guide(client: &SteamClient, id: u64) -> Result<GuideView, String> {
-    let web = webapi::web_session(client).await?;
-    let html = web
-        .get_text(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}&l={lang}", lang = crate::lang::steam()))
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    let g = parse_guide(&html, id);
-    if g.sections.is_empty() && g.intro.is_empty() {
-        return Err(tr!("Не удалось прочитать руководство - откройте его в браузере.", "Could not read the guide - open it in the browser.").into());
-    }
-    Ok(g)
-}
+pub const FEED: u8 = 100;
 
 #[derive(Default)]
 pub struct CommunityUi {
     pub appid: Option<(u32, String)>,
-    /// 0 - discussions, 1 - guides.
+    /// 0 - discussions, 1 - guides, from FEED on - the hub feed (FEED + Steam's section number).
     pub tab: u8,
+    /// Order of the feed.
+    pub order: &'static str,
     pub page: u32,
     pub asked: Option<(u32, u8, u32)>,
-    pub search: String,
     pub draft: String,
+    pub guides: crate::guides::GuidesUi,
+}
+
+/// Topic rows as on the Steam forum: the title (pinned ones with a mark), the author, the replies and
+/// the last post on the right. Returns the clicked topic.
+pub fn topics_list(ui: &mut egui::Ui, list: &[Topic]) -> Option<String> {
+    let mut open = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for t in list {
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+            if !ui.is_rect_visible(r) {
+                continue;
+            }
+            let fill = if resp.hovered() { theme::BUTTON() } else if t.sticky { egui::Color32::from_rgb(39, 50, 64) } else { theme::CARD() };
+            ui.painter().rect_filled(r, 2.0, fill);
+            let right = egui::Rect::from_min_max(egui::pos2(r.right() - 130.0, r.top()), r.max - egui::vec2(10.0, 0.0));
+            let p = ui.painter();
+            let small = egui::FontId::proportional(11.5);
+            p.text(egui::pos2(right.right(), r.center().y - 8.0), egui::Align2::RIGHT_CENTER, trf!("ответов: {}", "{} replies", t.replies), small.clone(), theme::TEXT2);
+            if t.last > 0 {
+                p.text(egui::pos2(right.right(), r.center().y + 8.0), egui::Align2::RIGHT_CENTER, crate::comments::date(t.last), small.clone(), theme::DIM);
+            }
+            let left = egui::Rect::from_min_max(r.min + egui::vec2(10.0, 0.0), egui::pos2(right.left() - 8.0, r.bottom()));
+            let p = ui.painter_at(left);
+            let mut x = left.left();
+            for (on, name, c) in [(t.sticky, tr!("Закреплено", "Pinned"), theme::WARN), (t.locked, tr!("Закрыта", "Locked"), theme::DIM)] {
+                if on {
+                    x = p.text(egui::pos2(x, r.center().y - 8.0), egui::Align2::LEFT_CENTER, name, small.clone(), c).right() + 7.0;
+                }
+            }
+            let mut job = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, &t.title), egui::FontId::proportional(13.5), theme::LIGHT_BLUE);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((left.right() - x).max(20.0));
+            let g = p.layout_job(job);
+            p.galley(egui::pos2(x, r.center().y - 8.0 - g.size().y / 2.0), g, theme::LIGHT_BLUE);
+            p.text(egui::pos2(left.left(), r.center().y + 8.0), egui::Align2::LEFT_CENTER, crate::richtext::fix(ui, &t.author), small, theme::DIM);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                open = Some(t.url.clone());
+            }
+        }
+    });
+    open
 }
 
 impl LauncherApp {
     pub(crate) fn open_community(&mut self, appid: u32, name: String) {
         self.close_extras(crate::View::Community);
-        self.community_ui = CommunityUi { appid: Some((appid, name)), page: 1, ..Default::default() };
+        self.community_ui = CommunityUi { appid: Some((appid, name)), page: 1, tab: FEED + 1, order: "trend", ..Default::default() };
         let mut s = self.net.lock().unwrap();
         s.comm_topic = None;
         s.comm_guide = None;
@@ -284,327 +246,177 @@ impl LauncherApp {
         let Some((appid, name)) = self.community_ui.appid.clone() else { return };
         let st = &mut self.community_ui;
         let want = (appid, st.tab, st.page);
-        if st.asked != Some(want) && net.account.is_some() {
+        if st.tab == 0 && st.asked != Some(want) && net.account.is_some() {
             st.asked = Some(want);
-            let _ = self.tx.send(match st.tab {
-                0 => Cmd::CommTopics { appid, page: st.page },
-                1 => Cmd::CommGuides { appid, search: st.search.clone() },
-                // Screenshots (Steam's file type 4) and artwork (2), trending this week.
-                t => Cmd::CommExplore { appid, kind: if t == 2 { 4 } else { 2 } },
-            });
+            let _ = self.tx.send(Cmd::CommTopics { appid, page: st.page });
         }
-        let mut open_url: Option<String> = None;
-        let mut open_guide: Option<u64> = None;
         let mut open_topic: Option<String> = None;
         let mut new_topic = false;
         let mut back = false;
-        crate::theme::page_head(ui, None, &trf!("Сообщество: {name}", "Community: {name}"), |ui| {
-            if crate::exp::button(ui, tr!("Новая тема...", "New topic...")).on_hover_text(tr!("Создать тему в «Общем обсуждении» игры", "Create a topic in the game's \"General Discussions\"")).clicked() {
-                new_topic = true;
-            }
+        // The head as on a Steam hub: the picture, the name, links to the other pages of the game.
+        let (mut to_store, mut to_workshop) = (false, false);
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(112.0, 42.0), egui::Sense::hover());
+            theme::game_pic(ui, r, &format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/capsule_184x69.jpg"), &name);
+            ui.add_space(4.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                to_store = theme::text_link(ui, tr!("Страница в магазине", "Store page")).clicked();
+                ui.add_space(8.0);
+                if st.tab == 0 && net.comm_topic.is_none() && crate::exp::button(ui, tr!("Новая тема...", "New topic...")).on_hover_text(tr!("Создать тему в «Общем обсуждении» игры", "Create a topic in the game's \"General Discussions\"")).clicked() {
+                    new_topic = true;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &name)).size(20.0).color(egui::Color32::WHITE)).truncate());
+                });
+            });
         });
+        ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            if crate::theme::tab(ui, st.tab == 0, tr!("Обсуждения", "Discussions")).clicked() {
+            let feed = crate::hub::game_sections();
+            theme::tab_value(ui, &mut st.tab, FEED + feed[0].0, feed[0].1);
+            if theme::tab(ui, st.tab == 0, tr!("Обсуждения", "Discussions")).clicked() {
                 st.tab = 0;
                 back = true;
             }
-            if crate::theme::tab(ui, st.tab == 1, tr!("Руководства", "Guides")).clicked() {
-                st.tab = 1;
+            for (n, label) in &feed[1..] {
+                theme::tab_value(ui, &mut st.tab, FEED + n, *label);
             }
-            if crate::theme::tab(ui, st.tab == 2, tr!("Скриншоты", "Screenshots")).clicked() {
-                st.tab = 2;
-            }
-            if crate::theme::tab(ui, st.tab == 3, tr!("Иллюстрации", "Artwork")).clicked() {
-                st.tab = 3;
+            to_workshop = theme::tab(ui, false, tr!("Мастерская", "Workshop")).clicked();
+            theme::tab_value(ui, &mut st.tab, 1, tr!("Руководства", "Guides"));
+            if st.tab >= FEED {
+                ui.add_space(8.0);
+                crate::hub::order_box(ui, &mut st.order);
             }
         });
-        if let Some(m) = &net.comm_msg {
-            ui.weak(m);
+        ui.add_space(6.0);
+        if to_store {
+            self.open_store(Some(appid), false);
+            return;
         }
-        ui.separator();
-        // Screenshots and artwork of the game's community (as the Steam hub), popular this week.
-        if st.tab >= 2 {
-            let kind = if st.tab == 2 { 4 } else { 2 };
-            match &net.comm_explore {
-                Some(Ok((a, k, list))) if *a == appid && *k == kind => {
-                    if list.is_empty() {
-                        ui.weak(tr!("За неделю ничего не опубликовали.", "Nothing was published this week."));
-                    }
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                            for g in list {
-                                ui.vertical(|ui| {
-                                    ui.set_width(240.0);
-                                    let r = ui
-                                        .add(egui::Image::new(crate::richtext::ugc_small(&g.preview, 480)).fit_to_exact_size(egui::vec2(240.0, 135.0)).rounding(3.0).sense(egui::Sense::click()))
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                    if r.clicked() {
-                                        open_url = Some(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", g.id));
-                                    }
-                                    let cap = if g.title.is_empty() { g.desc.clone() } else { g.title.clone() };
-                                    ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &cap)).size(12.0)).truncate());
-                                    ui.label(egui::RichText::new(trf!("Нравится: {}", "Likes: {}", g.votes_up)).size(11.0).color(theme::WEAK));
-                                });
-                            }
-                        });
-                    });
+        if to_workshop {
+            self.open_workshop(appid, name, false);
+            return;
+        }
+        if st.tab >= FEED {
+            let key = crate::hub::Key { app: appid, sub: st.tab - FEED, order: st.order };
+            egui::ScrollArea::vertical().id_salt(("hub", appid, st.tab)).auto_shrink([false, false]).show(ui, |ui| self.hub_feed(ui, net, key));
+            return;
+        }
+        if st.tab == 1 {
+            let mut cmds = Vec::new();
+            st.guides.show(ui, appid, net, &mut cmds);
+            for c in cmds {
+                if matches!(c, Cmd::CommGuideClose) {
+                    self.net.lock().unwrap().comm_guide = None;
+                } else {
+                    let _ = self.tx.send(c);
                 }
-                Some(Err(e)) => {
-                    ui.label(e);
-                }
-                _ => {
-                    crate::spin::spinner(ui);
-                }
-            }
-            if let Some(u) = open_url {
-                crate::util::open_url(ui.ctx(), u);
             }
             return;
         }
         // Open topic.
-        if st.tab == 0 {
-            if let Some(t) = &net.comm_topic {
-                if crate::theme::text_link(ui, tr!("< К списку тем", "< Back to topics")).clicked() {
-                    back = true;
-                }
-                match t {
-                    Err(e) => {
-                        ui.label(trf!("Тема не загрузилась: {e}", "The topic did not load: {e}"));
+        if net.comm_topic.is_some() && !back {
+            let mut draft = std::mem::take(&mut st.draft);
+            egui::ScrollArea::vertical().id_salt("topic").auto_shrink([false, false]).show(ui, |ui| theme::centered(ui, 1000.0, |ui| self.topic_page(ui, net, &mut draft)));
+            self.community_ui.draft = draft;
+            return;
+        }
+        if back && net.comm_topic.is_some() {
+            self.net.lock().unwrap().comm_topic = None;
+        }
+        if let Some(m) = &net.comm_msg {
+            ui.weak(m);
+        }
+        match &net.comm_topics {
+            Some(Ok((a, p, list))) if *a == appid && *p == st.page => {
+                egui::ScrollArea::vertical().id_salt(("topics", appid, st.page)).auto_shrink([false, false]).show(ui, |ui| {
+                    if list.is_empty() {
+                        theme::empty(ui, theme::icon_chat, tr!("Тем нет", "No topics"), tr!("В этом разделе пока ничего не обсуждали.", "Nothing has been discussed here yet."));
                     }
-                    Ok(t) => {
-                        let mut send = None;
-                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                            ui.label(egui::RichText::new(crate::richtext::fix(ui, &t.title)).font(crate::theme::semibold(18.0)).color(egui::Color32::WHITE));
-                            ui.horizontal(|ui| {
-                                ui.strong(crate::richtext::fix(ui, &t.author));
-                                if t.time > 0 {
-                                    ui.weak(crate::socialwin::fmt_date(t.time));
-                                }
-                                if ui.small_button(tr!("Открыть в браузере", "Open in browser")).clicked() {
-                                    open_url = Some(t.url.clone());
-                                }
-                            });
-                            ui.add_space(6.0);
-                            // The first post in a card, replies as cards under it, as on the Steam forum.
-                            egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                crate::richtext::show(ui, &t.items);
-                            });
-                            ui.add_space(10.0);
-                            theme::caps_title(ui, tr!("Ответы", "Replies"), Some(t.total as usize));
-                            ui.add_space(4.0);
-                            for c in &t.replies {
-                                egui::Frame::none().fill(egui::Color32::from_rgb(35, 41, 50)).rounding(2.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal_top(|ui| {
-                                    if !c.avatar.is_empty() {
-                                        ui.add(egui::Image::new(c.avatar.as_str()).fit_to_exact_size(egui::vec2(32.0, 32.0)).rounding(2.0));
-                                    }
-                                    ui.vertical(|ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(egui::RichText::new(crate::richtext::fix(ui, &c.author)).font(theme::semibold(13.0)).color(theme::ONLINE));
-                                            if c.time > 0 {
-                                                ui.label(egui::RichText::new(crate::socialwin::fmt_date(c.time)).size(11.0).color(theme::DIM));
-                                            }
-                                        });
-                                        let txt = crate::richtext::fix(ui, &c.text);
-                                        ui.add(egui::Label::new(egui::RichText::new(txt).size(13.0).color(theme::TEXT)).wrap());
-                                    });
-                                });
-                                });
-                                ui.add_space(3.0);
-                            }
-                            if (t.replies.len() as u32) < t.total {
-                                ui.weak(tr!("Показаны первые 50 ответов - остальные в браузере.", "The first 50 replies are shown - the rest are in the browser."));
-                            }
-                            ui.add_space(6.0);
-                            if t.can_reply {
-                                ui.add(egui::TextEdit::multiline(&mut st.draft).hint_text(tr!("Ваш ответ", "Your reply")).desired_rows(3).desired_width(f32::INFINITY));
-                                if ui.add_enabled(!st.draft.trim().is_empty() && crate::exp::on(), egui::Button::new(tr!("Ответить", "Reply"))).on_disabled_hover_text(crate::exp::HINT()).clicked() {
-                                    send = Some(st.draft.trim().to_string());
-                                }
-                            } else {
-                                ui.weak(tr!("Отвечать в этой теме нельзя (закрыта или нет прав).", "You cannot reply in this topic (it is locked or you lack permission)."));
-                            }
-                        });
-                        if let Some(m) = send {
-                            st.draft.clear();
-                            let _ = self.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), text: m });
-                        }
+                    open_topic = topics_list(ui, list);
+                    ui.add_space(6.0);
+                    // Steam does not say how many topics there are: one more page while this one is full.
+                    if let Some(n) = theme::pager(ui, egui::Align::Center, st.page - 1, st.page + (list.len() >= 15) as u32) {
+                        st.page = n + 1;
                     }
-                }
-                if back {
-                    self.net.lock().unwrap().comm_topic = None;
-                }
-                if let Some(u) = open_url {
-                    crate::util::open_url(ui.ctx(), u);
-                }
-                return;
+                    ui.add_space(12.0);
+                });
+            }
+            Some(Err(e)) => {
+                ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
+            }
+            _ => {
+                crate::spin::spinner(ui);
             }
         }
-        if st.tab == 0 {
-            ui.horizontal(|ui| {
-                if ui.add_enabled(st.page > 1, egui::Button::new(tr!("< Новее", "< Newer"))).clicked() {
-                    st.page -= 1;
-                }
-                ui.label(trf!("страница {}", "page {}", st.page));
-                if ui.button(tr!("Дальше >", "Next >")).clicked() {
-                    st.page += 1;
-                }
-                if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
-                    st.asked = None;
-                }
-            });
-            match &net.comm_topics {
-                Some(Ok((a, p, list))) if *a == appid && *p == st.page => {
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        for t in list {
-                            // A topic row as on the Steam forum: title (pinned ones with a mark), author, replies
-                            // and the last post on the right; the whole row is clickable.
-                            let row = egui::Frame::none().fill(if t.sticky { egui::Color32::from_rgb(39, 50, 64) } else { theme::CARD() }).rounding(2.0).inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.set_width((ui.available_width() - 150.0).max(120.0));
-                                        ui.horizontal(|ui| {
-                                            if t.sticky {
-                                                ui.label(egui::RichText::new(tr!("Закреплено", "Pinned")).size(11.0).color(crate::theme::WARN));
-                                            }
-                                            if t.locked {
-                                                ui.label(egui::RichText::new(tr!("Закрыта", "Locked")).size(11.0).color(theme::DIM));
-                                            }
-                                            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &t.title)).size(13.5).color(theme::LIGHT_BLUE)).truncate());
-                                        });
-                                        ui.label(egui::RichText::new(crate::richtext::fix(ui, &t.author)).size(11.5).color(theme::DIM));
-                                    });
-                                    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                                        ui.label(egui::RichText::new(trf!("ответов: {}", "{} replies", t.replies)).size(11.5).color(theme::TEXT2));
-                                        if t.last > 0 {
-                                            ui.label(egui::RichText::new(crate::socialwin::fmt_date(t.last)).size(11.0).color(theme::DIM));
-                                        }
-                                    });
-                                });
-                            });
-                            let r = ui.interact(row.response.rect, ui.id().with(("topic", &t.url)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if r.hovered() {
-                                ui.painter().rect_stroke(row.response.rect, 2.0, egui::Stroke::new(1.0_f32, theme::BUTTON_HOVER()));
-                            }
-                            if r.clicked() {
-                                open_topic = Some(t.url.clone());
-                            }
-                        }
-                        if list.is_empty() {
-                            ui.weak(tr!("Тем нет.", "No topics."));
-                        }
-                    });
-                }
-                Some(Err(e)) => {
-                    ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
-                }
-                _ => {
-                    crate::spin::spinner(ui);
-                }
-            }
-        } else if let Some(g) = &net.comm_guide {
-            // Open guide - in full, inside the program.
-            let mut back = false;
-            ui.horizontal(|ui| {
-                if crate::theme::text_link(ui, tr!("< К руководствам", "< Back to guides")).clicked() {
-                    back = true;
-                }
-                if let Ok(g) = g {
-                    if ui.button(tr!("Открыть в браузере", "Open in browser")).clicked() {
-                        open_url = Some(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", g.id));
-                    }
-                }
-            });
-            ui.separator();
-            match g {
-                Err(e) => {
-                    ui.label(e);
-                }
-                Ok(g) => {
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| theme::centered(ui, 860.0, |ui| {
-                        ui.label(egui::RichText::new(crate::richtext::fix(ui, &g.title)).font(crate::theme::semibold(20.0)).color(egui::Color32::WHITE));
-                        ui.add_space(6.0);
-                        crate::richtext::show(ui, &g.intro);
-                        // Table of contents.
-                        if g.sections.len() > 1 {
-                            egui::CollapsingHeader::new(tr!("Содержание", "Contents")).default_open(false).show(ui, |ui| {
-                                for (name, _) in &g.sections {
-                                    ui.label(crate::richtext::fix(ui, name));
-                                }
-                            });
-                        }
-                        // Sections as cards, as the guide sections on the Steam community.
-                        for (name, items) in &g.sections {
-                            ui.add_space(10.0);
-                            egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(egui::RichText::new(crate::richtext::fix(ui, name)).font(crate::theme::semibold(17.0)).color(egui::Color32::WHITE));
-                                ui.add_space(4.0);
-                                crate::richtext::show(ui, items);
-                            });
-                        }
-                    }));
-                }
-            }
-            if back {
-                self.net.lock().unwrap().comm_guide = None;
-            }
-        } else {
-            ui.horizontal(|ui| {
-                let edit = crate::theme::search_field(ui, &mut st.search, tr!("Поиск руководств", "Search guides"), 260.0);
-                if (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.button(tr!("Найти", "Find")).clicked() {
-                    st.asked = None;
-                }
-            });
-            match &net.comm_guides {
-                Some(Ok((a, list))) if *a == appid => {
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        for g in list {
-                            ui.horizontal_top(|ui| {
-                                if !g.preview.is_empty() {
-                                    ui.add(egui::Image::new(crate::richtext::ugc_small(&g.preview, 128)).fit_to_exact_size(egui::vec2(64.0, 64.0)));
-                                }
-                                ui.vertical(|ui| {
-                                    if ui.link(egui::RichText::new(&g.title).strong()).on_hover_text(tr!("Читать", "Read")).clicked() {
-                                        open_guide = Some(g.id);
-                                    }
-                                    if !g.desc.is_empty() {
-                                        ui.add(egui::Label::new(egui::RichText::new(crate::util::excerpt(&g.desc, 220)).weak()).wrap());
-                                    }
-                                    ui.weak(trf!("оценок: {}, просмотров: {}", "ratings: {}, views: {}", g.votes_up, crate::store::group_digits(g.views)));
-                                });
-                            });
-                            ui.add_space(6.0);
-                        }
-                        if list.is_empty() {
-                            ui.weak(tr!("Руководств не найдено.", "No guides found."));
-                        }
-                    });
-                }
-                Some(Err(e)) => {
-                    ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
-                }
-                _ => {
-                    crate::spin::spinner(ui);
-                }
-            }
-        }
-        if let Some(u) = open_topic {
-            let _ = self.tx.send(Cmd::CommTopic(u));
-        }
-        if let Some(id) = open_guide {
-            let _ = self.tx.send(Cmd::CommGuide(id));
+        if let Some(url) = open_topic {
+            let _ = self.tx.send(Cmd::CommTopic { url, page: 0 });
         }
         if new_topic {
-            self.open_topic(appid, name.clone());
+            self.open_topic(appid, name);
         }
-        if let Some(u) = open_url {
-            crate::util::open_url(ui.ctx(), u);
+    }
+
+    /// The open topic: the first post, a page of the replies, the field for a reply.
+    pub(crate) fn topic_page(&mut self, ui: &mut egui::Ui, net: &NetState, draft: &mut String) {
+        let Some(t) = &net.comm_topic else { return };
+        ui.horizontal(|ui| {
+            if theme::text_link(ui, tr!("< К списку тем", "< Back to topics")).clicked() {
+                self.net.lock().unwrap().comm_topic = None;
+            }
+            if let Ok(t) = t {
+                ui.add_space(10.0);
+                if theme::text_link(ui, tr!("На сайте", "On the website")).clicked() {
+                    crate::util::open_url(ui.ctx(), &t.url);
+                }
+            }
+        });
+        let t = match t {
+            Err(e) => {
+                ui.label(trf!("Тема не загрузилась: {e}", "The topic did not load: {e}"));
+                return;
+            }
+            Ok(t) => t,
+        };
+        ui.add_space(6.0);
+        // The first post in a card, the replies under it, as on the Steam forum.
+        theme::block(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new(crate::richtext::fix(ui, &t.author)).font(theme::semibold(13.0)).color(theme::LINK));
+            if t.time > 0 {
+                ui.label(egui::RichText::new(crate::comments::date(t.time)).size(11.0).color(theme::WEAK));
+            }
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &t.title)).font(theme::semibold(18.0)).color(egui::Color32::WHITE)).wrap());
+            ui.add_space(4.0);
+            crate::richtext::show(ui, &t.items);
+        });
+        ui.add_space(12.0);
+        theme::caps_title(ui, tr!("Ответы", "Replies"), Some(t.total as usize));
+        let mut page = theme::pager(ui, egui::Align::Max, t.page, t.total.div_ceil(REPLIES));
+        ui.add_space(4.0);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 12.0;
+            for c in &t.replies {
+                crate::comments::row(ui, c, |_, _| {});
+            }
+        });
+        page = page.or(theme::pager(ui, egui::Align::Center, t.page, t.total.div_ceil(REPLIES)));
+        if let Some(page) = page {
+            let _ = self.tx.send(Cmd::CommTopic { url: t.url.clone(), page });
+        }
+        if let Some(m) = &net.comm_msg {
+            ui.weak(m);
+        }
+        ui.add_space(6.0);
+        if t.can_reply {
+            ui.add(egui::TextEdit::multiline(draft).hint_text(tr!("Ваш ответ", "Your reply")).margin(egui::Margin::symmetric(8.0, 8.0)).desired_rows(3).desired_width(f32::INFINITY));
+            if !draft.trim().is_empty() && crate::exp::button(ui, tr!("Ответить", "Reply")).clicked() {
+                let _ = self.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), text: draft.trim().to_string() });
+                draft.clear();
+            }
+        } else {
+            ui.weak(tr!("Отвечать в этой теме нельзя (закрыта или нет прав).", "You cannot reply in this topic (it is locked or you lack permission)."));
         }
     }
 }
@@ -624,7 +436,7 @@ mod tests {
             println!("topics: {}, pinned {}, with replies {}", topics.len(), topics.iter().filter(|t| t.sticky).count(), topics.iter().filter(|t| t.replies > 0).count());
             assert!(topics.iter().all(|t| !t.title.is_empty() && t.url.starts_with("https://")));
             let t = topics.iter().filter(|t| !t.sticky).max_by_key(|t| t.replies).unwrap();
-            let v = load_topic(&c, &t.url).await.unwrap();
+            let v = load_topic(&c, &t.url, 0).await.unwrap();
             println!(
                 "topic: title {}, author {}, text {} chars, replies {} (loaded {}), can reply {}, thread {}",
                 !v.title.is_empty(),
@@ -635,82 +447,6 @@ mod tests {
                 v.can_reply,
                 !v.owner.is_empty() && !v.extended.is_empty()
             );
-            let g = load_guides(&c, 550, "").await.unwrap();
-            println!("guides: {}, first with votes {}", g.len(), g.first().map_or(0, |x| x.votes_up));
-            let s = load_guides(&c, 550, "achievement").await.unwrap();
-            println!("guide search: {}", s.len());
-        });
-    }
-}
-
-
-#[cfg(test)]
-mod guide_live {
-    /// Live test (read only): the top L4D2 guide opens in the program.
-    #[test]
-    #[ignore]
-    fn guide_live() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
-            c.restore_session().await.unwrap();
-            let g = super::load_guides(&c, 550, "").await.unwrap();
-            let v = super::load_guide(&c, g[0].id).await.unwrap();
-            let imgs: usize = v.sections.iter().map(|s| s.1.iter().filter(|i| matches!(i, crate::richtext::Item::Image(_))).count()).sum();
-            println!("guide \"{}\": sections {}, images {}", v.title, v.sections.len(), imgs);
-            assert!(!v.sections.is_empty());
-        });
-    }
-}
-
-/// Popular community screenshots or artwork of a game (Community -> Explore).
-/// kind: 4 screenshots, 2 artwork (Steam's matching file types); trend over the last week.
-pub async fn explore(client: &SteamClient, appid: u32, kind: u32) -> Result<Vec<Guide>, String> {
-    let p = vec![
-        ("appid", appid.to_string()),
-        ("filetype", kind.to_string()),
-        ("numperpage", "30".to_string()),
-        ("query_type", "3".to_string()),
-        ("days", "7".to_string()),
-        ("return_short_description", "true".to_string()),
-        ("return_vote_data", "true".to_string()),
-        ("return_previews", "true".to_string()),
-    ];
-    let v = webapi::get(client, "IPublishedFileService/QueryFiles/v1", &p).await?;
-    let num = |x: &serde_json::Value| x.as_u64().or_else(|| x.as_str()?.parse().ok()).unwrap_or(0);
-    Ok(v["publishedfiledetails"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|d| Guide {
-            id: num(&d["publishedfileid"]),
-            title: d["title"].as_str().unwrap_or("").to_string(),
-            desc: text(d["short_description"].as_str().unwrap_or(d["file_description"].as_str().unwrap_or(""))),
-            preview: d["preview_url"].as_str().unwrap_or("").to_string(),
-            votes_up: num(&d["vote_data"]["votes_up"]) as u32,
-            views: num(&d["views"]),
-        })
-        .filter(|g| !g.preview.is_empty())
-        .collect())
-}
-
-#[cfg(test)]
-mod explore_live {
-    /// Live (read only): trending screenshots and artwork of a game.
-    #[test]
-    #[ignore]
-    fn explore_live() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
-            c.restore_session().await.unwrap();
-            for kind in [4, 2] {
-                let r = super::explore(&c, 550, kind).await;
-                match r {
-                    Ok(v) => println!("kind {kind}: {} items, first {:?}", v.len(), v.first().map(|g| (&g.title, &g.preview))),
-                    Err(e) => println!("kind {kind}: error {e}"),
-                }
-            }
         });
     }
 }

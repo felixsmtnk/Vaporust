@@ -215,6 +215,9 @@ pub(crate) fn load_props(client: &SteamClient, appid: u32, st: &Shared, ctx: &eg
         let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
         spawn_session(async move {
             let r = async {
+                if let Ok(q) = c.cloud_quota(appid).await {
+                    set(&st, &ctx, Box::new(move |p| p.cloud_quota = Some(q)));
+                }
                 let cloud = c.cloud_client().map_err(es)?;
                 let ufs = c.fetch_ufs_config(appid).await.unwrap_or_default();
                 let paths = (ufs.root_overrides, cloud.steam_id());
@@ -224,7 +227,7 @@ pub(crate) fn load_props(client: &SteamClient, appid: u32, st: &Shared, ctx: &eg
                 files.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
                 Ok(files
                     .into_iter()
-                    .map(|f| CloudFile { name: f.filename, size: f.size, time: f.timestamp as u64 })
+                    .map(|f| CloudFile { name: f.filename, size: f.size, time: f.timestamp })
                     .collect())
             }
             .await;

@@ -40,7 +40,6 @@ downloads, chat, Workshop, community pages, achievements. Still to do - these pr
 - Readability at 1366x768 and 125-150% scale: cut-off names in the left game list, small pale
   secondary text.
 - Long names of games, friends and groups in all lists.
-- Clear grouping of actions: one main and noticeable action, service actions in a menu.
 - Pages do not "jump" while images load: space for the cover and screenshots is reserved in
   advance, placeholders are shown.
 - Common text sizes: captions and explanations (reviews, dates, award names, Points Shop) are
@@ -65,7 +64,7 @@ downloads, chat, Workshop, community pages, achievements. Still to do - these pr
 - Your own game tags.
 
 **Profile and community**
-- Choosing the favorite badge; likes and comments in the activity feed; Steam Family restrictions.
+- Likes and comments in the activity feed; Steam Family restrictions.
 
 **Program**
 - A light theme.
@@ -88,8 +87,6 @@ Hard things: a week or more each.
 
 ## ⏸ Postponed
 
-- **A friends and chat window over the game** by a hotkey - a light "overlay" without injecting into the game.
-- **Free giveaways** (notifications about free games) and an **"achievement hunter"**.
 - **A portable version** (data next to the program, for a USB stick). For the login to work on
   any PC it would have to be stored unencrypted. We will come back when there is a safe solution.
 - **Private betas with a password.** Steam does not show private branches until they are unlocked
@@ -102,7 +99,7 @@ Hard things: a week or more each.
 We will come back if a way is found.
 
 - **A real in-game overlay.** It requires injecting into the game process, and anti-cheats (VAC,
-  EAC) may ban the account for that. Instead - a window over the game by a hotkey (see "Postponed").
+  EAC) may ban the account for that. Instead - a window over the game by a hotkey (already there).
 - **Steam Input (gamepad layouts).** It works only inside Steam itself: games launched through
   Vaporust get it, but layouts have to be set up in Steam.
 - **Remote Play, Remote Play Together, Steam Link.** Video streaming over a closed protocol.

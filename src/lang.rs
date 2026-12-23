@@ -148,6 +148,19 @@ pub fn code() -> &'static str {
 }
 
 /// Language part of Steam site addresses (help.steampowered.com/<code>/, store tags).
+/// How the interface language begins in Steam's lists of game languages (small letters).
+pub fn site_language_name() -> &'static str {
+    match steam() {
+        "russian" => "рус",
+        "ukrainian" => "укр",
+        "spanish" => "espa",
+        "german" => "deut",
+        "french" => "fran",
+        "polish" => "pol",
+        _ => "engl",
+    }
+}
+
 pub fn site() -> &'static str {
     match steam() {
         "russian" => "ru",

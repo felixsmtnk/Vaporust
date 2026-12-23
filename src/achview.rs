@@ -3,6 +3,15 @@
 use crate::*;
 
 impl LauncherApp {
+    pub(crate) fn open_achievements(&mut self, appid: u32, name: String) {
+        if !self.net.lock().unwrap().achievements.contains_key(&appid) {
+            let _ = self.tx.send(Cmd::Achievements(appid));
+        }
+        self.close_extras(View::Achievements);
+        self.ach_open = Some((appid, name));
+        self.view = View::Achievements;
+    }
+
     /// Game achievements - a page of the main window ("Library" section).
     pub(crate) fn achievements_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let Some((appid, name)) = self.ach_open.clone() else {
@@ -10,9 +19,10 @@ impl LauncherApp {
         };
         let mut open = true;
         let mut ask_friend: Option<u64> = None;
-        if theme::page_head(ui, Some(tr!("< К игре", "< Back to game")), &trf!("Достижения: {name}", "Achievements: {name}"), |_| {}) {
+        if theme::page_head(ui, Some(tr!("< К игре", "< Back to game")), tr!("Достижения", "Achievements"), |_| {}) {
             open = false;
         }
+        let steam_game = !crate::custom::is_custom(appid);
         let st = &mut self.ach_state;
         egui::Frame::none()
             .show(ui, |ui| match net.achievements.get(&appid) {
@@ -23,18 +33,26 @@ impl LauncherApp {
                     ui.label(trf!("Ошибка: {e}", "Error: {e}"));
                 }
                 Some(Ok(list)) if list.is_empty() => {
-                    ui.label(tr!("У этой игры нет достижений.", "This game has no achievements."));
+                    theme::empty(ui, theme::icon_cup, tr!("Достижений нет", "No achievements"), tr!("У этой игры нет достижений.", "This game has no achievements."));
                 }
                 Some(Ok(list)) => {
                     let done = list.iter().filter(|a| a.unlocked).count();
                     let pct = done as f32 / list.len().max(1) as f32;
-                    ui.label(egui::RichText::new(trf!("Получено {done} из {} ({:.0}%)", "You've unlocked {done} of {} ({:.0}%)", list.len(), pct * 100.0)).size(13.0).color(theme::TEXT));
-                    let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(520.0), 6.0), egui::Sense::hover());
-                    ui.painter().rect_filled(bar, 3.0, crate::theme::TRACK);
-                    let mut fill = bar;
-                    fill.set_width(bar.width() * pct);
-                    ui.painter().rect_filled(fill, 3.0, theme::ACCENT());
-                    ui.add_space(4.0);
+                    // The head, as in Steam: the picture of the game, its name and the progress.
+                    let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 84.0), egui::Sense::hover());
+                    ui.painter().rect_filled(head, 3.0, theme::CARD());
+                    let pic = egui::Rect::from_min_size(head.min + egui::vec2(8.0, 8.0), egui::vec2(145.0, 68.0));
+                    if steam_game {
+                        theme::game_pic(ui, pic, &format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg"), &name);
+                    }
+                    let p = ui.painter_at(head);
+                    let x = pic.right() + 16.0;
+                    p.text(egui::pos2(x, head.top() + 12.0), egui::Align2::LEFT_TOP, &name, theme::semibold(17.0), egui::Color32::WHITE);
+                    p.text(egui::pos2(x, head.top() + 37.0), egui::Align2::LEFT_TOP, trf!("Получено {done} из {} ({:.0}%)", "You've unlocked {done} of {} ({:.0}%)", list.len(), pct * 100.0), egui::FontId::proportional(12.5), theme::TEXT2);
+                    let bar = egui::Rect::from_min_max(egui::pos2(x, head.bottom() - 21.0), egui::pos2(head.right() - 16.0, head.bottom() - 14.0));
+                    p.rect_filled(bar, 3.5, theme::TRACK);
+                    p.rect_filled(bar.with_max_x(bar.left() + bar.width() * pct), 3.5, theme::ACCENT());
+                    ui.add_space(6.0);
                     // Order, filter, comparison with a friend.
                     ui.horizontal_wrapped(|ui| {
                         egui::ComboBox::from_id_salt("ach_sort")
@@ -105,7 +123,7 @@ impl LauncherApp {
                         }
                         None => None,
                     };
-                    ui.separator();
+                    ui.add_space(2.0);
                     let mut rows: Vec<&aurelia::steam_client::GameAchievement> = list
                         .iter()
                         .filter(|a| match st.filter {
@@ -118,11 +136,17 @@ impl LauncherApp {
                         1 => rows.sort_by(|a, b| a.global_percent.total_cmp(&b.global_percent)),
                         2 => rows.sort_by(|a, b| b.global_percent.total_cmp(&a.global_percent)),
                         3 => rows.sort_by_key(|a| std::cmp::Reverse(a.unlock_time.unwrap_or(0))),
-                        _ => {}
+                        // As in Steam: unlocked ones first (the newest on top), then the locked ones.
+                        _ => rows.sort_by_key(|a| std::cmp::Reverse((a.unlocked, a.unlock_time.unwrap_or(0)))),
                     }
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
-                        for a in rows {
+                        let groups = st.sort == 0 && st.filter == 0 && done < list.len();
+                        for (i, a) in rows.iter().enumerate() {
+                            if groups && !a.unlocked && (i == 0 || rows[i - 1].unlocked) {
+                                ui.add_space(8.0);
+                                theme::caps_title(ui, tr!("Еще не получены", "Locked achievements"), Some(list.len() - done));
+                            }
                             // A row as on the Steam achievements page: icon, name and description, on the
                             // right the unlock date and how many players have it (with a small bar).
                             egui::Frame::none().fill(if a.unlocked { theme::CARD() } else { egui::Color32::from_rgb(33, 38, 46) }).rounding(2.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {

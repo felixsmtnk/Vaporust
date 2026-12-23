@@ -38,6 +38,7 @@ impl LauncherApp {
         };
         let mut remove: Option<u64> = None;
         let mut open_app: Option<u32> = None;
+        let mut go_store = false;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             theme::centered(ui, 940.0, |ui| {
                 theme::page_head(ui, None, tr!("Ваша корзина", "Your shopping cart"), |ui| {
@@ -57,12 +58,25 @@ impl LauncherApp {
                     Some(Ok(c)) => c.clone(),
                 };
                 if cart.lines.is_empty() {
-                    theme::block(ui, |ui| {
-                        ui.label(egui::RichText::new(tr!("Ваша корзина пуста.", "Your cart is empty.")).size(15.0).color(egui::Color32::WHITE));
-                        ui.label(egui::RichText::new(tr!("Положить игру - кнопка «В корзину» на ее странице в магазине.", "To add a game, use the \"Add to cart\" button on its store page.")).color(theme::WEAK));
+                    theme::empty(
+                        ui,
+                        theme::icon_cart,
+                        tr!("Ваша корзина пуста", "Your cart is empty"),
+                        tr!("Положить игру - кнопка «В корзину» на ее странице в магазине.", "To add a game, use the \"Add to cart\" button on its store page."),
+                    );
+                    ui.vertical_centered(|ui| {
+                        if theme::accent_button(ui, tr!("Перейти в магазин", "Browse the store")).clicked() {
+                            go_store = true;
+                        }
                     });
                     return;
                 }
+                let w = ui.available_width();
+                let two = w > 700.0;
+                let side = if two { 290.0 } else { w };
+                let left = if two { w - side - 14.0 } else { w };
+                let mut remove_all = false;
+                let mut lines = |ui: &mut egui::Ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 for l in &cart.lines {
                     // A bundle line has bundleid and no packageid: its name and game come from the bundle.
@@ -131,6 +145,11 @@ impl LauncherApp {
                         });
                     });
                 }
+                    if cart.lines.len() > 1 && theme::text_link(ui, tr!("Убрать все", "Remove all items")).clicked() {
+                        remove_all = true;
+                    }
+                };
+                let total = |ui: &mut egui::Ui| {
                 ui.add_space(6.0);
                 // The total, as the Steam "Estimated total" box.
                 theme::block(ui, |ui| {
@@ -168,6 +187,31 @@ impl LauncherApp {
                     .size(12.0)
                     .color(theme::DIM),
                 );
+                };
+                if two {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(left);
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            lines(ui);
+                        });
+                        ui.add_space(14.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(side);
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            total(ui);
+                        });
+                    });
+                } else {
+                    lines(ui);
+                    total(ui);
+                }
+                if remove_all {
+                    for l in &cart.lines {
+                        let _ = self.tx.send(Cmd::CartRemove(l.line_id));
+                    }
+                }
                 if let Some(m) = &net.action_msg {
                     ui.add_space(6.0);
                     ui.label(m);
@@ -180,6 +224,9 @@ impl LauncherApp {
         if let Some(a) = open_app {
             self.open_store(Some(a), false);
         }
+        if go_store {
+            self.go(crate::nav::Go::StoreTab(crate::storewin::Tab::Home), net, false);
+        }
     }
 }
 
@@ -188,10 +235,7 @@ impl LauncherApp {
     pub(crate) fn cart_pick_dialog(&mut self, ctx: &egui::Context, net: &NetState) {
         let Some(appid) = self.cart_ui.pick else { return };
         let mut close = crate::theme::esc(ctx); // Esc - cancel
-        egui::Window::new(tr!("В корзину", "Add to cart"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(tr!("В корзину", "Add to cart"), 440.0)
             .show(ctx, |ui| {
                 match net.app_packages.get(&appid) {
                     None => {
@@ -219,8 +263,8 @@ impl LauncherApp {
                 if let Some(m) = &net.action_msg {
                     ui.label(m);
                 }
-                ui.horizontal(|ui| {
-                    if ui.button(tr!("Открыть корзину", "Open cart")).clicked() {
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if crate::theme::accent_button(ui, tr!("Открыть корзину", "Open cart")).clicked() {
                         close = true;
                         self.open_cart();
                     }

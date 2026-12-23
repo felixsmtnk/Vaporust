@@ -162,6 +162,9 @@ pub struct StoreAppAssets {
     /// Small store capsule (`capsule_231x87`).
     #[serde(default)]
     pub small_capsule: Option<String>,
+    /// vaporust: the big store capsule (`capsule_616x353`).
+    #[serde(default)]
+    pub main_capsule: Option<String>,
     /// Wide library hero background.
     pub hero: Option<String>,
     /// Store-page background.
@@ -472,6 +475,7 @@ pub(super) fn store_assets(item: &StoreItem) -> StoreAppAssets {
 
     StoreAppAssets {
         header: pick(assets.and_then(|a| from_fmt(a.header())), "header.jpg"),
+        main_capsule: assets.and_then(|a| from_fmt(a.main_capsule())), // vaporust
         small_capsule: pick(
             assets.and_then(|a| from_fmt(a.small_capsule())),
             "capsule_231x87.jpg",

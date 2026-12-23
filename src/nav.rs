@@ -2,6 +2,8 @@
 //! (STORE, LIBRARY, COMMUNITY, profile) with their pages in a drop-down on hover.
 
 use crate::net::NetState;
+use crate::theme::QuietImage;
+use crate::settingsui::Sect;
 use crate::storewin::Tab;
 use crate::{theme, LauncherApp, View};
 use eframe::egui;
@@ -18,8 +20,8 @@ pub fn section_of(v: View) -> Option<Section> {
     Some(match v {
         View::Store | View::News | View::Points | View::Cart => Section::Store,
         View::Library | View::Screenshots | View::Stats | View::Storage | View::Downloads | View::Achievements | View::Music => Section::Library,
-        View::Activity | View::Groups | View::Group | View::Community | View::Workshop => Section::Community,
-        View::Inventory | View::Badges | View::Family | View::Profile | View::Friends | View::ProfileEdit => Section::Profile,
+        View::Hub | View::Activity | View::Groups | View::Group | View::Community | View::Workshop => Section::Community,
+        View::Inventory | View::Badges | View::Family | View::Profile | View::Person | View::Friends | View::ProfileEdit => Section::Profile,
         View::Settings | View::Support | View::Plugin => return None,
     })
 }
@@ -50,7 +52,7 @@ fn menu_title(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::Ui)) {
     let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.5), egui::Color32::WHITE);
     let b = egui::Button::new("").frame(false).min_size(egui::vec2(galley.size().x + 12.0, 22.0));
     let r = egui::menu::menu_custom_button(ui, b, |ui| {
-        ui.set_min_width(210.0);
+        theme::menu_style(ui);
         add(ui);
     });
     if r.inner.is_some() {
@@ -67,17 +69,29 @@ thread_local! {
     pub(crate) static MENU_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// An item of a hover drop-down under a top section.
-fn drop_item(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
-    let w = ui.available_width().clamp(170.0, 230.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, 2.0, theme::BUTTON_HOVER());
+/// An item of a hover drop-down under a top section, as in Steam: only the text on a narrow list
+/// (a pale plate and dark text under the mouse); the open page is blue.
+pub(crate) fn drop_item(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 27.0), egui::Sense::click());
+    let hover = resp.hovered();
+    if hover {
+        ui.painter().rect_filled(rect, 0.0, theme::MENU_HOVER);
     }
-    let color = if on { theme::ACCENT() } else if resp.hovered() { egui::Color32::WHITE } else { theme::TEXT };
-    ui.painter().text(rect.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(13.0), color);
+    let color = if hover { theme::MENU_HOVER_TEXT } else if on { theme::ACCENT_HOVER() } else { theme::TEXT };
+    ui.painter().text(rect.left_center() + egui::vec2(DROP_PAD, 0.0), egui::Align2::LEFT_CENTER, text, drop_font(), color);
     resp
+}
+
+const DROP_PAD: f32 = 14.0;
+
+fn drop_font() -> egui::FontId {
+    egui::FontId::proportional(13.0)
+}
+
+/// Make a hover drop-down exactly as wide as its longest line.
+pub(crate) fn drop_fit<'a>(ui: &mut egui::Ui, lines: impl Iterator<Item = &'a str>) {
+    let w = lines.map(|t| ui.painter().layout_no_wrap(t.to_string(), drop_font(), theme::TEXT).size().x).fold(60.0, f32::max);
+    ui.set_width(w.ceil() + DROP_PAD * 2.0);
 }
 
 /// What a drop-down item does.
@@ -94,6 +108,8 @@ pub(crate) enum Go {
     Stats,
     Storage,
     Music,
+    Hub,
+    Market,
     Activity,
     Groups,
     Discussions,
@@ -103,6 +119,91 @@ pub(crate) enum Go {
     Inventory,
     Badges,
     Family,
+}
+
+/// A page of the program for the back / forward history.
+#[derive(Clone, PartialEq)]
+pub struct Place {
+    view: View,
+    game: Option<u32>,
+    collections: bool,
+    store: Option<crate::storewin::StorePlace>,
+    person: Option<u64>,
+    /// A section of a person (badges, reviews...) and the game hub that was open.
+    section: Option<(u64, String, crate::person::Tab)>,
+    hub: Option<(u32, String)>,
+    news: Option<std::sync::Arc<crate::newsfeed::FeedItem>>,
+}
+
+impl Place {
+    pub fn library() -> Self {
+        Place { view: View::Library, game: None, collections: false, store: None, person: None, section: None, hub: None, news: None }
+    }
+}
+
+/// A list that drops down from an item of a bar on hover, as in Steam. `click`: a click opens it at
+/// once (an item without a page of its own); otherwise the click is the item's own and closes it.
+/// `add` draws the contents and returns true when something was chosen.
+pub(crate) fn hover_panel(ui: &egui::Ui, id: egui::Id, item: &egui::Response, click: bool, add: impl FnOnce(&mut egui::Ui) -> bool) {
+    let ctx = ui.ctx().clone();
+    let prev: Option<egui::Rect> = ctx.data(|d| d.get_temp(id));
+    let pointer = ctx.pointer_hover_pos();
+    let over = |r: egui::Rect| pointer.is_some_and(|p| r.contains(p));
+    // A bridge between the item and the list, so moving the mouse down does not close it.
+    let bridge = egui::Rect::from_min_max(item.rect.left_bottom() - egui::vec2(0.0, 2.0), item.rect.right_bottom() + egui::vec2(0.0, 4.0));
+    // Open only after the mouse rested on the item a moment (passing over the bar opens nothing),
+    // not right after a click on the item, and not while another menu is open.
+    let (since_id, clicked_id) = (id.with("since"), id.with("clicked"));
+    let now = ctx.input(|i| i.time);
+    if item.clicked() && !click {
+        ctx.data_mut(|d| d.insert_temp(clicked_id, true));
+    }
+    let hovering = item.hovered() || over(bridge);
+    if !hovering {
+        ctx.data_mut(|d| {
+            d.remove::<f64>(since_id);
+            d.remove::<bool>(clicked_id);
+        });
+    }
+    let since: f64 = if hovering { ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(since_id, || now)) } else { now };
+    let suppressed = ctx.data(|d| d.get_temp::<bool>(clicked_id).unwrap_or(false)) || MENU_OPEN.with(|m| m.get()) || ctx.memory(|m| m.any_popup_open());
+    let rested = now - since >= 0.25 || (click && item.clicked());
+    if hovering && !rested && prev.is_none() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(260));
+    }
+    // The search field has the keyboard: the user types, the lists do not get in the way.
+    let open = !suppressed && ((hovering && (rested || prev.is_some())) || prev.is_some_and(|r| over(r.expand(6.0))));
+    if !open {
+        if prev.is_some() {
+            ctx.data_mut(|d| d.remove::<egui::Rect>(id));
+        }
+        return;
+    }
+    let mut chosen = false;
+    let area = egui::Area::new(id.with("area"))
+        .order(egui::Order::Foreground)
+        .constrain(true)
+        .fixed_pos(item.rect.left_bottom() + egui::vec2(0.0, 2.0))
+        .show(&ctx, |ui| {
+            egui::Frame::popup(ui.style()).fill(theme::MENU()).inner_margin(egui::Margin::symmetric(0.0, 5.0)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                chosen = add(ui);
+            });
+        });
+    ctx.data_mut(|d| {
+        d.insert_temp(id, area.response.rect);
+        if chosen {
+            d.remove::<egui::Rect>(id);
+            d.insert_temp(clicked_id, true);
+        }
+    });
+}
+
+impl Go {
+    /// A line above this item: another kind of pages begins.
+    fn group_start(self) -> bool {
+        matches!(self, Go::News | Go::Screenshots | Go::Activity | Go::Discussions | Go::Inventory)
+    }
 }
 
 impl LauncherApp {
@@ -123,26 +224,68 @@ impl LauncherApp {
         .unwrap_or_else(|| tr!("ПРОФИЛЬ", "PROFILE").into())
     }
 
-    /// Back / forward history, as in Steam: every change of the page is remembered.
+    /// The page that is open now.
+    pub(crate) fn place(&self) -> Place {
+        Place {
+            view: self.view,
+            game: self.lib_page,
+            collections: self.collections_page,
+            store: self.store_win.as_ref().filter(|_| self.view == View::Store).map(|w| w.place()),
+            person: self.social_ui.profile.filter(|_| self.view == View::Profile),
+            section: self.person_ui.who.clone().filter(|_| self.view == View::Person),
+            hub: self.community_ui.appid.clone().filter(|_| self.view == View::Community),
+            news: self.news_ui.reader.clone().filter(|_| self.view == View::News),
+        }
+    }
+
+    /// Back / forward history, as in Steam: every change of the page is remembered (store pages too).
     pub(crate) fn nav_history_tick(&mut self) {
-        let cur = (self.view, self.lib_page, self.collections_page);
+        let cur = self.place();
         if cur != self.nav_last {
-            self.nav_back.push(self.nav_last);
+            let old = std::mem::replace(&mut self.nav_last, cur);
+            self.nav_back.push(old);
             if self.nav_back.len() > 50 {
                 self.nav_back.remove(0);
             }
             self.nav_fwd.clear();
-            self.nav_last = cur;
         }
     }
 
-    fn nav_go(&mut self, to: (View, Option<u32>, bool)) {
-        self.view = to.0;
-        self.lib_page = to.1;
-        self.collections_page = to.2;
+    /// The arrow "back" (also "< Back" links on the pages); the library when there is nowhere to go.
+    pub(crate) fn step_back(&mut self) {
+        self.nav_history_tick();
+        let to = self.nav_back.pop().unwrap_or_else(Place::library);
+        self.nav_fwd.push(self.nav_last.clone());
+        self.nav_go(to);
+    }
+
+    fn step_forward(&mut self) {
+        if let Some(to) = self.nav_fwd.pop() {
+            self.nav_back.push(self.nav_last.clone());
+            self.nav_go(to);
+        }
+    }
+
+    fn nav_go(&mut self, to: Place) {
+        self.view = to.view;
+        self.lib_page = to.game;
+        self.collections_page = to.collections;
+        self.news_ui.reader = to.news;
+        if let Some(p) = to.store {
+            self.store_win.get_or_insert_with(crate::storewin::StoreWin::new).go_place(p);
+        }
+        if to.person.is_some() {
+            self.social_ui.profile = to.person;
+        }
+        if let Some((id, name, tab)) = to.section {
+            self.open_person(id, name, tab);
+        }
+        if let Some((app, name)) = to.hub.filter(|h| self.community_ui.appid.as_ref() != Some(h)) {
+            self.open_community(app, name);
+        }
         // A page whose own state was already closed is opened again, or (when it cannot be:
         // achievements, a group, discussions of a game) the library is shown instead of an empty page.
-        match to.0 {
+        match to.view {
             View::Screenshots if self.shots_win.is_none() => self.open_shots(None),
             View::Storage if self.storage_win.is_none() => self.open_storage(),
             View::Achievements if self.ach_open.is_none() => self.view = View::Library,
@@ -150,7 +293,7 @@ impl LauncherApp {
             View::Community if self.community_ui.appid.is_none() => self.view = View::Library,
             _ => {}
         }
-        self.nav_last = (self.view, self.lib_page, self.collections_page);
+        self.nav_last = self.place();
     }
 
     /// The whole top of the window, as in Steam: a row of text menus (window buttons, notifications
@@ -183,18 +326,19 @@ impl LauncherApp {
                 ui.set_height(36.0);
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let back = theme::bare_icon(ui, theme::icon_back, 22.0, !self.nav_back.is_empty(), false).on_hover_text(tr!("Назад", "Back"));
-                if back.clicked() {
-                    if let Some(to) = self.nav_back.pop() {
-                        self.nav_fwd.push(self.nav_last);
-                        self.nav_go(to);
-                    }
+                // The side buttons of the mouse and Alt+arrows work as in a browser.
+                let (mb, mf) = ui.input(|i| {
+                    (
+                        i.pointer.button_clicked(egui::PointerButton::Extra1) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)),
+                        i.pointer.button_clicked(egui::PointerButton::Extra2) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight)),
+                    )
+                });
+                if (back.clicked() || mb) && !self.nav_back.is_empty() {
+                    self.step_back();
                 }
                 let fwd = theme::bare_icon(ui, theme::icon_forward, 22.0, !self.nav_fwd.is_empty(), false).on_hover_text(tr!("Вперед", "Forward"));
-                if fwd.clicked() {
-                    if let Some(to) = self.nav_fwd.pop() {
-                        self.nav_back.push(self.nav_last);
-                        self.nav_go(to);
-                    }
+                if fwd.clicked() || mf {
+                    self.step_forward();
                 }
                 ui.add_space(8.0);
                 if net.account.is_some() {
@@ -249,62 +393,59 @@ impl LauncherApp {
 
     /// The pages of a section in a drop-down that opens on hover and stays while the mouse is over it.
     pub(crate) fn drop_down(&mut self, ui: &mut egui::Ui, item: &egui::Response, s: Section, net: &NetState) {
-        let id = egui::Id::new(("nav_drop", s as u8));
-        let prev: Option<egui::Rect> = ui.ctx().data(|d| d.get_temp(id));
-        let pointer = ui.ctx().pointer_hover_pos();
-        let over = |r: egui::Rect| pointer.is_some_and(|p| r.contains(p));
-        // A bridge between the item and the list, so moving the mouse down does not close it.
-        let bridge = egui::Rect::from_min_max(item.rect.left_bottom() - egui::vec2(0.0, 2.0), item.rect.right_bottom() + egui::vec2(0.0, 4.0));
-        // Open only after the mouse rested on the item a moment (passing over the bar opens nothing),
-        // not right after a click on the item, and not while another menu is open.
-        let since_id = id.with("since");
-        let clicked_id = id.with("clicked");
-        let now = ui.input(|i| i.time);
-        if item.clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(clicked_id, true));
-        }
-        let hovering = item.hovered() || over(bridge);
-        if !hovering {
-            ui.ctx().data_mut(|d| {
-                d.remove::<f64>(since_id);
-                d.remove::<bool>(clicked_id);
-            });
-        }
-        let since: f64 = if hovering { ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(since_id, || now)) } else { now };
-        let suppressed = ui.ctx().data(|d| d.get_temp::<bool>(clicked_id).unwrap_or(false)) || MENU_OPEN.with(|m| m.get()) || ui.ctx().memory(|m| m.any_popup_open());
-        let rested = now - since >= 0.25;
-        if hovering && !rested && prev.is_none() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(260));
-        }
-        let open = !suppressed && ((hovering && (rested || prev.is_some())) || prev.is_some_and(|r| over(r.expand(6.0))));
-        if !open {
-            if prev.is_some() {
-                ui.ctx().data_mut(|d| d.remove::<egui::Rect>(id));
-            }
-            return;
-        }
         let mut go: Option<Go> = None;
-        let area = egui::Area::new(id.with("area"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(item.rect.left_bottom() + egui::vec2(0.0, 2.0))
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).fill(theme::MENU()).inner_margin(egui::Margin::same(4.0)).show(ui, |ui| {
-                    ui.set_min_width(180.0);
-                    ui.set_max_width(230.0);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    let items = self.drop_items(s, net);
-                    for (label, g, on) in items {
-                        if drop_item(ui, &label, on).clicked() {
-                            go = Some(g);
-                        }
-                    }
-                });
-            });
-        ui.ctx().data_mut(|d| d.insert_temp(id, area.response.rect));
+        let items = self.drop_items(s, net);
+        hover_panel(ui, egui::Id::new(("nav_drop", s as u8)), item, false, |ui| {
+            drop_fit(ui, items.iter().map(|i| i.0.as_str()));
+            for (label, g, on) in items {
+                if g.group_start() {
+                    theme::menu_sep(ui);
+                }
+                if drop_item(ui, &label, on).clicked() {
+                    go = Some(g);
+                }
+            }
+            go.is_some()
+        });
         if let Some(g) = go {
-            ui.ctx().data_mut(|d| d.remove::<egui::Rect>(id));
             self.go(g, net, ui.input(|i| i.modifiers.ctrl));
         }
+    }
+
+    /// The address on Steam's sites of what is open now, to send it to somebody.
+    pub(crate) fn page_address(&self, net: &NetState) -> Option<String> {
+        const COMMUNITY: &str = "https://steamcommunity.com";
+        match self.view {
+            View::Store => Some(self.store_win.as_ref()?.address()),
+            View::Library => self.lib_page.filter(|a| !crate::custom::is_custom(*a)).map(|a| format!("https://store.steampowered.com/app/{a}/")),
+            View::Profile => self.social_ui.profile.or(net.my_id).map(|id| format!("{COMMUNITY}/profiles/{id}/")),
+            View::Person => self.person_ui.who.as_ref().map(|(id, _, tab)| tab.link(*id)),
+            View::Community => {
+                let (app, _) = self.community_ui.appid.as_ref()?;
+                if let Some(Ok(t)) = net.comm_topic.as_ref() {
+                    return Some(t.url.clone());
+                }
+                if let Some(Ok(g)) = net.comm_guide.as_ref() {
+                    return Some(format!("{COMMUNITY}/sharedfiles/filedetails/?id={}", g.id));
+                }
+                Some(format!("{COMMUNITY}/app/{app}/"))
+            }
+            View::Workshop => match (self.ws_ui.item, self.ws_open.as_ref()) {
+                (Some(id), _) => Some(crate::modpage::page_url(id)),
+                (None, Some((app, _))) => Some(format!("{COMMUNITY}/app/{app}/workshop/")),
+                _ => None,
+            },
+            View::Group => match net.comm_topic.as_ref() {
+                Some(Ok(t)) => Some(t.url.clone()),
+                _ => self.group_ui.url.clone(),
+            },
+            View::News => self.news_ui.reader.as_ref().map(|n| n.url.clone()),
+            View::Hub => Some(format!("{COMMUNITY}/")),
+            View::Inventory if self.inv_on_market() => Some(format!("{COMMUNITY}/market/")),
+            View::Points => Some("https://store.steampowered.com/points/shop/".into()),
+            _ => None,
+        }
+        .filter(|a| a.starts_with("https://"))
     }
 
     fn drop_items(&self, s: Section, net: &NetState) -> Vec<(String, Go, bool)> {
@@ -333,11 +474,13 @@ impl LauncherApp {
             ],
             Section::Community => {
                 let mut l = vec![
+                    (tr!("Главная", "Home").to_string(), Go::Hub, v == View::Hub),
+                    (tr!("Торговая площадка", "Market").to_string(), Go::Market, v == View::Inventory && self.inv_on_market()),
                     (tr!("Активность друзей", "Friends activity").to_string(), Go::Activity, v == View::Activity),
                     (tr!("Групповые чаты", "Group chats").to_string(), Go::Groups, v == View::Groups),
                 ];
                 if let Some((_, name)) = &self.community_ui.appid {
-                    l.push((format!("{}: {name}", tr!("Обсуждения", "Discussions")), Go::Discussions, v == View::Community));
+                    l.push((format!("{}: {name}", tr!("Сообщество", "Community")), Go::Discussions, v == View::Community));
                 }
                 if let Some((_, name)) = self.ws_open.as_ref().filter(|_| !self.ws_detached) {
                     l.push((format!("{}: {name}", tr!("Мастерская", "Workshop")), Go::Workshop, v == View::Workshop));
@@ -388,6 +531,8 @@ impl LauncherApp {
             Go::Stats => self.open_stats(),
             Go::Storage => self.open_storage(),
             Go::Music => self.open_music(),
+            Go::Hub => self.open_hub(),
+            Go::Market => self.open_market(),
             Go::Activity => self.open_activity(),
             Go::Groups => self.open_groups(),
             Go::Discussions => self.view = View::Community,
@@ -427,33 +572,34 @@ impl LauncherApp {
                 let _ = self.tx.send(crate::net::Cmd::Inv(crate::invent::InvCmd::Wallet));
             }
         }
+        let wallet_text = wallet.clone();
         let galley = ui.painter().layout_no_wrap(name.clone(), egui::FontId::proportional(12.5), egui::Color32::WHITE);
         let wallet_g = wallet.map(|w| ui.painter().layout_no_wrap(w, egui::FontId::proportional(12.0), egui::Color32::WHITE));
         let w = 22.0 + 6.0 + galley.size().x + 14.0 + wallet_g.as_ref().map_or(0.0, |g| g.size().x + 8.0) + 8.0;
         let b = egui::Button::new("").frame(false).min_size(egui::vec2(w, 24.0));
         let mut action: Option<u8> = None;
         let r = egui::menu::menu_custom_button(ui, b, |ui| {
-            ui.set_min_width(200.0);
-            if ui.button(tr!("Открыть профиль", "View my profile")).clicked() {
+            theme::menu_style(ui);
+            if theme::menu_item(ui, tr!("Открыть профиль", "View my profile")) {
                 action = Some(0);
-                ui.close_menu();
             }
-            if ui.button(tr!("Об аккаунте", "Account details")).clicked() {
+            if theme::menu_item(ui, tr!("Об аккаунте", "Account details")) {
                 action = Some(1);
-                ui.close_menu();
             }
-            if crate::exp::button(ui, tr!("Редактировать профиль", "Edit profile")).clicked() {
+            if let Some(w) = &wallet_text {
+                if theme::menu_item(ui, trf!("Мой кошелек: {w}", "My wallet: {w}")) {
+                    action = Some(1);
+                }
+            }
+            if theme::menu_item(ui, tr!("Редактировать профиль", "Edit profile")) {
                 action = Some(2);
-                ui.close_menu();
             }
-            if ui.button(tr!("Сменить аккаунт...", "Change account...")).clicked() {
+            theme::menu_sep(ui);
+            if theme::menu_item(ui, tr!("Сменить аккаунт...", "Change account...")) {
                 action = Some(3);
-                ui.close_menu();
             }
-            ui.separator();
-            if ui.add_enabled(!net.busy, egui::Button::new(tr!("Выйти из аккаунта", "Sign out"))).clicked() {
+            if theme::menu_item_on(ui, !net.busy, tr!("Выйти из аккаунта", "Sign out")) {
                 action = Some(4);
-                ui.close_menu();
             }
         });
         if r.inner.is_some() {
@@ -461,14 +607,13 @@ impl LauncherApp {
         }
         let rect = r.response.rect;
         let hovered = r.response.hovered();
-        if hovered {
-            ui.painter().rect_filled(rect, 2.0, theme::BUTTON());
-        }
+        // As in Steam: the account sits on its own dark plate, lighter under the mouse.
+        ui.painter().rect_filled(rect, 2.0, if hovered { theme::BUTTON_HOVER() } else { theme::lerp_color(theme::TOP(), theme::BUTTON(), 0.55) });
         let p = ui.painter();
         let av = egui::Rect::from_min_size(egui::pos2(rect.left() + 3.0, rect.center().y - 10.0), egui::vec2(20.0, 20.0));
         p.rect_filled(av, 2.0, theme::BUTTON());
         if let Some(url) = me.and_then(|p| p.avatar_url.clone()) {
-            egui::Image::new(url).paint_at(ui, av);
+            egui::Image::new(url).paint_quiet(ui, av);
         }
         let mut x = av.right() + 6.0;
         let color = if hovered { egui::Color32::WHITE } else { theme::ONLINE };
@@ -486,10 +631,7 @@ impl LauncherApp {
                     self.open_profile(me, net);
                 }
             }
-            Some(1) => {
-                self.settings_section = 0;
-                self.view = View::Settings;
-            }
+            Some(1) => self.open_settings(Sect::Account),
             Some(2) => self.open_profile_edit(),
             Some(3) => self.accounts_open = true,
             Some(4) => {
@@ -512,192 +654,166 @@ impl LauncherApp {
         let ctrl = ui.input(|i| i.modifiers.ctrl);
         // The program icon, as the Steam logo at the start of the row.
         let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-        egui::Image::new(egui::include_image!("../assets/logo.png")).paint_at(ui, r.shrink(3.0));
+        egui::Image::new(egui::include_image!("../assets/logo.png")).paint_quiet(ui, r.shrink(3.0));
         menu_title(ui, "Vaporust", |ui| {
-            if ui.button(tr!("Настройки", "Settings")).clicked() {
-                self.view = View::Settings;
-                ui.close_menu();
-            }
-            if ui.button(tr!("Аккаунты...", "Accounts...")).on_hover_text(tr!("Несколько аккаунтов Steam и быстрое переключение", "Several Steam accounts and quick switching")).clicked() {
-                self.accounts_open = true;
-                ui.close_menu();
-            }
-            self.plugin_pages_menu(ui);
+            // What runs now comes first: closing the game or Steam is what this menu is opened for then.
             if let Some((appid, name, _)) = &running {
-                ui.separator();
-                if ui
-                    .button(trf!("Закрыть «{name}»", "Close \"{name}\""))
-                    .on_hover_text(tr!("Просит игру закрыться, как крестик окна или Alt+F4", "Asks the game to close, like the window's close button or Alt+F4"))
-                    .clicked()
-                {
+                if theme::menu_item(ui, trf!("Закрыть «{name}»", "Close \"{name}\"")) {
                     self.stop_running(*appid, false);
-                    ui.close_menu();
                 }
-                if force_ok
-                    && ui
-                        .button(tr!("Закрыть игру принудительно", "Force-close the game"))
-                        .on_hover_text(tr!("Сразу завершает процессы игры, если она зависла. Несохраненное пропадет.", "Ends the game processes at once if it hangs. Unsaved progress is lost."))
-                        .clicked()
-                {
+                if force_ok && theme::menu_item(ui, tr!("Закрыть игру принудительно", "Force-close the game")) {
                     self.stop_running(*appid, true);
-                    ui.close_menu();
                 }
             }
             if launching && !running.as_ref().is_some_and(|r| crate::custom::is_custom(r.0)) {
-                if running.is_none() {
-                    ui.separator();
-                }
-                if ui
+                let b = ui
                     .button(tr!("Перестать следить за игрой", "Stop following the game"))
-                    .on_hover_text(tr!("Запасной выход, если Vaporust не заметил закрытия игры.\nSteam остается открытым.", "A fallback if Vaporust did not notice the game closing.\nSteam stays open."))
-                    .clicked()
-                {
+                    .on_hover_text(tr!("Запасной выход, если Vaporust не заметил закрытия игры.\nSteam остается открытым.", "A fallback if Vaporust did not notice the game closing.\nSteam stays open."));
+                if b.clicked() {
                     self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     ui.close_menu();
                 }
             }
-            if steam_running {
-                if !launching {
-                    ui.separator();
-                }
-                if ui.button(tr!("Закрыть Steam", "Close Steam")).on_hover_text(tr!("Закрывает Steam (если он завис - принудительно)", "Closes Steam (forcibly if it hangs)")).clicked() {
-                    self.close_steam(ui.ctx());
-                    ui.close_menu();
-                }
+            if steam_running && theme::menu_item(ui, tr!("Закрыть Steam", "Close Steam")) {
+                self.close_steam(ui.ctx());
             }
-            ui.separator();
-            if logged_in && ui.add_enabled(!net.busy, egui::Button::new(tr!("Выйти из аккаунта", "Sign out"))).clicked() {
+            if running.is_some() || launching || steam_running {
+                theme::menu_sep(ui);
+            }
+            if theme::menu_item(ui, tr!("Сменить аккаунт...", "Change account...")) {
+                self.accounts_open = true;
+            }
+            if logged_in && theme::menu_item_on(ui, !net.busy, tr!("Выйти из аккаунта", "Sign out")) {
                 let _ = self.tx.send(crate::net::Cmd::Logout);
-                ui.close_menu();
             }
-            if ui.button(tr!("Выход", "Exit")).clicked() {
+            theme::menu_sep(ui);
+            self.plugin_pages_menu(ui);
+            if theme::menu_item(ui, tr!("Проверить обновления", "Check for updates")) {
+                self.check_updates_now(ui.ctx());
+            }
+            if theme::menu_item(ui, tr!("Настройки", "Settings")) {
+                self.close_extras(View::Settings);
+                self.view = View::Settings;
+            }
+            theme::menu_sep(ui);
+            if theme::menu_item(ui, tr!("Выход", "Exit")) {
                 crate::tray::request_exit();
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                ui.close_menu();
             }
         });
+        let social = logged_in && !self.settings.games_only;
         menu_title(ui, tr!("Вид", "View"), |ui| {
-            if logged_in && !self.settings.games_only && ui.button(tr!("Магазин", "Store")).clicked() {
-                self.open_store(None, ctrl);
-                ui.close_menu();
+            let mut to: Option<Go> = None;
+            for (text, g) in [
+                (tr!("Библиотека", "Library"), Go::LibHome),
+                (tr!("Коллекции", "Collections"), Go::Collections),
+                (tr!("Саундтреки", "Soundtracks"), Go::Music),
+                (tr!("Загрузки", "Downloads"), Go::Downloads),
+            ] {
+                if theme::menu_item(ui, text) {
+                    to = Some(g);
+                }
             }
-            if ui.button(tr!("Библиотека", "Library")).clicked() {
-                self.go(Go::LibHome, net, false);
-                ui.close_menu();
+            if logged_in && theme::menu_item(ui, tr!("Скрытые игры", "Hidden games")) {
+                self.collection = Some("hidden".into());
+                to = Some(Go::LibHome);
             }
-            if logged_in && !self.settings.games_only && ui.button(tr!("Сообщество", "Community")).clicked() {
-                self.open_activity();
-                ui.close_menu();
+            theme::menu_sep(ui);
+            // How the library looks: covers or a table (also in "Settings -> Library").
+            use crate::settings::View as LibLook;
+            for (look, text) in [(LibLook::Grid, tr!("Библиотека плиткой", "Library as covers")), (LibLook::List, tr!("Библиотека таблицей", "Library as a table"))] {
+                if theme::menu_check(ui, self.settings.view == look, text) {
+                    self.settings.view = look;
+                    to = Some(Go::LibHome);
+                }
             }
-            if ui.button(tr!("Загрузки", "Downloads")).clicked() {
-                self.go(Go::Downloads, net, false);
-                ui.close_menu();
+            theme::menu_sep(ui);
+            if social && theme::menu_check(ui, self.show_friends, tr!("Друзья и чат", "Friends & Chat")) {
+                self.show_friends = !self.show_friends;
             }
-            if logged_in && ui.button(tr!("Скриншоты", "Screenshots")).clicked() {
-                self.open_shots(None);
-                ui.close_menu();
-            }
-            ui.separator();
-            let mut table = self.settings.view == crate::settings::View::List;
-            if ui.checkbox(&mut table, tr!("Компактный режим (таблица)", "Small mode (table)")).changed() {
-                self.settings.view = if table { crate::settings::View::List } else { crate::settings::View::Grid };
-                ui.close_menu();
-            }
-            if logged_in && !self.settings.games_only && ui.checkbox(&mut self.show_friends, tr!("Друзья и чат", "Friends & Chat")).changed() {
-                ui.close_menu();
-            }
-            if ui.button(tr!("Big Picture", "Big Picture")).on_hover_text(tr!("Полный экран для телевизора и геймпада", "Full screen for the TV and a controller")).clicked() {
+            if theme::menu_check(ui, false, "Big Picture") {
                 let ctx = ui.ctx().clone();
                 self.big_picture_toggle(&ctx, true);
-                ui.close_menu();
             }
-            ui.separator();
-            if ui.button(tr!("Настройки", "Settings")).clicked() {
-                self.view = View::Settings;
-                ui.close_menu();
+            if social {
+                theme::menu_sep(ui);
+                for (text, g) in [
+                    (tr!("Инвентарь", "Inventory"), Go::Inventory),
+                    (tr!("Скриншоты", "Screenshots"), Go::Screenshots),
+                    (tr!("Новости", "News"), Go::News),
+                ] {
+                    if theme::menu_item(ui, text) {
+                        to = Some(g);
+                    }
+                }
+            }
+            theme::menu_sep(ui);
+            let address = self.page_address(net);
+            if theme::menu_item_on(ui, address.is_some(), tr!("Копировать ссылку на страницу", "Copy page URL")) {
+                if let Some(a) = address {
+                    ui.ctx().copy_text(a);
+                }
+            }
+            if let Some(g) = to {
+                self.go(g, net, ctrl);
             }
         });
-        if logged_in && !self.settings.games_only {
+        if social {
             menu_title(ui, tr!("Друзья", "Friends"), |ui| {
-                if ui.button(tr!("Список друзей", "View friends list")).clicked() {
+                let online = net.roster.read().map(|r| r.values().filter(|f| f.relationship == 3 && f.persona_state.unwrap_or(0) != 0).count()).unwrap_or(0);
+                if theme::menu_item(ui, trf!("Список друзей (в сети: {online})", "Friends list ({online} online)")) {
                     self.show_friends = true;
-                    ui.close_menu();
                 }
-                if ui.button(tr!("Добавить друга...", "Add a friend...")).clicked() {
+                if theme::menu_item(ui, tr!("Недавние игроки", "Recent players")) {
+                    self.open_friends_page(3);
+                }
+                theme::menu_sep(ui);
+                if theme::menu_item(ui, tr!("Добавить друга...", "Add friend...")) {
                     self.social_ui.add_open = true;
-                    ui.close_menu();
                 }
-                if ui.button(tr!("Друзья и заявки", "Friends and requests")).clicked() {
-                    self.open_friends_page(0);
-                    ui.close_menu();
+                if theme::menu_item(ui, tr!("Изменить имя и аватар...", "Edit profile name and avatar...")) {
+                    self.open_profile_edit();
                 }
-                if ui.button(tr!("Активность друзей", "Friends activity")).clicked() {
-                    self.open_activity();
-                    ui.close_menu();
-                }
-                if ui.button(tr!("Групповые чаты", "Group chats")).clicked() {
-                    self.open_groups();
-                    ui.close_menu();
-                }
-                ui.separator();
-                let before = self.settings.persona;
+                theme::menu_sep(ui);
                 for (state, label) in crate::settings::PERSONAS() {
-                    ui.radio_value(&mut self.settings.persona, state, label);
-                }
-                if self.settings.persona != before {
-                    let _ = self.tx.send(crate::net::Cmd::SetPersona(self.settings.persona));
-                    ui.close_menu();
+                    if theme::menu_check(ui, self.settings.persona == state, label) && self.settings.persona != state {
+                        self.settings.persona = state;
+                        let _ = self.tx.send(crate::net::Cmd::SetPersona(state));
+                    }
                 }
             });
         }
         menu_title(ui, tr!("Игры", "Games"), |ui| {
-            if ui.button(tr!("Библиотека игр", "View games library")).clicked() {
+            if theme::menu_item(ui, tr!("Библиотека игр", "View games library")) {
                 self.go(Go::LibHome, net, false);
-                ui.close_menu();
             }
-            if logged_in && ui.button(tr!("Активировать в Steam...", "Activate a product on Steam...")).clicked() {
+            theme::menu_sep(ui);
+            if logged_in && theme::menu_item(ui, tr!("Активировать в Steam...", "Activate on Steam...")) {
                 self.key_input = Some(String::new());
                 self.key_refreshed = false;
                 self.net.lock().unwrap().key_result = None;
-                ui.close_menu();
             }
-            if ui.button(tr!("Добавить стороннюю игру...", "Add a non-Steam game...")).clicked() {
+            if theme::menu_item(ui, tr!("Добавить стороннюю игру...", "Add a non-Steam game...")) {
                 self.custom_edit = Some(crate::custom::Edit { to_steam: self.settings.custom_to_steam, ..Default::default() });
-                ui.close_menu();
             }
-            if ui.button(tr!("Взять сторонние игры из Steam", "Import non-Steam games from Steam")).clicked() {
+            if theme::menu_item(ui, tr!("Взять сторонние игры из Steam", "Import non-Steam games from Steam")) {
                 self.import_steam_shortcuts();
-                ui.close_menu();
-            }
-            ui.separator();
-            if ui.button(tr!("Загрузки", "Manage downloads")).clicked() {
-                self.go(Go::Downloads, net, false);
-                ui.close_menu();
             }
         });
         menu_title(ui, tr!("Справка", "Help"), |ui| {
-            if ui.button(tr!("Vaporust на GitHub", "Vaporust on GitHub")).clicked() {
-                crate::util::open_url(ui.ctx(), "https://github.com/felixsmtnk/Vaporust");
-                ui.close_menu();
-            }
-            if ui.button(tr!("Поддержка Steam", "Steam Support")).clicked() {
+            if logged_in && theme::menu_item(ui, tr!("Поддержка Steam", "Steam Support")) {
                 self.close_extras(View::Support);
                 self.view = View::Support;
-                ui.close_menu();
             }
-            if ui.button(tr!("Проверить обновления", "Check for updates")).clicked() {
-                self.check_updates_now(ui.ctx());
-                ui.close_menu();
+            if theme::menu_item(ui, tr!("Сообщить об ошибке...", "Report a problem...")) {
+                self.open_settings(Sect::About);
             }
-            if ui.button(tr!("Сообщить об ошибке...", "Report a problem...")).clicked() {
-                self.settings_section = crate::settingsui::SECTIONS().len() as u8 - 1;
-                self.view = View::Settings;
-                ui.close_menu();
+            if theme::menu_item(ui, tr!("Vaporust на GitHub", "Vaporust on GitHub")) {
+                crate::util::open_url(ui.ctx(), "https://github.com/felixsmtnk/Vaporust");
             }
-            if ui.button(tr!("О программе", "About Vaporust")).clicked() {
-                self.settings_section = crate::settingsui::SECTIONS().len() as u8 - 1;
-                self.view = View::Settings;
-                ui.close_menu();
+            theme::menu_sep(ui);
+            if theme::menu_item(ui, tr!("О программе", "About")) {
+                self.open_settings(Sect::About);
             }
         });
     }

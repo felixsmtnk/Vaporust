@@ -185,7 +185,7 @@ impl LauncherApp {
     pub(crate) fn restore_row(&mut self, ui: &mut eframe::egui::Ui, net: &NetState) {
         use eframe::egui;
         let (mut plan, mut result) = UI.with(|u| std::mem::take(&mut *u.borrow_mut()));
-        crate::settingsui::row(ui, "Steam", |ui| {
+        crate::settingsui::item(ui, tr!("Вернуть Steam как было", "Put Steam back as it was"), tr!("Убрать все изменения Vaporust в файлах Steam (например, перед удалением Vaporust)", "Remove all Vaporust changes in Steam files (for example before deleting Vaporust)"), |ui| {
             if ui
                 .button(tr!("Убрать изменения Vaporust в Steam...", "Remove Vaporust changes in Steam..."))
                 .on_hover_text(tr!("Убрать все изменения Vaporust в файлах Steam (например, перед удалением Vaporust)", "Remove all Vaporust changes in Steam files (for example before uninstalling Vaporust)"))

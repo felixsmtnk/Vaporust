@@ -7,12 +7,52 @@ What went into each released version, newest first. Plans for the future are in
 
 ## 🔧 Ready, comes in the next version
 
+**A new look: every page, menu and button as in Steam, but compact**
+- Store: a front page with a carousel and shelves, the "Browse", "Recommendations" and "Categories" menus, a
+  game page as in Steam, lists by tag, developer and franchise, curators, the cart and the wishlist.
+- Community hub: content of all games and of each game - screenshots, artwork, videos, guides, reviews and
+  discussions. Pictures open in our own viewer.
+- Profiles: themes, backgrounds and all showcases, yours and your friends'. Every person has pages of badges,
+  inventory, friends, groups, reviews, artwork, videos, Workshop items, guides and awards.
+- The library, game page, properties, downloads, storage, soundtracks, screenshots, achievements, Points Shop,
+  inventory, market, badges, family, activity, friends, group chats and notifications are redrawn in one style.
+- Settings are grouped by meaning into 15 sections with a search; there is a "Security" section (Steam Guard,
+  phone, where you are logged in).
+- Steam links in the chat, notifications, news and profiles open inside Vaporust. Payment, password and email,
+  family management and creating support requests stay on the website.
+
+**New**
+- Profile editing: background, mini profile, frame, animated avatar, theme and featured badge (experimental),
+  the country from a list.
+- Achievement statistics: what is close to 100%, what is in progress, the average completion.
+- Friends and chat over a game by a hot key (Settings -> Friends & Chat). Works with windowed and borderless
+  games; nothing is injected into the game.
+- Paid games given away for free: a store shelf, a notification and an "Add to Account" button.
+- An item page on the market: prices, a chart for a month and for all time.
+- Favorite friends as large avatars at the top of the list; group chats at the bottom.
+- Creating a Steam Family and a list of blocked people with unblocking (experimental).
+- Group pages: overview, announcements, discussions, members and comments.
+- Workshop: an item page has the author, ratings, tags, required items, comments and change notes; the list can
+  be filtered by tags. Collections open on the same kind of page.
+- Guides: a list with search, categories and order; a guide has its index, author and comments.
+- One comment block for profiles, groups, Workshop items, guides and screenshots, as in Steam.
+- Downloads, as in Steam: the game's picture and logo on top, a graph of the network and the disk, progress in the
+  rows of the queue, "Download now", "Play" for the finished ones; in the bottom bar - the game's icon, the percent and
+  a progress line.
+- The section menus and the notifications panel are narrow, as in Steam.
+- The window can be resized by any edge and corner, also next to the "Close" button and by the bottom bar.
+- "The close button minimizes to the tray" is gone from the tray menu: it is in the settings.
+
 - Version rollback and installing a DLC keep the language of the game: files in the language of the Steam client
   could be added to an English game.
 - New logins are named "Vaporust on <PC name>" on the phone's approval prompt and in Steam's list of devices.
   Old ones keep their name until the next login.
 
-**From SteamInRust 0.23**
+**From SteamInRust 0.23, 0.24 and 0.24.1**
+- Family library: it shows that a copy of a game is in use and who plays it. The game just did not start before:
+  nobody saw the message of the hidden Steam.
+- Trailers on the full screen: a button, F11 or a double click.
+- "View -> Copy page URL" and "Copy game title" in the game menu.
 - Community Market: own listings, buy orders, history and purchases use Steam's new addresses (the old ones
   stopped answering).
 - Plugins (experimental): the new plugin API. Achievements, inventory and item prices, store pages and search,
@@ -28,7 +68,20 @@ What went into each released version, newest first. Plans for the future are in
 - Starting without Steam: a choice of what to start when the game has several commands (Properties -> General).
 - A second source of exchange rates when the first does not answer.
 
+**Security**
+- Login keys are sent only to Steam's own sites and only over a secure connection. A link to a group with an
+  http:// address could send them unencrypted before.
+
 **Fixed**
+- Friends: the list gets its names and statuses right after the login. Everybody could stay "offline" before when
+  an answer from Steam got lost.
+- Menus are as wide as their text; the buttons at the bottom of the window are even; the library no longer breaks
+  in a small window. The library view (covers or a table) is chosen in the View menu.
+- In a narrow window the explanations of the settings are no longer squeezed into a column.
+- Chat stickers and effects: some were drawn as a red sign, and Steam answered that the account does not have
+  them. The list now comes from the Steam chat itself, and the names match.
+- A picture that failed to load is no longer drawn as a red triangle.
+- Plugins did not get achievement progress: Steam answered with an error.
 - Big Picture no longer listens to the controller while another window or a game is in front: a button pressed in
   the game could close Big Picture or start something in it.
 - "Trade accepted" is no longer shown when Steam answered with an error.

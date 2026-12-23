@@ -320,6 +320,11 @@ pub async fn family_invite(c: &SteamClient, family: &str, steamid: u64, role: u3
     .map(|_| ())
 }
 
+/// A new family with this account as its first member.
+pub async fn family_create(c: &SteamClient, name: &str, me: u64) -> Result<(), String> {
+    webapi::post(c, "IFamilyGroupsService/CreateFamilyGroup/v1", &[("name", name.to_string()), ("steamid", me.to_string())]).await.map(|_| ())
+}
+
 pub async fn family_cancel(c: &SteamClient, family: &str, steamid: u64) -> Result<(), String> {
     webapi::post(
         c,
@@ -408,28 +413,6 @@ pub async fn ws_collections(c: &SteamClient, appid: u32, text: &str) -> Result<V
         .collect())
 }
 
-/// Collection contents: mod ids (in order).
-pub async fn ws_collection_items(id: u64) -> Result<Vec<u64>, String> {
-    let http = aurelia::core::net::steam_web_client().map_err(|e| format!("{e:#}"))?;
-    let v: serde_json::Value = http
-        .post("https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/")
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(format!("collectioncount=1&publishedfileids[0]={id}"))
-        .send()
-        .await
-        .map_err(|e| format!("{e:#}"))?
-        .json()
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    Ok(v["response"]["collectiondetails"][0]["children"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|ch| num(&ch["filetype"]) == 0)
-        .map(|ch| num(&ch["publishedfileid"]))
-        .collect())
-}
-
 /// Vote on a mod (like the thumbs up/down buttons on the mod page).
 pub async fn ws_vote(c: &SteamClient, id: u64, up: bool) -> Result<(), String> {
     let web = webapi::web_session(c).await?;
@@ -485,8 +468,7 @@ mod tests {
             let colls = super::ws_collections(&c, 550, "").await.unwrap();
             println!("L4D2 collections: {}", colls.len());
             if let Some(f) = colls.first() {
-                let items = super::ws_collection_items(f.id).await.unwrap();
-                println!("  \"{}\": mods {} (listed {}), subscribers {}, image {}", f.title, items.len(), f.items, f.subscriptions, !f.preview.is_empty());
+                println!("  \"{}\": mods {}, subscribers {}, image {}", f.title, f.items, f.subscriptions, !f.preview.is_empty());
             }
             match super::cart_get(&c, "UA").await {
                 Ok(cart) => println!("cart: lines {}, total {}", cart.lines.len(), cart.total),
@@ -600,5 +582,24 @@ pub async fn follow_curator(c: &SteamClient, clan_id: u64, follow: bool) -> Resu
         Ok((200, body)) => Err(trf!("Steam не подтвердил: {}", "Steam did not confirm: {}", body.chars().take(120).collect::<String>())),
         Ok((status, _)) => Err(trf!("Steam ответил кодом {status}", "Steam answered with code {status}")),
         Err(e) => Err(trf!("нет связи со Steam: {e:#}", "no connection to Steam: {e:#}")),
+    }
+}
+
+/// Add the free package of a game to the account (the "Add to Account" button of the store).
+pub async fn add_free_package(c: &SteamClient, appid: u32, country: &str) -> Result<(), String> {
+    let nothing = || tr!("Steam не выдал игру: она уже есть или сейчас не бесплатна", "Steam did not give the game: it is already owned or not free now").to_string();
+    let apps = c.fetch_store_apps(&[appid], crate::lang::steam(), country).await.map_err(|e| format!("{e:#}"))?;
+    let app = apps.into_iter().next().ok_or_else(nothing)?;
+    let pkg = app.purchase_options.iter().find(|o| o.kind != "bundle" && o.discount_pct == 100).map(|o| o.id).ok_or_else(nothing)?;
+    let web = webapi::web_session(c).await?;
+    let fields = [("ajax", "true".to_string()), ("sessionid", web.sessionid().to_string())];
+    let (status, body) = web
+        .post_form_text(&format!("https://store.steampowered.com/freelicense/addfreelicense/{pkg}"), &fields, &format!("https://store.steampowered.com/app/{appid}/"))
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    if status == 200 && !body.contains("error") {
+        Ok(())
+    } else {
+        Err(nothing())
     }
 }

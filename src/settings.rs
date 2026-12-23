@@ -71,12 +71,19 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Sound on a new message when the window is not active.
     pub notify_sound: bool,
+    /// Kinds without a sound (bits by popup kind: message, game, online, sale, download, Steam).
+    pub notify_mute: u32,
     /// Notifications: the general checkbox and individual kinds.
     pub notify_on: bool,
     pub notify_msg: bool,
     pub notify_friend_game: bool,
     pub notify_friend_online: bool,
     pub notify_wishlist: bool,
+    /// A paid game is given away; what was already reported: game -> end of the offer.
+    pub notify_free: bool,
+    pub notified_free: std::collections::BTreeMap<u32, u64>,
+    /// Key that shows friends and chat over a game (0 - off, see overlay::KEYS).
+    pub overlay_key: u8,
     pub notify_download: bool,
     /// New Steam notifications (gifts, items, trades, comments).
     pub notify_steam: bool,
@@ -141,8 +148,6 @@ pub struct Settings {
     /// Commands before launch and after exit for each game (game properties -> "General").
     pub scripts: std::collections::BTreeMap<u32, crate::scripts::GameScripts>,
     /// Favorite friends (at the top of the list) and own notes about friends.
-    /// The "What to play?" button above the library.
-    pub random_button: bool,
     /// The "What's new" shelf (news of own games) on the library home.
     pub whats_new: bool,
     /// Library home shelves in their order (rows.rs SHELF_KINDS or "coll:<id>"), editable as in Steam.
@@ -233,6 +238,17 @@ pub struct QueueItem {
     /// Paused: the queue skips it until ▶ is pressed.
     #[serde(default)]
     pub paused: bool,
+    /// How much was downloaded when it stopped, and the whole size (0 - never started).
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub total: u64,
+}
+
+impl QueueItem {
+    pub fn new(appid: u32, name: String, paused: bool) -> Self {
+        QueueItem { appid, name, paused, done: 0, total: 0 }
+    }
 }
 
 impl Settings {
@@ -247,7 +263,7 @@ impl Settings {
         }
         for (appid, name) in std::mem::take(&mut self.queue) {
             if !self.downloads.iter().any(|q| q.appid == appid) {
-                self.downloads.push(QueueItem { appid, name, paused: false });
+                self.downloads.push(QueueItem::new(appid, name, false));
             }
         }
     }
@@ -267,11 +283,15 @@ impl Default for Settings {
             persona: 7,
             close_to_tray: true,
             notify_sound: true,
+            notify_mute: 0,
             notify_on: true,
             notify_msg: true,
             notify_friend_game: true,
             notify_friend_online: false,
             notify_wishlist: true,
+            notify_free: true,
+            notified_free: Default::default(),
+            overlay_key: 0,
             notify_download: true,
             notify_steam: true,
             notified_sales: Default::default(),
@@ -303,7 +323,6 @@ impl Default for Settings {
             download_limit_kb: 0,
             proxy: String::new(),
             scripts: Default::default(),
-            random_button: true,
             whats_new: true,
             shelves: vec!["recent".into(), "next".into()],
             system_frame: false,
@@ -359,13 +378,13 @@ mod tests {
     #[test]
     fn interrupted_download_resumes() {
         let mut s = Settings::default();
-        s.downloads.push(QueueItem { appid: 2, name: "b".into(), paused: false });
-        s.current_download = Some(QueueItem { appid: 1, name: "a".into(), paused: false });
+        s.downloads.push(QueueItem::new(2, "b".into(), false));
+        s.current_download = Some(QueueItem::new(1, "a".into(), false));
         s.migrate();
         assert_eq!(s.downloads.iter().map(|q| q.appid).collect::<Vec<_>>(), vec![1, 2]);
         assert!(!s.downloads[0].paused && s.current_download.is_none());
         let mut s = Settings { resume_downloads: false, ..Default::default() };
-        s.current_download = Some(QueueItem { appid: 1, name: "a".into(), paused: false });
+        s.current_download = Some(QueueItem::new(1, "a".into(), false));
         s.migrate();
         assert!(s.downloads[0].paused, "unchecked - paused");
     }

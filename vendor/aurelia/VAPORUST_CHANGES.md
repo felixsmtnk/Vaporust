@@ -107,6 +107,8 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
   screenshots of any user (`user_screenshots`, for friends).
 - `src/steam_client/vaporust_store.rs` - the store discovery queue (`discovery_queue`,
   `discovery_skip`); a web access token for Steam Web API methods (`web_access_token`).
+- `src/steam_client/vaporust_family.rs` - who of the Steam Family plays which shared game right now
+  (`family_running`), and the owners of its copies.
 - `src/steam_client/vaporust_groups.rs` - group chats: own groups with channels (`my_chat_groups`,
   `ChatGroup.top_members` - a few members to name a group without a name; the group icon address
   `{sha}_64.jpg` as in the Steam client, `_medium.jpg` gave 404), channel history (`group_messages`),
@@ -123,4 +125,9 @@ All other files are unchanged. Every change in the code is marked with a `vaporu
 - `src/steam_client/vaporust_props.rs` `language_depots`: the manifest id is read with
   `extract_manifest_id_robust` (binary PICS can store it as a number).
 - `Cargo.toml`: the `Win32_System_Com` feature of windows-sys (for the known folders).
+- `src/steam_client/vaporust_chat.rs` `chat_items` - own emoticons, stickers and effects with the names the chat uses.
+- `src/steam_client/vaporust_store.rs`: `guard_details` (Steam Guard, phone, dates of changes), `cloud_quota`
+  (cloud space of a game), `request_free_license` (add a free game to the account).
+- `src/steam_client/store_mapping.rs`: `StoreAppAssets.main_capsule`.
+- `src/web/web_session.rs` `steam_only`: requests with the login cookies go only to Steam sites over https.
 - `VAPORUST_CHANGES.md` and `VAPORUST_CHANGES.ru.md` - this list.

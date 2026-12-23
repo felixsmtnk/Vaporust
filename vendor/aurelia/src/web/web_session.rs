@@ -86,6 +86,7 @@ impl WebSession {
                 })
                 .collect()
         }
+        steam_only(url)?;
         let body = fields
             .iter()
             .map(|(k, v)| format!("{}={}", enc(k), enc(v)))
@@ -119,6 +120,7 @@ impl WebSession {
         referer: &str,
         headers: &[(&str, &str)],
     ) -> Result<(u16, String)> {
+        steam_only(url)?;
         let mut req = self
             .http
             .post(url)
@@ -138,6 +140,7 @@ impl WebSession {
     /// vaporust: authenticated GET with extra headers (new SSR pages: x-valve-action-type).
     /// Returns status and body text, without the redirect/eligibility handling of `get_text`.
     pub async fn get_raw(&self, url: &str, headers: &[(&str, &str)]) -> Result<(u16, String)> {
+        steam_only(url)?;
         let mut req = self.http.get(url).header(reqwest::header::COOKIE, self.cookie_header().expose());
         for (k, v) in headers {
             req = req.header(*k, *v);
@@ -183,6 +186,7 @@ impl WebSession {
     ///
     /// Never retried: it may write.
     pub async fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<bool> {
+        steam_only(url)?;
         let cookie = self.cookie_header();
         // Url encodes the form for us.
         let mut encoded = reqwest::Url::parse("https://form.invalid")?;
@@ -212,6 +216,7 @@ impl WebSession {
 
     /// GET with the current cookies.
     async fn send_get(&self, url: &str) -> Result<reqwest::Response> {
+        steam_only(url)?;
         let cookie = self.cookie_header();
         let request = self
             .http
@@ -303,6 +308,21 @@ fn eligibility_target(base: &reqwest::Url, location: &str) -> Option<Result<Stri
         return Some(Err(ineligible_error()));
     }
     Some(Ok(url.to_string()))
+}
+
+/// vaporust: the login cookies leave only for Steam's own sites, and only over https. Addresses come
+/// from pages, chat links and settings, so this is checked in one place for every request.
+fn steam_only(url: &str) -> Result<()> {
+    let ok = reqwest::Url::parse(url).is_ok_and(|u| {
+        let host = u.host_str().unwrap_or_default();
+        let steam = host == "steamcommunity.com" || host == "steampowered.com" || host.ends_with(".steampowered.com");
+        // Tests talk to a local server.
+        (u.scheme() == "https" && u.port().is_none() && steam) || (cfg!(test) && host == "127.0.0.1")
+    });
+    if !ok {
+        bail!("not a Steam address, the request was not sent");
+    }
+    Ok(())
 }
 
 /// Redirect hops `get_text` follows.

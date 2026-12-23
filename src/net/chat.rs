@@ -94,6 +94,45 @@ pub(crate) fn prepare_image(path: &std::path::Path) -> Result<(Vec<u8>, &'static
     Ok((bytes, ext, w, h))
 }
 
+/// Names, avatars and statuses of all friends in one request. Over the connection Steam sends the
+/// statuses only once, in answer to our own status, and the names a few at a time: when that answer
+/// is lost, everybody stays "offline".
+pub(crate) async fn fill_roster(client: &SteamClient, roster: &Arc<RwLock<Roster>>) -> Result<(), String> {
+    // Groups are in the same list; they have no summary.
+    let ids: Vec<u64> = roster.read().unwrap().keys().copied().filter(|id| (id >> 52) & 0xF == 1).collect();
+    for part in ids.chunks(100) {
+        let list = part.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        let v = crate::webapi::get(client, "ISteamUserOAuth/GetUserSummaries/v2", &[("steamids", list)]).await?;
+        apply_summaries(&mut roster.write().unwrap(), &v);
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_summaries(roster: &mut Roster, v: &serde_json::Value) {
+    let players = v["players"].as_array().or(v["response"]["players"].as_array());
+    for p in players.into_iter().flatten() {
+        let text = |k: &str| p[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+        let Some(f) = text("steamid").and_then(|s| s.parse().ok()).and_then(|id: u64| roster.get_mut(&id)) else { continue };
+        f.persona_name = text("personaname").or(f.persona_name.take());
+        f.avatar_hash = text("avatarhash").filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())).or(f.avatar_hash.take());
+        if let Some(s) = p["personastate"].as_u64() {
+            f.persona_state = Some(s as u32);
+        }
+        // A number over 32 bits is a mod or a game added by hand.
+        let app = text("gameid").and_then(|g| g.parse::<u64>().ok()).and_then(|g| u32::try_from(g).ok()).filter(|g| *g != 0);
+        if f.game_app_id != app {
+            f.game_app_id = app;
+            f.game_name = None;
+            f.rich_status = None;
+            f.join = None;
+            f.game_lobby_id = None;
+        }
+        if app.is_some() {
+            f.game_name = text("gameextrainfo").or(f.game_name.take());
+        }
+    }
+}
+
 /// Background tasks for the session: friend list and incoming messages.
 /// Both end by themselves when the connection closes (logout).
 pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st: &Shared, ctx: &egui::Context) {
@@ -121,6 +160,49 @@ pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st
                 _ = ticker => {}
             }
         });
+    }
+    // The whole list by a request: right after the login, after our status is announced, then rarely.
+    {
+        let (client, roster, ctx) = (client.clone(), names.clone(), ctx.clone());
+        let gen = SESSION_GEN.load(Ordering::Relaxed);
+        tokio::spawn(async move {
+            for n in 0u32.. {
+                let wait = match n {
+                    0 => Duration::from_millis(1500),
+                    1 => Duration::from_secs(8),
+                    _ => crate::lite::secs(300, 900),
+                };
+                tokio::time::sleep(wait).await;
+                if SESSION_GEN.load(Ordering::Relaxed) != gen {
+                    return;
+                }
+                if fill_roster(&client, &roster).await.is_ok() {
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+    // Who of the family plays what: a shared game is busy when all its copies are taken.
+    {
+        let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+        let gen = SESSION_GEN.load(Ordering::Relaxed);
+        tokio::spawn(TASK_SESSION.scope(gen, async move {
+            use tokio_stream::StreamExt;
+            let Ok(Some((owners, running))) = client.family_running().await else { return };
+            upd(&st, &ctx, |s| s.family_owners = Arc::new(owners));
+            let mut running = std::pin::pin!(running);
+            loop {
+                // The login number is checked now and then: after a logout nothing comes any more.
+                match tokio::time::timeout(Duration::from_secs(60), running.next()).await {
+                    Ok(Some(now)) => upd(&st, &ctx, |s| s.family_running = Arc::new(now)),
+                    Ok(None) => return,
+                    Err(_) => {}
+                }
+                if SESSION_GEN.load(Ordering::Relaxed) != gen {
+                    return;
+                }
+            }
+        }));
     }
     // Incoming messages.
     // Our own listener keeps the server ordinal of each message (steam-vent-chat drops it).
@@ -208,4 +290,40 @@ pub(crate) fn conv_text(st: &Shared, friend: u64) -> String {
         .and_then(|c| c.lines.last())
         .map(|l| l.text.clone())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod summaries {
+    use super::*;
+
+    #[test]
+    fn summaries_fill_the_list() {
+        let id = 76561198000000001u64;
+        let friend = aurelia::steam_client::Friend {
+            steam_id: id,
+            relationship: 3,
+            persona_name: None,
+            persona_state: None,
+            game_app_id: None,
+            game_name: None,
+            avatar_hash: None,
+            game_lobby_id: None,
+            nickname: None,
+            rich_status: None,
+            join: None,
+        };
+        let mut r = Roster::from([(id, friend)]);
+        let v = serde_json::json!({ "players": [
+            { "steamid": id.to_string(), "personaname": "Alice", "personastate": 3, "gameid": "70", "gameextrainfo": "Half-Life", "avatarhash": "x/../y" },
+            { "steamid": "76561198000000002", "personaname": "Not a friend" }, { "steamid": 5 }, null ] });
+        apply_summaries(&mut r, &v);
+        assert_eq!(r.len(), 1);
+        let f = &r[&id];
+        assert_eq!((f.persona_name.as_deref(), f.persona_state, f.game_app_id, f.game_name.as_deref()), (Some("Alice"), Some(3), Some(70), Some("Half-Life")));
+        assert_eq!(f.avatar_hash, None);
+        // Left the game, went offline; an empty name keeps the known one.
+        apply_summaries(&mut r, &serde_json::json!({ "players": [{ "steamid": id.to_string(), "personaname": "", "personastate": 0 }] }));
+        let f = &r[&id];
+        assert_eq!((f.persona_name.as_deref(), f.persona_state, f.game_app_id, f.game_name.as_deref()), (Some("Alice"), Some(0), None, None));
+    }
 }

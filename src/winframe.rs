@@ -141,34 +141,44 @@ fn button(ui: &mut egui::Ui, rect: egui::Rect, id: &str, glyph: Glyph, hint: &st
     r.clicked()
 }
 
-/// Window edges (6 pixels): arrow cursor and resizing with the mouse.
+/// Window edges: the resize arrow and resizing with the mouse. Thin strips above everything else in the
+/// window, so the arrow and the press belong to the edge even where a button touches it ("Close", the
+/// bottom bar) - as Windows does it with its own frame.
 fn resize_edges(ctx: &egui::Context) {
     use egui::{CursorIcon as C, ResizeDirection as D};
-    let rect = ctx.screen_rect();
-    let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };
-    let m = 6.0;
-    // The window buttons (3 x 46 points) sit in the top right corner: there the edge belongs to
-    // them, otherwise a click on "Close" right at the edge started resizing instead.
-    let buttons = p.x > rect.right() - 3.0 * 46.0 && p.y < rect.top() + 40.0;
-    if buttons {
-        return;
-    }
-    let (l, r, t, b) = (p.x < rect.left() + m, p.x > rect.right() - m, p.y < rect.top() + m, p.y > rect.bottom() - m);
-    let dir = match (l, r, t, b) {
-        (true, _, true, _) => Some((D::NorthWest, C::ResizeNwSe)),
-        (_, true, true, _) => Some((D::NorthEast, C::ResizeNeSw)),
-        (true, _, _, true) => Some((D::SouthWest, C::ResizeNeSw)),
-        (_, true, _, true) => Some((D::SouthEast, C::ResizeNwSe)),
-        (true, ..) => Some((D::West, C::ResizeHorizontal)),
-        (_, true, ..) => Some((D::East, C::ResizeHorizontal)),
-        (_, _, true, _) => Some((D::North, C::ResizeVertical)),
-        (_, _, _, true) => Some((D::South, C::ResizeVertical)),
-        _ => None,
-    };
-    if let Some((d, icon)) = dir {
+    // The strip and how far along the edge a corner reaches.
+    const EDGE: f32 = 5.0;
+    const CORNER: f32 = 14.0;
+    let win = ctx.screen_rect();
+    let strips = [
+        egui::Rect::from_min_max(win.min, egui::pos2(win.right(), win.top() + EDGE)),
+        egui::Rect::from_min_max(egui::pos2(win.left(), win.bottom() - EDGE), win.max),
+        egui::Rect::from_min_max(win.min, egui::pos2(win.left() + EDGE, win.bottom())),
+        egui::Rect::from_min_max(egui::pos2(win.right() - EDGE, win.top()), win.max),
+    ];
+    for (i, strip) in strips.into_iter().enumerate() {
+        let hit = egui::Area::new(egui::Id::new(("vaporust_edge", i)))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(strip.min)
+            .constrain(false)
+            .show(ctx, |ui| ui.allocate_rect(strip, egui::Sense::drag()))
+            .inner;
+        let Some(p) = ctx.input(|i| i.pointer.interact_pos()).filter(|_| hit.hovered() || hit.is_pointer_button_down_on()) else { continue };
+        let (l, r) = (p.x < win.left() + CORNER, p.x > win.right() - CORNER);
+        let (t, b) = (p.y < win.top() + CORNER, p.y > win.bottom() - CORNER);
+        let (dir, icon) = match (l, r, t, b, i) {
+            (true, _, true, _, _) => (D::NorthWest, C::ResizeNwSe),
+            (_, true, _, true, _) => (D::SouthEast, C::ResizeNwSe),
+            (_, true, true, _, _) => (D::NorthEast, C::ResizeNeSw),
+            (true, _, _, true, _) => (D::SouthWest, C::ResizeNeSw),
+            (.., 0) => (D::North, C::ResizeVertical),
+            (.., 1) => (D::South, C::ResizeVertical),
+            (.., 2) => (D::West, C::ResizeHorizontal),
+            _ => (D::East, C::ResizeHorizontal),
+        };
         ctx.set_cursor_icon(icon);
-        if ctx.input(|i| i.pointer.primary_pressed()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
+        if hit.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
         }
     }
 }

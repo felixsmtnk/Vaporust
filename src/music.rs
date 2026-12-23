@@ -92,7 +92,7 @@ pub fn scan(steam_dir: &Path) -> Vec<Album> {
             }
         }
     }
-    albums.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    albums.sort_by_key(|a| a.name.to_lowercase());
     albums
 }
 
@@ -196,8 +196,12 @@ impl LauncherApp {
             return;
         }
         if albums.is_empty() {
-            ui.weak(tr!("Саундтреков не найдено. Steam ставит купленные саундтреки в папку steamapps\\music библиотеки; \
-                     у некоторых игр музыка лежит в папке «Soundtrack» внутри игры.", "No soundtracks found. Steam puts purchased soundtracks into the library's steamapps\\music folder; some games keep their music in a \"Soundtrack\" folder inside the game."));
+            crate::theme::empty(
+                ui,
+                crate::theme::icon_play_circle,
+                tr!("Саундтреков пока нет", "No soundtracks yet"),
+                tr!("Здесь появится музыка, купленная в Steam, и папки «Soundtrack» установленных игр.", "Music bought on Steam and \"Soundtrack\" folders of installed games appear here."),
+            );
             return;
         }
         // Player on top: track, position, pause, stop, volume.

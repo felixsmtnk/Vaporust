@@ -137,7 +137,13 @@ fn pump(st: &Arc<Mutex<HttpState>>, ctx: &egui::Context) {
         std::thread::spawn(move || {
             // Stop early when the section was closed and the picture is no longer wanted.
             let alive = || matches!(st2.lock().cache.get(&uri), Some(Http::Running));
-            let entry = match crate::http::get(&fetch, MAX_DOWNLOAD, &alive) {
+            // Games of the last years keep pictures under hashed addresses: a missing plain one is
+            // looked up in the store.
+            let got = crate::http::get(&fetch, MAX_DOWNLOAD, &alive).or_else(|e| match crate::covers::moved_picture(&fetch) {
+                Some(url) if alive() => crate::http::get(&url, MAX_DOWNLOAD, &alive),
+                _ => Err(e),
+            });
+            let entry = match got {
                 Ok((bytes, mime)) => Http::Ready(bytes.into(), mime),
                 Err(e) => Http::Failed(e),
             };

@@ -18,11 +18,8 @@ pub struct Dialogs {
     sending: bool,
 }
 
-fn window(title: &str) -> egui::Window<'_> {
-    egui::Window::new(title)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+fn window(title: &str) -> crate::theme::Win {
+    crate::theme::win(title, 440.0)
 }
 
 impl LauncherApp {
@@ -42,7 +39,8 @@ impl LauncherApp {
     }
 
     pub(crate) fn second_plan_dialogs(&mut self, ctx: &egui::Context, net: &NetState) {
-        self.drain_ui_req();
+        self.drain_ui_req(ctx);
+        self.points_item_dialog(ctx, net);
         if net.action_msg.is_some() {
             self.dialogs.sending = false;
         }
@@ -59,8 +57,8 @@ impl LauncherApp {
             window(&trf!("Ник: {name}", "Nickname: {name}")).show(ctx, |ui| {
                 ui.weak(tr!("Ваш ник для друга: виден только вам (в Steam и в Vaporust). Пусто - убрать.", "Your nickname for the friend: only you see it (in Steam and in Vaporust). Empty - remove."));
                 ui.add(egui::TextEdit::singleline(&mut nick).desired_width(280.0));
-                ui.horizontal(|ui| {
-                    if ui.button(tr!("Сохранить", "Save")).clicked() {
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if crate::theme::accent_button(ui, tr!("Сохранить", "Save")).clicked() {
                         let _ = self.tx.send(Cmd::SetNickname(id, nick.trim().to_string()));
                         keep = false;
                     }
@@ -113,8 +111,8 @@ impl LauncherApp {
                 if let Some((id, cost)) = self.award_pick {
                     ui.separator();
                     ui.label(trf!("Выбрана награда за {cost} очков. Отправить?", "Award for {cost} points selected. Send?"));
-                    ui.horizontal(|ui| {
-                        if ui.button(tr!("Да, наградить", "Yes, award")).clicked() {
+                    crate::theme::dialog_buttons(ui, |ui| {
+                        if crate::theme::accent_button(ui, tr!("Да, наградить", "Yes, award")).clicked() {
                             let _ = self.tx.send(Cmd::Award { target_type: kind, target: target.clone(), reaction: id });
                             self.award_pick = None;
                         }
@@ -147,7 +145,7 @@ impl LauncherApp {
                 .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
                 .map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_else(crate::social::unknown_name)))
                 .collect();
-            friends.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+            friends.sort_by_key(|a| a.1.to_lowercase());
             window(tr!("Новый групповой чат", "New group chat")).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(tr!("Название", "Name"));
@@ -157,7 +155,8 @@ impl LauncherApp {
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                     for (id, n) in &friends {
                         let mut on = picked.contains(id);
-                        if ui.checkbox(&mut on, crate::richtext::fix(ui, n)).changed() {
+                        let t = crate::richtext::fix(ui, n);
+                        if crate::theme::switch(ui, true, &mut on, t).changed() {
                             if on {
                                 picked.insert(*id);
                             } else {
@@ -167,8 +166,8 @@ impl LauncherApp {
                     }
                 });
                 ui.weak(tr!("Друзьям придут приглашения; чат появится в «Групповых чатах».", "Friends get invitations; the chat appears in \"Group chats\"."));
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!picked.is_empty(), egui::Button::new(tr!("Создать", "Create"))).clicked() {
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if ui.add_enabled(!picked.is_empty(), crate::theme::main_button(tr!("Создать", "Create"))).clicked() {
                         let _ = self.tx.send(Cmd::CreateChatGroup { name: name.trim().to_string(), invitees: picked.iter().copied().collect() });
                         keep = false;
                     }
@@ -208,14 +207,13 @@ impl LauncherApp {
                     _ => {}
                 }
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut r.up, true, tr!("Рекомендую", "Recommended"));
-                    ui.radio_value(&mut r.up, false, tr!("Не рекомендую", "Not recommended"));
+                    crate::theme::segment(ui, &mut r.up, &[(true, tr!("Рекомендую", "Recommended")), (false, tr!("Не рекомендую", "Not recommended"))]);
                 });
                 ui.add(egui::TextEdit::multiline(&mut r.text).desired_rows(8).desired_width(460.0).hint_text(tr!("Что понравилось, что нет", "What you liked and what you did not")));
                 crate::theme::switch(ui, true, &mut r.public, tr!("Виден всем (иначе - только друзьям)", "Visible to everyone (otherwise only to friends)"));
                 ui.weak(tr!("Обзор появится на странице игры в магазине и в вашем профиле.", "The review appears on the game's store page and in your profile."));
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!self.dialogs.sending && !r.text.trim().is_empty(), egui::Button::new(tr!("Опубликовать", "Publish"))).clicked() {
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if ui.add_enabled(!self.dialogs.sending && !r.text.trim().is_empty(), crate::theme::main_button(tr!("Опубликовать", "Publish"))).clicked() {
                         self.net.lock().unwrap().action_msg = None;
                         self.dialogs.sending = true;
                         let _ = self.tx.send(Cmd::ReviewSave { appid, review: MyReview { text: r.text.trim().to_string(), ..r.clone() } });
@@ -240,9 +238,9 @@ impl LauncherApp {
                 ui.add(egui::TextEdit::singleline(&mut title).desired_width(460.0).hint_text(tr!("Заголовок", "Title")));
                 ui.add(egui::TextEdit::multiline(&mut text).desired_rows(8).desired_width(460.0).hint_text(tr!("Текст", "Text")));
                 ui.weak(tr!("Тема появится в «Общем обсуждении» игры, ее увидят все.", "The topic appears in the game's \"General Discussions\", everyone can see it."));
-                ui.horizontal(|ui| {
+                crate::theme::dialog_buttons(ui, |ui| {
                     let ok = !title.trim().is_empty() && !text.trim().is_empty();
-                    if ui.add_enabled(ok && !self.dialogs.sending, egui::Button::new(tr!("Создать тему", "Create topic"))).clicked() {
+                    if ui.add_enabled(ok && !self.dialogs.sending, crate::theme::main_button(tr!("Создать тему", "Create topic"))).clicked() {
                         self.net.lock().unwrap().action_msg = None;
                         self.dialogs.sending = true;
                         let _ = self.tx.send(Cmd::CreateTopic { appid, title: title.trim().to_string(), text: text.trim().to_string() });
@@ -264,7 +262,7 @@ impl LauncherApp {
 
 impl LauncherApp {
     /// Requests from store and Workshop pages (award, review, cart).
-    pub(crate) fn drain_ui_req(&mut self) {
+    pub(crate) fn drain_ui_req(&mut self, ctx: &egui::Context) {
         for c in std::mem::take(&mut *crate::trade::MARKET_REQ.lock().unwrap()) {
             if let crate::trade::MarketCmd::Sell { appid, hash, .. } = &c {
                 let inv = self.net.lock().unwrap().inv.clone();
@@ -284,6 +282,29 @@ impl LauncherApp {
                     self.social_ui.award = Some((kind, target, what));
                 }
                 UiReq::Review(appid, name) => self.open_review(appid, name),
+                UiReq::Hub(appid, name) => self.open_community(appid, name),
+                UiReq::Workshop(appid, name) => self.open_workshop(appid, name, false),
+                UiReq::Achievements(appid, name) => self.open_achievements(appid, name),
+                UiReq::Link(u) => self.open_link(ctx, &u),
+                UiReq::Net(c) => {
+                    let _ = self.tx.send(c);
+                }
+
+                UiReq::PersonPage(id, tab) => self.open_person_link(id, tab),
+                UiReq::Shared(id, what) => self.open_shared(ctx, id, what),
+                UiReq::Store(appid) => self.open_store(Some(appid), false),
+                UiReq::Library(appid) => {
+                    self.close_extras(crate::View::Library);
+                    self.view = crate::View::Library;
+                    self.collections_page = false;
+                    self.lib_page = Some(appid);
+                }
+                UiReq::Person(id) => {
+                    let net = self.net.lock().unwrap().clone();
+                    self.open_profile(id, &net);
+                }
+                UiReq::Points(class) => self.open_points_class(class),
+                UiReq::News(item) => self.open_news_item(item),
                 UiReq::Cart(appid) => {
                     self.net.lock().unwrap().action_msg = None;
                     let _ = self.tx.send(Cmd::AppPackages(appid));

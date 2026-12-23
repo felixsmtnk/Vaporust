@@ -108,6 +108,37 @@ use crate::util::urlencode as urlenc;
 
 #[cfg(test)]
 mod live {
+    /// Looks at any read-only method without a rebuild: VAPORUST_ASK is a file with lines
+    /// "Interface/Method/v1|name=value&name=value|get" ({me} is the own SteamID), the answers go to
+    /// VAPORUST_DUMP/<Method>.json. For exploring only; the files hold account data and stay local.
+    #[test]
+    #[ignore]
+    fn ask_live() {
+        let (Ok(list), Ok(dir)) = (std::env::var("VAPORUST_ASK"), std::env::var("VAPORUST_DUMP")) else { return };
+        let list = std::fs::read_to_string(list).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            let me = c.my_steam_id().unwrap_or(0).to_string();
+            for line in list.lines().filter(|l| l.contains('/')) {
+                let line = line.replace("{me}", &me);
+                let mut p = line.split('|');
+                let (m, args, kind) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or("get"));
+                let args: Vec<(&str, String)> = args.split('&').filter_map(|a| a.split_once('=')).map(|(k, v)| (k, v.to_string())).collect();
+                let r = if kind == "post" { super::post(&c, m, &args).await } else { super::get(&c, m, &args).await };
+                match r {
+                    Ok(v) => {
+                        let text = serde_json::to_string_pretty(&v).unwrap();
+                        println!("{m}: {} bytes", text.len());
+                        std::fs::write(format!("{dir}/{}.json", m.split('/').nth(1).unwrap_or("x")), text).unwrap();
+                    }
+                    Err(e) => println!("{m}: {e}"),
+                }
+            }
+        });
+    }
+
     /// Live test (read only): which Web API methods answer with our token. Prints only
     /// response sizes and keys, no personal data.
     #[test]

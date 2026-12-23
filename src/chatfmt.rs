@@ -106,6 +106,31 @@ pub fn misleading_label(url: &str, label: &str) -> bool {
     lh != host_of(url)
 }
 
+/// Internal sticker name for people: "Winter2019SnowballFight" -> "Winter 2019 Snowball Fight".
+pub fn readable_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    let mut prev: Option<char> = None;
+    for c in name.chars() {
+        let c = if c == '_' { ' ' } else { c };
+        let gap = prev.is_some_and(|p| {
+            p != ' ' && c != ' ' && (c.is_uppercase() && !p.is_uppercase() || c.is_ascii_digit() != p.is_ascii_digit() && !c.is_lowercase())
+        });
+        if gap {
+            out.push(' ');
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
+#[test]
+fn readable_sticker_names() {
+    assert_eq!(readable_name("Winter2019SnowballFight"), "Winter 2019 Snowball Fight");
+    assert_eq!(readable_name("SteamHappy"), "Steam Happy");
+    assert_eq!(readable_name("Buoyant Bobber"), "Buoyant Bobber");
+}
+
 /// Sticker image URL.
 pub fn sticker_url(name: &str) -> String {
     format!("{CDN}/sticker/{}", urlencode(name))
@@ -341,7 +366,7 @@ fn push_text(text: &str, segs: &mut Vec<Seg>) {
         let url_pos = [rest.find("http://"), rest.find("https://")].into_iter().flatten().min();
         let emo_pos = rest.find('ː');
         match (url_pos, emo_pos) {
-            (Some(u), e) if e.map_or(true, |e| u < e) => {
+            (Some(u), e) if e.is_none_or(|e| u < e) => {
                 buf.push_str(&rest[..u]);
                 let tail = &rest[u..];
                 let end = tail.find(char::is_whitespace).unwrap_or(tail.len());

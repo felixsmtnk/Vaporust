@@ -68,7 +68,13 @@ impl LauncherApp {
             Some(Ok(g)) => g.clone(),
         };
         if groups.is_empty() {
-            ui.label(tr!("Вы не состоите ни в одном групповом чате Steam.", "You are not in any Steam group chat."));
+            crate::theme::empty(ui, crate::theme::icon_chat, tr!("Групповых чатов нет", "No group chats"), tr!("Соберите друзей в один чат: у него будут свое название и каналы.", "Gather friends in one chat: it has its own name and channels."));
+            ui.vertical_centered(|ui| {
+                if crate::theme::accent_button(ui, tr!("Создать групповой чат", "Create a group chat")).clicked() {
+                    self.net.lock().unwrap().action_msg = None;
+                    self.social_ui.group_create = Some((String::new(), Default::default()));
+                }
+            });
             return;
         }
         // By default - the first channel of the first group.
@@ -123,6 +129,7 @@ impl LauncherApp {
                         let name_resp = ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &title)).size(14.0).color(egui::Color32::WHITE)).sense(egui::Sense::click()));
                         // Managing the group, as Steam's group chat menu: an invite link, leaving.
                         name_resp.on_hover_text(tr!("Правый щелчок - меню группы", "Right click - group menu")).context_menu(|ui| {
+                            crate::theme::menu_style(ui);
                             if ui.button(tr!("Ссылка-приглашение", "Invite link")).clicked() {
                                 let _ = self.tx.send(Cmd::GroupInviteLink(g.group_id));
                                 ui.close_menu();
@@ -173,6 +180,23 @@ impl LauncherApp {
             }
             None => Vec::new(),
         };
+        // The head of the channel: the group, its channel, how many are online.
+        if let Some(g) = groups.iter().find(|g| g.group_id == gid) {
+            egui::TopBottomPanel::top("group_head").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::symmetric(10.0, 7.0))).show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let channel = g.channels.iter().find(|c| c.chat_id == cid).map(|c| c.name.as_str()).filter(|n| !n.is_empty()).unwrap_or(tr!("Общий", "General"));
+                    ui.label(egui::RichText::new(format!("# {channel}")).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
+                    if !g.name.is_empty() {
+                        ui.label(egui::RichText::new(crate::richtext::fix(ui, &g.name)).size(12.5).color(crate::theme::WEAK));
+                    }
+                    if g.members_online > 0 {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(trf!("в сети: {}", "online: {}", crate::store::group_digits(g.members_online as u64))).size(12.0).color(crate::theme::ONLINE));
+                        });
+                    }
+                });
+            });
+        }
         let mut send = None;
         egui::TopBottomPanel::bottom("group_input").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::same(8.0))).show_inside(ui, |ui| {
             egui::Frame::none().fill(crate::theme::CARD()).rounding(3.0).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
@@ -314,17 +338,14 @@ impl LauncherApp {
     pub(crate) fn group_leave_dialog(&mut self, ctx: &egui::Context) {
         let Some((gid, name)) = self.groups_ui.leave.clone() else { return };
         let mut close = crate::theme::esc(ctx);
-        egui::Window::new(tr!("Покинуть группу?", "Leave the group?"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(tr!("Покинуть группу?", "Leave the group?"), 440.0)
             .show(ctx, |ui| {
                 ui.label(trf!(
                     "Вы выйдете из группового чата «{name}». Вернуться можно только по новому приглашению.",
                     "You will leave the group chat \"{name}\". You can come back only by a new invite."
                 ));
-                ui.horizontal(|ui| {
-                    if ui.button(tr!("Покинуть", "Leave")).clicked() {
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if crate::theme::accent_button(ui, tr!("Покинуть", "Leave")).clicked() {
                         let _ = self.tx.send(Cmd::GroupLeave(gid));
                         if self.groups_ui.current.is_some_and(|c| c.0 == gid) {
                             self.groups_ui.current = None;

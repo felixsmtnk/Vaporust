@@ -1,6 +1,7 @@
 //! Drawing plugin pages: every widget of the plugin API, in the main window and in Big Picture.
 
 use crate::theme;
+use crate::theme::QuietImage;
 use eframe::egui;
 use plugins::{ChartKind, Tone, Widget};
 use std::collections::HashMap;
@@ -232,7 +233,7 @@ impl Page<'_> {
                 let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(*size), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 2.0, theme::CARD());
                 if let Some(url) = (self.avatar)(*steam_id) {
-                    egui::Image::new(url).paint_at(ui, rect);
+                    egui::Image::new(url).paint_quiet(ui, rect);
                 }
             }
             Widget::Empty { title, text, .. } => {

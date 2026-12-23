@@ -157,6 +157,9 @@ pub fn per_day(h: &History, today: chrono::NaiveDate, n: i64) -> Vec<(chrono::Na
 pub struct StatsUi {
     pub open: bool,
     pub asked: bool,
+    /// 0 - playtime, 1 - achievements.
+    pub tab: u8,
+    pub ach_asked: bool,
     pub history: Option<History>,
     /// The last accounted game list (shows that the library was refreshed).
     pub seen: usize,
@@ -174,34 +177,6 @@ fn hours(min: u32) -> String {
     } else {
         trf!("{:.1} ч", "{:.1} h", min as f32 / 60.0)
     }
-}
-
-/// Chart row: name on the left, bar, time on the right (the caption does not overlap the bar).
-fn bar(ui: &mut egui::Ui, frac: f32, name: &str, value: String) {
-    let w = ui.available_width().min(640.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::hover());
-    let name_w = 230.0f32.min(w * 0.45);
-    let value_w = 70.0;
-    let p = ui.painter();
-    let font = egui::FontId::proportional(12.5);
-    let name = crate::richtext::fix(ui, name);
-    // The name is cut to the column width.
-    let galley = ui.fonts(|f| {
-        let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), font.clone(), ui.visuals().text_color());
-        job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 8.0);
-        f.layout_job(job)
-    });
-    p.galley(egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, ui.visuals().text_color());
-    let track = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + name_w, rect.top() + 4.0),
-        egui::pos2(rect.right() - value_w, rect.bottom() - 4.0),
-    );
-    p.rect_filled(track, 3.0, ui.visuals().faint_bg_color);
-    let mut fill = track;
-    fill.set_width((track.width() * frac.clamp(0.0, 1.0)).max(3.0));
-    p.rect_filled(fill, 3.0, crate::theme::ACCENT());
-    p.text(egui::pos2(rect.right() - value_w + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, value, font, ui.visuals().weak_text_color());
-    resp.on_hover_text(name);
 }
 
 impl LauncherApp {
@@ -298,6 +273,68 @@ impl LauncherApp {
         ui.add_space(8.0);
     }
 
+    /// Progress in achievements over the whole library: what is close to 100% comes first.
+    fn stats_achievements(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        if !self.stats_ui.ach_asked && !net.owned.is_empty() {
+            self.stats_ui.ach_asked = true;
+            // Only games that were started can have something unlocked.
+            let ids: Vec<u32> = net.owned.iter().filter(|g| g.playtime_forever_minutes > 0 && !net.ach_progress.contains_key(&g.app_id)).map(|g| g.app_id).collect();
+            for part in ids.chunks(100) {
+                let _ = self.tx.send(Cmd::AchProgress(part.to_vec()));
+            }
+        }
+        let mut list: Vec<(u32, &str, u32, u32, u32)> = net
+            .owned
+            .iter()
+            .filter_map(|g| net.ach_progress.get(&g.app_id).filter(|p| p.1 > 0).map(|p| (g.app_id, g.name.as_str(), p.0, p.1, g.playtime_forever_minutes)))
+            .collect();
+        if list.is_empty() {
+            if net.ach_progress.is_empty() && net.account.is_some() {
+                crate::spin::spinner(ui);
+            } else {
+                crate::theme::empty(ui, crate::theme::icon_shield, tr!("Достижений пока нет", "No achievements yet"), tr!("Они появятся здесь, когда вы поиграете в игры с достижениями.", "They appear here when you play games with achievements."));
+            }
+            return;
+        }
+        let frac = |x: &(u32, &str, u32, u32, u32)| x.2 as f32 / x.3 as f32;
+        let done: u32 = list.iter().map(|x| x.2).sum();
+        let perfect = list.iter().filter(|x| x.2 >= x.3).count();
+        let started: Vec<f32> = list.iter().filter(|x| x.2 > 0).map(frac).collect();
+        let average = if started.is_empty() { 0.0 } else { started.iter().sum::<f32>() / started.len() as f32 * 100.0 };
+        let mut open = None;
+        egui::ScrollArea::vertical().id_salt("stats_ach").auto_shrink([false, false]).show(ui, |ui| {
+            crate::theme::number_plates(
+                ui,
+                &[
+                    (done.to_string(), tr!("достижений получено", "achievements unlocked")),
+                    (perfect.to_string(), tr!("игр пройдено на 100%", "perfect games")),
+                    (format!("{average:.0}%"), tr!("в среднем по начатым играм", "average game completion")),
+                    (list.len().to_string(), tr!("игр с достижениями", "games with achievements")),
+                ],
+            );
+            ui.add_space(14.0);
+            list.sort_by(|a, b| frac(b).total_cmp(&frac(a)).then(b.4.cmp(&a.4)));
+            let groups: [(&str, Vec<&(u32, &str, u32, u32, u32)>); 4] = [
+                (tr!("Осталось немного", "Almost there"), list.iter().filter(|x| x.2 < x.3 && (frac(x) >= 0.7 || x.3 - x.2 <= 3) && x.2 > 0).collect()),
+                (tr!("В процессе", "In progress"), list.iter().filter(|x| x.2 > 0 && frac(x) < 0.7 && x.3 - x.2 > 3).collect()),
+                (tr!("Пройдено на 100%", "Perfect games"), list.iter().filter(|x| x.2 >= x.3).collect()),
+                (tr!("Не начато", "Not started"), list.iter().filter(|x| x.2 == 0).collect()),
+            ];
+            for (title, games) in groups.iter().filter(|g| !g.1.is_empty()) {
+                crate::theme::caps_title(ui, title, Some(games.len()));
+                for x in games {
+                    if crate::theme::game_bar(ui, x.0, x.1, &format!("{} / {}", x.2, x.3), frac(x)).on_hover_text(trf!("{:.0}%, в игре {}", "{:.0}%, played {}", frac(x) * 100.0, hours(x.4))).clicked() {
+                        open = Some((x.0, x.1.to_string()));
+                    }
+                }
+                ui.add_space(12.0);
+            }
+        });
+        if let Some((id, name)) = open {
+            self.open_achievements(id, name);
+        }
+    }
+
     pub(crate) fn stats_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         if !self.stats_ui.asked && net.account.is_some() {
             self.stats_ui.asked = true;
@@ -309,38 +346,43 @@ impl LauncherApp {
             _ => History::default(),
         };
         crate::theme::page_head(ui, None, tr!("Статистика", "Statistics"), |_| {});
+        ui.horizontal(|ui| {
+            for (i, t) in [tr!("Время в играх", "Playtime"), tr!("Достижения", "Achievements")].into_iter().enumerate() {
+                if crate::theme::tab(ui, self.stats_ui.tab == i as u8, t).clicked() {
+                    self.stats_ui.tab = i as u8;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        if self.stats_ui.tab == 1 {
+            self.stats_achievements(ui, net);
+            return;
+        }
         self.legacy_offer(ui, net);
+        let mut open: Option<u32> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let total: u32 = net.owned.iter().map(|g| g.playtime_forever_minutes).sum();
             let played = net.owned.iter().filter(|g| g.playtime_forever_minutes > 0).count();
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for (value, label) in [
+            ui.add_space(4.0);
+            crate::theme::number_plates(
+                ui,
+                &[
                     (hours(total), tr!("всего в играх", "total play time")),
                     (net.owned.len().to_string(), tr!("игр на аккаунте", "games on the account")),
                     (played.to_string(), tr!("запускали", "launched")),
                     ((net.owned.len() - played).to_string(), tr!("ни разу не запускали", "never launched")),
-                ] {
-                    egui::Frame::none().fill(crate::theme::CARD()).inner_margin(egui::Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
-                        ui.set_min_width(150.0);
-                        ui.vertical(|ui| {
-                            ui.label(egui::RichText::new(value).font(crate::theme::semibold(22.0)).color(egui::Color32::WHITE));
-                            ui.label(egui::RichText::new(label.to_uppercase()).size(11.0).color(crate::theme::WEAK));
-                        });
-                    });
-                }
-            });
-            ui.add_space(8.0);
+                ],
+            );
+            ui.add_space(14.0);
 
             // By day - our own record.
             crate::theme::caps_title(ui, tr!("По дням (последние 30)", "By day (last 30)"), None);
             let today = chrono::Local::now().date_naive();
             let days = per_day(&h, today, 30);
             let max = days.iter().map(|d| d.1).max().unwrap_or(0).max(60);
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(620.0), 120.0), egui::Sense::hover());
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 130.0), egui::Sense::hover());
             let p = ui.painter();
-            p.rect_filled(rect, 4.0, ui.visuals().faint_bg_color);
+            p.rect_filled(rect, 3.0, crate::theme::CARD());
             let w = rect.width() / days.len() as f32;
             let mut hover_day = None;
             for (i, (d, m)) in days.iter().enumerate() {
@@ -390,7 +432,9 @@ impl LauncherApp {
                 Some(Ok(v)) => {
                     let max = v.iter().map(|g| g.two_weeks).max().unwrap_or(1).max(1);
                     for g in v {
-                        bar(ui, g.two_weeks as f32 / max as f32, &g.name, hours(g.two_weeks));
+                        if crate::theme::game_bar(ui, g.appid, &g.name, &hours(g.two_weeks), g.two_weeks as f32 / max as f32).clicked() {
+                            open = Some(g.appid);
+                        }
                     }
                 }
             }
@@ -401,10 +445,16 @@ impl LauncherApp {
             let mut top: Vec<_> = net.owned.iter().filter(|g| g.playtime_forever_minutes > 0).collect();
             top.sort_by_key(|g| std::cmp::Reverse(g.playtime_forever_minutes));
             let max = top.first().map(|g| g.playtime_forever_minutes).unwrap_or(1).max(1);
-            for g in top.into_iter().take(15) {
-                bar(ui, g.playtime_forever_minutes as f32 / max as f32, &g.name, hours(g.playtime_forever_minutes));
+            for g in top.into_iter().take(20) {
+                if crate::theme::game_bar(ui, g.app_id, &g.name, &hours(g.playtime_forever_minutes), g.playtime_forever_minutes as f32 / max as f32).clicked() {
+                    open = Some(g.app_id);
+                }
             }
+            ui.add_space(12.0);
         });
+        if let Some(id) = open {
+            crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::Library(id));
+        }
     }
 }
 

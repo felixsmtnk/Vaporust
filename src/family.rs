@@ -3,6 +3,7 @@
 //! other family settings stay on the Steam site. Web API IFamilyGroupsService.
 
 use crate::net::{Cmd, NetState};
+use crate::theme::QuietImage;
 use crate::{webapi, LauncherApp};
 use aurelia::steam_client::SteamClient;
 use eframe::egui;
@@ -113,6 +114,8 @@ pub struct FamilyUi {
     pub invite: (u64, u32, bool),
     pub open: bool,
     pub asked: bool,
+    /// Creating a family: its name.
+    pub create: Option<String>,
     /// Whose profiles were already requested for the name.
     pub asked_names: std::collections::HashSet<u64>,
     /// Whose game names were already requested.
@@ -151,12 +154,13 @@ impl LauncherApp {
             self.family_ui.asked = true;
             let _ = self.tx.send(Cmd::Family);
         }
+        let in_family = matches!(&net.family_group, Some(Ok(f)) if !f.none);
         crate::theme::page_head(ui, None, tr!("Семья Steam", "Steam Family"), |ui| {
             if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
                 let _ = self.tx.send(Cmd::Family);
             }
             ui.add_space(8.0);
-            if crate::theme::text_link(ui, tr!("Управление семьей на сайте", "Manage the family on the website")).clicked() {
+            if in_family && crate::theme::text_link(ui, tr!("Управление семьей на сайте", "Manage the family on the website")).clicked() {
                 crate::util::open_url(ui.ctx(), "https://store.steampowered.com/account/familymanagement");
             }
         });
@@ -172,7 +176,42 @@ impl LauncherApp {
             Some(Ok(f)) => f.clone(),
         };
         if fam.none {
-            ui.label(tr!("Вы не состоите в семье Steam. Создать семью или вступить в нее можно на сайте Steam.", "You are not in a Steam Family. You can create or join a family on the Steam website."));
+            crate::theme::empty(
+                ui,
+                crate::theme::icon_friends,
+                tr!("Вы не состоите в семье Steam", "You are not in a Steam Family"),
+                tr!(
+                    "Семья - это до шести человек с общей библиотекой: каждый играет в игры остальных со своими сохранениями и достижениями. Вышедший из семьи год не может вступить в другую.",
+                    "A family is up to six people with a shared library: everyone plays the others' games with their own saves and achievements. Whoever leaves a family cannot join another one for a year."
+                ),
+            );
+            ui.vertical_centered(|ui| {
+                if let Some(m) = &net.action_msg {
+                    ui.label(egui::RichText::new(m).color(crate::theme::WEAK));
+                }
+                match &mut self.family_ui.create {
+                    None => {
+                        if crate::exp::button(ui, tr!("Создать семью...", "Create a family...")).clicked() {
+                            self.family_ui.create = Some(String::new());
+                        }
+                        ui.add_space(4.0);
+                        if crate::theme::text_link(ui, tr!("Вступить по приглашению (на сайте Steam)", "Join by invitation (on the Steam website)")).clicked() {
+                            crate::util::open_url(ui.ctx(), "https://store.steampowered.com/account/familymanagement");
+                        }
+                    }
+                    Some(name) => {
+                        ui.add(egui::TextEdit::singleline(name).hint_text(tr!("Название семьи", "Family name")).desired_width(260.0).char_limit(64));
+                        ui.add_space(4.0);
+                        let ok = !name.trim().is_empty();
+                        if ui.add_enabled_ui(ok, |ui| crate::theme::accent_button(ui, tr!("Создать семью", "Create the family"))).inner.clicked() {
+                            let _ = self.tx.send(Cmd::FamilyCreate(name.trim().to_string()));
+                            self.family_ui.create = None;
+                        } else if crate::theme::text_link(ui, tr!("Отмена", "Cancel")).clicked() {
+                            self.family_ui.create = None;
+                        }
+                    }
+                }
+            });
             return;
         }
         let mut open_profile = None;
@@ -205,7 +244,7 @@ impl LauncherApp {
                         ui.vertical_centered(|ui| {
                             let (ar, resp) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::click());
                             match &avatar {
-                                Some(u) => egui::Image::new(u.as_str()).paint_at(ui, ar),
+                                Some(u) => egui::Image::new(u.as_str()).paint_quiet(ui, ar),
                                 None => {
                                     ui.painter().rect_filled(ar, 0.0, crate::theme::SIDEBAR());
                                 }
@@ -346,7 +385,7 @@ fn invite_block(
         .filter(|f| (f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1) && !fam.members.iter().any(|m| m.steamid == f.steam_id))
         .map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_else(crate::social::unknown_name)))
         .collect();
-    friends.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    friends.sort_by_key(|a| a.1.to_lowercase());
     ui.horizontal(|ui| {
         ui.label(tr!("Пригласить:", "Invite:"));
         let current = friends.iter().find(|(id, _)| *id == inv.0).map(|(_, n)| n.clone()).unwrap_or_else(|| tr!("выберите друга", "choose a friend").into());
@@ -355,13 +394,12 @@ fn invite_block(
                 ui.selectable_value(&mut inv.0, *id, n);
             }
         });
-        ui.radio_value(&mut inv.1, 1, tr!("взрослый", "adult"));
-        ui.radio_value(&mut inv.1, 2, tr!("ребенок", "child"));
+        crate::theme::segment(ui, &mut inv.1, &[(1, tr!("взрослый", "adult")), (2, tr!("ребенок", "child"))]);
         if inv.1 == 0 {
             inv.1 = 1;
         }
         if !inv.2 {
-            if ui.add_enabled(inv.0 != 0 && crate::exp::on(), egui::Button::new(tr!("Пригласить...", "Invite..."))).on_disabled_hover_text(crate::exp::HINT()).clicked() {
+            if ui.add_enabled(inv.0 != 0 && crate::exp::on(), crate::theme::main_button(tr!("Пригласить...", "Invite..."))).on_disabled_hover_text(crate::exp::HINT()).clicked() {
                 inv.2 = true;
             }
         } else {

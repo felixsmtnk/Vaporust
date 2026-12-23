@@ -58,8 +58,9 @@ fn strip(html: &str) -> String {
 
 /// HTML -> pieces. Headings are bb_h1/bb_h2/bb_h3 blocks, images are <img src>.
 pub fn parse(html: &str) -> Vec<Item> {
+    let html = crate::util::without_scripts(html);
     let mut out = Vec::new();
-    let mut rest = html;
+    let mut rest = html.as_str();
     loop {
         let img = rest.find("<img");
         let head = rest.find("class=\"bb_h");
@@ -158,6 +159,39 @@ pub fn show(ui: &mut egui::Ui, items: &[Item]) {
                 let url = ugc_small(u, 640);
                 ui.add(egui::Image::new(url).max_width(w).max_height(420.0));
                 ui.add_space(4.0);
+            }
+        }
+    }
+}
+
+/// A store description or a news item: headings, text, lists and pictures.
+pub fn show_blocks(ui: &mut egui::Ui, blocks: &[crate::store::Block]) {
+    use crate::store::Block;
+    for b in blocks {
+        match b {
+            Block::Heading(t) => {
+                ui.add_space(8.0);
+                let t = fix(ui, t);
+                ui.add(egui::Label::new(egui::RichText::new(t).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE)).wrap());
+                ui.add_space(2.0);
+            }
+            Block::Para(t) => {
+                let t = fix(ui, t);
+                ui.add(egui::Label::new(egui::RichText::new(t).color(crate::theme::TEXT2)).wrap());
+                ui.add_space(4.0);
+            }
+            Block::Bullet(t) => {
+                ui.horizontal_top(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new("•").color(crate::theme::WEAK));
+                    let t = fix(ui, t);
+                    ui.add(egui::Label::new(egui::RichText::new(t).color(crate::theme::TEXT2)).wrap());
+                });
+            }
+            Block::Image(u) => {
+                let w = ui.available_width().min(720.0);
+                ui.add(egui::Image::new(crate::imgload::still_if_needed(&ugc_small(u, 800))).max_width(w).max_height(460.0));
+                ui.add_space(6.0);
             }
         }
     }

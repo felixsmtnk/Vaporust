@@ -316,6 +316,7 @@ impl LauncherApp {
         let data = w.result.lock().unwrap().clone();
         let mut rescan = false;
         let mut open_game: Option<u32> = None;
+        let mut uninstall: Option<(u32, String)> = None;
         crate::theme::page_head(ui, None, tr!("Хранилище", "Storage"), |ui| {
             if crate::theme::text_link(ui, tr!("Пересчитать", "Recount")).clicked() {
                 rescan = true;
@@ -345,26 +346,33 @@ impl LauncherApp {
                     if let (Some(free), Some(total)) = (lib.free, lib.total) {
                         disk_bar(ui, total, games_total + left_total, free);
                     }
-                    ui.label(trf!(
-                        "Игры Steam: {} ({} шт.){}", "Steam games: {} ({} pcs.){}",
-                        net::fmt_bytes(games_total),
-                        lib.games.len(),
-                        if left_total > 0 { trf!(", остатки: {}", ", leftovers: {}", net::fmt_bytes(left_total)) } else { String::new() }
-                    ));
+                    if left_total > 0 {
+                        ui.label(egui::RichText::new(trf!("Из них остатки удаленных игр: {}", "Of this, leftovers of removed games: {}", net::fmt_bytes(left_total))).size(12.0).color(crate::theme::WARN));
+                    }
+                });
+                crate::theme::caps_title(ui, tr!("Игры на этом диске", "Games on this drive"), Some(lib.games.len()));
+                {
                     // Games by size.
                     let all = w.show_all.contains(&lib.path);
                     let n = if all { lib.games.len() } else { lib.games.len().min(8) };
-                    egui::Grid::new(("storage_games", &lib.path)).num_columns(3).striped(true).show(ui, |ui| {
-                        for g in &lib.games[..n] {
-                            if ui.link(&g.name).on_hover_text(tr!("Страница игры в библиотеке", "Game page in the library")).clicked() {
+                    let max = lib.games.first().map_or(1, |g| g.size).max(1);
+                    for g in &lib.games[..n] {
+                        let row = crate::theme::game_bar(ui, g.appid, &g.name, &net::fmt_bytes(g.size), g.size as f32 / max as f32);
+                        row.context_menu(|ui| {
+                            crate::theme::menu_style(ui);
+                            if ui.button(tr!("Страница игры", "Game page")).clicked() {
                                 open_game = Some(g.appid);
+                                ui.close_menu();
                             }
-                            ui.label(net::fmt_bytes(g.size));
-                            let share = g.size as f32 / games_total.max(1) as f32;
-                            crate::theme::progress(ui, share, 120.0, None);
-                            ui.end_row();
+                            if ui.button(tr!("Удалить...", "Uninstall...")).clicked() {
+                                uninstall = Some((g.appid, g.name.clone()));
+                                ui.close_menu();
+                            }
+                        });
+                        if row.clicked() {
+                            open_game = Some(g.appid);
                         }
-                    });
+                    }
                     if lib.games.len() > 8 {
                         let t = if all { tr!("Свернуть", "Collapse").to_string() } else { trf!("Показать все ({})", "Show all ({})", lib.games.len()) };
                         if ui.small_button(t).clicked() {
@@ -382,9 +390,11 @@ impl LauncherApp {
                             "Leftovers were not searched: some appmanifest file in this library could not be read (busy in Steam?). Close Steam and open the section again."
                         ));
                     }
+                }
                     // Leftovers of uninstalled games.
                     if !lib.leftovers.is_empty() {
                         ui.add_space(8.0);
+                        crate::theme::block(ui, |ui| {
                         crate::theme::caps_title(ui, tr!("Остатки, которые можно удалить", "Leftovers that can be deleted"), None);
                         if steam_open {
                             ui.colored_label(crate::theme::WARN, tr!("Удаление - при закрытом Steam.", "Deleting works while Steam is closed."));
@@ -403,7 +413,7 @@ impl LauncherApp {
                                 }
                                 if w.confirm.as_ref() == Some(&l.path) {
                                     ui.label(tr!("В Корзину?", "To the Recycle Bin?"));
-                                    if ui.add_enabled(!steam_open && w.job.is_none(), egui::Button::new(tr!("Да", "Yes"))).clicked() {
+                                    if ui.add_enabled(!steam_open && w.job.is_none(), crate::theme::main_button(tr!("Да", "Yes"))).clicked() {
                                         let (l, name) = (l.clone(), name.clone());
                                         w.job = Some(crate::util::Later::new(&ctx, move || {
                                             let mut paths: Vec<&Path> = vec![&l.path];
@@ -436,12 +446,16 @@ impl LauncherApp {
                             tr!("Папка без установки: игра удалена или перенесена, а файлы остались (часто там \
                              сохранения или моды - загляните перед удалением кнопкой «Открыть»).", "A folder without an installation: the game was removed or moved, but the files stayed (often saves or mods are there - look before deleting with the \"Open\" button)."),
                         );
+                        });
                     }
-                });
+                ui.add_space(12.0);
             }
         });
         if rescan {
             self.open_storage();
+        }
+        if let Some((id, name)) = uninstall {
+            self.ask_uninstall(id, name);
         }
         if let Some(a) = open_game {
             self.lib_page = Some(a);

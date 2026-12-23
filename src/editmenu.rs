@@ -45,10 +45,10 @@ pub fn tick(ctx: &egui::Context) {
         .and_then(|s| s.cursor.char_range())
         .is_some_and(|r| r.primary != r.secondary);
     let area = egui::Area::new(key.with("area")).order(egui::Order::Foreground).fixed_pos(o.pos).show(ctx, |ui| {
-        egui::Frame::menu(ui.style()).show(ui, |ui| {
-            ui.set_min_width(150.0);
+        egui::Frame::menu(ui.style()).show(ui, |ui| ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+            crate::theme::menu_style(ui);
             let mut item = |ui: &mut egui::Ui, text: &str, enabled: bool, ev: &dyn Fn() -> Option<egui::Event>| {
-                if ui.add_enabled(enabled, egui::Button::new(text).frame(false).min_size(egui::vec2(140.0, 22.0))).clicked() {
+                if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
                     PENDING.lock().unwrap().extend(ev());
                     keep = false;
                 }
@@ -56,11 +56,11 @@ pub fn tick(ctx: &egui::Context) {
             item(ui, tr!("Вырезать", "Cut"), has_selection, &|| Some(egui::Event::Cut));
             item(ui, tr!("Копировать", "Copy"), has_selection, &|| Some(egui::Event::Copy));
             item(ui, tr!("Вставить", "Paste"), o.paste, &|| clipboard().map(egui::Event::Paste));
-            ui.separator();
+            crate::theme::menu_sep(ui);
             item(ui, tr!("Выделить все", "Select all"), true, &|| {
                 Some(egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND })
             });
-        });
+        }));
     });
     // A click elsewhere or Esc closes it.
     let away = ctx.input(|i| i.pointer.primary_pressed()) && !area.response.contains_pointer();

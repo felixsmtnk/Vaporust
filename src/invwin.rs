@@ -2,6 +2,7 @@
 //! Community Market search and trade offers. Selling - tradeui.rs; buying - on the Steam site.
 
 use crate::invent::{self, InvCmd, InvState};
+use crate::theme::QuietImage;
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
 use aurelia::steam_client::InventoryItem;
@@ -104,6 +105,27 @@ impl LauncherApp {
         }
     }
 
+    /// The Community Market search - a page of the inventory section.
+    pub(crate) fn open_market(&mut self) {
+        self.open_inventory(false);
+        if let Some(w) = &mut self.inv_win {
+            w.tab = Tab::Market;
+        }
+    }
+
+    /// The inventory on a given tab: 3 - trades, 4 - gems and gifts.
+    pub(crate) fn open_inventory_tab(&mut self, n: u8) {
+        self.open_inventory(false);
+        if let Some(w) = &mut self.inv_win {
+            w.mk.item = None;
+            w.tab = if n == 3 { Tab::Offers } else { Tab::Extras };
+        }
+    }
+
+    pub(crate) fn inv_on_market(&self) -> bool {
+        self.inv_win.as_ref().is_some_and(|w| w.tab == Tab::Market)
+    }
+
     pub(crate) fn inventory_window(&mut self, ctx: &egui::Context, net: &NetState) {
         if self.inv_win.is_none() || !self.inv_detached {
             return;
@@ -155,7 +177,9 @@ impl LauncherApp {
             }
         }
 
-        egui::TopBottomPanel::top("inv_top").frame(egui::Frame::none()).show_inside(ui, |ui| {
+        // The page of a market item has its own head.
+        let item_open = w.mk.item.is_some();
+        egui::TopBottomPanel::top("inv_top").frame(egui::Frame::none()).show_separator_line(false).show_animated_inside(ui, !item_open, |ui| {
             let mut refresh = false;
             crate::theme::page_head(ui, None, tr!("Инвентарь", "Inventory"), |ui| {
                 refresh = crate::theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать кошелек, лоты и предметы", "Reload the wallet, listings and items")).clicked();
@@ -191,6 +215,11 @@ impl LauncherApp {
         });
 
         match w.tab {
+            _ if w.mk.item.is_some() => {
+                egui::ScrollArea::vertical().id_salt("market_item").auto_shrink([false, false]).show(ui, |ui| {
+                    crate::theme::centered(ui, 1000.0, |ui| crate::tradeui::item_page(ui, &mut w.mk, &st));
+                });
+            }
             Tab::Items => items_tab(ui, w, &st, my_id, &mut cmds),
             Tab::Listings => listings_tab(ui, &st, &mut w.mk),
             Tab::Market => market_tab(ui, w, &st, &mut cmds),
@@ -257,7 +286,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                     }
                     let ir = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 7.0), egui::vec2(20.0, 20.0));
                     if let Some(u) = a.icon.as_deref().filter(|u| u.starts_with("http")) {
-                        egui::Image::new(u).paint_at(ui, ir);
+                        egui::Image::new(u).paint_quiet(ui, ir);
                     }
                     let color = if sel { egui::Color32::WHITE } else { crate::theme::TEXT2 };
                     ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 36.0, rect.center().y - galley.size().y / 2.0), galley, color);
@@ -313,7 +342,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                 let (pic, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 200.0), egui::Sense::hover());
                 crate::theme::vgradient_rect(ui.painter(), pic, egui::Color32::from_rgb(52, 60, 72), egui::Color32::from_rgb(29, 34, 41));
                 if let Some(u) = &it.icon_url {
-                    egui::Image::new(icon(u, 330)).paint_at(ui, egui::Rect::from_center_size(pic.center(), egui::vec2(180.0, 180.0)));
+                    egui::Image::new(icon(u, 330)).paint_quiet(ui, egui::Rect::from_center_size(pic.center(), egui::vec2(180.0, 180.0)));
                 }
                 ui.add_space(8.0);
                 let name_c = rarity_color(it).unwrap_or(egui::Color32::WHITE);
@@ -366,13 +395,12 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                     }
                     crate::trade::market_block(ui, &mut w.mk, st, appid, s.ctx, it);
                     if ui.button(tr!("Страница на площадке", "Market page")).clicked() {
-                        crate::util::open_url(ui.ctx(), invent::listing_url(appid, &it.market_hash_name));
+                        w.mk.item = Some(crate::tradeui::MarketItem { appid, hash: it.market_hash_name.clone(), name: it.name.clone(), icon: it.icon_url.clone(), about: it.item_type.clone() });
                     }
                 }
                 ui.separator();
-                if ui
-                    .button(tr!("Открыть в инвентаре Steam", "Open in the Steam inventory"))
-                    .on_hover_text(tr!("Продать, обменять или использовать предмет - на сайте Steam", "Sell, trade or use an item on the Steam website"))
+                if crate::theme::text_link(ui, tr!("Открыть на сайте Steam", "Open on the Steam website"))
+                    .on_hover_text(tr!("Для действий, которых здесь нет: использовать предмет, поставить фон профиля", "For actions missing here: use an item, set a profile background"))
                     .clicked()
                 {
                     let url = format!("https://steamcommunity.com/profiles/{my_id}/inventory/#{appid}_{}_{}", s.ctx, it.asset_id);
@@ -419,7 +447,7 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
                         let rarity = rarity_color(it);
                         crate::theme::vgradient_rect(ui.painter(), rect, egui::Color32::from_rgb(48, 54, 64), egui::Color32::from_rgb(30, 35, 42));
                         if let Some(u) = &it.icon_url {
-                            egui::Image::new(icon(u, 96)).paint_at(ui, rect.shrink(8.0));
+                            egui::Image::new(icon(u, 96)).paint_quiet(ui, rect.shrink(8.0));
                         }
                         let border = if sel {
                             egui::Stroke::new(2.0_f32, egui::Color32::WHITE)
@@ -453,28 +481,37 @@ fn rarity_color(it: &InventoryItem) -> Option<egui::Color32> {
     Some(egui::Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
-/// List row: 40x40 image, name linking to the market, caption and price on the right.
-fn item_row(ui: &mut egui::Ui, icon_url: &Option<String>, name: &str, url: String, sub: &str, price: &str, price_hint: &str) {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 3.0, ui.visuals().faint_bg_color);
-        if let Some(u) = icon_url {
-            egui::Image::new(icon(u, 64)).paint_at(ui, rect);
-        }
-        ui.vertical(|ui| {
-            ui.hyperlink_to(name, url).on_hover_text(tr!("Открыть страницу предмета на площадке в браузере", "Open the item's market page in the browser"));
-            if !sub.is_empty() {
-                ui.weak(sub);
+/// List row: the picture, the name (opens the page of the item), a caption and the price on the right;
+/// `add` - what stands under the row.
+fn item_row(ui: &mut egui::Ui, mk: &mut crate::trade::MarketUi, it: crate::tradeui::MarketItem, sub: &str, price: &str, price_hint: &str, add: impl FnOnce(&mut egui::Ui, &mut crate::trade::MarketUi)) {
+    let w = ui.available_width();
+    egui::Frame::none().fill(crate::theme::CARD()).rounding(2.0).inner_margin(egui::Margin::symmetric(8.0, 6.0)).show(ui, |ui| {
+        ui.set_width(w - 16.0);
+        ui.horizontal(|ui| {
+            let (rect, pic) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::click());
+            ui.painter().rect_filled(rect, 2.0, egui::Color32::from_black_alpha(80));
+            if let Some(u) = &it.icon {
+                egui::Image::new(icon(u, 96)).paint_quiet(ui, rect.shrink(2.0));
             }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let r = ui.strong(price);
-            if !price_hint.is_empty() {
-                r.on_hover_text(price_hint);
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                add(ui, mk);
+                let r = ui.label(egui::RichText::new(price).font(crate::theme::semibold(14.0)).color(egui::Color32::WHITE));
+                if !price_hint.is_empty() {
+                    r.on_hover_text(price_hint);
+                }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(5.0);
+                    let name = egui::RichText::new(crate::richtext::fix(ui, &it.name)).font(crate::theme::semibold(14.0)).color(crate::theme::LIGHT_BLUE);
+                    let r = ui.add(egui::Label::new(name).truncate().sense(egui::Sense::click())).union(pic).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    ui.add(egui::Label::new(egui::RichText::new(sub).size(12.0).color(crate::theme::WEAK)).truncate());
+                    if r.clicked() {
+                        mk.item = Some(it);
+                    }
+                });
+            });
         });
     });
-    ui.separator();
 }
 
 fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketUi) {
@@ -490,10 +527,6 @@ fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketU
                 if st.trade.my_history.is_none() {
                     crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: 0 });
                 }
-            }
-            ui.add_space(12.0);
-            if ui.button(tr!("Торговая площадка в браузере", "Community Market in the browser")).clicked() {
-                crate::util::open_url(ui.ctx(), "https://steamcommunity.com/market/");
             }
         });
         ui.data_mut(|d| d.insert_temp(hist_key, hist));
@@ -524,14 +557,13 @@ fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketU
                 for l in &m.lots {
                     item_row(
                         ui,
-                        &l.icon,
-                        &l.name,
-                        invent::listing_url(l.appid, &l.hash_name),
+                        mk,
+                        crate::tradeui::MarketItem { appid: l.appid, hash: l.hash_name.clone(), name: l.name.clone(), icon: l.icon.clone(), about: String::new() },
                         &trf!("вы получите {}", "you receive {}", invent::money(l.receive, l.currency)),
                         &invent::money(l.pay, l.currency),
                         tr!("Цена для покупателя (с комиссией Steam)", "Buyer pays (with the Steam fee)"),
+                        |ui, mk| crate::trade::remove_lot_button(ui, mk, &l.id, &l.name),
                     );
-                    crate::trade::remove_lot_button(ui, mk, &l.id, &l.name);
                 }
                 ui.add_space(10.0);
                 ui.strong(trf!("Заявки на покупку: {}", "Buy orders: {}", m.orders.len()));
@@ -542,14 +574,13 @@ fn listings_tab(ui: &mut egui::Ui, st: &InvState, mk: &mut crate::trade::MarketU
                 for o in &m.orders {
                     item_row(
                         ui,
-                        &o.icon,
-                        &o.name,
-                        invent::listing_url(o.appid, &o.hash_name),
+                        mk,
+                        crate::tradeui::MarketItem { appid: o.appid, hash: o.hash_name.clone(), name: o.name.clone(), icon: o.icon.clone(), about: String::new() },
                         &trf!("{} шт.", "{} pcs.", o.quantity),
                         &trf!("по {}", "at {}", invent::money(o.price, cur)),
                         "",
+                        |ui, mk| crate::trade::cancel_order_button(ui, mk, &o.id, &o.name),
                     );
-                    crate::trade::cancel_order_button(ui, mk, &o.id, &o.name);
                 }
             }
         });
@@ -568,7 +599,7 @@ fn market_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, cmds: &mut Vec<I
                 crate::spin::spinner(ui);
             }
         });
-        ui.weak(tr!("Цена - самая низкая на площадке сейчас. Купить - на странице предмета в браузере.", "The price is the lowest on the market right now. Buy on the item page in the browser."))
+        ui.label(egui::RichText::new(tr!("Цена - самая низкая на площадке сейчас. Щелчок по предмету - его страница: график цен и покупка.", "The price is the lowest on the market right now. Click an item for its page: price chart and buying.")).size(12.5).color(crate::theme::WEAK))
             .on_hover_text(
                 tr!("Steam находит только то, что сейчас кто-то продает. Очень дорогие предметы \
                  (дороже предела площадки, около 2000 $, например AWP | Dragon Lore) на ней не \
@@ -596,16 +627,13 @@ fn market_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, cmds: &mut Vec<I
                 for r in list {
                     item_row(
                         ui,
-                        &r.icon,
-                        &r.name,
-                        invent::listing_url(r.appid, &r.hash_name),
+                        &mut w.mk,
+                        crate::tradeui::MarketItem { appid: r.appid, hash: r.hash_name.clone(), name: r.name.clone(), icon: r.icon.clone(), about: r.app_name.clone() },
                         &trf!("{} · лотов: {}", "{} · listings: {}", r.app_name, r.listings),
                         &r.price_text,
                         "",
+                        |_, _| {},
                     );
-                    if r.listings > 0 {
-                        crate::econui::search_buy(ui, &mut w.mk, st, r.appid, &r.hash_name, &r.name);
-                    }
                 }
                 if (list.len() as u32) < *total {
                     ui.horizontal(|ui| {
@@ -623,6 +651,10 @@ fn market_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, cmds: &mut Vec<I
 }
 
 impl InvWin {
+    pub(crate) fn tour_search(&mut self, q: &str) {
+        self.query = q.into();
+    }
+
     /// Section tour (tour.rs): select a game and an item.
     pub(crate) fn tour_select(&mut self, app: u32, ctx: u32, asset: &str) {
         self.tab = Tab::Items;

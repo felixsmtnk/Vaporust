@@ -619,6 +619,8 @@ pub fn set_taskbar_icon(hwnd: isize) {
     unsafe {
         let module = GetModuleHandleW(std::ptr::null());
         // Icon resource #1 (see build.rs).
+        // Resource number 1 passed as a pointer (MAKEINTRESOURCE).
+        #[allow(clippy::manual_dangling_ptr)]
         let id = 1usize as *const u16;
         for (kind, cx, cy) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
             let icon = if style_id() == 0 {
@@ -628,7 +630,7 @@ pub fn set_taskbar_icon(hwnd: isize) {
                 let n = GetSystemMetrics(cx).clamp(16, 256) as usize;
                 let rgba = icon_sized(Kind::Launcher, n).rgba.clone();
                 let mut bgra = rgba;
-                for px in bgra.chunks_exact_mut(4) {
+                for px in bgra.as_chunks_mut::<4>().0 {
                     px.swap(0, 2);
                 }
                 // AND mask: 1 bit per pixel, rows padded to 16 bits; all zero (alpha does the shape).

@@ -6,7 +6,6 @@
 //! NetState, which is copied on every frame.
 
 use aurelia::steam_client::{DealsScope, SteamClient, StoreAppInfo};
-use aurelia::web::discovery::NewsItem;
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -36,7 +35,8 @@ pub fn COUNTRIES() -> [(&'static str, &'static str); 10] {
 #[derive(Default)]
 pub struct Extras {
     pub players: Option<i32>,
-    pub news: Option<Result<Vec<NewsItem>, String>>,
+    /// News of the game (Steam events), newest first.
+    pub feed: Option<Vec<crate::newsfeed::FeedItem>>,
     pub similar: Option<Vec<u32>>,
     /// System requirements (Windows): minimum and recommended, as text.
     pub requirements: Option<(String, String)>,
@@ -44,6 +44,8 @@ pub struct Extras {
     pub trailer: Option<String>,
     pub genres: Vec<String>,
     pub support: Option<String>,
+    pub facts: Facts,
+    pub friends: Option<FriendsPlay>,
     /// Reviews from the community page (loaded on a button click).
     pub reviews: Option<Reviews>,
 }
@@ -150,6 +152,9 @@ impl StoreState {
         self.suggest = None;
         self.deals = None;
         self.events = None;
+        self.browse.clear();
+        self.tags.clear();
+        self.similar.clear();
         CACHE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -182,6 +187,8 @@ pub struct StoreState {
     /// Discounts on wishlisted games (for notifications); sales_gen grows on every check.
     pub sales: Vec<Sale>,
     pub sales_gen: u64,
+    /// Paid games that are free to keep right now.
+    pub free_now: Vec<Sale>,
     /// Wishlist at the last check: (appid, name, not released yet).
     pub wish_status: Vec<(u32, String, bool)>,
     /// Reviews by URL: full text and id; the vote result.
@@ -220,6 +227,11 @@ pub struct StoreState {
     pub curator_info: HashMap<u64, Result<crate::storeextra::CuratorInfo, String>>,
     pub curator_picks: HashMap<u64, (Vec<crate::storeextra::Pick>, u64, bool)>,
     pub top_curators: Option<Result<Vec<crate::storeextra::CuratorInfo>, String>>,
+    /// Store catalogue lists by their query, and the tags to choose from (number, name).
+    pub browse: HashMap<String, Browse>,
+    pub tags: Vec<(u32, String)>,
+    /// Games like this one ("Because you played...").
+    pub similar: HashMap<u32, Vec<u32>>,
 }
 
 /// A wishlisted game on sale.
@@ -238,6 +250,8 @@ pub type SharedStore = Arc<Mutex<StoreState>>;
 
 /// Store commands (handled in the network thread).
 pub enum StoreCmd {
+    /// Games similar to this one, for a shelf of the storefront.
+    Similar(u32),
     Search(String),
     Deals,
     /// Events and sales (daily/weekend deals, releases, updates).
@@ -245,6 +259,8 @@ pub enum StoreCmd {
     Wishlist,
     /// Check discounts on wishlisted games (for notifications).
     WishlistSales,
+    /// Paid games given away right now.
+    FreeNow,
     /// A friend's wishlist (if their privacy settings allow it).
     FriendWishlist(u64),
     /// Game reviews: order (REVIEW_SORTS()), language code (REVIEW_LANGS()), page (from 1).
@@ -287,6 +303,20 @@ pub enum StoreCmd {
     CuratorPicks { id: u64, start: u32 },
     /// The most followed curators.
     TopCurators,
+    /// A page of the store catalogue: `query` is the filter part of the store search address
+    /// ("tags=1663", "filter=popularnew"), `start` - from which game on.
+    Browse { query: String, start: u32 },
+    /// Names of the popular store tags in the interface language.
+    Tags,
+}
+
+/// One opened list of the store catalogue.
+#[derive(Clone, Default)]
+pub struct Browse {
+    pub ids: Vec<u32>,
+    pub total: u32,
+    pub loading: bool,
+    pub error: Option<String>,
 }
 
 /// Russian name of a Steam event kind (MarketingMessage).
@@ -445,6 +475,19 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 };
                 st.lock().unwrap().wishlist = Some(res);
             }
+            StoreCmd::FreeNow => {
+                let cc = country(&c, &st).await;
+                // The search also finds free add-ons of paid games: only a price cut to zero counts.
+                let Ok((ids, _)) = browse_page("maxprice=free&specials=1", 0, &cc).await else { return };
+                let Ok(apps) = c.fetch_store_apps(&ids, lang(), &cc).await else { return };
+                let free = apps
+                    .into_iter()
+                    .filter(|a| a.discount_pct == 100 && !a.is_free)
+                    .map(|a| Sale { appid: a.app_id, name: a.name.clone(), pct: 100, price: String::new(), end: a.discount_end.unwrap_or(0) })
+                    .collect();
+                st.lock().unwrap().free_now = free;
+                ctx.request_repaint();
+            }
             StoreCmd::WishlistSales => {
                 let Some(me) = c.my_steam_id() else { return };
                 let Ok(list) = c.wishlist(me).await else { return };
@@ -512,6 +555,17 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     ctx.request_repaint();
                 }
             }
+            StoreCmd::Similar(appid) => {
+                let g = gen();
+                let cc = country(&c, &st).await;
+                let ids = c.similar_apps(appid, 12, lang(), &cc).await.map(|p| p.app_ids).unwrap_or_default();
+                if gen() != g {
+                    return;
+                }
+                load_details(&c, ids.clone(), &st, &ctx).await;
+                st.lock().unwrap().similar.insert(appid, ids);
+                ctx.request_repaint();
+            }
             StoreCmd::Page(appid) => {
                 let g = gen();
                 st.lock().unwrap().extras.entry(appid).or_default();
@@ -533,14 +587,12 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 // Reviews are not loaded separately: store.steampowered.com/appreviews currently answers
                 // with a redirect to the home page (checked 2026-11-12). The review summary comes
                 // in StoreAppInfo.review_summary, full reviews - via a link in the browser.
-                let news = match aurelia::core::net::steam_web_client() {
-                    Ok(http) => aurelia::web::discovery::fetch_news(&http, appid, 5, 600).await.map_err(err),
-                    Err(e) => Err(err(e)),
-                };
+                let name = st.lock().unwrap().apps.get(&appid).map(|a| a.name.clone()).unwrap_or_default();
+                let feed = crate::newsfeed::of_game(appid, &name, 6).await.unwrap_or_default();
                 if gen() != g {
                     return; // the language changed: the page is asked again in the new one
                 }
-                st.lock().unwrap().extras.entry(appid).or_default().news = Some(news);
+                st.lock().unwrap().extras.entry(appid).or_default().feed = Some(feed);
                 // System requirements - from the public store API (api/appdetails), in Russian.
                 if let Some(d) = fetch_appdetails(appid).await.filter(|_| gen() == g) {
                     let mut s = st.lock().unwrap();
@@ -549,6 +601,18 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     e.trailer = d.trailer;
                     e.genres = d.genres;
                     e.support = d.support;
+                    e.facts = d.facts;
+                }
+                ctx.request_repaint();
+                // Friends who have the game, how much they played ("Is this game relevant to you?").
+                if let Ok(v) = crate::webapi::get(&c, "IPlayerService/GetFriendsGameplayInfo/v1", &[("appid", appid.to_string())]).await {
+                    let f = parse_friends_play(&v);
+                    st.lock().unwrap().extras.entry(appid).or_default().friends = Some(f);
+                }
+                // The DLC of the page: names and prices.
+                let dlc: Vec<u32> = st.lock().unwrap().extras.get(&appid).map(|e| e.facts.dlc.iter().take(60).copied().collect()).unwrap_or_default();
+                if !dlc.is_empty() {
+                    load_details(&c, dlc, &st, &ctx).await;
                 }
                 ctx.request_repaint();
             }
@@ -709,6 +773,52 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     e.1 = total;
                 }
             }
+            StoreCmd::Browse { query, start } => {
+                {
+                    let mut s = st.lock().unwrap();
+                    let b = s.browse.entry(query.clone()).or_default();
+                    if b.loading {
+                        return;
+                    }
+                    b.loading = true;
+                    b.error = None;
+                }
+                ctx.request_repaint();
+                let g = gen();
+                let cc = country(&c, &st).await;
+                let res = browse_page(&query, start, &cc).await;
+                if let Ok((ids, _)) = &res {
+                    load_details(&c, ids.clone(), &st, &ctx).await;
+                }
+                if gen() != g {
+                    return;
+                }
+                let mut s = st.lock().unwrap();
+                let b = s.browse.entry(query).or_default();
+                b.loading = false;
+                match res {
+                    Ok((ids, total)) => {
+                        b.total = total;
+                        for id in ids {
+                            if !b.ids.contains(&id) {
+                                b.ids.push(id);
+                            }
+                        }
+                    }
+                    Err(e) => b.error = Some(e),
+                }
+            }
+            StoreCmd::Tags => {
+                let g = gen();
+                let url = format!("https://store.steampowered.com/tagdata/populartags/{}", crate::lang::steam());
+                let Ok(http) = aurelia::core::net::steam_web_client() else { return };
+                let Ok(r) = http.get(url).send().await else { return };
+                if let Ok(v) = r.json::<serde_json::Value>().await {
+                    if gen() == g {
+                        st.lock().unwrap().tags = parse_tags(&v);
+                    }
+                }
+            }
             StoreCmd::TopCurators => {
                 let cc = country(&c, &st).await;
                 let r = crate::storeextra::top_curators(&cc).await;
@@ -735,10 +845,24 @@ pub enum Block {
     Heading(String),
     Para(String),
     Bullet(String),
+    /// A picture on Steam's servers.
+    Image(String),
+}
+
+/// The address of a picture in Steam's BBCode or HTML; None - not a Steam server or not a picture.
+fn block_image(src: &str) -> Option<String> {
+    let u = src
+        .trim()
+        .trim_matches('"')
+        .replace("{STEAM_CLAN_IMAGE}", "https://clan.fastly.steamstatic.com/images")
+        .replace("{STEAM_CLAN_LOC_IMAGE}", "https://clan.fastly.steamstatic.com/images");
+    let path = u.split('?').next().unwrap_or("").to_lowercase();
+    let known = [".png", ".jpg", ".jpeg", ".webp", ".gif"].iter().any(|e| path.ends_with(e));
+    (known && crate::chatfmt::trusted_image(&u)).then_some(u)
 }
 
 /// Store description into blocks. Understands both HTML (`<h2>`, `<p>`, `<li>`) and Steam BBCode
-/// (`[h2]`, `[p]`, `[*]`, `[list]`); skips images and videos (`[img]`, `[video]`, `<img>`).
+/// (`[h2]`, `[p]`, `[*]`, `[list]`); pictures only from Steam's servers, videos are skipped.
 pub fn description_blocks(src: &str) -> Vec<Block> {
     const KNOWN: &[&str] = &[
         "p", "br", "h1", "h2", "h3", "h4", "h5", "b", "i", "u", "s", "strong", "em", "strike", "list",
@@ -796,8 +920,25 @@ pub fn description_blocks(src: &str) -> Vec<Block> {
             // Images and videos: in BBCode skipped together with the contents up to the closing tag.
             (false, "img" | "video" | "dynamiclink" | "previewyoutube") if open == '[' => {
                 let end_tag = format!("[/{name}]");
-                if let Some(p) = rest.find(&end_tag) {
+                let inner = rest.find(&end_tag).map(|p| {
+                    let inner = &rest[..p];
                     rest = &rest[p + end_tag.len()..];
+                    inner
+                });
+                if name == "img" {
+                    // [img]address[/img] or [img src="address"][/img].
+                    let attr = tag.split_once("src=").map(|(_, s)| s.trim_start_matches('"').split(['"', ' ']).next().unwrap_or(""));
+                    if let Some(u) = attr.or(inner).and_then(block_image) {
+                        flush(&mut buf, mode, &mut blocks);
+                        blocks.push(Block::Image(u));
+                    }
+                }
+            }
+            (false, "img") => {
+                let src = tag.split_once("src=\"").and_then(|(_, s)| s.split('"').next());
+                if let Some(u) = src.and_then(block_image) {
+                    flush(&mut buf, mode, &mut blocks);
+                    blocks.push(Block::Image(u));
                 }
             }
             (false, "h1" | "h2" | "h3" | "h4" | "h5") => {
@@ -834,12 +975,24 @@ fn decode_entities(s: &str) -> String {
 }
 
 /// A description or a news item on one line (for short previews).
+/// `plain_text` that keeps the line breaks of the page (`<br>`).
+pub fn plain_lines(html: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for l in html.split("<br") {
+        // The rest of the tag (">", " />") stands at the start of every piece but the first.
+        let l = if out.is_empty() { l } else { l.split_once('>').map_or("", |x| x.1) };
+        out.push(plain_text(l).replace('\u{a0}', " ").trim().to_string());
+    }
+    out.join("\n").trim().to_string()
+}
+
 pub fn plain_text(src: &str) -> String {
     description_blocks(src)
         .into_iter()
-        .map(|b| match b {
-            Block::Heading(t) | Block::Para(t) => t,
-            Block::Bullet(t) => format!("• {t}"),
+        .filter_map(|b| match b {
+            Block::Heading(t) | Block::Para(t) => Some(t),
+            Block::Bullet(t) => Some(format!("• {t}")),
+            Block::Image(_) => None,
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -922,6 +1075,184 @@ pub(crate) struct AppDetails {
     pub(crate) trailer: Option<String>,
     pub(crate) genres: Vec<String>,
     pub(crate) support: Option<String>,
+    pub(crate) facts: Facts,
+}
+
+/// The right column of a Steam store page: features, languages, rating, achievements, DLC.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Facts {
+    /// (Steam category number, its name): "Single-player", "Steam Cloud"...
+    pub features: Vec<(u32, String)>,
+    /// "full", "partial" or empty.
+    pub controller: String,
+    /// (language, full audio).
+    pub languages: Vec<(String, bool)>,
+    pub metacritic: Option<u32>,
+    pub note: String,
+    pub dlc: Vec<u32>,
+    pub achievements: u32,
+    /// (name, picture) of the few achievements the store shows.
+    pub ach_icons: Vec<(String, String)>,
+    pub website: Option<String>,
+    /// (name, picture, video).
+    pub movies: Vec<(String, String, String)>,
+    pub age: u32,
+}
+
+/// Friends and the game: who plays now, who played within two weeks (minutes), ever (minutes),
+/// who has it, who wants it; and the own time.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct FriendsPlay {
+    pub now: Vec<u64>,
+    pub recent: Vec<(u64, u32)>,
+    pub ever: Vec<(u64, u32)>,
+    pub owns: Vec<u64>,
+    pub wants: Vec<u64>,
+}
+
+pub fn parse_friends_play(v: &serde_json::Value) -> FriendsPlay {
+    let list = |k: &str, field: &str| -> Vec<(u64, u32)> {
+        let mut l: Vec<(u64, u32)> = v[k]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        let id = x["steamid"].as_str().and_then(|s| s.parse().ok()).or_else(|| x["steamid"].as_u64())?;
+                        Some((id, x[field].as_u64().unwrap_or(0) as u32))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        l.sort_by_key(|x| std::cmp::Reverse(x.1));
+        l
+    };
+    let ids = |k: &str| list(k, "").into_iter().map(|x| x.0).collect();
+    FriendsPlay {
+        now: ids("in_game"),
+        recent: list("played_recently", "minutes_played"),
+        ever: list("played_ever", "minutes_played_forever"),
+        owns: ids("owns"),
+        wants: ids("in_wishlist"),
+    }
+}
+
+/// [{"tagid":19,"name":"Action"}...] -> (19, "Action").
+fn parse_tags(v: &serde_json::Value) -> Vec<(u32, String)> {
+    v.as_array()
+        .map(|a| a.iter().filter_map(|t| Some((t["tagid"].as_u64()? as u32, t["name"].as_str()?.to_string()))).collect())
+        .unwrap_or_default()
+}
+
+/// A page (50 games) of the store search with this filter: (games, how many there are).
+async fn browse_page(query: &str, start: u32, cc: &str) -> Result<(Vec<u32>, u32), String> {
+    let http = aurelia::core::net::steam_web_client().map_err(err)?;
+    let url = format!(
+        "https://store.steampowered.com/search/results/?query&start={start}&count=50&{query}&infinite=1&cc={cc}&l={}",
+        crate::lang::steam()
+    );
+    let v: serde_json::Value = http.get(url).send().await.map_err(err)?.json().await.map_err(err)?;
+    parse_browse(&v).ok_or_else(|| tr!("Steam не прислал список", "Steam did not send the list").to_string())
+}
+
+fn parse_browse(v: &serde_json::Value) -> Option<(Vec<u32>, u32)> {
+    let html = v["results_html"].as_str()?;
+    let mut ids: Vec<u32> = Vec::new();
+    // Bundles have a list of games here ("1,2,3"): not a game, skipped.
+    for id in html.split("data-ds-appid=\"").skip(1).filter_map(|c| c.split('"').next()?.parse().ok()) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Some((ids, v["total_count"].as_u64().unwrap_or(0) as u32))
+}
+
+fn parse_facts(data: &serde_json::Value) -> Facts {
+    let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+    // One feature comes under several numbers (DualShock wired and wireless): one line is enough.
+    let mut features: Vec<(u32, String)> = Vec::new();
+    for c in data["categories"].as_array().into_iter().flatten() {
+        let (id, name) = (c["id"].as_u64().unwrap_or(0) as u32, s(&c["description"]));
+        if !name.is_empty() && !features.iter().any(|f| f.1 == name) {
+            features.push((id, name));
+        }
+    }
+    // "английский<strong>*</strong>, чешский<br><strong>*</strong>озвучивание доступно на этих языках"
+    let langs = s(&data["supported_languages"]);
+    let languages = langs
+        .split("<br>")
+        .next()
+        .unwrap_or("")
+        .split(", ")
+        .map(|l| (plain_text(&l.replace("<strong>*</strong>", "")).trim().to_string(), l.contains("*")))
+        .filter(|l| !l.0.is_empty())
+        .collect();
+    let a = &data["achievements"];
+    Facts {
+        features,
+        controller: s(&data["controller_support"]),
+        languages,
+        metacritic: data["metacritic"]["score"].as_u64().map(|n| n as u32),
+        note: plain_text(&s(&data["content_descriptors"]["notes"])),
+        dlc: data["dlc"].as_array().map(|d| d.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect()).unwrap_or_default(),
+        achievements: a["total"].as_u64().unwrap_or(0) as u32,
+        ach_icons: a["highlighted"]
+            .as_array()
+            .map(|h| h.iter().map(|x| (s(&x["name"]), s(&x["path"]))).filter(|x| x.1.starts_with("http")).collect())
+            .unwrap_or_default(),
+        website: data["website"].as_str().filter(|u| u.starts_with("http")).map(str::to_string),
+        movies: data["movies"]
+            .as_array()
+            .map(|m| {
+                m.iter()
+                    .filter_map(|m| Some((s(&m["name"]), s(&m["thumbnail"]), movie_url(m)?)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        age: data["required_age"].as_u64().or_else(|| data["required_age"].as_str().and_then(|x| x.parse().ok())).unwrap_or(0) as u32,
+    }
+}
+
+/// The video of a store trailer: a stream or a file (mp4, webm).
+fn movie_url(m: &serde_json::Value) -> Option<String> {
+    [&m["hls_h264"], &m["mp4"]["max"], &m["webm"]["max"], &m["dash_h264"]]
+        .into_iter()
+        .find_map(|x| x.as_str().filter(|s| s.starts_with("http")).map(str::to_string))
+}
+
+#[cfg(test)]
+mod facts_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_right_column() {
+        let d: serde_json::Value = serde_json::from_str(
+            r#"{"categories":[{"id":2,"description":"Solo"},{"id":55,"description":"Pad"},{"id":56,"description":"Pad"}],
+            "controller_support":"full","supported_languages":"English<strong>*</strong>, Czech<br><strong>*</strong>full audio",
+            "metacritic":{"score":95},"dlc":[323180],"required_age":"18","achievements":{"total":51,"highlighted":[{"name":"A","path":"https://x/a.jpg"}]},
+            "movies":[{"name":"T","thumbnail":"https://x/t.jpg","mp4":{"max":"https://x/v.mp4"}}]}"#,
+        )
+        .unwrap();
+        let f = parse_facts(&d);
+        assert_eq!(f.features.len(), 2);
+        assert_eq!(f.languages, vec![("English".to_string(), true), ("Czech".to_string(), false)]);
+        assert_eq!((f.metacritic, f.achievements, f.age, f.dlc.clone()), (Some(95), 51, 18, vec![323180]));
+        assert_eq!(f.movies[0].2, "https://x/v.mp4");
+        assert_eq!(parse_facts(&serde_json::Value::Null), Facts::default());
+    }
+
+    #[test]
+    fn reads_the_catalogue() {
+        let v = serde_json::json!({"results_html": "<a data-ds-appid=\"620\"></a><a data-ds-appid=\"1,2\"></a><a data-ds-appid=\"70\"></a><a data-ds-appid=\"620\"></a>", "total_count": 7});
+        assert_eq!(parse_browse(&v), Some((vec![620, 70], 7)));
+        assert_eq!(parse_browse(&serde_json::Value::Null), None);
+    }
+
+    #[test]
+    fn friends_by_time() {
+        let v = serde_json::json!({"played_ever": [{"steamid": "2", "minutes_played_forever": 5}, {"steamid": "1", "minutes_played_forever": 50}], "owns": [{"steamid": "3"}]});
+        let f = parse_friends_play(&v);
+        assert_eq!((f.ever, f.owns), (vec![(1, 50), (2, 5)], vec![3]));
+    }
 }
 
 async fn fetch_appdetails(appid: u32) -> Option<AppDetails> {
@@ -939,11 +1270,7 @@ pub(crate) fn parse_appdetails(v: &serde_json::Value, appid: u32) -> AppDetails 
     let get = |k: &str| req.get(k).and_then(|x| x.as_str()).map(plain_text).unwrap_or_default();
     let (min, rec) = (get("minimum"), get("recommended"));
     // Trailer: the first video, a file link (mp4 or webm), otherwise a stream (hls).
-    let trailer = data["movies"].as_array().and_then(|m| m.first()).and_then(|m| {
-        [&m["hls_h264"], &m["mp4"]["max"], &m["webm"]["max"], &m["dash_h264"]]
-            .into_iter()
-            .find_map(|x| x.as_str().filter(|s| s.starts_with("http")).map(str::to_string))
-    });
+    let trailer = data["movies"].as_array().and_then(|m| m.first()).and_then(movie_url);
     let genres = data["genres"]
         .as_array()
         .map(|g| g.iter().filter_map(|x| x["description"].as_str().map(str::to_string)).collect())
@@ -954,6 +1281,7 @@ pub(crate) fn parse_appdetails(v: &serde_json::Value, appid: u32) -> AppDetails 
         trailer,
         genres,
         support,
+        facts: parse_facts(data),
     }
 }
 
@@ -1300,7 +1628,7 @@ pub fn group_digits(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(' ');
         }
         out.push(ch);
@@ -1374,37 +1702,6 @@ mod reviews_rich_live {
             let (en, _) = super::fetch_reviews(550, 7, "english", 1, None).await.unwrap();
             println!("funny in English: {}", en.len());
         });
-    }
-}
-
-/// In a short news text Steam strips markup without spaces, and paragraphs stick together:
-/// "is out!There are". Put a space back after a sentence end before a capital letter.
-pub fn unglue(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 16);
-    let mut prev: Option<char> = None;
-    let mut prev2: Option<char> = None;
-    for c in s.chars() {
-        if let Some(p) = prev {
-            // "U.S.A" and "т.е." are left alone: a single capital letter before the dot with no space.
-            let abbrev = p == '.' && prev2.is_some_and(|q| q.is_uppercase());
-            if matches!(p, '.' | '!' | '?') && c.is_uppercase() && !abbrev {
-                out.push(' ');
-            }
-        }
-        out.push(c);
-        prev2 = prev;
-        prev = Some(c);
-    }
-    out
-}
-
-#[cfg(test)]
-mod unglue_tests {
-    #[test]
-    fn splits_sentences() {
-        assert_eq!(super::unglue("is out!There are. Merch!Plus"), "is out! There are. Merch! Plus");
-        assert_eq!(super::unglue("U.S.A version 1.2"), "U.S.A version 1.2");
-        assert_eq!(super::unglue("Готово.Дальше"), "Готово. Дальше");
     }
 }
 

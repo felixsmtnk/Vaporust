@@ -128,6 +128,24 @@ impl LauncherApp {
             popup::push(popup::Kind::Game(appid), "Vaporust", tr!("Недоступно, пока идет запуск или установка", "Unavailable while a launch or installation is in progress"));
             return;
         }
+        // A shared game whose copies are all taken: the hidden Steam would show its message where nobody
+        // sees it. The second press starts anyway (the list may be late).
+        let busy = {
+            let n = self.net.lock().unwrap();
+            family_busy(&n, appid).map(|ids| member_names(&n, &ids))
+        };
+        if let Some(who) = busy {
+            if !self.family_warned.is_some_and(|(a, at)| a == appid && at.elapsed().as_secs() < 60) {
+                self.family_warned = Some((appid, std::time::Instant::now()));
+                popup::push(
+                    popup::Kind::Game(appid),
+                    tr!("Семейная копия занята", "The family copy is in use"),
+                    trf!("Сейчас играет: {who}. Нажмите «Играть» еще раз, чтобы все равно попробовать.", "Playing now: {who}. Press Play again to try anyway."),
+                );
+                return;
+            }
+        }
+        self.family_warned = None;
         self.steam_task(appid, ctx, false);
     }
 

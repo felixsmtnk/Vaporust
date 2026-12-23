@@ -116,11 +116,10 @@ fn locate(lines: &[&str], appid: u32) -> Found {
         let tk = tokens(t);
         match tk.len() {
             1 => pending = Some(tk[0].clone()),
-            2.. => {
-                if is_app(&stack) && tk[0].eq_ignore_ascii_case("LaunchOptions") {
+            2..
+                if is_app(&stack) && tk[0].eq_ignore_ascii_case("LaunchOptions") => {
                     found.launch = Some((i, tk[1].clone()));
                 }
-            }
             _ => {}
         }
     }

@@ -64,9 +64,10 @@ pub struct WorkshopState {
     pub subscribed: HashMap<u32, Result<Vec<WorkshopItem>, String>>,
     pub sub_ids: HashMap<u32, HashSet<u64>>,
     /// Mod pages opened inside the program (by mod id).
-    pub details: HashMap<u64, Result<crate::workshopui::Detail, String>>,
-    /// Short details of many mods at once (collections): one request per 100 mods, without the mod page.
-    pub brief: HashMap<u64, Result<crate::workshopui::Detail, String>>,
+    pub details: HashMap<u64, Result<Arc<aurelia::core::models::WorkshopItemPage>, String>>,
+    /// Where the next part of the list starts (Steam's cursor), and the number of the last search.
+    pub next: HashMap<u32, String>,
+    pub seq: u64,
     pub error: Option<String>,
 }
 
@@ -82,15 +83,13 @@ pub enum SocialCmd {
     Block(u64, bool),
     /// Search in the game's Workshop: text (empty - no search) and Steam sort type
     /// (0 popular, 3 trending, 1 newest, 21 updated, 9 by subscriptions, 12 by text).
-    WorkshopQuery { appid: u32, text: String, sort: u32 },
+    WorkshopQuery { appid: u32, text: String, sort: u32, tags: Vec<String>, more: bool },
     WorkshopSubscribed(u32),
     WorkshopSubscribe { appid: u32, id: u64, on: bool },
     /// A whole collection: one by one, with a pause (Steam refuses a burst of requests).
     WorkshopSubscribeAll { appid: u32, ids: Vec<u64> },
     /// Mod details for its page inside the program.
     WorkshopDetail(u64),
-    /// Short details of many mods (names in a collection) - in batches of 100.
-    WorkshopBrief(Vec<u64>),
     /// Your Quick Invite link (`new` - make a fresh one).
     InviteLink { new: bool },
     /// Use someone's Quick Invite link.
@@ -191,43 +190,57 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                 // Remove from the list right away without waiting for an update from Steam.
                 s.roster.write().unwrap().remove(&id);
             }
-            SocialCmd::WorkshopBrief(ids) => {
-                let ws = st.lock().unwrap().workshop.clone();
-                for chunk in ids.chunks(100) {
-                    let res = crate::workshopui::load_brief(chunk).await;
-                    let mut w = ws.lock().unwrap();
-                    for id in chunk {
-                        let r = match &res {
-                            Ok(m) => m.get(id).cloned().ok_or_else(|| tr!("мод не найден или скрыт автором", "the mod was not found or is hidden by the author").to_string()),
-                            Err(e) => Err(e.clone()),
-                        };
-                        w.brief.insert(*id, r);
-                    }
-                    drop(w);
-                    ctx.request_repaint();
-                }
-            }
             SocialCmd::WorkshopDetail(id) => {
                 let ws = st.lock().unwrap().workshop.clone();
-                let res = crate::workshopui::load_detail(&c, id).await;
+                let res = c.workshop_item_page(id).await.map(Arc::new).map_err(err);
                 ws.lock().unwrap().details.insert(id, res);
             }
-            SocialCmd::WorkshopQuery { appid, text, sort } => {
+            SocialCmd::WorkshopQuery { appid, text, sort, tags, more } => {
                 let ws = st.lock().unwrap().workshop.clone();
-                ws.lock().unwrap().searching.insert(appid);
+                let (seq, cursor) = {
+                    let mut w = ws.lock().unwrap();
+                    w.searching.insert(appid);
+                    w.seq += 1;
+                    if !more {
+                        w.next.remove(&appid);
+                    }
+                    (w.seq, w.next.get(&appid).cloned().unwrap_or_else(|| "*".into()))
+                };
                 ctx.request_repaint();
                 let text = text.trim().to_string();
                 let sort = if text.is_empty() { sort } else { 12 };
-                let res = c
-                    .query_workshop_files(appid, (!text.is_empty()).then_some(text.as_str()), sort, "*", 40, &[])
+                let mut res = c
+                    .query_workshop_files(appid, (!text.is_empty()).then_some(text.as_str()), sort, &cursor, 40, &tags)
                     .await
                     .map_err(err);
-                let mut w = ws.lock().unwrap();
-                w.searching.remove(&appid);
-                if let Ok(p) = &res {
-                    w.total.insert(appid, p.total);
+                if let Ok(p) = &mut res {
+                    c.resolve_workshop_creators(&mut p.items).await;
                 }
-                w.results.insert(appid, res.map(|p| p.items));
+                let mut w = ws.lock().unwrap();
+                // The answer to an older search does not replace the newer one.
+                if w.seq != seq {
+                    return;
+                }
+                w.searching.remove(&appid);
+                match res {
+                    Ok(p) => {
+                        w.total.insert(appid, p.total);
+                        w.next.insert(appid, if p.items.is_empty() || p.next_cursor == cursor { String::new() } else { p.next_cursor });
+                        match w.results.get_mut(&appid) {
+                            Some(Ok(v)) if more => {
+                                let have: HashSet<u64> = v.iter().map(|i| i.id).collect();
+                                v.extend(p.items.into_iter().filter(|i| !have.contains(&i.id)));
+                            }
+                            _ => {
+                                w.results.insert(appid, Ok(p.items));
+                            }
+                        }
+                    }
+                    Err(e) if more => w.error = Some(e),
+                    Err(e) => {
+                        w.results.insert(appid, Err(e));
+                    }
+                }
             }
             SocialCmd::WorkshopSubscribed(appid) => {
                 let ws = st.lock().unwrap().workshop.clone();

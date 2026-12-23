@@ -4,6 +4,12 @@
 mod lang;
 mod http;
 mod util;
+mod viewer;
+mod hub;
+mod route;
+mod person;
+mod profilelook;
+mod profileui;
 mod activity;
 mod anim;
 mod autostart;
@@ -66,6 +72,7 @@ mod local;
 mod net;
 mod newsfeed;
 mod notices;
+mod overlay;
 mod notify;
 mod pinning;
 mod points;
@@ -79,6 +86,9 @@ mod richtext;
 mod sessions;
 mod settings;
 mod settingsui;
+mod comments;
+mod guides;
+mod modpage;
 mod shotcomments;
 mod shots;
 mod plugindata;
@@ -142,6 +152,10 @@ pub enum View {
     Activity,
     Stats,
     Community,
+    /// The community home page: content of all games.
+    Hub,
+    /// Badges, reviews, friends... of one person.
+    Person,
     Groups,
     /// Community group page.
     Group,
@@ -268,9 +282,9 @@ struct LauncherApp {
     /// Own profile requested (name for the top bar).
     own_profile_asked: bool,
     /// Back / forward history of pages (view, game page, collections page), as in Steam.
-    nav_back: Vec<(View, Option<u32>, bool)>,
-    nav_fwd: Vec<(View, Option<u32>, bool)>,
-    nav_last: (View, Option<u32>, bool),
+    nav_back: Vec<nav::Place>,
+    nav_fwd: Vec<nav::Place>,
+    nav_last: nav::Place,
     /// Library: the collections page instead of the home page.
     collections_page: bool,
     /// The editor of a new smart collection.
@@ -386,6 +400,8 @@ struct LauncherApp {
     /// "Family" tab.
     family_ui: family::FamilyUi,
     group_ui: grouppage::GroupUi,
+    /// "All copies are taken" was said for this game: the next press starts it anyway.
+    family_warned: Option<(u32, std::time::Instant)>,
     edit_ui: profileedit::EditUi,
     cart_ui: cartui::CartUi,
     music: music::Music,
@@ -408,6 +424,8 @@ struct LauncherApp {
     shot_comments: Option<shotcomments::ShotComments>,
     /// Game "Community" tab.
     community_ui: community::CommunityUi,
+    hub_ui: hub::HubUi,
+    person_ui: person::PersonUi,
     /// "Group chats" tab.
     groups_ui: groupchat::GroupsUi,
     /// Started with --tray: hide the window to the tray as soon as it appears.
@@ -421,9 +439,11 @@ struct LauncherApp {
     /// Licenses (purchase dates) already requested.
     licenses_asked: bool,
     /// The "Where you are logged in" list is expanded.
-    sessions_open: bool,
-    /// Open settings section (settingsui::SECTIONS()).
-    settings_section: u8,
+    /// Open settings section and the search text above the list.
+    settings_section: settingsui::Sect,
+    settings_search: String,
+    /// Steam Guard state and sign-ins were asked for the open account.
+    security_asked: bool,
     /// egui context (for background threads that need to wake the window).
     egui_ctx: egui::Context,
     /// Workshop, store, inventory opened in a separate window (Ctrl+click).
@@ -575,7 +595,7 @@ impl LauncherApp {
             own_profile_asked: false,
             nav_back: Vec::new(),
             nav_fwd: Vec::new(),
-            nav_last: (View::Library, None, false),
+            nav_last: nav::Place::library(),
             collections_page: false,
             smart_edit: Default::default(),
             trimmed: false,
@@ -653,6 +673,7 @@ impl LauncherApp {
             points_ui: Default::default(),
             family_ui: Default::default(),
             group_ui: Default::default(),
+            family_warned: None,
             edit_ui: Default::default(),
             cart_ui: Default::default(),
             music: Default::default(),
@@ -668,14 +689,17 @@ impl LauncherApp {
             stats_ui: Default::default(),
             shot_comments: None,
             community_ui: Default::default(),
+            hub_ui: Default::default(),
+            person_ui: Default::default(),
             groups_ui: Default::default(),
             start_hidden: autostart::started_in_tray(),
             window_placed: false,
             autostart_on: None,
             export_note: None,
             licenses_asked: false,
-            sessions_open: false,
-            settings_section: 0,
+            settings_section: settingsui::Sect::Account,
+            settings_search: String::new(),
+            security_asked: false,
             egui_ctx: cc.egui_ctx.clone(),
             ws_detached: false,
             store_detached: false,
@@ -804,25 +828,33 @@ impl LauncherApp {
             View::Screenshots => self.shots_contents(ui, net),
             View::Storage => self.storage_contents(ui),
             View::News => {
-                self.store_band(ui, net);
-                self.news_contents(ui, net)
+                // A news item opened from the library or a game page is not a store page.
+                if self.news_ui.reader.is_none() {
+                    storewin::page_bg(ui);
+                    self.store_band(ui, net);
+                }
+                store_frame(ui, |ui| self.news_contents(ui, net))
             }
             View::Badges => self.badges_contents(ui, net),
             View::Points => {
+                storewin::page_bg(ui);
                 self.store_band(ui, net);
-                self.points_contents(ui, net)
+                store_frame(ui, |ui| self.points_contents(ui, net))
             }
             View::Family => self.family_contents(ui, net),
             View::Activity => self.activity_contents(ui, net),
             View::Stats => self.stats_contents(ui, net),
             View::Community => self.community_contents(ui, net),
+            View::Hub => self.hub_contents(ui, net),
+            View::Person => self.person_contents(ui, net),
             View::Groups => self.groups_contents(ui, net),
             View::Group => self.group_contents(ui, net),
             View::ProfileEdit => self.profile_edit_contents(ui, net),
             View::Achievements => self.achievements_contents(ui, net),
             View::Cart => {
+                storewin::page_bg(ui);
                 self.store_band(ui, net);
-                self.cart_contents(ui, net)
+                store_frame(ui, |ui| self.cart_contents(ui, net))
             }
             View::Music => self.music_contents(ui),
             View::Support => self.support_contents(ui, net),
@@ -888,7 +920,7 @@ impl LauncherApp {
                 }
                 let mut pick: Option<Option<String>> = None; // Some(Some(dir)) - an account, Some(None) - another one
                 egui::popup::popup_below_widget(ui, menu_id, &resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                    ui.set_min_width(240.0);
+                    theme::menu_style(ui);
                     let saved = accounts::load();
                     for e in saved.list.iter().filter(|e| !e.login.is_empty()) {
                         let title = if e.name.is_empty() { e.login.clone() } else { format!("{} ({})", e.name, e.login) };
@@ -1250,6 +1282,7 @@ impl eframe::App for LauncherApp {
             if raw.events.len() != n {
                 raw.events.push(egui::Event::PointerGone);
             }
+            tour::inject(raw);
         }
     }
 
@@ -1300,6 +1333,14 @@ impl eframe::App for LauncherApp {
         }
         crate::exp::set(self.settings.experimental);
         crate::lite::set(self.settings.light_mode);
+        // The chosen price region before any page asks for prices (otherwise Steam decides by the address).
+        if let Some(cc) = &self.settings.store_country {
+            let store = self.net.lock().unwrap().store.clone();
+            let mut st = store.lock().unwrap();
+            if st.country.is_empty() {
+                st.country = cc.clone();
+            }
+        }
         crate::lang::set_code(crate::lang::resolve(&self.settings.language));
         self.language_tick();
         imgload::ANIMATIONS.store(self.settings.animations, Ordering::Relaxed);
@@ -1377,12 +1418,13 @@ impl eframe::App for LauncherApp {
             tray::show_main();
             self.quit_ask = true;
         }
+        viewer::tick(ctx);
+        if crate::exp::ask_window(ctx) {
+            self.settings.experimental = true;
+        }
         if self.quit_ask {
             let mut close = crate::theme::esc(ctx);
-            egui::Window::new(tr!("Идет загрузка", "A download is running"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            crate::theme::win(tr!("Идет загрузка", "A download is running"), 440.0)
                 .show(ctx, |ui| {
                     let name = net.install.as_ref().map(|i| i.name.clone()).unwrap_or_default();
                     ui.label(trf!(
@@ -1390,8 +1432,8 @@ impl eframe::App for LauncherApp {
                         "\"{name}\" is downloading now. If you quit, the download stops and continues the next time Vaporust starts."
                     ));
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr!("Выйти", "Quit")).clicked() {
+                    crate::theme::dialog_buttons(ui, |ui| {
+                        if crate::theme::accent_button(ui, tr!("Выйти", "Quit")).clicked() {
                             self.quit_ok = true;
                             tray::request_exit();
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1514,24 +1556,23 @@ impl eframe::App for LauncherApp {
             winframe::remember_drag(ctx, drag_id, top.response.rect);
             self.update_banner(ctx);
 
-            let bottom_frame = egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(8.0, 4.0));
+            let bottom_frame = egui::Frame::none().fill(theme::TOP());
             // No bottom bar on the login page and in the first-run wizard: only the card is there.
             let bottom_bar = !(self.login_screen(&net) || self.wizard_active(&net));
-            egui::TopBottomPanel::bottom("status").frame(bottom_frame).show_animated(ctx, bottom_bar, |ui| {
+            egui::TopBottomPanel::bottom("status").frame(bottom_frame).exact_height(34.0).show_separator_line(false).show_animated(ctx, bottom_bar, |ui| {
                 // A thin light line on top, as the inset border of the Steam bottom bar.
-                let top_y = ui.max_rect().top() - 4.0;
-                ui.painter().hline(ui.max_rect().x_range().expand(8.0), top_y, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(61, 68, 80, 166)));
-                let full = ui.max_rect();
-                let row = ui.horizontal(|ui| {
+                let bar = ui.max_rect();
+                ui.painter().hline(bar.x_range(), bar.top(), egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(61, 68, 80, 166)));
+                {
                     // On the left, as in Steam - "Add a game" (a menu that opens upwards).
                     let add_id = ui.make_persistent_id("add_game_menu");
                     let open = ui.memory(|m| m.is_popup_open(add_id));
-                    let add = theme::bar_button(ui, tr!("Добавить игру", "Add a Game"), Some(theme::icon_plus), None, open);
+                    let add = theme::bar_button(ui, bar, egui::Align::Min, tr!("Добавить игру", "Add a Game"), theme::icon_add_box, open);
                     if add.clicked() {
                         ui.memory_mut(|m| m.toggle_popup(add_id));
                     }
                     egui::popup::popup_above_or_below_widget(ui, add_id, &add, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                        ui.set_min_width(220.0);
+                        theme::menu_style(ui);
                         if ui.button(tr!("Добавить стороннюю игру...", "Add a non-Steam game...")).on_hover_text(tr!("Игра или программа не из Steam", "A game or program not from Steam")).clicked() {
                             self.custom_edit = Some(custom::Edit { to_steam: self.settings.custom_to_steam, ..Default::default() });
                         }
@@ -1555,27 +1596,22 @@ impl eframe::App for LauncherApp {
                     if net.account.is_some() && !self.settings.games_only {
                         let unread: u32 = net.chats.values().map(|c| c.unread).sum();
                         let label = if unread > 0 { trf!("Друзья и чат ({unread})", "Friends & Chat ({unread})") } else { tr!("Друзья и чат", "Friends & Chat").to_string() };
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::bar_button(ui, &label, None, Some(theme::icon_friends), self.show_friends).clicked() {
-                                self.show_friends = !self.show_friends;
-                            }
-                        });
+                        if theme::bar_button(ui, bar, egui::Align::Max, &label, theme::icon_friends_box, self.show_friends).clicked() {
+                            self.show_friends = !self.show_friends;
+                        }
                     }
-                }).response.rect;
+                }
                 // In the middle, as in Steam - "Downloads".
-                let center = egui::Rect::from_center_size(egui::pos2(full.center().x, row.center().y), egui::vec2(280.0, row.height()));
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(center).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)), |ui| {
-                    self.downloads_button(ui, &net);
-                });
-                // Freezing steamwebhelper and other checkboxes are in "Settings" ("Account" menu).
-                ui.add_space(2.0);
+                self.downloads_button(ui, bar, &net);
             });
 
             if net.account.is_some() && self.show_friends && !self.settings.games_only && !self.settings.friends_window {
                 egui::SidePanel::right("friends")
                     .resizable(true)
                     .default_width(230.0)
-                    .width_range(200.0..=380.0)
+                    // A narrow window: the panel leaves the room to the page.
+                    .width_range(if ctx.screen_rect().width() < 900.0 { 190.0..=200.0 } else { 200.0..=380.0 })
+                    .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 8.0, bottom: 0.0 }))
                     .show(ctx, |ui| self.friends_panel(ui, &net));
             }
 
@@ -1614,7 +1650,7 @@ impl eframe::App for LauncherApp {
                     .frame(side)
                     .resizable(true)
                     .default_width(250.0)
-                    .width_range(180.0..=420.0)
+                    .width_range(if ctx.screen_rect().width() < 900.0 { 170.0..=200.0 } else { 180.0..=420.0 })
                     .show(ctx, |ui| side_action = self.library_sidebar(ui, &net, &rows, &vc));
             }
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -1655,49 +1691,27 @@ impl eframe::App for LauncherApp {
                     let note = self.settings.game_notes.get(&r.appid).cloned().unwrap_or_default();
                     let data = libview::PageData {
                         achievements: net.achievements.get(&r.appid),
-                        news: ex.and_then(|e| e.news.as_ref()),
+                        news: ex.and_then(|e| e.feed.as_ref()),
                         players: ex.and_then(|e| e.players),
                         info: store.apps.get(&r.appid),
                         genres: ex.map(|e| e.genres.as_slice()).unwrap_or(&[]),
                         trailer: ex.and_then(|e| e.trailer.as_deref()),
                         support: ex.and_then(|e| e.support.as_deref()),
                         note: &note,
+                        friends: ex.and_then(|e| e.friends.as_ref()),
                     };
                     libview::page(ui, r, &vc, &self.covers, &data, self.settings.covers)
                 } else if self.collections_page {
                     self.collections_view(ui, &net);
                     None
                 } else {
-                    // "Home": title, view, "What to play?", then the grid or the list.
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        let title = self.list_title(&net);
-                        // In the grid the title and count are its own header; the table keeps the title here.
-                        if table_mode {
-                            theme::caps_title(ui, &title, Some(rows.len()));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.settings.covers {
-                                theme::tab_value(ui, &mut self.settings.view, settings::View::List, tr!("Таблица", "Table"))
-                                    .on_hover_text(tr!("Компактный вид: игры таблицей, без обложек", "Compact view: games in a table, no covers"));
-                                theme::tab_value(ui, &mut self.settings.view, settings::View::Grid, tr!("Плитка", "Grid"));
-                            }
-                            if self.settings.random_button
-                                && !rows.is_empty()
-                                && ui
-                                    .button(tr!("Во что поиграть?", "What to play?"))
-                                    .on_hover_text(tr!("Случайная игра из показанных (с учетом поиска, коллекции и фильтров)", "A random game from the shown ones (search, collection and filters apply)"))
-                                    .clicked()
-                            {
-                                let seed = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.subsec_nanos() as usize ^ d.as_secs() as usize)
-                                    .unwrap_or(0);
-                                self.lib_page = Some(rows[seed % rows.len()].appid);
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
+                    // "Home": the grid has its own headers; the table keeps its title here. Covers or a
+                    // table is chosen in the "View" menu.
+                    if table_mode {
+                        ui.add_space(4.0);
+                        theme::caps_title(ui, &self.list_title(&net), Some(rows.len()));
+                        ui.add_space(4.0);
+                    }
                     // Table: search and filters as a row under the title (in the grid view they are in the left column, also under "Home").
                     if table_mode {
                         ui.horizontal_wrapped(|ui| self.library_filters(ui, &net, true)); // in a narrow window the filters wrap
@@ -1711,9 +1725,6 @@ impl eframe::App for LauncherApp {
                         // Without covers ("Performance" setting) - always the list.
                         libview::list(ui, &rows, &vc, &self.covers, &mut self.settings.sort, self.settings.covers)
                     } else {
-                        if self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none() {
-                            self.whats_new_shelf(ui, &net);
-                        }
                         // The home shelves - on "All games" without a search or genre, as in Steam.
                         let home = self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none();
                         let (shelves, kinds) = if home {
@@ -1728,7 +1739,8 @@ impl eframe::App for LauncherApp {
                         } else {
                             (Vec::new(), Vec::new())
                         };
-                        libview::grid(ui, &rows, &vc, &self.covers, &shelves, &kinds)
+                        let news = if home { self.whats_new_items(&net) } else { Vec::new() };
+                        libview::grid(ui, &rows, &vc, &self.covers, &shelves, &kinds, &news)
                     }
                 };
                 let action = side_action.take().or(action);
@@ -1763,14 +1775,7 @@ impl eframe::App for LauncherApp {
                     }
                     Some(libview::Action::AskInstall(appid, name)) => self.install_ask = Some((appid, name)),
                     Some(libview::Action::Props(appid, name)) => self.open_props(appid, name),
-                    Some(libview::Action::Achievements(appid, name)) => {
-                        if !net.achievements.contains_key(&appid) {
-                            let _ = self.tx.send(Cmd::Achievements(appid));
-                        }
-                        self.close_extras(View::Achievements);
-                        self.ach_open = Some((appid, name));
-                        self.view = View::Achievements;
-                    }
+                    Some(libview::Action::Achievements(appid, name)) => self.open_achievements(appid, name),
                     Some(libview::Action::Page(appid)) => {
                         // Achievements and news are requested above, when the page is shown.
                         self.lib_page = Some(appid);
@@ -1798,6 +1803,8 @@ impl eframe::App for LauncherApp {
                     Some(libview::Action::Shortcut(appid, name)) => self.make_shortcut(appid, &name),
                     Some(libview::Action::Art(appid, name)) => self.art_edit = Some((appid, name)),
                     Some(libview::Action::Uninstall(appid, name)) => self.ask_uninstall(appid, name),
+                    Some(libview::Action::News(a)) => self.whats_new_act(a),
+                    Some(libview::Action::Review(appid, name)) => self.open_review(appid, name),
                     Some(libview::Action::Shelf(edit)) => {
                         let s = &mut self.settings.shelves;
                         match edit {
@@ -1884,7 +1891,15 @@ impl eframe::App for LauncherApp {
         self.store_window(ctx, &net);
         self.inventory_window(ctx, &net);
         self.social_windows(ctx, &net);
+        overlay::set_key(self.settings.overlay_key);
         self.friends_window(ctx, &net);
+        if let Some((id, name, install)) = net.free_added.clone() {
+            self.net.lock().unwrap().free_added = None;
+            let _ = self.tx.send(Cmd::RefreshLibrary);
+            if install {
+                self.enqueue(id, name, &net);
+            }
+        }
         self.props_window(ctx, &net);
         // Game tags come from the store: asked once for all library games (as for the genre filter), also
         // when a list or a home shelf goes by them (after a restart nothing asked them).
@@ -1903,7 +1918,7 @@ impl eframe::App for LauncherApp {
         self.shot_comments_window(ctx, &net);
         self.workshop_window(ctx, &net);
         // In the "Friends & Chat" window the chat is drawn beside the friends list (friends_window).
-        let docked = self.settings.friends_window && self.settings.chat_docked && self.show_friends && net.account.is_some() && !self.settings.games_only;
+        let docked = self.friends_window_shown(&net) && (self.settings.chat_docked || overlay::open());
         if !docked {
             chatwin::show(ctx, &self.chat, &self.net, &self.tx);
         }
@@ -1974,6 +1989,30 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+/// The family members who play all the copies of a shared game right now (None - a copy is free, or the
+/// game is not a shared one).
+pub(crate) fn family_busy(net: &net::NetState, appid: u32) -> Option<Vec<u64>> {
+    if !is_family_only(net, appid) {
+        return None;
+    }
+    let copies = net.family_owners.get(&appid).map_or(0, |o| o.len());
+    let players: Vec<u64> = net.family_running.get(&appid)?.iter().copied().filter(|id| Some(*id) != net.my_id).collect();
+    (copies > 0 && players.len() >= copies).then_some(players)
+}
+
+/// Their names for a message: "A, B".
+pub(crate) fn member_names(net: &net::NetState, ids: &[u64]) -> String {
+    let roster = net.roster.read().unwrap();
+    let name = |id: &u64| {
+        roster
+            .get(id)
+            .and_then(|f| f.persona_name.clone())
+            .or_else(|| net.profiles.get(id).and_then(|p| p.as_ref().ok()).and_then(|p| p.persona_name.clone()))
+            .unwrap_or_else(|| social::unknown_name().to_string())
+    };
+    ids.iter().map(name).collect::<Vec<_>>().join(", ")
+}
+
 /// The game is available only via the family library (no own copy on the account).
 pub(crate) fn is_family_only(net: &net::NetState, appid: u32) -> bool {
     !net.owned.iter().any(|g| g.app_id == appid) && net.family.iter().any(|f| f.app_id == appid)
@@ -2003,7 +2042,7 @@ struct AchState {
 
 #[allow(non_snake_case)]
 fn ACH_SORTS() -> [&'static str; 4] {
-    [tr!("Как в игре", "As in the game"), tr!("Сначала редкие", "Rarest first"), tr!("Сначала частые", "Most common first"), tr!("Недавно полученные", "Recently unlocked")]
+    [tr!("Как в Steam", "As in Steam"), tr!("Сначала редкие", "Rarest first"), tr!("Сначала частые", "Most common first"), tr!("Недавно полученные", "Recently unlocked")]
 }
 #[allow(non_snake_case)]
 fn ACH_FILTERS() -> [&'static str; 3] {
@@ -2043,4 +2082,9 @@ impl LauncherApp {
             self.groups_ui.open = false;
         }
     }
+}
+
+/// The margins of the pages under the store bar.
+fn store_frame(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::none().inner_margin(egui::Margin { left: 10.0, right: 4.0, top: 0.0, bottom: 0.0 }).show(ui, add);
 }

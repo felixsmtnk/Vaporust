@@ -33,6 +33,10 @@ pub struct SellDlg {
 pub struct MarketUi {
     pub asked: std::collections::HashSet<(u32, String)>,
     pub sell: Option<SellDlg>,
+    /// The market page of an item that is open.
+    pub item: Option<MarketItem>,
+    /// Its chart: the last month or everything.
+    pub chart_all: bool,
     /// Waiting for a second click: remove listing / cancel order (id).
     pub confirm: Option<String>,
     pub offers_asked: bool,
@@ -43,6 +47,103 @@ pub struct MarketUi {
     pub undercut: i64,
     /// Buying, gems, boosters, gifts, new offers (econui.rs).
     pub econ: crate::econui::EconUi,
+}
+
+/// An item of the market: enough to show its page.
+#[derive(Clone, Default, PartialEq)]
+pub struct MarketItem {
+    pub appid: u32,
+    pub hash: String,
+    pub name: String,
+    pub icon: Option<String>,
+    /// The game and the kind of the item.
+    pub about: String,
+}
+
+/// The page of an item: prices now, the chart, buying. Everything the market page of Steam shows
+/// except the list of single listings.
+pub fn item_page(ui: &mut egui::Ui, mk: &mut MarketUi, st: &crate::invent::InvState) {
+    let Some(it) = mk.item.clone() else { return };
+    let key = (it.appid, it.hash.clone());
+    if st.wallet.is_some() && mk.asked.insert(key.clone()) {
+        req(MarketCmd::Spread { appid: it.appid, hash: it.hash.clone() });
+        req(MarketCmd::History { appid: it.appid, hash: it.hash.clone() });
+    }
+    let cur = crate::invent::wallet_currency(st);
+    let m = |c: i64| crate::invent::money(c, cur);
+    let back = crate::theme::page_head(ui, Some(tr!("< Назад", "< Back")), tr!("Торговая площадка", "Community Market"), |ui| {
+        if crate::theme::text_link(ui, tr!("На сайте", "On the website")).clicked() {
+            crate::util::open_url(ui.ctx(), crate::invent::listing_url(it.appid, &it.hash));
+        }
+        ui.add_space(8.0);
+        if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
+            mk.asked.remove(&key);
+        }
+    });
+    crate::theme::block(ui, |ui| {
+        ui.horizontal_top(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(150.0, 150.0), egui::Sense::hover());
+            crate::theme::vgradient_rect(ui.painter(), r, egui::Color32::from_rgb(52, 60, 72), egui::Color32::from_rgb(29, 34, 41));
+            if let Some(u) = &it.icon {
+                use crate::theme::QuietImage;
+                egui::Image::new(format!("{u}/256fx256f")).paint_quiet(ui, r.shrink(8.0));
+            }
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &it.name)).font(crate::theme::semibold(18.0)).color(egui::Color32::WHITE)).wrap());
+                ui.label(egui::RichText::new(&it.about).size(12.5).color(crate::theme::WEAK));
+                ui.add_space(10.0);
+                match st.trade.spread.get(&key) {
+                    None => {
+                        crate::spin::spinner(ui);
+                    }
+                    Some(Err(e)) => {
+                        ui.label(egui::RichText::new(e).color(crate::theme::WEAK));
+                    }
+                    Some(Ok(sp)) => {
+                        ui.horizontal_wrapped(|ui| {
+                            for (title, price, count) in [
+                                (tr!("Самый дешевый лот", "Cheapest listing"), sp.lowest_sell, trf!("лотов: {}", "listings: {}", crate::store::group_digits(sp.sell_count))),
+                                (tr!("Лучшая заявка", "Best buy order"), sp.highest_buy, trf!("заявок: {}", "orders: {}", crate::store::group_digits(sp.buy_count))),
+                            ] {
+                                ui.vertical(|ui| {
+                                    ui.set_width(150.0);
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.label(egui::RichText::new(title).size(12.0).color(crate::theme::WEAK));
+                                    ui.label(egui::RichText::new(if price > 0 { m(price) } else { "-".into() }).font(crate::theme::semibold(19.0)).color(egui::Color32::WHITE));
+                                    ui.label(egui::RichText::new(count).size(12.0).color(crate::theme::DIM));
+                                });
+                            }
+                        });
+                        ui.add_space(8.0);
+                        crate::econui::search_buy(ui, mk, st, it.appid, &it.hash, &it.name);
+                    }
+                }
+            });
+        });
+    });
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        crate::theme::caps_title(ui, tr!("Цены продаж", "Sale prices"), None);
+        ui.add_space(8.0);
+        crate::theme::segment(ui, &mut mk.chart_all, &[(false, tr!("Месяц", "Month")), (true, tr!("За все время", "Lifetime"))]);
+    });
+    ui.add_space(6.0);
+    match st.trade.history.get(&key) {
+        None => {
+            crate::spin::spinner(ui);
+        }
+        Some(Err(e)) => {
+            ui.label(egui::RichText::new(e).color(crate::theme::WEAK));
+        }
+        Some(Ok(h)) => {
+            let w = ui.available_width();
+            price_chart(ui, h, cur, egui::vec2(w, 200.0), mk.chart_all);
+        }
+    }
+    if back {
+        mk.item = None;
+    }
 }
 
 /// Price from the input field, in kopecks/cents. Strict: only digits and at most one
@@ -114,7 +215,9 @@ pub fn market_block(ui: &mut egui::Ui, mk: &mut MarketUi, st: &crate::invent::In
         }
     }
     if let Some(Ok(h)) = st.trade.history.get(&key) {
-        price_chart(ui, h, cur);
+        ui.weak(tr!("Цена за 30 дней", "Price over 30 days"));
+        let w = ui.available_width();
+        price_chart(ui, h, cur, egui::vec2(w, 90.0), false);
     }
     crate::econui::item_actions(ui, mk, st, appid, ctx, it);
     if it.marketable && !crate::exp::on() {
@@ -245,10 +348,7 @@ fn sell_window(ctx: &egui::Context, mk: &mut MarketUi, st: &crate::invent::InvSt
         2 => tr!("Мгновенная продажа", "Instant sale"),
         _ => tr!("Продажа на площадке", "Selling on the market"),
     };
-    egui::Window::new(title)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+    crate::theme::win(title, 440.0)
         .show(ctx, |ui| {
             ui.label(egui::RichText::new(&d.name).strong());
             ui.horizontal(|ui| {
@@ -297,7 +397,7 @@ fn sell_window(ctx: &egui::Context, mk: &mut MarketUi, st: &crate::invent::InvSt
                 tr!("Нажатие «Выставить» отправляет лот в Steam. Если Steam попросит подтверждение, подтвердите \
                  продажу в мобильном приложении; иначе лот появится сразу. Деньги придут в кошелек Steam.", "Pressing \"List\" sends the listing to Steam. If Steam asks for confirmation, confirm the sale in the mobile app; otherwise the listing appears right away. The money goes to the Steam wallet."),
             );
-            ui.horizontal(|ui| {
+            crate::theme::dialog_buttons(ui, |ui| {
                 let ok = receive >= r.market_minimum && !st.trade.busy;
                 let text = if receive > 0 { trf!("Выставить за {}", "List for {}", m(real_pay)) } else { tr!("Выставить", "List").to_string() };
                 if ui.add_enabled(ok, egui::Button::new(text)).clicked() {
@@ -324,17 +424,17 @@ fn sell_window(ctx: &egui::Context, mk: &mut MarketUi, st: &crate::invent::InvSt
 }
 
 /// Price line for the last 30 days, with a tooltip on hover.
-fn price_chart(ui: &mut egui::Ui, h: &[(i64, f64, u64)], cur: u32) {
+fn price_chart(ui: &mut egui::Ui, h: &[(i64, f64, u64)], cur: u32, size: egui::Vec2, all: bool) {
     let now = chrono::Utc::now().timestamp();
-    let pts: Vec<&(i64, f64, u64)> = h.iter().filter(|p| p.0 > now - 30 * 86400).collect();
+    let pts: Vec<&(i64, f64, u64)> = h.iter().filter(|p| all || p.0 > now - 30 * 86400).collect();
     if pts.len() < 2 {
+        ui.label(egui::RichText::new(tr!("За это время продаж не было.", "No sales in this period.")).color(crate::theme::WEAK));
         return;
     }
     let (min, max) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
     let span = (max - min).max(0.01);
     let (t0, t1) = (pts[0].0, pts[pts.len() - 1].0);
-    ui.weak(tr!("Цена за 30 дней", "Price over 30 days"));
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(240.0), 80.0), egui::Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, 3.0, egui::Color32::from_rgb(20, 26, 34));
     let to = |t: i64, v: f64| {
@@ -353,7 +453,9 @@ fn price_chart(ui: &mut egui::Ui, h: &[(i64, f64, u64)], cur: u32) {
         let t = t0 + ((t1 - t0) as f32 * frac) as i64;
         if let Some(q) = pts.iter().min_by_key(|q| (q.0 - t).abs()) {
             use chrono::TimeZone;
-            let d = chrono::Local.timestamp_opt(q.0, 0).single().map(|d| d.format("%d.%m %H:00").to_string()).unwrap_or_default();
+            let d = chrono::Local.timestamp_opt(q.0, 0).single().map(|d| d.format(if all { "%d.%m.%Y" } else { "%d.%m %H:00" }).to_string()).unwrap_or_default();
+            p.vline(pos.x, rect.y_range(), egui::Stroke::new(1.0_f32, crate::theme::DIM));
+            p.circle_filled(to(q.0, q.1), 3.0, egui::Color32::WHITE);
             resp.on_hover_text(trf!("{d}: {} (продано {})", "{d}: {} ({} sold)", fmt(q.1), q.2));
         }
     }
@@ -367,7 +469,7 @@ pub fn remove_lot_button(ui: &mut egui::Ui, mk: &mut MarketUi, id: &str, name: &
     ui.horizontal(|ui| {
         if mk.confirm.as_deref() == Some(id) {
             ui.label(tr!("Снять с продажи? Предмет вернется в инвентарь.", "Remove from sale? The item goes back to the inventory."));
-            if ui.button(tr!("Да, снять", "Yes, remove")).clicked() {
+            if crate::theme::accent_button(ui, tr!("Да, снять", "Yes, remove")).clicked() {
                 req(MarketCmd::RemoveListing { id: id.to_string(), name: name.to_string() });
                 mk.confirm = None;
             }
@@ -388,7 +490,7 @@ pub fn cancel_order_button(ui: &mut egui::Ui, mk: &mut MarketUi, id: &str, name:
     ui.horizontal(|ui| {
         if mk.confirm.as_deref() == Some(id) {
             ui.label(tr!("Отменить заявку? Деньги вернутся в кошелек.", "Cancel the buy order? The money goes back to the wallet."));
-            if ui.button(tr!("Да, отменить", "Yes, cancel")).clicked() {
+            if crate::theme::accent_button(ui, tr!("Да, отменить", "Yes, cancel")).clicked() {
                 req(MarketCmd::CancelOrder { id: id.to_string(), name: name.to_string() });
                 mk.confirm = None;
             }
@@ -431,9 +533,6 @@ pub fn offers_tab(ui: &mut egui::Ui, st: &crate::invent::InvState, mk: &mut Mark
             if ui.button(tr!("Обновить", "Refresh")).clicked() {
                 req(MarketCmd::Offers);
             }
-            if ui.button(tr!("Обмены в браузере", "Trades in the browser")).clicked() {
-                crate::util::open_url(ui.ctx(), "https://steamcommunity.com/my/tradeoffers/");
-            }
         });
         if let Some(msg) = &st.trade.msg {
             ui.label(egui::RichText::new(msg).color(egui::Color32::from_rgb(240, 200, 80)));
@@ -460,7 +559,9 @@ pub fn offers_tab(ui: &mut egui::Ui, st: &crate::invent::InvState, mk: &mut Mark
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.strong(if o.incoming { tr!("Вам предлагают обмен", "You are offered a trade") } else { tr!("Ваше предложение", "Your offer") });
-                        ui.hyperlink_to(tr!("профиль участника", "partner's profile"), format!("https://steamcommunity.com/profiles/{}", o.partner));
+                        if crate::theme::text_link(ui, tr!("профиль участника", "partner's profile")).clicked() {
+                            crate::storewin::ask(crate::storewin::UiReq::Person(o.partner));
+                        }
                         match o.state {
                             9 => {
                                 ui.colored_label(egui::Color32::from_rgb(240, 200, 80), tr!("ждет подтверждения в мобильном приложении", "waiting for confirmation in the mobile app"));
@@ -483,7 +584,7 @@ pub fn offers_tab(ui: &mut egui::Ui, st: &crate::invent::InvState, mk: &mut Mark
                                 1 => tr!("Отклонить обмен?", "Decline the trade?"),
                                 _ => tr!("Отменить свое предложение?", "Cancel your offer?"),
                             });
-                            if ui.button(tr!("Да", "Yes")).clicked() {
+                            if crate::theme::accent_button(ui, tr!("Да", "Yes")).clicked() {
                                 req(MarketCmd::Offer { id: o.id.clone(), partner: o.partner, act });
                                 mk.offer_confirm = None;
                             }

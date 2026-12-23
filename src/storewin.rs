@@ -3,11 +3,16 @@
 //! Purchase happens on the Steam page in a browser: the launcher does not process payments.
 
 use crate::net::{Cmd, NetState};
+use crate::theme::QuietImage;
 use crate::store::{self, StoreCmd};
 use crate::{theme, LauncherApp};
 use aurelia::steam_client::StoreAppInfo;
 use eframe::egui;
 use std::collections::HashSet;
+
+#[path = "storelook.rs"]
+mod look;
+pub(crate) use look::page_bg;
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum Tab {
@@ -74,13 +79,25 @@ fn price_key(a: &StoreAppInfo) -> i64 {
 }
 
 /// A page opened over the lists; "< Back" returns to the one below.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Page {
     Game(u32),
     /// A bundle (true) or a package.
     Offer(bool, u32),
     /// A curator (clan number).
     Curator(u64),
+    /// A catalogue list: its title and the store search filter ("tags=19", "developer=Valve"...).
+    List(String, String),
+    /// All tags.
+    Tags,
+}
+
+/// Where the store is open, for the back / forward history of the program.
+#[derive(Clone, PartialEq)]
+pub struct StorePlace {
+    tab: Tab,
+    chart: u8,
+    page: Option<Page>,
 }
 
 pub struct StoreWin {
@@ -117,11 +134,7 @@ pub struct StoreWin {
 
 const GREEN: egui::Color32 = egui::Color32::from_rgb(140, 200, 80);
 const GRAY: egui::Color32 = egui::Color32::from_rgb(150, 150, 150);
-const ROW_H: f32 = 88.0;
-
-fn store_url(appid: u32) -> String {
-    format!("https://store.steampowered.com/app/{appid}/")
-}
+const ROW_H: f32 = 100.0;
 
 /// "Overwhelmingly Positive (96% positive, 118575 reviews)" -> verdict, percent, number of reviews.
 /// The verdict comes in the language the store was asked in, sometimes in English.
@@ -159,31 +172,6 @@ fn fmt_date(unix: u64) -> String {
         .single()
         .map(|t| t.format("%d.%m.%Y").to_string())
         .unwrap_or_default()
-}
-
-/// Price considering the discount, free and "coming soon".
-fn price_ui(ui: &mut egui::Ui, a: &StoreAppInfo) {
-    if a.coming_soon {
-        ui.weak(trf!("Скоро{}", "Coming soon{}", a.release_date.as_ref().map(|d| format!(": {}", ru_date(d))).unwrap_or_default()));
-    } else if a.is_free {
-        ui.label(tr!("Бесплатно", "Free"));
-    } else if let Some(p) = &a.price {
-        if a.discount_pct > 0 {
-            ui.label(
-                egui::RichText::new(format!("-{}%", a.discount_pct))
-                    .color(egui::Color32::BLACK)
-                    .background_color(GREEN),
-            );
-            if let Some(o) = &a.original_price {
-                ui.label(egui::RichText::new(o).strikethrough().color(GRAY));
-            }
-            ui.strong(p);
-        } else {
-            ui.label(p);
-        }
-    } else if a.region_locked {
-        ui.weak(tr!("недоступна в регионе", "not available in your region"));
-    }
 }
 
 impl StoreWin {
@@ -256,11 +244,20 @@ impl LauncherApp {
         if let Some(appid) = page {
             if win.pages.last() != Some(&Page::Game(appid)) {
                 win.pages.push(Page::Game(appid));
-                let _ = self.tx.send(Cmd::Store(StoreCmd::Page(appid)));
             }
         }
         // Own wishlist - to mark games as "wishlisted".
         let _ = self.tx.send(Cmd::Store(StoreCmd::Wishlist));
+    }
+
+    pub(crate) fn open_store_offer(&mut self, bundle: bool, id: u32) {
+        self.open_store(None, false);
+        self.store_win.get_or_insert_with(StoreWin::new).pages.push(Page::Offer(bundle, id));
+    }
+
+    pub(crate) fn open_curator(&mut self, id: u64) {
+        self.open_store(None, false);
+        self.store_win.get_or_insert_with(StoreWin::new).pages.push(Page::Curator(id));
     }
 
     /// The store in a separate window (opened with Ctrl).
@@ -290,536 +287,409 @@ impl LauncherApp {
 
     /// Store contents: both in the main window and in the separate one.
     pub(crate) fn store_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        self.cart_count_tick(net);
+        page_bg(ui);
+        self.store_band(ui, net);
+        // The bar may have moved to another section.
+        if self.view != crate::View::Store && !self.store_detached {
+            return;
+        }
         let shared = net.store.clone();
         let mut st = shared.lock().unwrap();
-        // Price region: saved in settings, otherwise the one Steam determined by IP.
-        if st.country.is_empty() {
-            if let Some(cc) = self.settings.store_country.clone() {
-                st.country = cc;
-            }
-        }
         let owned: HashSet<u32> = net.owned.iter().map(|g| g.app_id).collect();
         let installed: HashSet<u32> = self.games.iter().filter(|g| g.ready).map(|g| g.appid).collect();
         let wish: HashSet<u32> = match &st.wishlist {
             Some(Ok(l)) => l.iter().copied().collect(),
             _ => HashSet::new(),
         };
-        // Friends for "Gift" (people only, by name).
-        let mut friends: Vec<(u64, String)> = net
-            .roster
-            .read()
-            .unwrap()
-            .values()
-            .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
-            .map(|f| (f.steam_id, f.nickname.clone().or_else(|| f.persona_name.clone()).unwrap_or_else(crate::social::unknown_name)))
-            .collect();
+        let minutes = net.owned.iter().map(|g| (g.app_id, g.playtime_forever_minutes)).collect();
+        // Friends (people only): names and faces.
+        let mut friends: Vec<(u64, String)> = Vec::new();
+        let mut people = std::collections::HashMap::new();
+        for f in net.roster.read().unwrap().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1) {
+            let name = f.nickname.clone().or_else(|| f.persona_name.clone()).unwrap_or_else(crate::social::unknown_name);
+            let face = f.avatar_hash.as_ref().map(|h| format!("https://avatars.fastly.steamstatic.com/{h}.jpg")).unwrap_or_default();
+            friends.push((f.steam_id, name.clone()));
+            people.insert(f.steam_id, (name, face));
+        }
         friends.sort_by_key(|f| f.1.to_lowercase());
-        let mut cmds: Vec<Cmd> = Vec::new();
-        let mut open_page: Option<u32> = None;
-        let mut open_other: Option<Page> = None;
-        let mut play: Option<u32> = None;
-        let mut close_friend_wish = false;
-        let mut install: Option<(u32, String)> = None;
+        // "Because you played...": the two own games played last.
+        let mut last: Vec<(u64, u32)> = self.last_played.iter().filter(|(id, t)| **t > 0 && owned.contains(id)).map(|(id, t)| (*t, *id)).collect();
+        last.sort_unstable_by(|a, b| b.cmp(a));
+        let because: Vec<(u32, String)> = last.iter().take(2).filter_map(|(_, id)| Some((*id, net.owned.iter().find(|g| g.app_id == *id)?.name.clone()))).collect();
+        let mine = look::Mine { owned: &owned, installed: &installed, wish: &wish, minutes: &minutes, people: &people };
+        let mut acts = look::Acts::default();
+        let mut back = false;
+        let detached = self.store_detached;
         let Some(w) = self.store_win.as_mut() else { return };
-        let cart_n = net.cart.as_ref().and_then(|c| c.as_ref().ok()).map_or(0, |c| c.lines.len());
-        let wish_n = wish.len();
-        let mut want_cart = false;
-        let mut go_other: Option<crate::nav::Go> = None;
-        egui::TopBottomPanel::top("store_top").show_separator_line(false).frame(egui::Frame::none().fill(theme::BG()).inner_margin(egui::Margin { left: 0.0, right: 0.0, top: 4.0, bottom: 6.0 })).show_inside(ui, |ui| {
-            // The Steam store bar: a blue band with the store sections, the search and Wishlist / Cart.
-            let band = ui.painter().add(egui::Shape::Noop);
-            // The right part of the band: the search with its button, Wishlist and Cart.
-            let narrow = ui.available_width() < if w.pages.is_empty() { 900.0 } else { 1000.0 };
-            macro_rules! store_tools {
-                ($ui:expr) => {{
-                    let ui: &mut egui::Ui = $ui;
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.add_space(4.0);
-                    // Cart: the blue Steam button, lighter on hover; Wishlist: a band item.
-                    let cart = store_bar_button(ui, &trf!("Корзина ({cart_n})", "Cart ({cart_n})"), true);
-                    if cart.clicked() {
-                        want_cart = true;
-                    }
-                    if store_bar_button(ui, &trf!("Желаемое ({wish_n})", "Wishlist ({wish_n})"), false).clicked() {
-                        w.tab = Tab::Wishlist;
-                        w.pages.clear();
-                    }
-                    // Search: a dark field with a blue magnifier button, as on the Steam store.
-                    let (b, _) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::hover());
-                    let go = ui.interact(b, ui.id().with("store_search_go"), egui::Sense::click());
-                    ui.painter().rect_filled(b, 2.0, if go.hovered() { theme::ACCENT_HOVER() } else { theme::ACCENT() });
-                    theme::icon_search(ui.painter(), b.shrink(6.0), egui::Color32::WHITE);
-                    let field = egui::TextEdit::singleline(&mut w.query)
-                        .hint_text(search_hint(ui))
-                        .desired_width((ui.available_width() * 0.45).clamp(120.0, 260.0))
-                        .margin(egui::vec2(8.0, 4.0));
-                    let edit = ui.add(field);
-                    // Suggestions while typing (after a short pause), as the Steam store search box.
-                    let q = w.query.trim().to_string();
-                    let now = ui.input(|i| i.time);
-                    if edit.changed() {
-                        w.sug_open = true;
-                    }
-                    if w.sug_typed != q {
-                        w.sug_typed = q.clone();
-                        w.sug_since = now;
-                    }
-                    if q.chars().count() >= 2 && w.sug_sent != q {
-                        if now - w.sug_since >= 0.3 {
-                            w.sug_sent = q.clone();
-                            cmds.push(Cmd::Store(StoreCmd::Suggest(q.clone())));
-                        } else {
-                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(320));
-                        }
-                    }
-                    if w.sug_open && q.chars().count() >= 2 {
-                        if let Some((_, list)) = st.suggest.as_ref() {
-                            let (picked, rect) = suggestion_popup(ui.ctx(), edit.rect, list);
-                            if let Some(id) = picked {
-                                open_page = Some(id);
-                                w.sug_open = false;
-                            }
-                            // A press anywhere else closes the list.
-                            let outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p) && !edit.rect.contains(p)));
-                            if outside {
-                                w.sug_open = false;
-                            }
-                        }
-                    }
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        w.sug_open = false;
-                    }
-                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if (enter || go.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()) && !w.query.trim().is_empty() {
-                        cmds.push(Cmd::Store(StoreCmd::Search(w.query.trim().to_string())));
-                        w.sug_open = false;
-                        w.tab = Tab::Search;
-                        w.pages.clear();
-                    }
-                    if st.searching {
-                        crate::spin::spinner(ui);
-                    }
-                }};
-            }
-            let row = ui.horizontal(|ui| {
-                ui.set_height(32.0);
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.add_space(6.0);
-                let in_deals = matches!(w.tab, Tab::Deals | Tab::Events);
-                for (tab, label) in [
-                    (Tab::Home, tr!("Главная", "Home")),
-                    (Tab::Deals, tr!("Скидки", "Specials")),
-                    (Tab::Charts, tr!("Чарты", "Charts")),
-                    (Tab::Discovery, tr!("Рекомендации", "Recommendations")),
-                    (Tab::Curators, tr!("Кураторы", "Curators")),
-                ] {
-                    let on = w.pages.is_empty() && if tab == Tab::Deals { in_deals } else if tab == Tab::Home { matches!(w.tab, Tab::Home | Tab::Search) } else { w.tab == tab };
-                    if store_bar_item(ui, label, on).clicked() {
-                        if !(tab == Tab::Deals && in_deals) {
-                            w.tab = tab;
-                        }
-                        w.pages.clear();
-                    }
-                }
-                if store_bar_item(ui, tr!("Магазин очков", "Points Shop"), false).clicked() {
-                    go_other = Some(crate::nav::Go::Points);
-                }
-                if store_bar_item(ui, tr!("Новости", "News"), false).clicked() {
-                    go_other = Some(crate::nav::Go::News);
-                }
-                if let Some((_, name, _)) = st.friend_wishlist.clone() {
-                    if store_bar_item(ui, &trf!("Желаемое: {name}", "Wishlist: {name}"), w.tab == Tab::FriendWishlist && w.pages.is_empty()).clicked() {
-                        w.tab = Tab::FriendWishlist;
-                        w.pages.clear();
-                    }
-                    if ui.small_button("✖").on_hover_text(tr!("Закрыть", "Close")).clicked() {
-                        close_friend_wish = true;
-                    }
-                }
-                if !narrow {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { store_tools!(ui) });
-                }
-            });
-            // A narrow window: the search, Wishlist and Cart go to a second row of the band.
-            let row = if narrow {
-                let second = ui.horizontal(|ui| {
-                    ui.set_height(32.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { store_tools!(ui) });
-                });
-                let mut r = row; r.response.rect = r.response.rect.union(second.response.rect); r
-            } else {
-                row
-            };
-            paint_band(ui, band, row.response.rect);
-            // Row 2 (lists only): subsection on the left, region, order and filters on the right.
-            // Nothing to choose on the storefront itself: no second row there (the region is in the band).
-            if w.pages.is_empty() && !matches!(w.tab, Tab::Home | Tab::Curators) {
-                macro_rules! right_group {
-                    ($ui:expr) => {{
-                        let ui: &mut egui::Ui = $ui;
-                        if !matches!(w.tab, Tab::Home) {
-                            let active = [w.only_discount, w.only_free, w.hide_owned].iter().filter(|b| **b).count();
-                            let label = if active > 0 { trf!("Фильтры ({active})", "Filters ({active})") } else { tr!("Фильтры", "Filters").to_string() };
-                            ui.menu_button(label, |ui| {
-                                crate::theme::switch(ui, true, &mut w.only_discount, tr!("Только со скидкой", "Discounted only"));
-                                crate::theme::switch(ui, true, &mut w.only_free, tr!("Только бесплатные", "Free only"));
-                                crate::theme::switch(ui, true, &mut w.hide_owned, tr!("Скрыть купленные", "Hide owned"));
-                            });
-                            egui::ComboBox::from_id_salt("store_sort").selected_text(w.sort.label()).show_ui(ui, |ui| {
-                                for s in Sort::ALL {
-                                    ui.selectable_value(&mut w.sort, s, s.label());
-                                }
-                            });
-                            ui.weak(tr!("Порядок:", "Order:"));
-                        }
-                    }};
-                }
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    match w.tab {
-                        Tab::Search => {
-                            if crate::theme::text_link(ui, tr!("< К витрине", "< Back to the storefront")).clicked() {
-                                w.tab = Tab::Home;
-                            }
-                        }
-                        Tab::Wishlist | Tab::FriendWishlist => {
-                            theme::search_field(ui, &mut w.wish_query, tr!("Поиск в списке", "Search the list"), 240.0);
-                        }
-                        Tab::Deals | Tab::Events => {
-                            crate::theme::tab_value(ui, &mut w.tab, Tab::Deals, tr!("Популярное со скидкой", "Popular discounted"))
-                                .on_hover_text(tr!("Самые продаваемые игры в вашем регионе, на которые сейчас есть скидка", "The best-selling games in your region that are on sale now"));
-                            crate::theme::tab_value(ui, &mut w.tab, Tab::Events, tr!("Акции Steam", "Steam events"))
-                                .on_hover_text(tr!("Скидка дня, скидки недели и выходных, бесплатные выходные, новинки", "Daily deal, weekly and weekend deals, free weekends, new releases"));
-                        }
-                        Tab::Charts => {
-                            for (i, (name, hint)) in store::CHARTS().iter().enumerate() {
-                                crate::theme::tab_value(ui, &mut w.chart, i as u8, *name).on_hover_text(*hint);
-                            }
-                        }
-                        Tab::Discovery => {
-                            let current: Vec<u32> = st.discovery.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default();
-                            if ui
-                                .button(tr!("Другие игры", "Other games"))
-                                .on_hover_text(tr!("Отметить эти игры просмотренными (как «Далее» в Steam) и подобрать новые", "Mark these games as viewed (like \"Next\" in Steam) and pick new ones"))
-                                .clicked()
-                            {
-                                cmds.push(Cmd::Store(StoreCmd::Discovery { rebuild: false, skip: current }));
-                            }
-                        }
-                        Tab::Home | Tab::Curators => {}
-                    }
-                    if !narrow {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| right_group!(ui));
-                    }
-                });
-                // A narrow window: region, filters and order on their own row (otherwise they overlap).
-                if narrow {
-                    ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| right_group!(ui)));
-                }
-            }
+        let frame = egui::Frame::none().inner_margin(egui::Margin { left: 10.0, right: 4.0, top: 0.0, bottom: 0.0 });
+        egui::CentralPanel::default().frame(frame).show_inside(ui, |ui| {
             if let Some(e) = &st.error {
-                ui.colored_label(crate::theme::ERROR, e);
+                ui.colored_label(theme::ERROR, e);
             }
-        });
-
-        egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 0.0, right: 0.0, top: 4.0, bottom: 0.0 })).show_inside(ui, |ui| {
-            match w.pages.last() {
-                Some(&Page::Curator(id)) => {
-                    if curator_view(ui, id, &st, &mut cmds, &mut open_page) {
-                        w.pages.pop();
+            let mut open_game: Option<u32> = None;
+            match w.pages.last().cloned() {
+                Some(Page::Curator(id)) => {
+                    back = curator_view(ui, id, &st, &mut acts.cmds, &mut open_game);
+                }
+                Some(Page::Offer(bundle, id)) => {
+                    back = offer_view(ui, (bundle, id), &st, &owned, &mut acts.cmds, &mut open_game);
+                }
+                Some(Page::List(title, query)) => look::list_page(ui, &title, &query, w, &st, &mine, &mut acts),
+                Some(Page::Tags) => look::tags_page(ui, w, &st, &mut acts),
+                Some(Page::Game(appid)) => {
+                    if !st.extras.contains_key(&appid) && st.first_ask(format!("page {appid}")) {
+                        acts.cmds.push(Cmd::Store(StoreCmd::Page(appid)));
                     }
-                    return;
-                }
-                Some(&Page::Offer(bundle, id)) => {
-                    if offer_view(ui, (bundle, id), &st, &owned, &mut cmds, &mut open_page) {
-                        w.pages.pop();
-                    }
-                    return;
-                }
-                _ => {}
-            }
-            if let Some(&Page::Game(appid)) = w.pages.last() {
-                if theme::text_link(ui, tr!("< Назад", "< Back")).clicked() {
-                    w.pages.pop();
-                    return;
-                }
-                // Adult content: ask first, as the Steam store does ("View page" / "Don't ask again").
-                if let Some(a) = st.apps.get(&appid) {
-                    if !self.settings.mature_ok && !w.mature_open.contains(&appid) && crate::storeextra::is_mature(a) {
+                    // Adult content: ask first, as the Steam store does ("View page" / "Don't ask again").
+                    let hidden = |a: &StoreAppInfo| !self.settings.mature_ok && !w.mature_open.contains(&appid) && crate::storeextra::is_mature(a);
+                    if let Some(a) = st.apps.get(&appid).filter(|a| hidden(a)) {
                         match mature_gate(ui, &a.name) {
                             Some(true) => {
                                 w.mature_open.insert(appid);
                             }
-                            Some(false) => {
-                                w.pages.pop();
-                            }
+                            Some(false) => back = true,
                             None => {}
                         }
                         if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("mature_never")).is_some()) {
                             self.settings.mature_ok = true;
                         }
-                        return;
-                    }
-                }
-                let mut pc = PageCtx {
-                    itad_key: &mut self.settings.itad_key,
-                    itad_edit: &mut w.itad_edit,
-                    gift_friend: &mut w.gift_friend,
-                    friends: &friends,
-                    open: &mut open_other,
-                };
-                game_page(ui, appid, &st, &owned, &installed, &wish, &mut cmds, &mut open_page, &mut play, &mut install, &mut pc);
-                return;
-            }
-            if w.tab == Tab::Curators {
-                if st.first_ask("curators") {
-                    cmds.push(Cmd::Store(StoreCmd::TopCurators));
-                    cmds.push(Cmd::Store(StoreCmd::IgnoredList));
-                }
-                open_other = curators_view(ui, &st).map(Page::Curator);
-                return;
-            }
-            if w.tab == Tab::Home {
-                let mut goto = None;
-                let mut missing = Vec::new();
-                home_view(ui, w, &st, &owned, &wish, &mut cmds, &mut open_page, &mut goto, &mut missing);
-                if !missing.is_empty() {
-                    w.asked.extend(missing.iter().copied());
-                    cmds.push(Cmd::Store(StoreCmd::Details(missing)));
-                }
-                if let Some((tab, chart)) = goto {
-                    w.tab = tab;
-                    if let Some(c) = chart {
-                        w.chart = c;
-                    }
-                }
-                return;
-            }
-            let hint = match w.tab {
-                Tab::Deals => Some(tr!("Самые продаваемые игры в вашем регионе, на которые сейчас есть скидка.", "The best-selling games in your region that are on sale now.")),
-                Tab::Charts => Some(store::CHARTS()[w.chart as usize].1),
-                Tab::Discovery => Some(tr!("Игры, которые Steam подобрал для вас по вашим играм и списку желаемого.", "Games Steam picked for you based on your games and wishlist.")),
-                Tab::Events => Some(
-                    tr!("Что Steam сейчас продвигает на главной странице: скидка дня, скидки середины недели и \
-                     выходных, бесплатные выходные, новинки и обновления. Желтым - вид акции и до какого числа.", "What Steam promotes on its home page now: daily deal, midweek and weekend deals, free weekends, new releases and updates. In yellow - the kind of event and its end date."),
-                ),
-                _ => None,
-            };
-            if let Some(h) = hint {
-                ui.weak(h);
-                ui.add_space(4.0);
-            }
-            // Labels in the "Steam events" list: what event and until what date.
-            let chart_badges: Option<std::collections::HashMap<u32, String>> = match w.tab {
-                Tab::Charts => st.charts.get(&w.chart).and_then(|r| r.as_ref().ok()).map(|v| v.iter().cloned().collect()),
-                _ => None,
-            };
-            let badges: std::collections::HashMap<u32, String> = match (&w.tab, &st.events) {
-                _ if chart_badges.is_some() => chart_badges.unwrap(),
-                (Tab::Events, Some(Ok(v))) => v
-                    .iter()
-                    .map(|(id, kind, end)| {
-                        use chrono::TimeZone;
-                        let until = chrono::Local
-                            .timestamp_opt(*end as i64, 0)
-                            .single()
-                            .map(|t| trf!(" · до {}", " · until {}", t.format("%d.%m")))
-                            .unwrap_or_default();
-                        (*id, format!("{kind}{until}"))
-                    })
-                    .collect(),
-                _ => Default::default(),
-            };
-            let ids: Option<Result<Vec<u32>, String>> = match w.tab {
-                Tab::Home => None,
-                Tab::Search => st.search.as_ref().map(|(_, r)| r.clone()),
-                Tab::Deals => {
-                    if !w.deals_asked && st.deals.is_none() {
-                        w.deals_asked = true;
-                        cmds.push(Cmd::Store(StoreCmd::Deals));
-                    }
-                    st.deals.clone()
-                }
-                Tab::Events => {
-                    if !w.events_asked && st.events.is_none() {
-                        w.events_asked = true;
-                        cmds.push(Cmd::Store(StoreCmd::Events));
-                    }
-                    st.events.as_ref().map(|r| r.clone().map(|v| v.iter().map(|e| e.0).collect()))
-                }
-                Tab::Wishlist => st.wishlist.clone(),
-                Tab::FriendWishlist => st.friend_wishlist.as_ref().and_then(|f| f.2.clone()),
-                Tab::Charts => {
-                    if w.charts_asked.insert(w.chart) && !st.charts.contains_key(&w.chart) {
-                        cmds.push(Cmd::Store(StoreCmd::Charts(w.chart)));
-                    }
-                    st.charts.get(&w.chart).map(|r| r.clone().map(|v| v.iter().map(|e| e.0).collect()))
-                }
-                Tab::Discovery => {
-                    if !w.discovery_asked && st.discovery.is_none() {
-                        w.discovery_asked = true;
-                        cmds.push(Cmd::Store(StoreCmd::Discovery { rebuild: false, skip: Vec::new() }));
-                    }
-                    st.discovery.clone()
-                }
-                Tab::Curators => None,
-            };
-            match ids {
-                None if w.tab == Tab::Search => {
-                    ui.weak(tr!("Введите название игры и нажмите Enter.", "Enter a game name and press Enter."));
-                }
-                None => {
-                    crate::spin::spinner(ui);
-                }
-                Some(Err(e)) => {
-                    ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
-                }
-                Some(Ok(ids)) if ids.is_empty() => {
-                    ui.weak(if st.searching { tr!("Ищу...", "Searching...") } else { tr!("Ничего не найдено.", "Nothing found.") });
-                }
-                Some(Ok(all)) => {
-                    let mut missing = Vec::new();
-                    // Filters and sorting need details of all games in the list:
-                    // missing ones are loaded, and until they arrive the games are not shown.
-                    let q = w.wish_query.trim().to_lowercase();
-                    let wish_filter = matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist) && !q.is_empty();
-                    let filtering = w.sort != Sort::Default || w.only_discount || w.only_free || w.hide_owned || wish_filter;
-                    let ids: Vec<u32> = if filtering {
-                        let unknown: Vec<u32> =
-                            all.iter().copied().filter(|id| !st.apps.contains_key(id) && !w.asked.contains(id)).collect();
-                        missing.extend(unknown);
-                        let mut v: Vec<&StoreAppInfo> = all
-                            .iter()
-                            .filter_map(|id| st.apps.get(id))
-                            .filter(|a| !w.only_discount || a.discount_pct > 0)
-                            .filter(|a| !w.only_free || a.is_free)
-                            .filter(|a| !w.hide_owned || !owned.contains(&a.app_id))
-                            .filter(|a| !wish_filter || a.name.to_lowercase().contains(&q))
-                            .collect();
-                        match w.sort {
-                            Sort::Default => {}
-                            Sort::Name => v.sort_by_key(|a| a.name.to_lowercase()),
-                            Sort::PriceAsc => v.sort_by_key(|a| price_key(a)),
-                            Sort::PriceDesc => v.sort_by_key(|a| std::cmp::Reverse(if price_key(a) == i64::MAX { -1 } else { price_key(a) })),
-                            Sort::Discount => v.sort_by_key(|a| std::cmp::Reverse(a.discount_pct)),
-                            Sort::Reviews => v.sort_by_key(|a| std::cmp::Reverse(review_pct(a))),
-                            Sort::Newest => v.sort_by(|a, b| b.release_date.cmp(&a.release_date)),
-                        }
-                        v.into_iter().map(|a| a.app_id).collect()
                     } else {
-                        all.clone()
-                    };
-                    let loaded = all.iter().filter(|id| st.apps.contains_key(id)).count();
-                    ui.horizontal(|ui| {
-                        if w.tab == Tab::Wishlist {
-                            ui.weak(trf!("Игр в списке желаемого: {}", "Games in the wishlist: {}", all.len()));
-                        }
-                        if filtering {
-                            ui.weak(trf!("Показано: {}", "Shown: {}", ids.len()));
-                            if loaded < all.len() {
-                                crate::spin::spinner(ui);
-                                ui.weak(trf!("загружаю данные об играх: {loaded} из {}", "loading game details: {loaded} of {}", all.len()));
-                            }
-                        }
-                    });
-                    // Own wishlist without filters: the order changes by right click (like dragging in Steam).
-                    let reorder = w.tab == Tab::Wishlist && !filtering;
-                    let mut moved: Option<(usize, usize)> = None;
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, ROW_H, ids.len(), |ui, range| {
-                        for &id in &ids[range] {
-                            match st.apps.get(&id) {
-                                Some(a) => {
-                                    let row = list_row(ui, a, owned.contains(&id), wish.contains(&id), badges.get(&id).map(String::as_str));
-                                    if row.clicked() {
-                                        open_page = Some(id);
-                                    }
-                                    if reorder && crate::exp::on() {
-                                        {
-                                            let pos = all.iter().position(|x| *x == id).unwrap_or(0);
-                                            row.context_menu(|ui| {
-                                                ui.weak(trf!("Место в списке: {}", "Place in the list: {}", pos + 1));
-                                                for (label, to) in [
-                                                    (tr!("В начало", "To the top"), 0usize),
-                                                    (tr!("Выше", "Up"), pos.saturating_sub(1)),
-                                                    (tr!("Ниже", "Down"), (pos + 1).min(all.len() - 1)),
-                                                    (tr!("В конец", "To the bottom"), all.len() - 1),
-                                                ] {
-                                                    if ui.add_enabled(to != pos, egui::Button::new(label)).clicked() {
-                                                        moved = Some((pos, to));
-                                                        ui.close_menu();
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    }
-                                }
-                                None => {
-                                    if !w.asked.contains(&id) {
-                                        missing.push(id);
-                                    }
-                                    ui.allocate_ui(egui::vec2(ui.available_width(), ROW_H), |ui| {
-                                        ui.horizontal(|ui| {
-                                            crate::spin::spinner(ui);
-                                            ui.weak(trf!("игра {id}", "game {id}"));
-                                        });
-                                    });
-                                }
-                            }
-                        }
-                    });
-                    if !missing.is_empty() {
-                        w.asked.extend(missing.iter().copied());
-                        cmds.push(Cmd::Store(StoreCmd::Details(missing)));
-                    }
-                    if let Some((from, to)) = moved {
-                        let mut order = all.clone();
-                        let id = order.remove(from);
-                        order.insert(to, id);
-                        let upto = from.max(to);
-                        let updates: Vec<(u32, u32)> = order.iter().take(upto + 1).enumerate().map(|(i, a)| (*a, i as u32 + 1)).collect();
-                        cmds.push(Cmd::WishlistReorder(updates));
-                        st.wishlist = Some(Ok(order));
+                        let mut pc = PageCtx { itad_key: &mut self.settings.itad_key, itad_edit: &mut w.itad_edit, gift_friend: &mut w.gift_friend, friends: &friends };
+                        look::game_page(ui, appid, &st, &mine, &mut acts, &mut pc, detached);
                     }
                 }
+                None if w.tab == Tab::Curators => {
+                    if st.first_ask("curators") {
+                        acts.cmds.push(Cmd::Store(StoreCmd::TopCurators));
+                        acts.cmds.push(Cmd::Store(StoreCmd::IgnoredList));
+                    }
+                    acts.page = curators_view(ui, &st).map(Page::Curator);
+                }
+                None if w.tab == Tab::Home => look::home(ui, w, &st, &mine, &because, &mut acts),
+                None => list_tab(ui, w, &mut st, &mine, &mut acts),
+            }
+            if let Some(id) = open_game {
+                acts.page = Some(Page::Game(id));
             }
         });
+        // Details of the games on the screen, once each.
+        let missing: Vec<u32> = acts.missing.iter().copied().filter(|id| w.asked.insert(*id)).collect();
+        if !missing.is_empty() {
+            acts.cmds.push(Cmd::Store(StoreCmd::Details(missing)));
+        }
         drop(st);
-        if close_friend_wish {
+        if acts.close_friend {
             shared.lock().unwrap().friend_wishlist = None;
             if w.tab == Tab::FriendWishlist {
                 w.tab = Tab::Wishlist;
             }
         }
-
-        if let Some(id) = open_page {
-            w.pages.push(Page::Game(id));
-            cmds.push(Cmd::Store(StoreCmd::Page(id)));
-        } else if let Some(p) = open_other {
-            w.pages.push(p);
+        if let Some((tab, chart)) = acts.tab {
+            w.set_tab(tab);
+            if let Some(c) = chart {
+                w.chart = c;
+            }
         }
-        for c in cmds {
+        if let Some(p) = acts.page {
+            w.pages.push(p);
+        } else if back || acts.back {
+            if detached || self.nav_back.is_empty() {
+                w.pages.pop();
+            } else {
+                self.step_back();
+            }
+        }
+        for c in acts.cmds {
             let _ = self.tx.send(c);
         }
-        if let Some(id) = play {
+        if let Some(id) = acts.play {
             let ctx = ui.ctx().clone();
             self.start(id, &ctx);
         }
-        if let Some((id, name)) = install {
+        if let Some((id, name)) = acts.install {
             self.enqueue(id, name, net);
-        }
-        self.drain_ui_req();
-        if want_cart {
-            self.open_cart();
-        }
-        if let Some(g) = go_other {
-            self.go(g, net, false);
         }
     }
 }
 
+/// The lists of the store: search results, specials, charts, recommendations, wishlists.
+fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: &look::Mine, acts: &mut look::Acts) {
+    let wide = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+        // The same column as the rows below (they also have a scroll bar on the right).
+        ui.horizontal(|ui| {
+            let all = ui.available_width() - 14.0;
+            let cw = all.min(LIST_W);
+            ui.add_space((all - cw) / 2.0);
+            ui.vertical(|ui| {
+                ui.set_width(cw);
+                add(ui);
+            });
+        });
+    };
+    let friend = st.friend_wishlist.as_ref().map(|f| (f.0, f.1.clone()));
+    let title = match w.tab {
+        Tab::Search => match &st.search {
+            Some((q, _)) => trf!("Поиск: {q}", "Search: {q}"),
+            None => tr!("Поиск", "Search").to_string(),
+        },
+        Tab::Deals | Tab::Events => tr!("Скидки и акции", "Specials").to_string(),
+        Tab::Charts => tr!("Чарты", "Charts").to_string(),
+        Tab::Discovery => tr!("Подобрано для вас", "Picked for you").to_string(),
+        Tab::FriendWishlist => trf!("Желаемое: {}", "{}'s wishlist", friend.as_ref().map(|f| f.1.as_str()).unwrap_or("")),
+        _ => tr!("Список желаемого", "Your wishlist").to_string(),
+    };
+    let hint = match w.tab {
+        Tab::Deals => Some(tr!("Самые продаваемые игры в вашем регионе, на которые сейчас есть скидка.", "The best-selling games in your region that are on sale now.")),
+        Tab::Charts => Some(store::CHARTS()[w.chart as usize].1),
+        Tab::Discovery => Some(tr!("Игры, которые Steam подобрал по вашим играм и списку желаемого.", "Games Steam picked by your games and wishlist.")),
+        Tab::Events => Some(tr!("Скидка дня, скидки недели и выходных, бесплатные выходные, новинки и обновления.", "Daily, midweek and weekend deals, free weekends, new releases and updates.")),
+        _ => None,
+    };
+    wide(ui, &mut |ui| {
+        theme::page_head(ui, None, &title, |ui| {
+            let active = [w.only_discount, w.only_free, w.hide_owned].iter().filter(|b| **b).count();
+            let label = if active > 0 { trf!("Фильтры ({active})", "Filters ({active})") } else { tr!("Фильтры", "Filters").to_string() };
+            ui.menu_button(label, |ui| {
+                theme::menu_style(ui);
+                theme::switch(ui, true, &mut w.only_discount, tr!("Только со скидкой", "Discounted only"));
+                theme::switch(ui, true, &mut w.only_free, tr!("Только бесплатные", "Free only"));
+                theme::switch(ui, true, &mut w.hide_owned, tr!("Скрыть купленные", "Hide owned"));
+            });
+            egui::ComboBox::from_id_salt("store_sort").selected_text(w.sort.label()).width(150.0).show_ui(ui, |ui| {
+                for s in Sort::ALL {
+                    ui.selectable_value(&mut w.sort, s, s.label());
+                }
+            });
+            if matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist) {
+                let room = (ui.available_width() - 310.0).clamp(90.0, 200.0);
+                theme::search_field(ui, &mut w.wish_query, tr!("Поиск в списке", "Search the list"), room);
+            }
+        });
+        let has_row = !matches!(w.tab, Tab::Search) && (friend.is_some() || !matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist));
+        if has_row {
+            ui.horizontal_wrapped(|ui| match w.tab {
+            Tab::Deals | Tab::Events => {
+                theme::segment(ui, &mut w.tab, &[(Tab::Deals, tr!("Популярное со скидкой", "Popular discounted")), (Tab::Events, tr!("Акции Steam", "Steam events"))]);
+            }
+            Tab::Charts => {
+                let names = store::CHARTS();
+                let list: Vec<(u8, &str)> = names.iter().enumerate().map(|(i, n)| (i as u8, n.0)).collect();
+                theme::segment(ui, &mut w.chart, &list);
+            }
+            Tab::Discovery => {
+                let current: Vec<u32> = st.discovery.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default();
+                if ui
+                    .button(tr!("Показать другие игры", "Show other games"))
+                    .on_hover_text(tr!("Отметить эти игры просмотренными (как «Далее» в Steam) и подобрать новые", "Mark these games as viewed (like \"Next\" in Steam) and pick new ones"))
+                    .clicked()
+                {
+                    acts.cmds.push(Cmd::Store(StoreCmd::Discovery { rebuild: false, skip: current }));
+                }
+            }
+            Tab::Wishlist | Tab::FriendWishlist if friend.is_some() => {
+                // A friend's wishlist opened from the profile stays next to the own one.
+                let f = friend.clone().unwrap_or_default();
+                theme::segment(ui, &mut w.tab, &[(Tab::Wishlist, tr!("Мой список", "My wishlist")), (Tab::FriendWishlist, f.1.as_str())]);
+                if theme::text_link(ui, tr!("Закрыть список друга", "Close the friend's list")).clicked() {
+                    acts.close_friend = true;
+                }
+            }
+            _ => {}
+            });
+        }
+        if let Some(h) = hint {
+            ui.label(egui::RichText::new(h).size(12.5).color(theme::WEAK));
+        }
+    });
+    ui.add_space(6.0);
+    // Labels: the place in a chart, what event and until what date.
+    let badges: std::collections::HashMap<u32, String> = match (&w.tab, &st.events) {
+        (Tab::Charts, _) => st.charts.get(&w.chart).and_then(|r| r.as_ref().ok()).map(|v| v.iter().filter(|e| !e.1.starts_with('№')).cloned().collect()).unwrap_or_default(),
+        (Tab::Events, Some(Ok(v))) => v
+            .iter()
+            .map(|(id, kind, end)| {
+                use chrono::TimeZone;
+                let until = chrono::Local.timestamp_opt(*end as i64, 0).single().map(|t| trf!(" · до {}", " · until {}", t.format("%d.%m"))).unwrap_or_default();
+                (*id, format!("{kind}{until}"))
+            })
+            .collect(),
+        _ => Default::default(),
+    };
+    let ids: Option<Result<Vec<u32>, String>> = match w.tab {
+        Tab::Home | Tab::Curators => None,
+        Tab::Search => st.search.as_ref().map(|(_, r)| r.clone()),
+        Tab::Deals => {
+            if !w.deals_asked && st.deals.is_none() {
+                w.deals_asked = true;
+                acts.cmds.push(Cmd::Store(StoreCmd::Deals));
+            }
+            st.deals.clone()
+        }
+        Tab::Events => {
+            if !w.events_asked && st.events.is_none() {
+                w.events_asked = true;
+                acts.cmds.push(Cmd::Store(StoreCmd::Events));
+            }
+            st.events.as_ref().map(|r| r.clone().map(|v| v.iter().map(|e| e.0).collect()))
+        }
+        Tab::Wishlist => st.wishlist.clone(),
+        Tab::FriendWishlist => st.friend_wishlist.as_ref().and_then(|f| f.2.clone()),
+        Tab::Charts => {
+            if w.charts_asked.insert(w.chart) && !st.charts.contains_key(&w.chart) {
+                acts.cmds.push(Cmd::Store(StoreCmd::Charts(w.chart)));
+            }
+            st.charts.get(&w.chart).map(|r| r.clone().map(|v| v.iter().map(|e| e.0).collect()))
+        }
+        Tab::Discovery => {
+            if !w.discovery_asked && st.discovery.is_none() {
+                w.discovery_asked = true;
+                acts.cmds.push(Cmd::Store(StoreCmd::Discovery { rebuild: false, skip: Vec::new() }));
+            }
+            st.discovery.clone()
+        }
+    };
+    let all = match ids {
+        None if w.tab == Tab::Search && !st.searching => {
+            theme::empty(ui, theme::icon_search, tr!("Поиск по магазину", "Search the store"), tr!("Введите название игры наверху и нажмите Enter.", "Type a game name above and press Enter."));
+            return;
+        }
+        None => {
+            ui.vertical_centered(crate::spin::spinner);
+            return;
+        }
+        Some(Err(e)) => {
+            theme::empty(ui, theme::icon_info, tr!("Не удалось загрузить", "Could not load"), &e);
+            return;
+        }
+        Some(Ok(v)) if v.is_empty() => {
+            if st.searching {
+                ui.vertical_centered(crate::spin::spinner);
+            } else if w.tab == Tab::Wishlist {
+                theme::empty(ui, theme::icon_star, tr!("Список желаемого пуст", "Your wishlist is empty"), tr!("Откройте игру в магазине и нажмите «В список желаемого»: о скидке придет уведомление.", "Open a game in the store and press \"Add to your wishlist\": you will be notified about discounts."));
+            } else {
+                theme::empty(ui, theme::icon_search, tr!("Ничего не найдено", "Nothing found"), tr!("Попробуйте другое название.", "Try another name."));
+            }
+            return;
+        }
+        Some(Ok(v)) => v,
+    };
+    // Filters and sorting need details of all games in the list: missing ones are loaded, and
+    // until they arrive the games are not shown.
+    let q = w.wish_query.trim().to_lowercase();
+    let wish_filter = matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist) && !q.is_empty();
+    let filtering = w.sort != Sort::Default || w.only_discount || w.only_free || w.hide_owned || wish_filter;
+    let ids: Vec<u32> = if filtering {
+        acts.missing.extend(all.iter().copied().filter(|id| !st.apps.contains_key(id)));
+        let mut v: Vec<&StoreAppInfo> = all
+            .iter()
+            .filter_map(|id| st.apps.get(id))
+            .filter(|a| !w.only_discount || a.discount_pct > 0)
+            .filter(|a| !w.only_free || a.is_free)
+            .filter(|a| !w.hide_owned || !m.owned.contains(&a.app_id))
+            .filter(|a| !wish_filter || a.name.to_lowercase().contains(&q))
+            .collect();
+        match w.sort {
+            Sort::Default => {}
+            Sort::Name => v.sort_by_key(|a| a.name.to_lowercase()),
+            Sort::PriceAsc => v.sort_by_key(|a| price_key(a)),
+            Sort::PriceDesc => v.sort_by_key(|a| std::cmp::Reverse(if price_key(a) == i64::MAX { -1 } else { price_key(a) })),
+            Sort::Discount => v.sort_by_key(|a| std::cmp::Reverse(a.discount_pct)),
+            Sort::Reviews => v.sort_by_key(|a| std::cmp::Reverse(review_pct(a))),
+            Sort::Newest => v.sort_by(|a, b| b.release_date.cmp(&a.release_date)),
+        }
+        v.into_iter().map(|a| a.app_id).collect()
+    } else {
+        all.clone()
+    };
+    let loaded = all.iter().filter(|id| st.apps.contains_key(id)).count();
+    if filtering || matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist) {
+        wide(ui, &mut |ui| {
+            ui.horizontal(|ui| {
+                let text = if filtering { trf!("Показано: {} из {}", "Shown: {} of {}", ids.len(), all.len()) } else { trf!("Игр в списке: {}", "Games in the list: {}", all.len()) };
+                ui.label(egui::RichText::new(text).size(12.5).color(theme::WEAK));
+                if filtering && loaded < all.len() {
+                    crate::spin::spinner(ui);
+                }
+            });
+        });
+    }
+    // Own wishlist without filters: the order changes by right click (like dragging in Steam).
+    let ranked = matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist | Tab::Charts) && w.sort == Sort::Default;
+    let reorder = w.tab == Tab::Wishlist && !filtering && crate::exp::on();
+    let mut moved: Option<(usize, usize)> = None;
+    let own_list = w.tab == Tab::Wishlist;
+    let place: std::collections::HashMap<u32, usize> = if ranked { all.iter().enumerate().map(|(i, id)| (*id, i)).collect() } else { Default::default() };
+    egui::ScrollArea::vertical().id_salt(("store_list", w.tab as u8, w.chart)).auto_shrink([false, false]).show_rows(ui, ROW_H - ui.spacing().item_spacing.y, ids.len(), |ui, range| {
+        theme::centered(ui, LIST_W, |ui| {
+            for id in &ids[range] {
+                let id = *id;
+                let a = st.apps.get(&id);
+                if a.is_none() {
+                    acts.missing.push(id);
+                }
+                let row = look::big_row(ui, ROW_H - ui.spacing().item_spacing.y, id, a, place.get(&id).map(|p| p + 1), badges.get(&id).map(String::as_str), own_list, m, acts);
+                if row.clicked() {
+                    acts.page = Some(Page::Game(id));
+                }
+                if reorder {
+                    let pos = all.iter().position(|x| *x == id).unwrap_or(0);
+                    row.context_menu(|ui| {
+                        theme::menu_style(ui);
+                        theme::menu_header(ui, &trf!("Место в списке: {}", "Place in the list: {}", pos + 1));
+                        for (label, to) in [
+                            (tr!("В начало", "To the top"), 0usize),
+                            (tr!("Выше", "Up"), pos.saturating_sub(1)),
+                            (tr!("Ниже", "Down"), (pos + 1).min(all.len() - 1)),
+                            (tr!("В конец", "To the bottom"), all.len() - 1),
+                        ] {
+                            if theme::menu_item_on(ui, to != pos, label) {
+                                moved = Some((pos, to));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+    });
+    if let Some((from, to)) = moved {
+        let mut order = all.clone();
+        let id = order.remove(from);
+        order.insert(to, id);
+        let upto = from.max(to);
+        let updates: Vec<(u32, u32)> = order.iter().take(upto + 1).enumerate().map(|(i, a)| (*a, i as u32 + 1)).collect();
+        acts.cmds.push(Cmd::WishlistReorder(updates));
+        st.wishlist = Some(Ok(order));
+    }
+}
+
+/// Width of the column of store lists.
+const LIST_W: f32 = 1000.0;
+
 /// Game page actions that need the whole LauncherApp (award, review, cart windows).
 pub enum UiReq {
+    /// The game's community page (discussions, guides, screenshots).
+    Hub(u32, String),
+    Workshop(u32, String),
+    /// The points shop on this kind of items.
+    Points(u32),
+    Achievements(u32, String),
+    /// The game's page in the library.
+    Library(u32),
+    /// The game's page in the store.
+    Store(u32),
+    /// A command for the network thread.
+    Net(Cmd),
+    /// Any address: the program's own page for it, or the browser (route.rs).
+    Link(String),
+    /// A page of a person whose short name was resolved.
+    PersonPage(u64, Option<crate::person::Tab>),
+    /// A "sharedfiles" page was looked at (None - its kind is unknown).
+    Shared(u64, Option<crate::route::Shared>),
+    /// A person's profile.
+    Person(u64),
+    /// A news item to read.
+    News(crate::newsfeed::FeedItem),
     Award(u32, String, String),
     Review(u32, String),
     Cart(u32),
@@ -828,6 +698,11 @@ pub enum UiReq {
 }
 
 pub static UI_REQ: std::sync::Mutex<Vec<UiReq>> = std::sync::Mutex::new(Vec::new());
+
+/// Ask the main window to open something (from pages and threads without access to it).
+pub fn ask(r: UiReq) {
+    UI_REQ.lock().unwrap().push(r);
+}
 
 /// Curators who reviewed the game (like the "Curators" block on the Steam game page).
 fn curators_block(ui: &mut egui::Ui, appid: u32, st: &store::StoreState, cmds: &mut Vec<Cmd>, open: &mut Option<Page>) {
@@ -876,7 +751,7 @@ fn curators_block(ui: &mut egui::Ui, appid: u32, st: &store::StoreState, cmds: &
                             if c.clan_id != 0 {
                                 *open = Some(Page::Curator(c.clan_id));
                             } else if !c.link.is_empty() {
-                                crate::util::open_url(ui.ctx(), c.link.clone());
+                                crate::route::open(c.link.clone());
                             }
                         }
                         let (t, col) = match c.state {
@@ -892,7 +767,7 @@ fn curators_block(ui: &mut egui::Ui, appid: u32, st: &store::StoreState, cmds: &
                     }
                     ui.horizontal(|ui| {
                     if !c.review_url.is_empty() && ui.small_button(tr!("Полный обзор", "Full review")).clicked() {
-                        crate::util::open_url(ui.ctx(), c.review_url.clone());
+                        crate::route::open(c.review_url.clone());
                     }
                     // Follow, as the button on a Steam curator page (experimental: not checked live yet).
                     if c.clan_id != 0 {
@@ -911,153 +786,6 @@ fn curators_block(ui: &mut egui::Ui, appid: u32, st: &store::StoreState, cmds: &
     if list.len() > 3 && ui.small_button(if all { tr!("Свернуть", "Collapse").to_string() } else { trf!("Все кураторы ({})", "All curators ({})", list.len()) }).clicked() {
         ui.data_mut(|d| d.insert_temp(key, !all));
     }
-}
-
-/// Store home: several shelves of cards, each with "All" - open the full list.
-#[allow(clippy::too_many_arguments)]
-fn home_view(
-    ui: &mut egui::Ui,
-    w: &mut StoreWin,
-    st: &store::StoreState,
-    owned: &HashSet<u32>,
-    wish: &HashSet<u32>,
-    cmds: &mut Vec<Cmd>,
-    open_page: &mut Option<u32>,
-    goto: &mut Option<(Tab, Option<u8>)>,
-    missing: &mut Vec<u32>,
-) {
-    // Request the lists once.
-    if !w.deals_asked && st.deals.is_none() {
-        w.deals_asked = true;
-        cmds.push(Cmd::Store(StoreCmd::Deals));
-    }
-    for c in [0u8, 2] {
-        if w.charts_asked.insert(c) && !st.charts.contains_key(&c) {
-            cmds.push(Cmd::Store(StoreCmd::Charts(c)));
-        }
-    }
-    if !w.discovery_asked && st.discovery.is_none() {
-        w.discovery_asked = true;
-        cmds.push(Cmd::Store(StoreCmd::Discovery { rebuild: false, skip: Vec::new() }));
-    }
-    let chart = |c: u8| st.charts.get(&c).map(|r| r.clone().map(|v| v.iter().map(|e| e.0).collect::<Vec<u32>>()));
-    // Discounts in own wishlist - only from already loaded details.
-    let wish_sales: Option<Result<Vec<u32>, String>> = st.wishlist.as_ref().map(|r| {
-        r.clone().map(|v| v.into_iter().filter(|id| st.apps.get(id).is_some_and(|a| a.discount_pct > 0)).collect())
-    });
-    let shelves: Vec<(&str, Option<Result<Vec<u32>, String>>, Tab, Option<u8>)> = vec![
-        (tr!("ОСОБЫЕ ПРЕДЛОЖЕНИЯ", "SPECIAL OFFERS"), st.deals.clone(), Tab::Deals, None),
-        (tr!("ЛИДЕРЫ ПРОДАЖ", "TOP SELLERS"), chart(0), Tab::Charts, Some(0)),
-        (tr!("ПОПУЛЯРНЫЕ НОВИНКИ", "POPULAR NEW RELEASES"), chart(2), Tab::Charts, Some(2)),
-        (tr!("РЕКОМЕНДУЕМ ВАМ", "RECOMMENDED FOR YOU"), st.discovery.clone(), Tab::Discovery, None),
-        (tr!("СКИДКИ В ЖЕЛАЕМОМ", "WISHLIST DISCOUNTS"), wish_sales, Tab::Wishlist, None),
-    ];
-    const CARD_W: f32 = 230.0;
-    const GAP: f32 = 10.0;
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        // As on the Steam store: the shelves keep a readable width in a wide window.
-        theme::centered(ui, 1240.0, |ui| {
-        for (title, ids, tab, chart_no) in shelves {
-            // An empty wishlist discount shelf is not shown.
-            if tab == Tab::Wishlist && ids.as_ref().map_or(true, |r| r.as_ref().map_or(true, |v| v.is_empty())) {
-                continue;
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(title).size(14.0).color(egui::Color32::WHITE));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.link(tr!("Все", "All")).clicked() {
-                        *goto = Some((tab, chart_no));
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            let width = ui.available_width();
-            let n = (((width + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
-            let card_w = ((width + GAP) / n as f32 - GAP).max(120.0);
-            match ids {
-                None => {
-                    crate::spin::spinner(ui);
-                }
-                Some(Err(e)) => {
-                    ui.weak(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
-                }
-                Some(Ok(v)) if v.is_empty() => {
-                    ui.weak(tr!("Пусто.", "Empty."));
-                }
-                Some(Ok(v)) => {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = GAP;
-                        for &id in v.iter().take(n) {
-                            if !st.apps.contains_key(&id) && !w.asked.contains(&id) {
-                                missing.push(id);
-                            }
-                            if home_card(ui, id, st.apps.get(&id), card_w, owned.contains(&id), wish.contains(&id)) {
-                                *open_page = Some(id);
-                            }
-                        }
-                    });
-                }
-            }
-        }
-        ui.add_space(8.0);
-        });
-    });
-}
-
-/// Shelf card: game header, name, price. true - clicked.
-fn home_card(ui: &mut egui::Ui, appid: u32, a: Option<&StoreAppInfo>, w: f32, owned: bool, wished: bool) -> bool {
-    let img_h = w * 215.0 / 460.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, img_h + 46.0), egui::Sense::click());
-    if !ui.is_rect_visible(rect) {
-        return false;
-    }
-    let bg = if resp.hovered() { egui::Color32::from_rgb(52, 66, 86) } else { crate::theme::CARD() };
-    ui.painter().rect_filled(rect, 3.0, bg);
-    let img = egui::Rect::from_min_size(rect.min, egui::vec2(w, img_h));
-    egui::Image::new(capsule(ui, appid, a)).rounding(egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }).paint_at(ui, img);
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(egui::Rect::from_min_max(egui::pos2(rect.left() + 6.0, img.bottom() + 3.0), rect.max - egui::vec2(6.0, 2.0)))
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    match a {
-        Some(a) => {
-            child.add(egui::Label::new(egui::RichText::new(&a.name).size(13.0).color(egui::Color32::WHITE)).truncate());
-            child.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                if owned {
-                    ui.label(egui::RichText::new(tr!("в библиотеке", "in library")).small().color(GREEN));
-                } else if a.coming_soon {
-                    ui.weak(tr!("Скоро", "Coming soon"));
-                } else if a.is_free {
-                    ui.label(tr!("Бесплатно", "Free"));
-                } else if let Some(p) = &a.price {
-                    if a.discount_pct > 0 {
-                        ui.label(
-                            egui::RichText::new(format!(" -{}% ", a.discount_pct))
-                                .strong()
-                                .color(egui::Color32::from_rgb(190, 238, 17))
-                                .background_color(egui::Color32::from_rgb(76, 107, 34)),
-                        );
-                        if let Some(o) = &a.original_price {
-                            ui.label(egui::RichText::new(o).strikethrough().color(GRAY).small());
-                        }
-                    }
-                    ui.label(egui::RichText::new(p).strong());
-                } else if a.region_locked {
-                    ui.weak(tr!("недоступна", "unavailable"));
-                }
-                if wished && !owned {
-                    ui.label(egui::RichText::new(tr!("в желаемом", "wishlisted")).small().color(egui::Color32::from_rgb(110, 160, 230)));
-                }
-            });
-        }
-        None => {
-            crate::spin::spinner(&mut child);
-        }
-    }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// Small game image (120x45); if the game does not have one (new games use other URLs) -
@@ -1090,485 +818,82 @@ fn review_short(s: &str) -> (String, egui::Color32) {
     (short, color)
 }
 
-/// Price block on the right: the discount as a big badge, the old price struck through, the new one large.
-fn price_block(ui: &mut egui::Ui, a: &StoreAppInfo) {
-    if a.coming_soon {
-        ui.weak(tr!("Скоро", "Coming soon"));
-    } else if a.is_free {
-        ui.strong(tr!("Бесплатно", "Free"));
-    } else if let Some(p) = &a.price {
-        ui.label(egui::RichText::new(p).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
-        if a.discount_pct > 0 {
-            if let Some(o) = &a.original_price {
-                ui.label(egui::RichText::new(o).strikethrough().color(GRAY).small());
-            }
-            ui.label(
-                egui::RichText::new(format!(" -{}% ", a.discount_pct))
-                    .size(15.0)
-                    .strong()
-                    .color(egui::Color32::from_rgb(190, 238, 17))
-                    .background_color(egui::Color32::from_rgb(76, 107, 34)),
-            );
-        }
-    } else if a.region_locked {
-        ui.weak(tr!("недоступна", "unavailable"));
+/// Customer reviews: the summary, order, language, kind, the cards.
+fn reviews_block(ui: &mut egui::Ui, appid: u32, a: &StoreAppInfo, st: &store::StoreState, cmds: &mut Vec<Cmd>) {
+    let ex = st.extras.get(&appid);
+    if let Some(r) = &a.review_summary {
+        let (short, color) = review_short(r);
+        ui.horizontal(|ui| {
+            ui.label(tr!("Итог:", "Summary:"));
+            ui.label(egui::RichText::new(short).color(color).strong());
+            ui.weak(review_text(r).split_once('(').map(|x| format!("({}", x.1)).unwrap_or_default());
+        });
+    } else {
+        ui.weak(tr!("Отзывов пока мало.", "Not many reviews yet."));
     }
-}
-
-/// List row: image, name, developer and date, reviews, price. true - clicked.
-fn list_row(ui: &mut egui::Ui, a: &StoreAppInfo, owned: bool, wished: bool, badge: Option<&str>) -> egui::Response {
-    let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ROW_H - 6.0), egui::Sense::click());
-    let bg = if resp.hovered() { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18) } else { ui.visuals().faint_bg_color };
-    ui.painter().rect_filled(rect, 6.0, bg);
-    let img = egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 6.0), egui::vec2(150.0, 70.0));
-    egui::Image::new(capsule(ui, a.app_id, Some(a))).rounding(4.0).paint_at(ui, img);
-    let text_rect = egui::Rect::from_min_max(egui::pos2(img.right() + 12.0, rect.top() + 6.0), egui::pos2(rect.right() - 150.0, rect.bottom() - 4.0));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
-    child.horizontal(|ui| {
-        ui.add(egui::Label::new(egui::RichText::new(&a.name).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE)).truncate());
+    let rv = ex.and_then(|e| e.reviews.as_ref());
+    // Language is a Steam code: a language switch of the interface keeps the chosen reviews.
+    let (sort, lang) = rv.map(|r| (r.sort, r.lang)).unwrap_or((0, crate::lang::steam()));
+    let asked_key = egui::Id::new(("rev_asked", appid, crate::store::CACHE_GEN.load(std::sync::atomic::Ordering::Relaxed)));
+    if rv.is_none() && !ui.data(|d| d.get_temp::<bool>(asked_key).unwrap_or(false)) {
+        // The section was opened - the first page (most helpful of all time, in the
+        // interface language), as on the site. Asked once: the answer comes a few frames later.
+        ui.data_mut(|d| d.insert_temp(asked_key, true));
+        cmds.push(Cmd::Store(StoreCmd::Reviews { appid, sort: 0, lang, page: 1 }));
+    }
+    // Type (all / positive / negative) - a filter over the already loaded ones.
+    let type_key = egui::Id::new(("rev_type", appid));
+    let mut kind: u8 = ui.data(|d| d.get_temp(type_key)).unwrap_or(0);
+    ui.horizontal_wrapped(|ui| {
+        let (mut r2, mut l2) = (sort, lang);
+        egui::ComboBox::from_id_salt(("rev_sort", appid))
+            .selected_text(store::REVIEW_SORTS()[r2 as usize].1)
+            .show_ui(ui, |ui| {
+                for (i, (_, label)) in store::REVIEW_SORTS().iter().enumerate() {
+                    ui.selectable_value(&mut r2, i as u8, *label);
+                }
+            });
+        egui::ComboBox::from_id_salt(("rev_lang", appid))
+            .selected_text(store::REVIEW_LANGS().iter().find(|l| l.0 == l2).map_or(l2, |l| l.1))
+            .height(320.0)
+            .show_ui(ui, |ui| {
+                for (code, label) in store::REVIEW_LANGS() {
+                    ui.selectable_value(&mut l2, code, label);
+                }
+            });
+        if (r2, l2) != (sort, lang) {
+            cmds.push(Cmd::Store(StoreCmd::Reviews { appid, sort: r2, lang: l2, page: 1 }));
+        }
+        ui.separator();
+        theme::segment(ui, &mut kind, &[(0, tr!("Все", "All")), (1, tr!("Положительные", "Positive")), (2, tr!("Отрицательные", "Negative"))]);
     });
-    let mut sub = Vec::new();
-    if let Some(d) = a.developers.first() {
-        sub.push(d.clone());
-    }
-    if let Some(r) = &a.release_date {
-        sub.push(ru_date(r));
-    }
-    if !sub.is_empty() {
-        child.add(egui::Label::new(egui::RichText::new(sub.join(" · ")).weak().small()).truncate());
-    }
-    child.horizontal(|ui| {
-        if let Some(r) = &a.review_summary {
-            let (short, color) = review_short(r);
-            ui.label(egui::RichText::new(short).color(color).small()).on_hover_text(review_text(r));
-        }
-        if let Some(b) = badge {
-            ui.label(egui::RichText::new(b).small().color(egui::Color32::from_rgb(240, 200, 80)));
-        }
-        if owned {
-            ui.label(egui::RichText::new(tr!("в библиотеке", "in library")).small().color(GREEN));
-        } else if wished {
-            ui.label(egui::RichText::new(tr!("в желаемом", "wishlisted")).small().color(egui::Color32::from_rgb(110, 160, 230)));
-        }
-    });
-    let price_rect = egui::Rect::from_min_max(egui::pos2(rect.right() - 140.0, rect.top() + 8.0), rect.max - egui::vec2(10.0, 4.0));
-    let mut pr = ui.new_child(egui::UiBuilder::new().max_rect(price_rect).layout(egui::Layout::top_down(egui::Align::Max)));
-    price_block(&mut pr, a);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn game_page(
-    ui: &mut egui::Ui,
-    appid: u32,
-    st: &store::StoreState,
-    owned: &HashSet<u32>,
-    installed: &HashSet<u32>,
-    wish: &HashSet<u32>,
-    cmds: &mut Vec<Cmd>,
-    open_page: &mut Option<u32>,
-    play: &mut Option<u32>,
-    install: &mut Option<(u32, String)>,
-    pc: &mut PageCtx,
-) {
-    let Some(a) = st.apps.get(&appid) else {
+    ui.data_mut(|d| d.insert_temp(type_key, kind));
+    let Some(rv) = rv else {
         crate::spin::spinner(ui);
         return;
     };
-    let ex = st.extras.get(&appid);
-    let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
-    let off = TOUR_SCROLL.swap(0, std::sync::atomic::Ordering::Relaxed);
-    if off > 0 {
-        area = area.vertical_scroll_offset(off as f32);
+    if let Some(e) = &rv.error {
+        ui.colored_label(crate::theme::ERROR, trf!("Не удалось загрузить отзывы: {e}", "Could not load reviews: {e}"));
     }
-    area.show(ui, |ui| {
-        // As on the Steam store: the page keeps its width and stays in the middle of a wide window.
-        theme::centered(ui, 1060.0, |ui| {
-        // Steam store page colors (the web store palette).
-        let link = crate::theme::LINK;
-        let label_c = egui::Color32::from_rgb(85, 105, 120);
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new(&a.name).font(theme::semibold(24.0)).color(egui::Color32::WHITE));
-        ui.add_space(8.0);
-        // ----- Media on the left, the game's capsule on the right, as on the Steam store page -----
-        let w = ui.available_width();
-        let two = w >= 760.0;
-        let right_w = if two { (w * 0.34).clamp(280.0, 340.0) } else { w };
-        let left_w = if two { w - right_w - 14.0 } else { w };
-        let sel_key = egui::Id::new(("store_shot", appid));
-        let sel: usize = ui.data(|d| d.get_temp(sel_key)).unwrap_or(0).min(a.screenshots.len().saturating_sub(1));
-        let media = |ui: &mut egui::Ui| {
-            if let Some(s) = a.screenshots.get(sel) {
-                let size = egui::vec2(left_w, left_w * 9.0 / 16.0);
-                let r = ui
-                    .add(egui::Image::new(store::screenshot_thumb(s)).fit_to_exact_size(size).sense(egui::Sense::click()))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(tr!("Открыть в полном размере в браузере", "Open full size in the browser"));
-                if r.clicked() {
-                    crate::util::open_url(ui.ctx(), s.split('?').next().unwrap_or(s));
-                }
-                ui.add_space(6.0);
-                egui::ScrollArea::horizontal().id_salt(("shots", appid)).max_height(100.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        // Whole pictures only: as many as fit, exactly as wide as the big one.
-                        let n = ((left_w + 4.0) / 120.0).round().max(1.0);
-                        let tw = (left_w - 4.0 * (n - 1.0)) / n;
-                        for (i, s) in a.screenshots.iter().take(16).enumerate() {
-                            let r = ui.add(egui::Image::new(store::screenshot_thumb(s)).fit_to_exact_size(egui::vec2(tw, tw * 9.0 / 16.0)).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if i == sel {
-                                ui.painter().rect_stroke(r.rect, 0.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
-                            }
-                            if r.clicked() {
-                                ui.data_mut(|d| d.insert_temp(sel_key, i));
-                            }
-                        }
-                    });
-                });
-            } else if let Some(h) = &a.assets.header {
-                ui.add(egui::Image::new(h).fit_to_exact_size(egui::vec2(left_w, left_w * 215.0 / 460.0)));
-            }
-        };
-        let info_box = |ui: &mut egui::Ui| {
-            egui::Frame::none().fill(egui::Color32::from_black_alpha(60)).inner_margin(egui::Margin::same(0.0)).show(ui, |ui| {
-                ui.set_width(right_w);
-                if let Some(h) = &a.assets.header {
-                    ui.add(egui::Image::new(h).fit_to_exact_size(egui::vec2(right_w, right_w * 215.0 / 460.0)));
-                }
-                egui::Frame::none().inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
-                    ui.set_width(right_w - 20.0);
-                    let short = store::plain_text(&a.short_description);
-                    if !short.is_empty() {
-                        ui.add(egui::Label::new(egui::RichText::new(short).size(12.5).color(theme::TEXT2)).wrap());
-                        ui.add_space(8.0);
-                    }
-                    egui::Grid::new(("store_facts", appid)).num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
-                        let fact = |ui: &mut egui::Ui, k: &str, v: String, c: egui::Color32| {
-                            ui.label(egui::RichText::new(k.to_uppercase()).size(10.5).color(label_c));
-                            ui.add(egui::Label::new(egui::RichText::new(v).size(12.0).color(c)).wrap());
-                            ui.end_row();
-                        };
-                        if let Some(r) = &a.review_summary {
-                            fact(ui, tr!("Отзывы", "Reviews"), review_text(r), link);
-                        }
-                        if let Some(d) = &a.release_date {
-                            fact(ui, tr!("Дата выхода", "Release date"), ru_date(d), theme::TEXT2);
-                        }
-                        if !a.developers.is_empty() {
-                            fact(ui, tr!("Разработчик", "Developer"), a.developers.join(", "), link);
-                        }
-                        if !a.publishers.is_empty() {
-                            fact(ui, tr!("Издатель", "Publisher"), a.publishers.join(", "), link);
-                        }
-                        if let Some(p) = ex.and_then(|e| e.players) {
-                            fact(ui, tr!("Сейчас играют", "Playing now"), p.to_string(), theme::TEXT2);
-                        }
-                    });
-                    // Tags: Steam's light blue plates; a click opens the tag in the Steam store.
-                    let all_tags: Vec<String> = a.tags.iter().filter_map(|t| t.name.clone()).collect();
-                    if !all_tags.is_empty() {
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new(tr!("Популярные метки:", "Popular user-defined tags for this product:")).size(11.0).color(label_c));
-                        let key = egui::Id::new(("all_tags", appid));
-                        let open: bool = ui.data(|d| d.get_temp(key)).unwrap_or(false);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-                            for t in all_tags.iter().take(if open { usize::MAX } else { 8 }) {
-                                let r = tag_chip(ui, t)
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text(tr!("Игры с этой меткой в магазине Steam", "Games with this tag in the Steam store"));
-                                if r.clicked() {
-                                    crate::util::open_url(ui.ctx(), format!("https://store.steampowered.com/tags/{}/{}/", crate::lang::site(), crate::util::urlencode(t)));
-                                }
-                            }
-                            if all_tags.len() > 8 && ui.small_button(if open { "-" } else { "+" }).clicked() {
-                                ui.data_mut(|d| d.insert_temp(key, !open));
-                            }
-                        });
-                    }
-                });
-            });
-        };
-        // ----- The row of small actions under the media (Wishlist, Ignore...) -----
-        let mut actions = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if !owned.contains(&appid) {
-                if wish.contains(&appid) {
-                    if ui.button(tr!("В желаемом ✓", "On Wishlist ✓")).on_hover_text(tr!("Убрать из списка желаемого", "Remove from wishlist")).clicked() {
-                        cmds.push(Cmd::Store(StoreCmd::WishlistSet(appid, false)));
-                    }
-                } else if ui.button(tr!("В список желаемого", "Add to your wishlist")).clicked() {
-                    cmds.push(Cmd::Store(StoreCmd::WishlistSet(appid, true)));
-                }
-                if st.ignored.is_none() && st.first_ask("ignored") {
-                    cmds.push(Cmd::Store(StoreCmd::IgnoredList));
-                }
-                let ignored = st.ignored.as_ref().is_some_and(|s| s.contains(&appid));
-                let (text, hint) = if ignored {
-                    (tr!("Интересует снова", "Interested again"), tr!("Вернуть игру в рекомендации магазина", "Bring the game back into store recommendations"))
-                } else {
-                    (tr!("Не интересует", "Ignore"), tr!("Скрыть игру из рекомендаций магазина (как в Steam)", "Hide the game from store recommendations (as in Steam)"))
-                };
-                if ui.button(text).on_hover_text(hint).clicked() {
-                    cmds.push(Cmd::Store(StoreCmd::Ignore(appid, !ignored)));
-                }
-            } else if crate::exp::button(ui, tr!("Написать обзор", "Write a review")).on_hover_text(tr!("Свой обзор игры (или изменить уже написанный)", "Your own review of the game (or edit the one you wrote)")).clicked() {
-                UI_REQ.lock().unwrap().push(UiReq::Review(appid, a.name.clone()));
-            }
-            if let Some(t) = ex.and_then(|e| e.trailer.as_deref()) {
-                if ui.button(tr!("Трейлер", "Trailer")).clicked() {
-                    crate::trailer::open(ui.ctx(), t, &a.name);
-                }
-            }
-            if ui.button(tr!("Страница в браузере", "Page in browser")).clicked() {
-                crate::util::open_url(ui.ctx(), store_url(appid));
-            }
-        });
-        };
-        if two {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(left_w);
-                    media(ui);
-                    ui.add_space(10.0);
-                    actions(ui);
-                });
-                ui.add_space(14.0);
-                ui.vertical(|ui| {
-                    ui.set_width(right_w);
-                    info_box(ui);
-                });
-            });
-        } else {
-            media(ui);
-            ui.add_space(8.0);
-            info_box(ui);
-            ui.add_space(10.0);
-            actions(ui);
-        }
-
-        // ----- The purchase box, as in Steam: "Buy <name>" and the price with "Add to Cart" -----
-        ui.add_space(12.0);
-        let bx = egui::Frame::none().fill(egui::Color32::from_rgb(38, 54, 72)).rounding(3.0).inner_margin(egui::Margin { left: 14.0, right: 10.0, top: 12.0, bottom: 12.0 });
-        bx.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let title = if owned.contains(&appid) {
-                    trf!("{} уже в вашей библиотеке", "{} is already in your Steam library", a.name)
-                } else if a.is_free {
-                    trf!("Играть в {}", "Play {}", a.name)
-                } else {
-                    trf!("Купить {}", "Buy {}", a.name)
-                };
-                ui.add(egui::Label::new(egui::RichText::new(title).font(theme::semibold(16.0)).color(egui::Color32::WHITE)).truncate());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let green = (egui::Color32::from_rgb(117, 176, 34), egui::Color32::from_rgb(88, 138, 27));
-                    if owned.contains(&appid) {
-                        if installed.contains(&appid) {
-                            if theme::action_button(ui, tr!("Играть", "Play"), theme::PLAY, theme::PLAY_DARK, Some(theme::icon_play), true).clicked() {
-                                *play = Some(appid);
-                            }
-                        } else if theme::action_button(ui, tr!("Установить", "Install"), egui::Color32::from_rgb(71, 191, 255), egui::Color32::from_rgb(26, 68, 194), Some(theme::icon_download), true).clicked() {
-                            *install = Some((appid, a.name.clone()));
-                        }
-                    } else {
-                        if !a.is_free && !a.coming_soon && a.price.is_some() {
-                            if theme::action_button(ui, tr!("В корзину", "Add to Cart"), green.0, green.1, None, true)
-                                .on_hover_text(tr!("Положить в корзину Steam (оплата - на сайте Steam)", "Add to the Steam cart (payment on the Steam website)"))
-                                .clicked()
-                            {
-                                UI_REQ.lock().unwrap().push(UiReq::Cart(appid));
-                            }
-                        } else if theme::action_button(ui, tr!("Открыть в Steam", "View on Steam"), green.0, green.1, None, true)
-                            .on_hover_text(tr!("Откроется страница игры в браузере: покупка проходит на сайте Steam.", "The game page opens in the browser: the purchase happens on the Steam website."))
-                            .clicked()
-                        {
-                            crate::util::open_url(ui.ctx(), store_url(appid));
-                        }
-                        ui.add_space(8.0);
-                        price_ui(ui, a);
-                    }
-                });
-            });
-            if a.discount_pct > 0 {
-                if let Some(end) = a.discount_end {
-                    ui.label(egui::RichText::new(trf!("Скидка до {}", "Discount ends {}", fmt_date(end))).size(11.5).color(link));
-                }
-            }
-        });
-        ui.add_space(10.0);
-        purchase_options_block(ui, a, cmds, pc);
-        if !a.is_free && !a.coming_soon && a.price.is_some() {
-            gift_block(ui, appid, st, cmds, pc);
-        }
-        if !a.is_free {
-            price_history_block(ui, appid, st, cmds, pc);
-        }
-        egui::CollapsingHeader::new(tr!("Описание", "Description")).id_salt(("desc", appid)).default_open(true).show(ui, |ui| {
-            for b in store::description_blocks(&a.full_description) {
-                match b {
-                    store::Block::Heading(t) => {
-                        ui.add_space(6.0);
-                        ui.strong(t);
-                    }
-                    store::Block::Para(t) => {
-                        ui.label(t);
-                    }
-                    store::Block::Bullet(t) => {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("  •");
-                            ui.label(t);
-                        });
-                    }
-                }
-            }
-        });
-
-        egui::CollapsingHeader::new(tr!("Новости", "News")).id_salt(("news", appid)).show(ui, |ui| match ex.and_then(|e| e.news.as_ref()) {
-            None => {
-                crate::spin::spinner(ui);
-            }
-            Some(Err(e)) => {
-                ui.weak(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
-            }
-            Some(Ok(n)) if n.is_empty() => {
-                ui.weak(tr!("Новостей нет.", "No news."));
-            }
-            Some(Ok(items)) => {
-                for n in items {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.weak(fmt_date(n.date));
-                        ui.hyperlink_to(&n.title, &n.url);
-                    });
-                    let text = store::unglue(&store::plain_text(&n.contents));
-                    if !text.is_empty() {
-                        ui.weak(text.chars().take(300).collect::<String>());
-                    }
-                    ui.add_space(4.0);
-                }
-            }
-        });
-
-        if let Some((min, rec)) = ex.and_then(|e| e.requirements.as_ref()) {
-            egui::CollapsingHeader::new(tr!("Системные требования", "System requirements")).id_salt(("req", appid)).show(ui, |ui| {
-                if !min.is_empty() {
-                    ui.label(min);
-                }
-                if !rec.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(rec);
-                }
-            });
-        }
-
-        egui::CollapsingHeader::new(tr!("Отзывы", "Reviews")).id_salt(("reviews", appid)).show(ui, |ui| {
-            if let Some(r) = &a.review_summary {
-                let (short, color) = review_short(r);
-                ui.horizontal(|ui| {
-                    ui.label(tr!("Итог:", "Summary:"));
-                    ui.label(egui::RichText::new(short).color(color).strong());
-                    ui.weak(review_text(r).split_once('(').map(|x| format!("({}", x.1)).unwrap_or_default());
-                });
-            } else {
-                ui.weak(tr!("Отзывов пока мало.", "Not many reviews yet."));
-            }
-            let rv = ex.and_then(|e| e.reviews.as_ref());
-            // Language is a Steam code: a language switch of the interface keeps the chosen reviews.
-            let (sort, lang) = rv.map(|r| (r.sort, r.lang)).unwrap_or((0, crate::lang::steam()));
-            let asked_key = egui::Id::new(("rev_asked", appid, crate::store::CACHE_GEN.load(std::sync::atomic::Ordering::Relaxed)));
-            if rv.is_none() && !ui.data(|d| d.get_temp::<bool>(asked_key).unwrap_or(false)) {
-                // The section was opened - the first page (most helpful of all time, in the
-                // interface language), as on the site. Asked once: the answer comes a few frames later.
-                ui.data_mut(|d| d.insert_temp(asked_key, true));
-                cmds.push(Cmd::Store(StoreCmd::Reviews { appid, sort: 0, lang, page: 1 }));
-            }
-            // Type (all / positive / negative) - a filter over the already loaded ones.
-            let type_key = egui::Id::new(("rev_type", appid));
-            let mut kind: u8 = ui.data(|d| d.get_temp(type_key)).unwrap_or(0);
-            ui.horizontal_wrapped(|ui| {
-                let (mut r2, mut l2) = (sort, lang);
-                egui::ComboBox::from_id_salt(("rev_sort", appid))
-                    .selected_text(store::REVIEW_SORTS()[r2 as usize].1)
-                    .show_ui(ui, |ui| {
-                        for (i, (_, label)) in store::REVIEW_SORTS().iter().enumerate() {
-                            ui.selectable_value(&mut r2, i as u8, *label);
-                        }
-                    });
-                egui::ComboBox::from_id_salt(("rev_lang", appid))
-                    .selected_text(store::REVIEW_LANGS().iter().find(|l| l.0 == l2).map_or(l2, |l| l.1))
-                    .height(320.0)
-                    .show_ui(ui, |ui| {
-                        for (code, label) in store::REVIEW_LANGS() {
-                            ui.selectable_value(&mut l2, code, label);
-                        }
-                    });
-                if (r2, l2) != (sort, lang) {
-                    cmds.push(Cmd::Store(StoreCmd::Reviews { appid, sort: r2, lang: l2, page: 1 }));
-                }
-                ui.separator();
-                ui.selectable_value(&mut kind, 0, tr!("Все", "All"));
-                ui.selectable_value(&mut kind, 1, tr!("Положительные", "Positive"));
-                ui.selectable_value(&mut kind, 2, tr!("Отрицательные", "Negative"));
-                ui.separator();
-                ui.hyperlink_to(tr!("В браузере", "In browser"), format!("https://steamcommunity.com/app/{appid}/reviews/"));
-            });
-            ui.data_mut(|d| d.insert_temp(type_key, kind));
-            let Some(rv) = rv else {
-                crate::spin::spinner(ui);
-                return;
-            };
-            if let Some(e) = &rv.error {
-                ui.colored_label(crate::theme::ERROR, trf!("Не удалось загрузить отзывы: {e}", "Could not load reviews: {e}"));
-            }
-            let shown: Vec<&store::Review> =
-                rv.list.iter().filter(|r| kind == 0 || (kind == 1) == r.positive).collect();
-            // There are few negative ones among the first pages - load more ourselves (up to 10 pages).
-            if kind != 0 && shown.len() < 6 && rv.more && !rv.loading && rv.error.is_none() && rv.pages < 10 {
-                cmds.push(Cmd::Store(StoreCmd::Reviews { appid, sort, lang, page: rv.pages + 1 }));
-            }
-            if shown.is_empty() && !rv.loading && rv.error.is_none() {
-                ui.weak(tr!("Отзывов с такими условиями нет.", "No reviews with these conditions."));
-            }
-            for r in shown {
-                review_card(ui, r, st, cmds);
-            }
-            if rv.loading {
-                crate::spin::spinner(ui);
-            } else if rv.more && ui.button(tr!("Показать еще", "Show more")).clicked() {
-                cmds.push(Cmd::Store(StoreCmd::Reviews { appid, sort, lang, page: rv.pages + 1 }));
-            } else if sort == 0 && rv.list.len() >= 10 {
-                ui.weak(tr!("За все время Steam показывает только первые 10 отзывов. Больше - выберите период (например, «за год») или «Новые».", "For all time Steam shows only the first 10 reviews. For more, choose a period (for example \"this year\") or \"Newest\"."));
-            }
-        });
-
-        curators_block(ui, appid, st, cmds, pc.open);
-        if let Some(sim) = ex.and_then(|e| e.similar.as_ref()) {
-            if !sim.is_empty() {
-                ui.add_space(8.0);
-                crate::theme::caps_title(ui, tr!("Похожие игры", "Similar games"), None);
-                egui::ScrollArea::horizontal().id_salt("similar").show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for &id in sim {
-                            let name = st.apps.get(&id).map(|a| a.name.clone()).unwrap_or_default();
-                            let r = ui
-                                .add(
-                                    egui::Image::new(capsule(ui, id, st.apps.get(&id)))
-                                        .fit_to_exact_size(egui::vec2(120.0, 45.0))
-                                        .sense(egui::Sense::click()),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .on_hover_text(name);
-                            if r.clicked() {
-                                *open_page = Some(id);
-                            }
-                        }
-                    });
-                });
-            }
-        }
-        });
-    });
+    let shown: Vec<&store::Review> =
+        rv.list.iter().filter(|r| kind == 0 || (kind == 1) == r.positive).collect();
+    // There are few negative ones among the first pages - load more ourselves (up to 10 pages).
+    if kind != 0 && shown.len() < 6 && rv.more && !rv.loading && rv.error.is_none() && rv.pages < 10 {
+        cmds.push(Cmd::Store(StoreCmd::Reviews { appid, sort, lang, page: rv.pages + 1 }));
+    }
+    if shown.is_empty() && !rv.loading && rv.error.is_none() {
+        ui.weak(tr!("Отзывов с такими условиями нет.", "No reviews with these conditions."));
+    }
+    for r in shown {
+        review_card(ui, r, st, cmds);
+    }
+    if rv.loading {
+        crate::spin::spinner(ui);
+    } else if rv.more && ui.button(tr!("Показать еще", "Show more")).clicked() {
+        cmds.push(Cmd::Store(StoreCmd::Reviews { appid, sort, lang, page: rv.pages + 1 }));
+    } else if sort == 0 && rv.list.len() >= 10 {
+        ui.weak(tr!("За все время Steam показывает только первые 10 отзывов. Больше - выберите период (например, «за год») или «Новые».", "For all time Steam shows only the first 10 reviews. For more, choose a period (for example \"this year\") or \"Newest\"."));
+    }
 }
 
 /// Review card: who, whether they recommend, text (full - by a button), helpful/funny, awards
@@ -1669,17 +994,53 @@ fn review_card(ui: &mut egui::Ui, r: &store::Review, st: &store::StoreState, cmd
     ui.add_space(6.0);
 }
 
-/// Section tour (tour.rs): scroll the game page by this many pixels.
-pub static TOUR_SCROLL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 impl StoreWin {
-    /// Section tour (tour.rs): switch the tab.
+    pub(crate) fn place(&self) -> StorePlace {
+        StorePlace { tab: self.tab, chart: self.chart, page: self.pages.last().cloned() }
+    }
+
+    /// The address of the open page in the web store.
+    pub(crate) fn address(&self) -> String {
+        const STORE: &str = "https://store.steampowered.com";
+        match self.pages.last() {
+            Some(Page::Game(id)) => format!("{STORE}/app/{id}/"),
+            Some(Page::Offer(true, id)) => format!("{STORE}/bundle/{id}/"),
+            Some(Page::Offer(false, id)) => format!("{STORE}/sub/{id}/"),
+            Some(Page::Curator(id)) => format!("{STORE}/curator/{id}/"),
+            Some(Page::List(_, filter)) => format!("{STORE}/search/?{filter}"),
+            Some(Page::Tags) => format!("{STORE}/tag/browse/"),
+            None => match self.tab {
+                Tab::Deals | Tab::Events => format!("{STORE}/specials/"),
+                Tab::Charts => format!("{STORE}/charts/"),
+                Tab::Discovery => format!("{STORE}/explore/"),
+                Tab::Curators => format!("{STORE}/curators/"),
+                Tab::Search => format!("{STORE}/search/?term={}", crate::util::urlencode(self.query.trim())),
+                Tab::Home | Tab::Wishlist | Tab::FriendWishlist => format!("{STORE}/"),
+            },
+        }
+    }
+
+    pub(crate) fn go_place(&mut self, p: StorePlace) {
+        self.tab = p.tab;
+        self.chart = p.chart;
+        self.pages = p.page.into_iter().collect();
+    }
+
+    /// Section tour (tour.rs): open a catalogue list.
+    pub(crate) fn tour_page(&mut self, title: &str, query: &str) {
+        self.pages = vec![if query.is_empty() { Page::Tags } else { Page::List(title.into(), query.into()) }];
+    }
+
     pub(crate) fn tab(&self) -> Tab {
         self.tab
     }
 
 
     pub(crate) fn set_tab(&mut self, tab: Tab) {
+        // The text of the last search does not stay in the field on another page.
+        if tab != Tab::Search {
+            self.query.clear();
+        }
         self.tab = tab;
         self.pages.clear();
     }
@@ -1700,149 +1061,7 @@ pub(crate) fn ru_date(d: &str) -> String {
 }
 
 
-/// A section of the Steam store bar: white text on the blue band, a lighter plate on hover / when open.
-fn store_bar_item(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(13.0), egui::Color32::WHITE);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley.size().x + 22.0, 28.0), egui::Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    // The open section: a dark plate (a white one made the white text unreadable), the hovered: a light one.
-    if on {
-        ui.painter().rect_filled(rect, 2.0, egui::Color32::from_black_alpha(110));
-    } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 2.0, egui::Color32::from_white_alpha(10));
-    }
-    ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, egui::Color32::WHITE);
-    resp
-}
-
-/// A clickable item on the right of the store band: Wishlist (plain) or Cart (the blue button).
-fn store_bar_button(ui: &mut egui::Ui, text: &str, cart: bool) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(13.0), egui::Color32::WHITE);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley.size().x + 18.0, 26.0), egui::Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let fill = match (cart, resp.hovered()) {
-        (true, false) => theme::ACCENT(),
-        (true, true) => theme::ACCENT_HOVER(),
-        (false, true) => egui::Color32::from_white_alpha(10),
-        (false, false) => egui::Color32::TRANSPARENT,
-    };
-    ui.painter().rect_filled(rect, 2.0, fill);
-    ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, egui::Color32::WHITE);
-    resp
-}
-
-/// Paints the blue gradient of the store band under `rect` (into a placeholder shape added earlier).
-pub(crate) fn paint_band(ui: &egui::Ui, shape: egui::layers::ShapeIdx, rect: egui::Rect) {
-    let r = rect.expand2(egui::vec2(0.0, 1.0));
-    let mut mesh = egui::Mesh::default();
-    let (l, m, rr) = (egui::Color32::from_rgb(62, 103, 150), egui::Color32::from_rgb(58, 120, 177), egui::Color32::from_rgb(15, 33, 110));
-    let xm = r.left() + r.width() * 0.25;
-    for (x, c) in [(r.left(), l), (xm, m), (r.right(), rr)] {
-        mesh.colored_vertex(egui::pos2(x, r.top()), c);
-        mesh.colored_vertex(egui::pos2(x, r.bottom()), c);
-    }
-    for i in 0..2u32 {
-        let b = i * 2;
-        mesh.add_triangle(b, b + 1, b + 2);
-        mesh.add_triangle(b + 1, b + 3, b + 2);
-    }
-    ui.painter().set(shape, egui::Shape::mesh(mesh));
-}
-
 impl LauncherApp {
-    /// The store band on the store pages outside the store view itself (Cart, News, Points Shop):
-    /// the same sections, Wishlist and Cart, so the store reads as one place, as in Steam.
-    pub(crate) fn store_band(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        self.cart_count_tick(net);
-        let cart_n = net.cart.as_ref().and_then(|c| c.as_ref().ok()).map_or(0, |c| c.lines.len());
-        let wish_n = {
-            let st = net.store.lock().unwrap();
-            // Opened before the store itself: the wishlist is not loaded yet, "(0)" would be wrong.
-            if st.wishlist.is_none() && net.account.is_some() && st.first_ask("band wishlist") {
-                let _ = self.tx.send(Cmd::Store(StoreCmd::Wishlist));
-            }
-            match &st.wishlist {
-                Some(Ok(l)) => l.len(),
-                _ => 0,
-            }
-        };
-        let mut go: Option<crate::nav::Go> = None;
-        // The search box of the band: the store page itself keeps its own text.
-        let qid = egui::Id::new("band_store_search");
-        let mut query: String = ui.data(|d| d.get_temp(qid)).unwrap_or_default();
-        let mut find = false;
-        egui::Frame::none().inner_margin(egui::Margin { left: 0.0, right: 0.0, top: 4.0, bottom: 2.0 }).show(ui, |ui| {
-            let band = ui.painter().add(egui::Shape::Noop);
-            // The same two rows in a narrow window as on the store page: the band does not jump.
-            let narrow = ui.available_width() < 900.0;
-            let mut tools = |ui: &mut egui::Ui, go: &mut Option<crate::nav::Go>| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.add_space(4.0);
-                if store_bar_button(ui, &trf!("Корзина ({cart_n})", "Cart ({cart_n})"), true).clicked() {
-                    *go = Some(crate::nav::Go::Cart);
-                }
-                if store_bar_button(ui, &trf!("Желаемое ({wish_n})", "Wishlist ({wish_n})"), false).clicked() {
-                    *go = Some(crate::nav::Go::StoreTab(Tab::Wishlist));
-                }
-                let (b, _) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::hover());
-                let press = ui.interact(b, ui.id().with("band_search_go"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                ui.painter().rect_filled(b, 2.0, if press.hovered() { theme::ACCENT_HOVER() } else { theme::ACCENT() });
-                theme::icon_search(ui.painter(), b.shrink(6.0), egui::Color32::WHITE);
-                let width = (ui.available_width() * 0.45).clamp(120.0, 260.0);
-                let edit = ui.add(egui::TextEdit::singleline(&mut query).hint_text(search_hint(ui)).desired_width(width).margin(egui::vec2(8.0, 4.0)));
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                find = (enter || press.clicked()) && !query.trim().is_empty();
-            };
-            let row = ui.horizontal(|ui| {
-                ui.set_height(32.0);
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.add_space(6.0);
-                for (tab, label) in [
-                    (Tab::Home, tr!("Главная", "Home")),
-                    (Tab::Deals, tr!("Скидки", "Specials")),
-                    (Tab::Charts, tr!("Чарты", "Charts")),
-                    (Tab::Discovery, tr!("Рекомендации", "Recommendations")),
-                    (Tab::Curators, tr!("Кураторы", "Curators")),
-                ] {
-                    if store_bar_item(ui, label, false).clicked() {
-                        go = Some(crate::nav::Go::StoreTab(tab));
-                    }
-                }
-                if store_bar_item(ui, tr!("Магазин очков", "Points Shop"), self.view == crate::View::Points).clicked() {
-                    go = Some(crate::nav::Go::Points);
-                }
-                if store_bar_item(ui, tr!("Новости", "News"), self.view == crate::View::News).clicked() {
-                    go = Some(crate::nav::Go::News);
-                }
-                if !narrow {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| tools(ui, &mut go));
-                }
-            });
-            let mut rect = row.response.rect;
-            if narrow {
-                let second = ui.horizontal(|ui| {
-                    ui.set_height(32.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| tools(ui, &mut go));
-                });
-                rect = rect.union(second.response.rect);
-            }
-            paint_band(ui, band, rect);
-        });
-        if find {
-            let q = query.trim().to_string();
-            query.clear();
-            self.go(crate::nav::Go::StoreTab(Tab::Search), net, false);
-            if let Some(w) = self.store_win.as_mut() {
-                w.query = q.clone();
-            }
-            let _ = self.tx.send(Cmd::Store(StoreCmd::Search(q)));
-        }
-        ui.data_mut(|d| d.insert_temp(qid, query));
-        if let Some(g) = go {
-            self.go(g, net, ui.input(|i| i.modifiers.ctrl));
-        }
-    }
-
     /// The cart count on the band: the cart is loaded once when the store opens (not only on the
     /// cart page), otherwise the band showed "Cart (0)" with games in the cart.
     pub(crate) fn cart_count_tick(&mut self, net: &NetState) {
@@ -1897,7 +1116,7 @@ fn suggestion_popup(ctx: &egui::Context, field: egui::Rect, list: &[crate::store
                     }
                     let img = egui::Rect::from_min_size(r.min + egui::vec2(4.0, 4.0), egui::vec2(85.0, 32.0));
                     if !s.image.is_empty() {
-                        egui::Image::new(s.image.as_str()).paint_at(ui, img);
+                        egui::Image::new(s.image.as_str()).paint_quiet(ui, img);
                     }
                     let font = egui::FontId::proportional(13.5);
                     let name = crate::richtext::fix(ui, &s.name);
@@ -1923,8 +1142,6 @@ pub(crate) struct PageCtx<'a> {
     pub itad_edit: &'a mut String,
     pub gift_friend: &'a mut Option<(u64, String)>,
     pub friends: &'a [(u64, String)],
-    /// A bundle's or curator's page to open.
-    open: &'a mut Option<Page>,
 }
 
 /// The adult content warning in place of the page. Some(true) - show the page, Some(false) - back.
@@ -2119,57 +1336,6 @@ fn gift_block(ui: &mut egui::Ui, appid: u32, st: &store::StoreState, cmds: &mut 
     });
 }
 
-/// Other ways to buy the game, as on the Steam page: editions (packages) and bundles with their prices.
-/// A bundle opens its own page (what is in it, what you already own).
-fn purchase_options_block(ui: &mut egui::Ui, a: &StoreAppInfo, cmds: &mut Vec<Cmd>, pc: &mut PageCtx) {
-    // The first option is the game itself (the box above): show the rest.
-    let rest: Vec<_> = a.purchase_options.iter().skip(1).filter(|o| !o.name.is_empty()).collect();
-    if rest.is_empty() {
-        return;
-    }
-    ui.add_space(6.0);
-    for o in rest.into_iter().take(12) {
-        let bundle = o.kind == "bundle";
-        let bx = egui::Frame::none().fill(egui::Color32::from_rgb(38, 54, 72)).rounding(3.0).inner_margin(egui::Margin { left: 14.0, right: 10.0, top: 10.0, bottom: 10.0 });
-        bx.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    let title = if bundle { trf!("Купить набор «{}»", "Buy {} bundle", o.name) } else { trf!("Купить {}", "Buy {}", o.name) };
-                    ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &title)).font(theme::semibold(14.5)).color(egui::Color32::WHITE)).truncate());
-                    if bundle {
-                        let mut line = trf!("Игр в наборе: {}", "Games in the bundle: {}", o.included_games);
-                        if o.bundle_discount_pct > 0 {
-                            line.push_str(&trf!(" · скидка за набор {}%", " · bundle discount {}%", o.bundle_discount_pct));
-                        }
-                        ui.label(egui::RichText::new(line).size(12.0).color(theme::TEXT2));
-                        if theme::text_link(ui, tr!("Что входит в набор", "What is in the bundle")).clicked() {
-                            *pc.open = Some(Page::Offer(true, o.id));
-                        }
-                    }
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let green = (egui::Color32::from_rgb(117, 176, 34), egui::Color32::from_rgb(88, 138, 27));
-                    if o.price.is_some() && theme::action_button(ui, tr!("В корзину", "Add to Cart"), green.0, green.1, None, true).clicked() {
-                        cmds.push(Cmd::CartAdd { pkg: o.id, gift_to: None, bundle });
-                    }
-                    ui.add_space(8.0);
-                    if let Some(p) = &o.price {
-                        ui.strong(p);
-                    }
-                    if o.discount_pct > 0 {
-                        if let Some(orig) = &o.original_price {
-                            ui.label(egui::RichText::new(orig).strikethrough().color(GRAY));
-                        }
-                        ui.label(egui::RichText::new(format!("-{}%", o.discount_pct)).color(egui::Color32::BLACK).background_color(GREEN));
-                    }
-                });
-            });
-        });
-        ui.add_space(6.0);
-    }
-}
-
 /// A bundle's or package's page: art, price, the games in it (owned ones marked), "Add to cart".
 fn offer_view(ui: &mut egui::Ui, key: (bool, u32), st: &store::StoreState, owned: &HashSet<u32>, cmds: &mut Vec<Cmd>, open_page: &mut Option<u32>) -> bool {
     let mut back = false;
@@ -2234,7 +1400,7 @@ fn offer_view(ui: &mut egui::Ui, key: (bool, u32), st: &store::StoreState, owned
                     ui.painter().rect_filled(r, 2.0, theme::SELECTED());
                 }
                 if !p.art.is_empty() {
-                    egui::Image::new(p.art.as_str()).paint_at(ui, egui::Rect::from_min_size(r.min + egui::vec2(4.0, 4.0), egui::vec2(94.0, 44.0)));
+                    egui::Image::new(p.art.as_str()).paint_quiet(ui, egui::Rect::from_min_size(r.min + egui::vec2(4.0, 4.0), egui::vec2(94.0, 44.0)));
                 }
                 ui.painter().text(egui::pos2(r.left() + 108.0, r.center().y), egui::Align2::LEFT_CENTER, crate::richtext::fix(ui, &p.name), egui::FontId::proportional(14.0), egui::Color32::WHITE);
                 let mine = !p.apps.is_empty() && p.apps.iter().all(|a| owned.contains(a));
@@ -2254,25 +1420,39 @@ fn offer_view(ui: &mut egui::Ui, key: (bool, u32), st: &store::StoreState, owned
     back
 }
 
-/// One curator row: avatar, name, followers. Returns the click.
-fn curator_row(ui: &mut egui::Ui, c: &crate::storeextra::CuratorInfo, followed: bool) -> bool {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(r, 2.0, theme::SELECTED());
+/// A curator card: avatar, name, followers. Returns the click.
+fn curator_card(ui: &mut egui::Ui, w: f32, c: &crate::storeextra::CuratorInfo, followed: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 64.0), egui::Sense::click());
+    if !ui.is_rect_visible(r) {
+        return false;
     }
-    if !c.avatar.is_empty() {
-        egui::Image::new(c.avatar.as_str()).rounding(2.0).paint_at(ui, egui::Rect::from_min_size(r.min + egui::vec2(6.0, 6.0), egui::vec2(44.0, 44.0)));
+    ui.painter().rect_filled(r, 2.0, look::plate_bg(resp.hovered()));
+    let face = egui::Rect::from_min_size(r.min + egui::vec2(8.0, 8.0), egui::vec2(48.0, 48.0));
+    if c.avatar.is_empty() {
+        ui.painter().rect_filled(face, 2.0, theme::BUTTON());
+        theme::icon_person(ui.painter(), face.shrink(14.0), theme::WEAK);
+    } else {
+        egui::Image::new(c.avatar.as_str()).rounding(2.0).paint_quiet(ui, face);
     }
-    let x = r.left() + 60.0;
-    ui.painter().text(egui::pos2(x, r.top() + 10.0), egui::Align2::LEFT_TOP, crate::richtext::fix(ui, &c.name), egui::FontId::proportional(14.5), egui::Color32::WHITE);
-    let mut sub = trf!("{} подписчиков", "{} followers", crate::store::group_digits(c.followers));
+    let x = face.right() + 12.0;
+    let line = |text: String, font: egui::FontId, color: egui::Color32, y: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(r.right() - x - 8.0);
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(egui::pos2(x, y), g, color);
+    };
+    line(crate::richtext::fix(ui, &c.name), theme::semibold(14.5), egui::Color32::WHITE, r.top() + 12.0);
+    let mut sub = String::new();
+    if c.followers > 0 {
+        sub = trf!("{} подписчиков", "{} followers", crate::store::group_digits(c.followers));
+    }
     if c.reviews > 0 {
         sub.push_str(&trf!(" · обзоров: {}", " · reviews: {}", c.reviews));
     }
+    line(sub, egui::FontId::proportional(12.0), theme::WEAK, r.top() + 35.0);
     if followed {
-        sub.push_str(tr!(" · вы подписаны", " · following"));
+        theme::icon_check(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.right() - 16.0, r.top() + 16.0), egui::vec2(11.0, 11.0)), theme::PLAY_TEXT);
     }
-    ui.painter().text(egui::pos2(x, r.top() + 31.0), egui::Align2::LEFT_TOP, sub, egui::FontId::proportional(12.0), theme::TEXT2);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -2280,21 +1460,39 @@ fn curator_row(ui: &mut egui::Ui, c: &crate::storeextra::CuratorInfo, followed: 
 fn curators_view(ui: &mut egui::Ui, st: &store::StoreState) -> Option<u64> {
     let mut open = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        theme::centered(ui, 900.0, |ui| {
-            theme::caps_title(ui, tr!("Кураторы, на которых вы подписаны", "Curators you follow"), Some(st.followed_names.len()));
-            if st.followed_names.is_empty() {
-                ui.weak(tr!("Вы ни на кого не подписаны. Подписаться можно на странице куратора.", "You do not follow anyone. You can follow on a curator's page."));
-            }
-            let mut mine: Vec<(&u64, &String)> = st.followed_names.iter().collect();
-            mine.sort_by_key(|(_, n)| n.to_lowercase());
-            for (id, name) in mine {
-                let info = st.top_curators.as_ref().and_then(|r| r.as_ref().ok()).and_then(|l| l.iter().find(|c| c.id == *id).cloned());
-                let c = info.unwrap_or(crate::storeextra::CuratorInfo { id: *id, name: name.clone(), ..Default::default() });
-                if curator_row(ui, &c, true) {
-                    open = Some(*id);
+        theme::centered(ui, LIST_W, |ui| {
+            theme::page_head(ui, None, tr!("Кураторы Steam", "Steam Curators"), |_| {});
+            let mut cards = |ui: &mut egui::Ui, list: &[crate::storeextra::CuratorInfo]| {
+                let all = ui.available_width();
+                let n = ((all / 300.0).floor() as usize).clamp(1, 3);
+                let w = (all + 8.0) / n as f32 - 8.0;
+                for line in list.chunks(n) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for c in line {
+                            if curator_card(ui, w, c, st.followed.contains(&c.id) || st.followed_names.contains_key(&c.id)) {
+                                open = Some(c.id);
+                            }
+                        }
+                    });
                 }
+            };
+            let top = st.top_curators.as_ref().and_then(|r| r.as_ref().ok());
+            theme::caps_title(ui, tr!("Ваши подписки", "You follow"), Some(st.followed_names.len()));
+            if st.followed_names.is_empty() {
+                ui.label(egui::RichText::new(tr!("Вы ни на кого не подписаны. Подписаться можно на странице куратора: его советы будут видны на страницах игр.", "You do not follow anyone. Follow on a curator's page: their advice will be shown on game pages.")).color(theme::WEAK));
             }
-            ui.add_space(12.0);
+            let mut mine: Vec<crate::storeextra::CuratorInfo> = st
+                .followed_names
+                .iter()
+                .map(|(id, name)| {
+                    let info = top.and_then(|l| l.iter().find(|c| c.id == *id).cloned());
+                    info.unwrap_or(crate::storeextra::CuratorInfo { id: *id, name: name.clone(), ..Default::default() })
+                })
+                .collect();
+            mine.sort_by_key(|c| c.name.to_lowercase());
+            cards(ui, &mine);
+            ui.add_space(14.0);
             theme::caps_title(ui, tr!("Популярные кураторы", "Top curators"), None);
             match &st.top_curators {
                 None => {
@@ -2303,14 +1501,9 @@ fn curators_view(ui: &mut egui::Ui, st: &store::StoreState) -> Option<u64> {
                 Some(Err(e)) => {
                     ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
                 }
-                Some(Ok(list)) => {
-                    for c in list {
-                        if curator_row(ui, c, st.followed.contains(&c.id)) {
-                            open = Some(c.id);
-                        }
-                    }
-                }
+                Some(Ok(list)) => cards(ui, list),
             }
+            ui.add_space(14.0);
         });
     });
     open
@@ -2372,7 +1565,7 @@ fn curator_view(ui: &mut egui::Ui, id: u64, st: &store::StoreState, cmds: &mut V
                     ui.painter().rect_filled(r, 2.0, theme::SELECTED());
                 }
                 if !p.art.is_empty() {
-                    egui::Image::new(p.art.as_str()).paint_at(ui, egui::Rect::from_min_size(r.min + egui::vec2(4.0, 6.0), egui::vec2(141.0, 66.0)));
+                    egui::Image::new(p.art.as_str()).paint_quiet(ui, egui::Rect::from_min_size(r.min + egui::vec2(4.0, 6.0), egui::vec2(141.0, 66.0)));
                 }
                 let x = r.left() + 156.0;
                 let (t, col) = match p.verdict {

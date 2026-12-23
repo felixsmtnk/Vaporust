@@ -335,7 +335,7 @@ pub async fn answer(c: &SteamClient, st: &crate::net::SharedNet, call: Call) {
             rich_presence(c, &pairs).await;
             Reply::Ok
         }
-        Request::CurrentPlayers => Reply::Players { count: c.current_players(appid).await.ok().map(|n| n as i32) },
+        Request::CurrentPlayers => Reply::Players { count: c.current_players(appid).await.ok() },
         Request::GlobalPercentages => Reply::Percentages { list: global_percentages(c, appid).await },
         Request::Avatar { steam_id, size } => {
             let hash = {

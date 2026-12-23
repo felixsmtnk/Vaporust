@@ -3,6 +3,7 @@
 //! ISteamNotificationService/GetSteamNotifications with the login token, every 5 minutes.
 
 use crate::net::{Cmd, NetState};
+use crate::theme::QuietImage;
 use crate::{webapi, LauncherApp};
 use aurelia::steam_client::SteamClient;
 use eframe::egui;
@@ -17,6 +18,12 @@ pub enum Link {
     Inventory,
     /// Friends panel (requests).
     Friends,
+    Family,
+    /// Trade offers and gifts - tabs of the inventory.
+    Trades,
+    Gifts,
+    /// The store front page.
+    Front,
     None,
 }
 
@@ -29,7 +36,6 @@ pub struct Notif {
     pub title: String,
     /// The game the notification is about (the name is filled in on display).
     pub appid: Option<u32>,
-    pub count: u32,
     pub text: String,
     pub link: Link,
     /// Item from a "new item" notification: (inventory, context, item id).
@@ -64,7 +70,7 @@ pub fn parse_one(item: &serde_json::Value) -> Option<Notif> {
         .or_else(|| body.get("appids").and_then(|a| a.get(0)).and_then(|a| a.as_u64()).map(|a| a as u32).filter(|a| *a != 0));
     let count = n(&body, "count").unwrap_or(1);
     let (title, text, link): (String, String, Link) = match kind {
-        2 => (tr!("Вам прислали подарок", "You received a gift").into(), String::new(), Link::Url("https://steamcommunity.com/my/inventory/#pending_gifts".into())),
+        2 => (tr!("Вам прислали подарок", "You received a gift").into(), String::new(), Link::Gifts),
         3 => (tr!("Новый комментарий", "New comment").into(), String::new(), Link::Url(comment_url(&body))),
         4 => {
             // Item: app_id - the inventory (753 - Steam), source_appid - the game it comes from.
@@ -76,24 +82,19 @@ pub fn parse_one(item: &serde_json::Value) -> Option<Notif> {
                 read: item.get("read").and_then(|r| r.as_bool()).unwrap_or(false),
                 title: tr!("Новый предмет в инвентаре", "New item in the inventory").into(),
                 appid: src.or(appid),
-                count,
                 text: String::new(),
                 link: Link::Inventory,
                 asset: Some((appid.unwrap_or(753), n(&body, "context_id").unwrap_or(6), s(&body, "asset_id"))).filter(|a| !a.2.is_empty()),
             });
         }
         5 => (tr!("Заявка в друзья", "Friend request").into(), String::new(), Link::Friends),
-        6 => (tr!("Началась распродажа Steam", "A Steam sale started").into(), String::new(), Link::Url("https://store.steampowered.com/".into())),
+        6 => (tr!("Началась распродажа Steam", "A Steam sale started").into(), String::new(), Link::Front),
         7 => (tr!("Доступна предзагрузка", "Preload available").into(), String::new(), appid.map(Link::Store).unwrap_or(Link::None)),
         8 => {
-            let title = if count > 1 {
-                trf!("Скидки на игры из списка желаемого: {count}", "Discounts on wishlist games: {count}")
-            } else {
-                tr!("Скидка на игру из списка желаемого", "A discount on a wishlist game").to_string()
-            };
-            (title, String::new(), if count > 1 { Link::Wishlist } else { appid.map(Link::Store).unwrap_or(Link::Wishlist) })
+            let more = if count > 1 { trf!("и еще {} со скидкой", "and {} more on sale", count - 1) } else { String::new() };
+            (tr!("Скидка в желаемом", "Wishlist sale").into(), more, if count > 1 { Link::Wishlist } else { appid.map(Link::Store).unwrap_or(Link::Wishlist) })
         }
-        9 => (tr!("Предложение обмена", "Trade offer").into(), String::new(), Link::Url("https://steamcommunity.com/my/tradeoffers/".into())),
+        9 => (tr!("Предложение обмена", "Trade offer").into(), String::new(), Link::Trades),
         10 => {
             let t = s(&body, "title");
             let url = s(&body, "url");
@@ -106,8 +107,8 @@ pub fn parse_one(item: &serde_json::Value) -> Option<Notif> {
         12 => (tr!("Ваш ход в игре", "Your turn in a game").into(), String::new(), appid.map(Link::Store).unwrap_or(Link::None)),
         13 => return None, // messages - in the Vaporust chat
         14 => (tr!("Сообщение модератора", "Moderator message").into(), crate::store::plain_text(&s(&body, "body")), Link::None),
-        16 => (tr!("Приглашение в семью Steam", "Steam Family invitation").into(), String::new(), Link::Url("https://store.steampowered.com/account/familymanagement".into())),
-        17 | 19 => (tr!("Запрос покупки в семье", "Family purchase request").into(), String::new(), Link::Url("https://store.steampowered.com/account/familymanagement".into())),
+        16 => (tr!("Приглашение в семью Steam", "Steam Family invitation").into(), String::new(), Link::Family),
+        17 | 19 => (tr!("Запрос покупки в семье", "Family purchase request").into(), String::new(), Link::Family),
         22 => (tr!("Запрошенная игра добавлена", "The requested game was added").into(), String::new(), appid.map(Link::Store).unwrap_or(Link::None)),
         26 => (tr!("Нужно подтверждение в мобильном приложении", "Confirmation needed in the mobile app").into(), String::new(), Link::None),
         27 => (tr!("Событие в игре", "In-game event").into(), String::new(), appid.map(Link::Store).unwrap_or(Link::None)),
@@ -121,7 +122,6 @@ pub fn parse_one(item: &serde_json::Value) -> Option<Notif> {
         read: item.get("read").and_then(|r| r.as_bool()).unwrap_or(false),
         title,
         appid,
-        count,
         text,
         link,
         asset: None,
@@ -164,6 +164,71 @@ pub async fn mark_all_read(client: &SteamClient) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// Set by the section tour: draw the panel open.
+pub static TOUR_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+const PANEL: f32 = 296.0;
+
+/// One notification as in the Steam panel: the picture, what it is and when, the game in bold, the text,
+/// a dot when it is not read yet. True - clicked.
+fn notif_row(ui: &mut egui::Ui, n: &Notif, game: &str, item: Option<&String>, icon_of: crate::covers::Cover) -> bool {
+    use crate::theme::{self, semibold};
+    // As in Steam: a square game icon on the left, the text next to it.
+    let pic = egui::vec2(42.0, 42.0);
+    let left = 10.0 + pic.x + 10.0;
+    let room = PANEL - left - 22.0;
+    let lay = |t: &str, f: egui::FontId, c: egui::Color32, rows: usize| {
+        let mut j = egui::text::LayoutJob::simple(crate::richtext::fix(ui, t), f, c, room);
+        j.wrap.max_rows = rows;
+        ui.painter().layout_job(j)
+    };
+    // Without a game the kind itself is the bold line.
+    let (small, bold) = if game.is_empty() { ("", n.title.as_str()) } else { (n.title.as_str(), game) };
+    let when = crate::comments::short_day(n.time);
+    let small = if small.is_empty() { when } else { format!("{small} · {when}") };
+    let small = lay(&small, egui::FontId::proportional(11.5), theme::WEAK, 2);
+    let bold = lay(bold, semibold(13.5), if n.read { theme::TEXT } else { egui::Color32::WHITE }, 2);
+    let text = (!n.text.is_empty()).then(|| lay(&crate::util::excerpt(&n.text.replace('\n', " "), 200), egui::FontId::proportional(12.0), theme::TEXT2, 3));
+    let h = (small.size().y + bold.size().y + text.as_ref().map_or(0.0, |t| t.size().y + 2.0) + 3.0).max(pic.y) + 20.0;
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(PANEL, h), egui::Sense::click());
+    if ui.is_rect_visible(r) {
+        let p = ui.painter();
+        if resp.hovered() {
+            p.rect_filled(r, 0.0, theme::BUTTON());
+        } else if !n.read {
+            p.rect_filled(r, 0.0, theme::CARD());
+        }
+        p.hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(70)));
+        let pr = egui::Rect::from_min_size(r.min + egui::vec2(10.0, 10.0), pic);
+        p.rect_filled(pr, 2.0, egui::Color32::from_black_alpha(80));
+        let icon: theme::Icon = match n.kind {
+            2 => theme::icon_box,
+            3 => theme::icon_chat,
+            5 | 16 | 17 | 19 => theme::icon_friends,
+            6 | 8 => theme::icon_tag,
+            9 => theme::icon_box,
+            _ => theme::icon_bell,
+        };
+        if let Some(u) = item {
+            egui::Image::new(u.as_str()).paint_quiet(ui, pr);
+        } else if let crate::covers::Cover::Ready(t) = icon_of {
+            p.image(t.id(), pr, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        } else {
+            icon(p, egui::Rect::from_center_size(pr.center(), egui::vec2(20.0, 20.0)), theme::WEAK);
+        }
+        let mut y = r.top() + 9.0;
+        for g in [Some(small), Some(bold), text].into_iter().flatten() {
+            let gh = g.size().y;
+            p.galley(egui::pos2(r.left() + left, y), g, theme::TEXT);
+            y += gh + 1.5;
+        }
+        if !n.read {
+            p.circle_filled(egui::pos2(r.right() - 11.0, r.center().y), 3.5, theme::PLAY_TEXT);
+        }
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
 impl LauncherApp {
     /// Every 5 minutes (and right after login) - Steam notifications; a popup about new unread ones.
     pub(crate) fn steam_notifs_tick(&mut self, net: &NetState) {
@@ -193,24 +258,61 @@ impl LauncherApp {
         }
     }
 
+    /// The name of the game the notification is about (empty - there is none or it is about several).
+    fn notif_game(&self, n: &Notif, net: &NetState) -> String {
+        let Some(a) = n.appid else { return String::new() };
+        let mine = self.games.iter().find(|g| g.appid == a).map(|g| g.name.clone());
+        mine.or_else(|| net.owned.iter().find(|g| g.app_id == a).map(|g| g.name.clone())).or_else(|| net.app_names.get(&a).cloned()).unwrap_or_default()
+    }
+
     /// Title with the game name.
     fn notif_title(&self, n: &Notif, net: &NetState) -> String {
-        match n.appid {
-            Some(a) if n.count <= 1 || n.kind != 8 => {
-                let name = self
-                    .games
-                    .iter()
-                    .find(|g| g.appid == a)
-                    .map(|g| g.name.clone())
-                    .or_else(|| net.owned.iter().find(|g| g.app_id == a).map(|g| g.name.clone()))
-                    .or_else(|| net.app_names.get(&a).cloned());
-                match name {
-                    Some(name) => format!("{}: {name}", n.title),
-                    None => n.title.clone(),
+        match self.notif_game(n, net) {
+            g if g.is_empty() => n.title.clone(),
+            g => format!("{}: {g}", n.title),
+        }
+    }
+
+    /// What the bell opens.
+    fn notifs_panel(&self, ui: &mut egui::Ui, ns: &Notifs, net: &NetState, go: &mut Option<Link>, mark: &mut bool) {
+        ui.set_min_width(PANEL);
+        ui.set_max_width(PANEL);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // The title and "Mark all read", then a strip about friend requests, as in Steam.
+        ui.horizontal(|ui| {
+            ui.set_height(38.0);
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new(tr!("Уведомления", "Notifications")).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
+            if ns.unread > 0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(12.0);
+                    *mark = crate::theme::text_link(ui, tr!("Прочитать все", "Mark all read")).clicked();
+                });
+            }
+        });
+        let requests = net.roster.read().unwrap().values().filter(|f| f.relationship == 2 && (f.steam_id >> 52) & 0xF == 1).count();
+        if requests > 0 {
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(PANEL, 34.0), egui::Sense::click());
+            ui.painter().rect_filled(r, 0.0, if resp.hovered() { egui::Color32::from_rgb(42, 82, 118) } else { egui::Color32::from_rgb(33, 64, 94) });
+            crate::theme::icon_person(ui.painter(), egui::Rect::from_center_size(r.left_center() + egui::vec2(24.0, 0.0), egui::vec2(16.0, 16.0)), egui::Color32::WHITE);
+            ui.painter().text(r.left_center() + egui::vec2(44.0, 0.0), egui::Align2::LEFT_CENTER, trf!("Заявки в друзья: {requests}", "Friend requests: {requests}"), egui::FontId::proportional(13.0), egui::Color32::WHITE);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                *go = Some(Link::Friends);
+            }
+        }
+        if ns.list.is_empty() {
+            crate::theme::empty(ui, crate::theme::icon_bell, tr!("Уведомлений нет", "No notifications"), "");
+        }
+        let h = (ui.ctx().screen_rect().height() * 0.72).clamp(260.0, 560.0);
+        egui::ScrollArea::vertical().max_height(h).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for n in ns.list.iter().take(40) {
+                let icon = n.appid.map_or(crate::covers::Cover::Missing, |a| self.covers.icon(a));
+                if notif_row(ui, n, &self.notif_game(n, net), n.asset.as_ref().and_then(|a| net.notif_icons.get(&a.2)), icon) {
+                    *go = Some(n.link.clone());
                 }
             }
-            _ => n.title.clone(),
-        }
+        });
     }
 
     /// The "Notifications (N)" button in the top bar with the list.
@@ -245,105 +347,54 @@ impl LauncherApp {
         // The bell, as in Steam: the unread count in a red circle.
         // A cell like the window buttons next to it (46x34), a thin line, highlight on hover.
         let bell = egui::Button::new("").frame(false).min_size(egui::vec2(36.0, 28.0));
-        let bell_resp = egui::menu::menu_custom_button(ui, bell, |ui| {
-            ui.set_min_width(340.0);
-            ui.horizontal(|ui| {
-                crate::theme::caps_title(ui, tr!("Уведомления", "Notifications"), None);
-                if ns.unread > 0 && ui.small_button(tr!("Прочитать все", "Mark all read")).clicked() {
-                    mark = true;
-                }
-            });
-            ui.separator();
-            if ns.list.is_empty() {
-                ui.weak(tr!("Уведомлений нет.", "No notifications."));
-            }
-            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                for n in ns.list.iter().take(40) {
-                    let title = self.notif_title(n, net);
-                    let text = if n.read { egui::RichText::new(&title) } else { egui::RichText::new(&title).strong() };
-                    // As in Steam: an image on the left (of the game the notification is about), text on the right.
-                    // As in Steam: unread notifications on a blue backing.
-                    let bg = ui.painter().add(egui::Shape::Noop);
-                    let row = ui.horizontal(|ui| {
-                        let size = egui::vec2(86.0, 40.0);
-                        // A new item - its image from the inventory (on a dark backing).
-                        let mut item_drawn = false;
-                        if let Some(icon) = n.asset.as_ref().and_then(|a| net.notif_icons.get(&a.2)) {
-                            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 3.0, crate::theme::CARD());
-                            let sq = egui::Rect::from_center_size(rect.center(), egui::vec2(38.0, 38.0));
-                            egui::Image::new(icon.as_str()).paint_at(ui, sq);
-                            item_drawn = true;
-                        }
-                        // No image (for Steam service apps, e.g. sales) - a caption instead of
-                        // an error icon.
-                        let img = n.appid.filter(|_| !item_drawn).map(|a| {
-                            egui::Image::new(format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{a}/header.jpg"))
-                                .fit_to_exact_size(size)
-                                .rounding(3.0)
-                        });
-                        let failed = img.as_ref().is_some_and(|i| i.load_for_size(ui.ctx(), size).is_err());
-                        match img.filter(|_| !failed) {
-                            Some(img) => {
-                                ui.add(img);
-                            }
-                            None if item_drawn => {}
-                            None => {
-                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                ui.painter().rect_filled(rect, 3.0, crate::theme::CARD());
-                                let mark = match n.kind {
-                                    2 => tr!("подарок", "gift"),
-                                    3 => tr!("комментарий", "comment"),
-                                    5 => tr!("друг", "friend"),
-                                    9 => tr!("обмен", "trade"),
-                                    _ => "Steam",
-                                };
-                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, mark, egui::FontId::proportional(11.0), crate::theme::WEAK);
-                            }
-                        }
-                        ui.vertical(|ui| {
-                            ui.set_max_width(250.0);
-                            ui.add(egui::Label::new(text).wrap());
-                            if !n.text.is_empty() {
-                                ui.add(egui::Label::new(egui::RichText::new(n.text.chars().take(200).collect::<String>()).weak().small()).wrap());
-                            }
-                            ui.label(egui::RichText::new(crate::socialwin::fmt_date(n.time)).size(11.0).color(crate::theme::DIM));
-                        });
-                    });
-                    let resp = ui.interact(row.response.rect, ui.id().with(("notif", &n.id)), egui::Sense::click());
-                    let fill = match (n.read, resp.hovered()) {
-                        (false, false) => egui::Color32::from_rgb(33, 52, 74),
-                        (false, true) => egui::Color32::from_rgb(42, 66, 94),
-                        (true, true) => crate::theme::BUTTON(),
-                        (true, false) => egui::Color32::TRANSPARENT,
-                    };
-                    ui.painter().set(bg, egui::Shape::rect_filled(row.response.rect.expand(3.0), 2.0, fill));
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        go = Some(n.link.clone());
-                        ui.close_menu();
-                    }
-                    ui.add_space(6.0);
-                }
-            });
-        });
-        if bell_resp.inner.is_some() {
-            crate::nav::MENU_OPEN.with(|m| m.set(true));
+        let bell_resp = ui.add(bell);
+        let r = bell_resp.rect;
+        let id = egui::Id::new("notifs_panel");
+        if bell_resp.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(id));
         }
-        let r = bell_resp.response.rect;
-        if bell_resp.response.hovered() {
+        // The section tour cannot click: the panel is drawn open.
+        let tour = TOUR_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+        let open = tour || ui.memory(|m| m.is_popup_open(id));
+        if open {
+            crate::nav::MENU_OPEN.with(|m| m.set(true));
+            // As in Steam: the panel hangs under the bell, its right side in line with it - a menu of egui
+            // grows to the right and ended up against the window edge.
+            let area = egui::Area::new(id)
+                .kind(egui::UiKind::Popup)
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::RIGHT_TOP)
+                .fixed_pos(r.right_bottom() + egui::vec2(0.0, 1.0))
+                .show(ui.ctx(), |ui| {
+                    let frame = egui::Frame::popup(ui.style()).fill(crate::theme::MENU()).inner_margin(egui::Margin::ZERO);
+                    frame.show(ui, |ui| self.notifs_panel(ui, ns, net, &mut go, &mut mark));
+                })
+                .response;
+            let away = area.clicked_elsewhere() && bell_resp.clicked_elsewhere();
+            if !tour && (go.is_some() || away || ui.input(|i| i.key_pressed(egui::Key::Escape))) {
+                ui.memory_mut(|m| m.close_popup());
+            }
+        }
+        if bell_resp.hovered() || open {
             ui.painter().rect_filled(r, 0.0, ui.visuals().widgets.hovered.weak_bg_fill);
         }
         draw_bell(ui.painter(), r, ui.visuals().text_color(), ns.unread);
-        bell_resp.response.on_hover_text(label);
+        if !open {
+            bell_resp.on_hover_text(label);
+        }
         if mark {
             let _ = self.tx.send(Cmd::SteamNotifsRead);
         }
         match go {
-            Some(Link::Url(u)) => crate::util::open_url(ui.ctx(), u),
+            Some(Link::Url(u)) => self.open_link(ui.ctx(), &u),
             Some(Link::Store(a)) => self.open_store(Some(a), false),
             Some(Link::Wishlist) => self.open_wishlist(),
             Some(Link::Inventory) => self.open_inventory(false),
-            Some(Link::Friends) => self.show_friends = true,
+            Some(Link::Friends) => self.open_friends_page(1),
+            Some(Link::Family) => self.open_family(),
+            Some(Link::Trades) => self.open_inventory_tab(3),
+            Some(Link::Gifts) => self.open_inventory_tab(4),
+            Some(Link::Front) => self.open_store(None, false),
             _ => {}
         }
     }

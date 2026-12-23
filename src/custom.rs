@@ -265,10 +265,7 @@ impl LauncherApp {
         let steam_open = self.steam_running();
         let mut keep = !crate::theme::esc(ctx); // Esc - cancel
         let title = if e.id.is_some() { tr!("Сторонняя игра", "Non-Steam game") } else { tr!("Добавить стороннюю игру", "Add a non-Steam game") };
-        egui::Window::new(title)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(title, 440.0)
             .show(ctx, |ui| {
                 ui.weak(tr!("Любая программа или игра не из Steam. Она появится в библиотеке Vaporust и будет запускаться напрямую.", "Any program or game not from Steam. It appears in the Vaporust library and is launched directly."));
                 ui.add_space(6.0);
@@ -302,7 +299,7 @@ impl LauncherApp {
                 }
                 ui.add_space(6.0);
                 let ok = !e.name.trim().is_empty() && std::path::Path::new(e.exe.trim()).exists();
-                ui.horizontal(|ui| {
+                crate::theme::dialog_buttons(ui, |ui| {
                     if ui.add_enabled(ok, egui::Button::new(if e.id.is_some() { tr!("Сохранить", "Save") } else { tr!("Добавить", "Add") })).clicked() {
                         let (name, exe, args) = (e.name.trim().to_string(), e.exe.trim().to_string(), e.args.trim().to_string());
                         match e.id.and_then(|id| self.settings.custom_games.iter_mut().find(|g| g.id == id)) {

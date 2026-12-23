@@ -160,15 +160,12 @@ impl LauncherApp {
     pub(crate) fn note_dialog(&mut self, ctx: &egui::Context) {
         let Some((appid, name, mut text)) = self.note_edit.take() else { return };
         let mut keep = !crate::theme::esc(ctx); // Esc - cancel
-        egui::Window::new(trf!("Заметка: {name}", "Note: {name}"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(trf!("Заметка: {name}", "Note: {name}"), 440.0)
             .show(ctx, |ui| {
                 ui.weak(tr!("Видна только вам: например, где вы остановились или настройки. Хранится открытым текстом в файле настроек - не пишите сюда пароли.", "Only you see it: for example where you stopped or settings. Kept as plain text in the settings file - do not put passwords here."));
                 ui.add(egui::TextEdit::multiline(&mut text).desired_rows(4).desired_width(360.0));
-                ui.horizontal(|ui| {
-                    if ui.button(tr!("Сохранить", "Save")).clicked() {
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if crate::theme::accent_button(ui, tr!("Сохранить", "Save")).clicked() {
                         if text.trim().is_empty() {
                             self.settings.game_notes.remove(&appid);
                         } else {
@@ -193,10 +190,7 @@ impl LauncherApp {
         let Some((appid, name)) = self.art_edit.clone() else { return };
         let mut keep = !crate::theme::esc(ctx);
         let mut changed = false;
-        egui::Window::new(trf!("Свои картинки: {name}", "Custom artwork: {name}"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(trf!("Свои картинки: {name}", "Custom artwork: {name}"), 440.0)
             .show(ctx, |ui| {
                 ui.weak(tr!(
                     "Файлы PNG, JPG или WEBP с вашего компьютера. Картинки, заданные в самом Steam, тоже подхватываются.",

@@ -1,8 +1,8 @@
 //! "Experimental features": actions that are barely tested live or visible to other
 //! people (selling and trades, version pinning and rollback, comments, votes, awards, groups,
 //! blocking, profile editing, badge crafting). Off by default; enabled in
-//! "Settings -> Account". Without the switch their buttons are disabled, and the network thread
-//! refuses to run them just in case.
+//! "Settings -> Experimental" or by the question asked on the first click. The network thread
+//! refuses to run them without the switch.
 
 use crate::net::Cmd;
 use eframe::egui;
@@ -20,23 +20,77 @@ pub fn set(v: bool) {
 
 #[allow(non_snake_case)]
 pub fn HINT() -> &'static str {
-    tr!("Экспериментальная функция. Включить: «Настройки -> Аккаунт -> Экспериментальные функции»", "Experimental feature. Turn on: \"Settings -> Account -> Experimental features\"")
+    tr!("Экспериментальная функция: перед первым использованием спросим, включить ли такие функции", "An experimental feature: before the first use you are asked whether to turn such features on")
 }
 
-/// Button of an experimental action: disabled without the switch, with a hint why.
+/// What the user clicked while experimental features are off: the question window shows it.
+static ASK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Button of an experimental action. It looks like any other button; with the switch off a click
+/// asks whether to turn experimental features on and does nothing else.
 pub fn button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
-    ui.add_enabled(on(), egui::Button::new(text)).on_disabled_hover_text(HINT())
+    gate(ui, text.into(), false)
 }
 
 pub fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
-    ui.add_enabled(on(), egui::Button::new(text).small()).on_disabled_hover_text(HINT())
+    gate(ui, text.into(), true)
 }
 
-/// Explanation instead of a whole block of actions.
+/// Asks to turn the features on for an action that is not one of our buttons (a menu item).
+pub fn ask(name: &str) {
+    *ASK.lock().unwrap() = Some(name.to_string());
+}
+
+fn gate(ui: &mut egui::Ui, text: egui::WidgetText, small: bool) -> egui::Response {
+    let name = text.text().to_string();
+    let b = egui::Button::new(text);
+    let mut r = ui.add(if small { b.small() } else { b });
+    if !on() {
+        if r.clicked() {
+            *ASK.lock().unwrap() = Some(name);
+            ui.close_menu();
+            r.clicked = false;
+            r.fake_primary_click = false;
+        }
+        r = r.on_hover_text(HINT());
+    }
+    r
+}
+
+/// The question after a click on an experimental action. True - turn the features on.
+pub fn ask_window(ctx: &egui::Context) -> bool {
+    let Some(name) = ASK.lock().unwrap().clone() else { return false };
+    let mut yes = false;
+    let mut close = crate::theme::esc(ctx);
+    crate::theme::dialog(ctx, "exp_ask", tr!("Экспериментальная функция", "Experimental feature"), 430.0, |ui| {
+        ui.label(egui::RichText::new(name).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
+        ui.add_space(4.0);
+        ui.label(tr!("Такие действия мало проверены, а многие видны другим людям или тратят деньги и предметы: продажа и обмены, комментарии, оценки, награды, правка профиля.", "Such actions are little tested, and many are visible to other people or spend money and items: selling and trades, comments, ratings, awards, profile editing."));
+        ui.weak(tr!("Выключить их можно в «Настройки -> Эксперименты».", "They can be turned off in \"Settings -> Experimental\"."));
+        crate::theme::dialog_buttons(ui, |ui| {
+            if crate::theme::accent_button(ui, tr!("Включить", "Turn on")).clicked() {
+                yes = true;
+                close = true;
+            }
+            if ui.button(tr!("Отмена", "Cancel")).clicked() {
+                close = true;
+            }
+        });
+    });
+    if close {
+        *ASK.lock().unwrap() = None;
+    }
+    yes
+}
+
+/// Explanation instead of a whole block of actions, with the button that turns them on.
 pub fn note(ui: &mut egui::Ui, what: &str) {
-    ui.weak(trf!(
-        "{what} - экспериментальная функция, сейчас выключена. Включить: «Настройки -> Аккаунт -> Экспериментальные функции».", "{what} is an experimental feature and is turned off now. Turn on: \"Settings -> Account -> Experimental features\"."
-    ));
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(trf!("{what} - экспериментальная функция, сейчас выключена.", "{what} is an experimental feature and is turned off now."));
+        if ui.button(tr!("Включить...", "Turn on...")).clicked() {
+            *ASK.lock().unwrap() = Some(what.to_string());
+        }
+    });
 }
 
 /// Commands the network thread runs only with the switch on.
@@ -50,9 +104,8 @@ pub fn guarded(cmd: &Cmd) -> bool {
     matches!(
         cmd,
         Cmd::GroupMembership { .. }
-            | Cmd::PostComment { .. }
-            | Cmd::DeleteComment { .. }
-            | Cmd::ShotComment { .. }
+            | Cmd::ThreadPost { .. }
+            | Cmd::ThreadDelete { .. }
             | Cmd::ShotVote { .. }
             | Cmd::CommReply { .. }
             | Cmd::CreateTopic { .. }
@@ -61,6 +114,8 @@ pub fn guarded(cmd: &Cmd) -> bool {
             | Cmd::WishlistReorder(_)
             | Cmd::FamilyInvite { .. }
             | Cmd::FamilyCancel { .. }
+            | Cmd::FamilyCreate(_)
+            | Cmd::LookSet(_)
             | Cmd::WsVote { .. }
             | Cmd::WsFavorite { .. }
             | Cmd::Downgrade { .. }

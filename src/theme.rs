@@ -260,42 +260,65 @@ pub fn icon_friends(p: &egui::Painter, r: egui::Rect, c: Color32) {
     p.line_segment([m + egui::vec2(5.0, 0.6), m + egui::vec2(7.6, 3.6)], s);
 }
 
-/// A button of the bottom bar ("+ Add a game", "Downloads", "Friends and chat"): no frame at rest,
-/// on hover the background and the text light up smoothly; `active` keeps it lit (the open
-/// section). An optional icon on the left or on the right of the text. All three look alike.
-pub fn bar_button(ui: &mut egui::Ui, text: &str, left: Option<Icon>, right: Option<Icon>, active: bool) -> egui::Response {
-    let font = egui::FontId::proportional(12.5);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, Color32::WHITE);
-    let icon = 14.0;
-    let gap = 7.0;
-    let pad = egui::vec2(12.0, 5.0);
-    let mut w = galley.size().x + pad.x * 2.0;
-    if left.is_some() {
-        w += icon + gap;
-    }
-    if right.is_some() {
-        w += icon + gap;
-    }
-    let h = (galley.size().y + pad.y * 2.0).max(24.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || active, 0.12);
-    // As in Steam: no plate at rest, a faint one on hover; the open section keeps white text.
-    let fill = lerp_color(Color32::TRANSPARENT, Color32::from_rgba_unmultiplied(61, 68, 80, 150), if active { t.max(0.5) } else { t });
-    let color = if active { Color32::WHITE } else { lerp_color(TEXT2, Color32::WHITE, t) };
-    ui.painter().rect_filled(rect, 2.0, fill);
-    let mut x = rect.left() + pad.x;
-    let cy = rect.center().y;
-    if let Some(f) = left {
-        f(ui.painter(), egui::Rect::from_center_size(egui::pos2(x + icon / 2.0, cy), egui::vec2(icon, icon)), color);
-        x += icon + gap;
-    }
-    ui.painter().galley_with_override_text_color(egui::pos2(x, cy - galley.size().y / 2.0), galley.clone(), color);
-    x += galley.size().x + gap;
-    if let Some(f) = right {
-        f(ui.painter(), egui::Rect::from_center_size(egui::pos2(x + icon / 2.0, cy), egui::vec2(icon, icon)), color);
-    }
+/// A button of the bottom bar ("Add a Game", "Manage Downloads", "Friends & Chat"), as in Steam: a gray
+/// icon and text the full height of the bar, no plate; under the mouse and while `lit` it turns white.
+/// `side` - where on the bar it stands: at the left edge, in the middle or at the right edge (there the
+/// icon goes after the text). All three share one line, whatever their text is.
+pub fn bar_button(ui: &mut egui::Ui, bar: egui::Rect, side: egui::Align, text: &str, icon: Icon, lit: bool) -> egui::Response {
+    const ICON: f32 = 15.0;
+    const GAP: f32 = 8.0;
+    const PAD: f32 = 14.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(12.5), Color32::PLACEHOLDER);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((bar.width() * 0.4).max(60.0));
+    let g = ui.painter().layout_job(job);
+    let w = PAD * 2.0 + ICON + GAP + g.size().x;
+    let (left, key) = match side {
+        egui::Align::Min => (bar.left(), 0u8),
+        egui::Align::Center => (bar.center().x - w / 2.0, 1),
+        egui::Align::Max => (bar.right() - w, 2),
+    };
+    let rect = egui::Rect::from_min_size(egui::pos2(left.round(), bar.top()), egui::vec2(w, bar.height()));
+    let resp = ui.interact(rect, ui.id().with(("bar_button", key)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let color = lerp_color(if lit { TEXT } else { WEAK }, Color32::WHITE, t);
+    let cy = rect.center().y.round();
+    let (icon_x, text_x) = if key == 2 { (rect.right() - PAD - ICON, rect.left() + PAD) } else { (rect.left() + PAD, rect.left() + PAD + ICON + GAP) };
+    icon(ui.painter(), egui::Rect::from_min_size(egui::pos2(icon_x, cy - ICON / 2.0), egui::vec2(ICON, ICON)), color);
+    ui.painter().galley(egui::pos2(text_x, cy - g.size().y / 2.0), g, color);
     resp
+}
+
+/// The icons of the bottom bar, as in Steam: a filled square with a dark sign inside.
+pub fn icon_add_box(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    p.rect_filled(r, 2.0, c);
+    let s = egui::Stroke::new(2.0_f32, TOP());
+    let m = r.center();
+    p.line_segment([m - egui::vec2(3.5, 0.0), m + egui::vec2(3.5, 0.0)], s);
+    p.line_segment([m - egui::vec2(0.0, 3.5), m + egui::vec2(0.0, 3.5)], s);
+}
+
+/// A square: "STOP".
+pub fn icon_stop(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    p.rect_filled(r.shrink(0.5), 1.0, c);
+}
+
+pub fn icon_download_box(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    p.rect_filled(r, 2.0, c);
+    let s = egui::Stroke::new(1.6_f32, TOP());
+    let m = r.center();
+    p.line_segment([m + egui::vec2(0.0, -4.5), m + egui::vec2(0.0, 1.0)], s);
+    p.line_segment([m + egui::vec2(-2.8, -1.4), m + egui::vec2(0.0, 1.4)], s);
+    p.line_segment([m + egui::vec2(2.8, -1.4), m + egui::vec2(0.0, 1.4)], s);
+    p.line_segment([m + egui::vec2(-4.2, 4.2), m + egui::vec2(4.2, 4.2)], s);
+}
+
+pub fn icon_friends_box(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    p.rect_filled(r, 2.0, c);
+    for (x, k) in [(-2.9_f32, 0.9_f32), (2.9, 0.9)] {
+        let m = r.center() + egui::vec2(x, 0.0);
+        p.circle_filled(m + egui::vec2(0.0, -2.2), 1.9 * k, TOP());
+        p.rect_filled(egui::Rect::from_min_max(m + egui::vec2(-2.4, 0.8), m + egui::vec2(2.4, 4.4)), egui::Rounding { nw: 2.0, ne: 2.0, sw: 0.0, se: 0.0 }, TOP());
+    }
 }
 
 /// Mix two colors: t = 0 - `a`, 1 - `b`.
@@ -458,6 +481,21 @@ pub fn vgradient_rect(p: &egui::Painter, rect: egui::Rect, top: Color32, bottom:
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     p.add(egui::Shape::mesh(mesh));
+}
+
+/// "Pause": two bars.
+pub fn icon_pause(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, w, h) = (r.center(), r.width() * 0.13, r.height() * 0.42);
+    for x in [-r.width() * 0.24, r.width() * 0.24] {
+        p.rect_filled(egui::Rect::from_center_size(m + egui::vec2(x, 0.0), egui::vec2(w * 2.0, h * 2.0)), 0.0, c);
+    }
+}
+
+/// A cross: remove, stop.
+pub fn icon_cross(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let s = egui::Stroke::new(1.6_f32, c);
+    p.line_segment([r.left_top(), r.right_bottom()], s);
+    p.line_segment([r.right_top(), r.left_bottom()], s);
 }
 
 /// "Play" triangle.
@@ -707,12 +745,34 @@ pub fn game_pic(ui: &egui::Ui, rect: egui::Rect, url: &str, name: &str) {
     }
 }
 
+/// In a wrapped row: go to the next line if a widget of this width does not fit (a drop-down list
+/// does not wrap by itself and makes the page wider than the window).
+pub fn wrap_for(ui: &mut egui::Ui, width: f32) {
+    if ui.available_size_before_wrap().x < width {
+        ui.end_row();
+    }
+}
+
 /// A small tag plate (not clickable).
 pub fn plate(ui: &mut egui::Ui, text: &str) {
     let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(11.5), TEXT2);
     let (r, _) = ui.allocate_exact_size(g.size() + egui::vec2(14.0, 6.0), egui::Sense::hover());
     ui.painter().rect_filled(r, 2.0, CARD());
     ui.painter().galley(r.center() - g.size() / 2.0, g, TEXT2);
+}
+
+/// Draw a picture that may be missing: egui paints a red sign over the page when a download fails,
+/// here the backing simply stays.
+pub trait QuietImage {
+    fn paint_quiet(&self, ui: &egui::Ui, rect: egui::Rect);
+}
+
+impl QuietImage for egui::Image<'_> {
+    fn paint_quiet(&self, ui: &egui::Ui, rect: egui::Rect) {
+        if self.load_for_size(ui.ctx(), rect.size()).is_ok() {
+            self.paint_at(ui, rect);
+        }
+    }
 }
 
 /// The same as a widget of its own: a clickable game picture.
@@ -737,6 +797,58 @@ pub fn block<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
+/// Page numbers, as in Steam: "< 1 2 3 4 5 6 ... 11 >". `current` counts from 0; returns the chosen page.
+pub fn pager(ui: &mut egui::Ui, side: egui::Align, current: u32, pages: u32) -> Option<u32> {
+    if pages <= 1 {
+        return None;
+    }
+    // The first page, the last one and five around the current (the first six near the beginning).
+    let (from, to) = if current < 5 { (0, 6.min(pages)) } else { (current - 2, (current + 3).min(pages)) };
+    let mut list: Vec<(String, Option<u32>)> = vec![("<".into(), current.checked_sub(1))];
+    if from > 0 {
+        list.push(("1".into(), Some(0)));
+        list.push(("...".into(), None));
+    }
+    list.extend((from..to).map(|n| ((n + 1).to_string(), Some(n))));
+    if to < pages {
+        if to + 1 < pages {
+            list.push(("...".into(), None));
+        }
+        list.push((pages.to_string(), Some(pages - 1)));
+    }
+    list.push((">".into(), Some(current + 1).filter(|n| *n < pages)));
+    let font = egui::FontId::proportional(13.0);
+    let cells: Vec<_> = list.into_iter().map(|(t, n)| (ui.painter().layout_no_wrap(t, font.clone(), Color32::PLACEHOLDER), n)).collect();
+    let width = |g: &std::sync::Arc<egui::Galley>| (g.size().x + 10.0).max(20.0);
+    let total: f32 = cells.iter().map(|c| width(&c.0)).sum();
+    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
+    let mut x = match side {
+        egui::Align::Min => row.left(),
+        egui::Align::Center => row.center().x - total / 2.0,
+        egui::Align::Max => row.right() - total,
+    }
+    .max(row.left());
+    let mut out = None;
+    for (i, (g, n)) in cells.into_iter().enumerate() {
+        let r = egui::Rect::from_min_size(egui::pos2(x, row.top()), egui::vec2(width(&g), row.height()));
+        x = r.right();
+        let here = n == Some(current);
+        let mut c = if here { Color32::WHITE } else if n.is_some() { TEXT2 } else { DIM };
+        if let Some(n) = n.filter(|_| !here) {
+            let resp = ui.interact(r, ui.id().with(("pager", row.top() as i32, i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().rect_filled(r.shrink(1.0), 2.0, BUTTON());
+                c = Color32::WHITE;
+            }
+            if resp.clicked() {
+                out = Some(n);
+            }
+        }
+        ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, c);
+    }
+    out
+}
+
 /// A plain text link (Steam's "Remove", "View all"): grey, white and underlined on hover.
 pub fn text_link(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.5), WEAK);
@@ -758,4 +870,533 @@ pub fn buy_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 /// Esc was pressed this frame: dialogs close on it, as "Cancel".
 pub fn esc(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.key_pressed(egui::Key::Escape))
+}
+
+// ---------- Menus (as in the Steam client) ----------
+
+/// Steam menus light up the item under the mouse: a pale plate and dark text.
+pub const MENU_HOVER: Color32 = Color32::from_rgb(220, 222, 223);
+pub const MENU_HOVER_TEXT: Color32 = Color32::from_rgb(45, 51, 61);
+
+/// The look of a menu: 26 px rows without gaps, the item under the mouse is a pale plate with dark
+/// text. Called first thing in every menu, so plain `ui.button` items look the same everywhere.
+pub fn menu_style(ui: &mut egui::Ui) {
+    // A menu is as wide as its longest item, as in Steam.
+    ui.set_min_width(110.0);
+    let s = ui.style_mut();
+    s.spacing.button_padding = egui::vec2(14.0, 4.5);
+    s.spacing.item_spacing = egui::vec2(6.0, 0.0);
+    s.spacing.interact_size.y = 26.0;
+    s.wrap_mode = Some(egui::TextWrapMode::Extend);
+    let w = &mut s.visuals.widgets;
+    w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    w.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
+    for h in [&mut w.hovered, &mut w.active, &mut w.open] {
+        h.weak_bg_fill = MENU_HOVER;
+        h.bg_fill = MENU_HOVER;
+        h.fg_stroke = egui::Stroke::new(1.0_f32, MENU_HOVER_TEXT);
+        h.rounding = egui::Rounding::ZERO;
+    }
+}
+
+/// The name of what the menu is about (a game, a friend) above its items.
+pub fn menu_header(ui: &mut egui::Ui, text: &str) {
+    const PAD: f32 = 14.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, text), semibold(13.0), Color32::WHITE);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(260.0);
+    let g = ui.painter().layout_job(job);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(menu_width(ui, g.size().x + PAD * 2.0), 24.0), egui::Sense::hover());
+    ui.painter().galley(egui::pos2(r.left() + PAD, r.center().y - g.size().y / 2.0), g, Color32::WHITE);
+    menu_sep(ui);
+}
+
+/// How wide a full-width part of a menu is. On the first (measuring) pass egui offers a menu 400
+/// points: taking them all would make every menu that wide, so then it is just what the part needs.
+pub(crate) fn menu_width(ui: &egui::Ui, need: f32) -> f32 {
+    if ui.is_sizing_pass() {
+        need
+    } else {
+        ui.available_width().max(need)
+    }
+}
+
+/// The line between groups of menu items.
+pub fn menu_sep(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(menu_width(ui, 10.0), 9.0), egui::Sense::hover());
+    ui.painter().hline(r.x_range(), r.center().y, egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)));
+}
+
+/// A menu item; true when clicked (the menu closes itself).
+pub fn menu_item(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> bool {
+    menu_item_on(ui, true, text)
+}
+
+/// [`menu_item`] that can be off.
+pub fn menu_item_on(ui: &mut egui::Ui, enabled: bool, text: impl Into<egui::WidgetText>) -> bool {
+    let hit = ui.add_enabled(enabled, egui::Button::new(text)).clicked();
+    if hit {
+        ui.close_menu();
+    }
+    hit
+}
+
+/// The green "PLAY" (or another main action) that opens a game menu, as in Steam. True when clicked.
+pub fn menu_play(ui: &mut egui::Ui, enabled: bool, text: &str, icon: Icon, blue: bool) -> bool {
+    let g = ui.painter().layout_job(spaced(&text.to_uppercase(), semibold(12.0), Color32::PLACEHOLDER, 0.8));
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(menu_width(ui, g.size().x + 60.0), 28.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let (a, b) = match (enabled, blue) {
+        (false, _) => (BUTTON(), BUTTON()),
+        (true, false) => (PLAY, PLAY_DARK),
+        (true, true) => (Color32::from_rgb(71, 191, 255), Color32::from_rgb(26, 68, 194)),
+    };
+    let up = if resp.hovered() && enabled { 0.18 } else { 0.0 };
+    gradient_rect(ui.painter(), r, lerp_color(a, Color32::WHITE, up), lerp_color(b, Color32::WHITE, up));
+    let c = if enabled { Color32::WHITE } else { WEAK };
+    icon(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.left() + 20.0, r.center().y), egui::vec2(10.0, 10.0)), c);
+    ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 34.0, r.center().y - g.size().y / 2.0), g, c);
+    ui.add_space(3.0);
+    let hit = enabled && resp.clicked();
+    if hit {
+        ui.close_menu();
+    }
+    hit
+}
+
+/// A menu item with a check mark on the left when `on` (the status, view modes). True when clicked.
+pub fn menu_check(ui: &mut egui::Ui, on: bool, text: &str) -> bool {
+    let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(13.0), TEXT);
+    let w = menu_width(ui, g.size().x + 44.0);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
+    let hover = resp.hovered();
+    let c = if hover { MENU_HOVER_TEXT } else { TEXT };
+    if hover {
+        ui.painter().rect_filled(r, 0.0, MENU_HOVER);
+    }
+    if on {
+        icon_check(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.left() + 16.0, r.center().y), egui::vec2(12.0, 12.0)), c);
+    }
+    ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 30.0, r.center().y - g.size().y / 2.0), g, c);
+    let hit = resp.clicked();
+    if hit {
+        ui.close_menu();
+    }
+    hit
+}
+
+// ---------- Choices, settings rows, empty pages ----------
+
+/// One of several options side by side (Steam settings: "Small / Medium / Large"). True on change.
+pub fn segment<V: PartialEq + Clone>(ui: &mut egui::Ui, cur: &mut V, options: &[(V, &str)]) -> bool {
+    let font = egui::FontId::proportional(12.5);
+    let galleys: Vec<_> = options.iter().map(|(_, t)| ui.painter().layout_no_wrap(t.to_string(), font.clone(), TEXT)).collect();
+    let pad = 12.0;
+    let w: f32 = galleys.iter().map(|g| g.size().x + pad * 2.0).sum();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 3.0, TOP());
+    let mut x = rect.left();
+    let mut changed = false;
+    let enabled = ui.is_enabled();
+    for (i, g) in galleys.into_iter().enumerate() {
+        let r = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(g.size().x + pad * 2.0, rect.height()));
+        x = r.right();
+        let resp = ui.interact(r, ui.id().with(("segment", rect.min.x as i32, rect.min.y as i32, i)), egui::Sense::click());
+        let on = *cur == options[i].0;
+        if on {
+            ui.painter().rect_filled(r.shrink(2.0), 2.0, if enabled { BUTTON_HOVER() } else { BUTTON() });
+        }
+        let c = if !enabled { DIM } else if on || resp.hovered() { Color32::WHITE } else { TEXT2 };
+        ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, c);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on && enabled {
+            *cur = options[i].0.clone();
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// An empty page or list: a dim icon, what it is and what to do, in the middle of the free space.
+pub fn empty(ui: &mut egui::Ui, icon: Icon, title: &str, text: &str) {
+    let h = ui.available_height();
+    ui.add_space(if h.is_finite() && h > 260.0 && h < 4000.0 { h * 0.22 } else { 34.0 });
+    ui.vertical_centered(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(54.0, 54.0), egui::Sense::hover());
+        ui.painter().circle_filled(r.center(), 27.0, CARD());
+        icon(ui.painter(), egui::Rect::from_center_size(r.center(), egui::vec2(22.0, 22.0)), WEAK);
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(title).font(semibold(16.0)).color(TEXT));
+        if !text.is_empty() {
+            ui.scope(|ui| {
+                ui.set_max_width(440.0);
+                ui.add(egui::Label::new(egui::RichText::new(text).size(13.0).color(WEAK)).wrap());
+            });
+        }
+        ui.add_space(8.0);
+    });
+}
+
+/// The dark navy of the store and community pages (Steam #1b2838) and its lighter top.
+pub fn store_navy() -> (Color32, Color32) {
+    (lerp_color(BG(), Color32::from_rgb(36, 58, 82), 0.75), lerp_color(BG(), Color32::from_rgb(27, 40, 56), 0.75))
+}
+
+/// A price plate as in the Steam store: the discount on lime green, the old price crossed out above
+/// the new one, on black. `old` and `off` are empty without a discount.
+pub fn price_plate(p: &egui::Painter, right_bottom: egui::Pos2, off: i32, old: &str, now: &str) -> egui::Rect {
+    let now_g = p.layout_no_wrap(now.to_string(), semibold(12.5), if off > 0 { LIME } else { TEXT });
+    let h = if off > 0 { 30.0 } else { 24.0 };
+    let old_g = (off > 0 && !old.is_empty()).then(|| p.layout_no_wrap(old.to_string(), egui::FontId::proportional(10.5), WEAK));
+    let off_g = (off > 0).then(|| p.layout_no_wrap(format!("-{off}%"), semibold(15.0), LIME));
+    let off_w = off_g.as_ref().map_or(0.0, |g| g.size().x + 12.0);
+    let price_w = now_g.size().x.max(old_g.as_ref().map_or(0.0, |g| g.size().x)) + 14.0;
+    let r = egui::Rect::from_min_size(right_bottom - egui::vec2(off_w + price_w, h), egui::vec2(off_w + price_w, h));
+    p.rect_filled(r, 1.0, Color32::from_rgba_unmultiplied(10, 14, 20, 235));
+    if let Some(g) = off_g {
+        let o = egui::Rect::from_min_size(r.min, egui::vec2(off_w, h));
+        p.rect_filled(o, 1.0, LIME_PLATE);
+        p.galley(o.center() - g.size() / 2.0, g, LIME);
+    }
+    let right = r.right() - 7.0;
+    match old_g {
+        Some(o) => {
+            let y = r.top() + 2.0;
+            let x = right - o.size().x;
+            p.line_segment([egui::pos2(x, y + o.size().y / 2.0), egui::pos2(right, y + o.size().y / 2.0)], egui::Stroke::new(1.0_f32, WEAK));
+            p.galley(egui::pos2(x, y), o, WEAK);
+            p.galley(egui::pos2(right - now_g.size().x, r.bottom() - now_g.size().y - 1.0), now_g, LIME);
+        }
+        None => {
+            let y = r.center().y - now_g.size().y / 2.0;
+            p.galley(egui::pos2(right - now_g.size().x, y), now_g, TEXT);
+        }
+    }
+    r
+}
+
+/// The discount green of the Steam store: text #beee11 on #4c6b22.
+pub const LIME: Color32 = Color32::from_rgb(190, 238, 17);
+pub const LIME_PLATE: Color32 = Color32::from_rgb(76, 107, 34);
+
+// ---------- More line icons (settings sections, menus, empty pages) ----------
+
+/// Check mark.
+pub fn icon_check(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    p.add(egui::Shape::line(vec![m + egui::vec2(-k * 0.8, 0.0), m + egui::vec2(-k * 0.2, k * 0.6), m + egui::vec2(k * 0.85, -k * 0.6)], egui::Stroke::new(1.8_f32, c)));
+}
+
+/// One person (account).
+pub fn icon_person(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.circle_stroke(m + egui::vec2(0.0, -k * 0.45), k * 0.42, s);
+    let body: Vec<egui::Pos2> = (0..=12).map(|i| {
+        let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+        m + egui::vec2(a.cos() * k * 0.85, k * 0.9 + a.sin() * k * 0.72)
+    }).collect();
+    p.add(egui::Shape::line(body, s));
+}
+
+/// Shield (security).
+pub fn icon_shield(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    p.add(egui::Shape::closed_line(vec![v(0.0, -1.0), v(0.8, -0.65), v(0.75, 0.2), v(0.0, 1.0), v(-0.75, 0.2), v(-0.8, -0.65)], egui::Stroke::new(1.5_f32, c)));
+    p.add(egui::Shape::line(vec![v(-0.35, 0.0), v(-0.05, 0.3), v(0.4, -0.3)], egui::Stroke::new(1.4_f32, c)));
+}
+
+/// Speech bubble (friends and chat, comments).
+pub fn icon_chat(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let s = egui::Stroke::new(1.5_f32, c);
+    let b = egui::Rect::from_min_max(m + egui::vec2(-k, -k * 0.85), m + egui::vec2(k, k * 0.45));
+    p.rect_stroke(b, 2.5, s);
+    p.add(egui::Shape::line(vec![m + egui::vec2(-k * 0.5, k * 0.45), m + egui::vec2(-k * 0.5, k), m + egui::vec2(k * 0.05, k * 0.45)], s));
+}
+
+/// Bell (notifications).
+pub fn icon_bell(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let s = egui::Stroke::new(1.5_f32, c);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    p.add(egui::Shape::closed_line(vec![v(-0.85, 0.5), v(-0.6, 0.15), v(-0.55, -0.45), v(-0.25, -0.85), v(0.25, -0.85), v(0.55, -0.45), v(0.6, 0.15), v(0.85, 0.5)], s));
+    p.line_segment([v(-0.22, 0.85), v(0.22, 0.85)], egui::Stroke::new(1.8_f32, c));
+}
+
+/// Monitor (interface).
+pub fn icon_monitor(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.rect_stroke(egui::Rect::from_min_max(m + egui::vec2(-k, -k * 0.8), m + egui::vec2(k, k * 0.4)), 1.5, s);
+    p.line_segment([m + egui::vec2(-k * 0.45, k * 0.85), m + egui::vec2(k * 0.45, k * 0.85)], s);
+    p.line_segment([m + egui::vec2(0.0, k * 0.4), m + egui::vec2(0.0, k * 0.85)], s);
+}
+
+/// Price tag (store).
+pub fn icon_tag(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    p.add(egui::Shape::closed_line(vec![v(-0.9, -0.9), v(0.1, -0.9), v(0.95, 0.0), v(0.05, 0.9), v(-0.9, 0.0)], egui::Stroke::new(1.5_f32, c)));
+    p.circle_filled(v(-0.45, -0.45), k * 0.17, c);
+}
+
+/// Cart.
+pub fn icon_cart(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.add(egui::Shape::line(vec![v(-1.0, -0.8), v(-0.65, -0.8), v(-0.35, 0.35), v(0.7, 0.35), v(0.95, -0.45), v(-0.55, -0.45)], s));
+    p.circle_filled(v(-0.2, 0.75), k * 0.17, c);
+    p.circle_filled(v(0.55, 0.75), k * 0.17, c);
+}
+
+/// Disk (storage).
+pub fn icon_disk(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.rect_stroke(egui::Rect::from_min_max(m + egui::vec2(-k, -k * 0.65), m + egui::vec2(k, k * 0.65)), 2.0, s);
+    p.line_segment([m + egui::vec2(-k, k * 0.1), m + egui::vec2(k, k * 0.1)], s);
+    p.circle_filled(m + egui::vec2(k * 0.6, k * 0.38), k * 0.13, c);
+}
+
+/// Speedometer (performance).
+pub fn icon_speed(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center() + egui::vec2(0.0, r.height() * 0.15), r.height() / 2.0);
+    let s = egui::Stroke::new(1.5_f32, c);
+    let arc: Vec<egui::Pos2> = (0..=14).map(|i| {
+        let a = std::f32::consts::PI * (0.9 + 1.2 * i as f32 / 14.0);
+        m + egui::vec2(a.cos(), a.sin()) * k
+    }).collect();
+    p.add(egui::Shape::line(arc, s));
+    p.line_segment([m, m + egui::vec2(k * 0.45, -k * 0.5)], s);
+    p.circle_filled(m, k * 0.16, c);
+}
+
+/// Globe (network).
+pub fn icon_globe(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let s = egui::Stroke::new(1.3_f32, c);
+    p.circle_stroke(m, k * 0.95, s);
+    p.line_segment([m - egui::vec2(k * 0.95, 0.0), m + egui::vec2(k * 0.95, 0.0)], s);
+    let oval: Vec<egui::Pos2> = (0..20).map(|i| {
+        let a = i as f32 / 20.0 * std::f32::consts::TAU;
+        m + egui::vec2(a.cos() * k * 0.42, a.sin() * k * 0.95)
+    }).collect();
+    p.add(egui::Shape::closed_line(oval, s));
+}
+
+/// Puzzle-like block with a knob (plugins).
+pub fn icon_plugin(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.rect_stroke(egui::Rect::from_min_max(m + egui::vec2(-k * 0.95, -k * 0.45), m + egui::vec2(k * 0.55, k * 0.95)), 1.5, s);
+    p.circle_stroke(m + egui::vec2(-k * 0.2, -k * 0.7), k * 0.25, s);
+    p.circle_stroke(m + egui::vec2(k * 0.78, k * 0.25), k * 0.25, s);
+}
+
+/// Flask (experimental features).
+pub fn icon_flask(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.add(egui::Shape::closed_line(vec![v(-0.25, -0.9), v(-0.25, -0.2), v(-0.85, 0.9), v(0.85, 0.9), v(0.25, -0.2), v(0.25, -0.9)], s));
+    p.line_segment([v(-0.45, -0.9), v(0.45, -0.9)], s);
+    p.line_segment([v(-0.55, 0.35), v(0.55, 0.35)], s);
+}
+
+/// Picture (screenshots, artwork).
+pub fn icon_picture(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.rect_stroke(egui::Rect::from_min_max(v(-1.0, -0.8), v(1.0, 0.8)), 1.5, s);
+    p.circle_filled(v(0.45, -0.3), k * 0.17, c);
+    p.add(egui::Shape::line(vec![v(-0.9, 0.6), v(-0.3, -0.15), v(0.15, 0.35), v(0.45, 0.1), v(0.9, 0.6)], s));
+}
+
+/// Cup (achievements).
+pub fn icon_cup(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.add(egui::Shape::closed_line(vec![v(-0.55, -0.9), v(0.55, -0.9), v(0.45, 0.0), v(0.0, 0.35), v(-0.45, 0.0)], s));
+    p.add(egui::Shape::line(vec![v(-0.55, -0.65), v(-0.95, -0.6), v(-0.8, -0.1), v(-0.45, 0.0)], s));
+    p.add(egui::Shape::line(vec![v(0.55, -0.65), v(0.95, -0.6), v(0.8, -0.1), v(0.45, 0.0)], s));
+    p.line_segment([v(0.0, 0.35), v(0.0, 0.8)], s);
+    p.line_segment([v(-0.45, 0.9), v(0.45, 0.9)], s);
+}
+
+/// Box (inventory, workshop).
+pub fn icon_box(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.add(egui::Shape::closed_line(vec![v(0.0, -0.95), v(0.85, -0.45), v(0.85, 0.5), v(0.0, 0.95), v(-0.85, 0.5), v(-0.85, -0.45)], s));
+    p.add(egui::Shape::line(vec![v(-0.85, -0.45), v(0.0, 0.05), v(0.85, -0.45)], s));
+    p.line_segment([v(0.0, 0.05), v(0.0, 0.95)], s);
+}
+
+/// Newspaper lines (news, activity).
+pub fn icon_news(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    let s = egui::Stroke::new(1.5_f32, c);
+    p.rect_stroke(egui::Rect::from_min_max(v(-0.95, -0.85), v(0.95, 0.85)), 1.5, s);
+    p.line_segment([v(-0.55, -0.35), v(0.55, -0.35)], egui::Stroke::new(2.0_f32, c));
+    p.line_segment([v(-0.55, 0.1), v(0.55, 0.1)], s);
+    p.line_segment([v(-0.55, 0.45), v(0.2, 0.45)], s);
+}
+
+/// Note (soundtracks).
+pub fn icon_note(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let v = |x: f32, y: f32| m + egui::vec2(x * k, y * k);
+    let s = egui::Stroke::new(1.6_f32, c);
+    p.circle_filled(v(-0.45, 0.65), k * 0.28, c);
+    p.circle_filled(v(0.55, 0.45), k * 0.28, c);
+    p.add(egui::Shape::line(vec![v(-0.2, 0.6), v(-0.2, -0.65), v(0.8, -0.9), v(0.8, 0.4)], s));
+}
+
+/// Star (favorites, wishlist, points).
+pub fn icon_star(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let (m, k) = (r.center(), r.height() / 2.0);
+    let pt = |i: usize, rad: f32| {
+        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 10.0;
+        m + egui::vec2(a.cos(), a.sin()) * rad
+    };
+    // A star is not convex: five kites from the center.
+    for i in 0..5 {
+        let o = i * 2;
+        p.add(egui::Shape::convex_polygon(vec![m, pt(o + 9, k * 0.42), pt(o, k), pt(o + 1, k * 0.42)], c, egui::Stroke::NONE));
+    }
+}
+
+/// Bars (charts, statistics).
+pub fn icon_chart(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let w = r.width() / 4.0;
+    for (i, h) in [0.45, 0.75, 1.0].iter().enumerate() {
+        let x = r.left() + i as f32 * (w + r.width() / 8.0);
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(x, r.bottom() - r.height() * h), egui::pos2(x + w, r.bottom())), 0.5, c);
+    }
+}
+
+// ---------- Dialogs ----------
+
+/// A dialog as in the Steam client: the page behind is darkened, in the middle a panel with a blue
+/// line on top, a title and the content. Close it with your own buttons or [`esc`].
+pub fn dialog<R>(ctx: &egui::Context, id: &str, title: &str, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let screen = ctx.screen_rect();
+    let dim = egui::Id::new((id, "dim"));
+    egui::Area::new(dim).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        // Takes the clicks: nothing behind the dialog is pressed by accident.
+        ui.allocate_rect(screen, egui::Sense::click_and_drag());
+        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(140));
+    });
+    let r = egui::Area::new(egui::Id::new(id))
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            egui::Frame::none().fill(SIDEBAR()).rounding(2.0).inner_margin(egui::Margin { left: 20.0, right: 20.0, top: 16.0, bottom: 16.0 }).shadow(ctx.style().visuals.window_shadow).show(ui, |ui| {
+                ui.set_width(width.min(screen.width() - 80.0));
+                ui.set_max_height(screen.height() - 90.0);
+                ui.label(egui::RichText::new(title).font(semibold(19.0)).color(Color32::WHITE));
+                ui.add_space(6.0);
+                add(ui)
+            })
+        });
+    let rect = r.response.rect;
+    let line = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.top() + 2.0));
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new(id))).rect_filled(line, 0.0, ACCENT());
+    r.inner.inner
+}
+
+/// The button row at the end of a dialog, at the right edge; the main button comes first in `add`
+/// and is drawn leftmost, as in Steam ("OK", "Cancel").
+pub fn dialog_buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(14.0);
+    let id = ui.id().with("dialog_buttons");
+    let w = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(180.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(18.0, 5.0);
+        ui.add_space((ui.available_width() - w).max(0.0));
+        let x = ui.cursor().left();
+        add(ui);
+        let used = ui.min_rect().right() - x;
+        if (used - w).abs() > 0.6 {
+            ui.data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_repaint();
+        }
+    });
+}
+
+/// A dialog to build in one chain: `theme::win(title, width).show(ctx, |ui| ...)`.
+pub struct Win {
+    title: String,
+    width: f32,
+}
+
+pub fn win(title: impl Into<String>, width: f32) -> Win {
+    Win { title: title.into(), width }
+}
+
+impl Win {
+    pub fn show<R>(self, ctx: &egui::Context, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+        // Only one dialog is open at a time, but texts in the title change: the id is the title.
+        Some(dialog(ctx, &format!("dialog {}", self.title), &self.title, self.width, add))
+    }
+}
+
+/// The blue main button of a dialog as a widget (for `add_enabled`).
+pub fn main_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(text).color(Color32::WHITE)).fill(ACCENT())
+}
+
+/// A game with a measure (hours, size): its picture, the name over a bar, the number on the right.
+pub fn game_bar(ui: &mut egui::Ui, appid: u32, name: &str, value: &str, frac: f32) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
+    if !ui.is_rect_visible(r) {
+        return resp;
+    }
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 2.0, if resp.hovered() { BUTTON() } else { CARD() });
+    let pic = egui::Rect::from_min_size(r.min + egui::vec2(5.0, 5.0), egui::vec2(85.0, 32.0));
+    if crate::custom::is_custom(appid) || appid == 0 {
+        p.rect_filled(pic, 1.0, BUTTON());
+        icon_play_circle(&p, egui::Rect::from_center_size(pic.center(), egui::vec2(16.0, 16.0)), WEAK);
+    } else {
+        game_pic(ui, pic, &format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/capsule_184x69.jpg"), "");
+    }
+    let v = p.layout_no_wrap(value.to_string(), semibold(13.0), Color32::WHITE);
+    let vx = r.right() - 12.0 - v.size().x;
+    p.galley(egui::pos2(vx, r.center().y - v.size().y / 2.0), v, Color32::WHITE);
+    let x = pic.right() + 12.0;
+    let right = r.right() - 96.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, name), semibold(13.0), TEXT);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((right - x).max(20.0));
+    let g = p.layout_job(job);
+    p.galley(egui::pos2(x, r.top() + 6.0), g, TEXT);
+    let track = egui::Rect::from_min_max(egui::pos2(x, r.bottom() - 13.0), egui::pos2(right.max(x + 20.0), r.bottom() - 8.0));
+    p.rect_filled(track, 2.5, TRACK);
+    p.rect_filled(track.with_max_x(track.left() + (track.width() * frac.clamp(0.0, 1.0)).max(4.0)), 2.5, ACCENT());
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Big numbers with captions, in equal plates over the whole width.
+pub fn number_plates(ui: &mut egui::Ui, list: &[(String, &str)]) {
+    let gap = 8.0;
+    let all = ui.available_width();
+    let cols = (((all + gap) / (150.0 + gap)).floor() as usize).clamp(1, list.len().max(1));
+    let w = (all + gap) / cols as f32 - gap;
+    for line in list.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (value, label) in line {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 62.0), egui::Sense::hover());
+                let p = ui.painter_at(r);
+                p.rect_filled(r, 3.0, CARD());
+                p.text(r.left_top() + egui::vec2(14.0, 8.0), egui::Align2::LEFT_TOP, value, semibold(21.0), Color32::WHITE);
+                p.text(r.left_bottom() + egui::vec2(14.0, -9.0), egui::Align2::LEFT_BOTTOM, label.to_uppercase(), egui::FontId::proportional(10.5), WEAK);
+            }
+        });
+    }
 }

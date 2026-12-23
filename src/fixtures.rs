@@ -191,7 +191,7 @@ mod tests {
         assert!(groups.len() >= 3 && groups.len() == xml.matches("<groupName>").count(), "groups: {}", groups.len());
         assert!(groups.iter().all(|g| !g.name.is_empty() && g.url.starts_with("https://")));
         let j = json("profile_comments.json");
-        let comments = crate::profile_extra::parse_comments(j["comments_html"].as_str().unwrap());
+        let comments = crate::comments::parse_comments(j["comments_html"].as_str().unwrap());
         assert!(comments.len() >= 5, "comments: {}", comments.len());
         assert!(comments.iter().all(|c| !c.author.is_empty() && !c.id.is_empty() && c.time > 1_000_000_000));
     }
@@ -200,7 +200,7 @@ mod tests {
     fn badges_page() {
         let games = crate::badges::parse_badges_page(&page("badges.html"));
         assert!(!games.is_empty());
-        assert!(games.iter().all(|g| g.appid != 0 && !g.name.is_empty()));
+        assert!(games.iter().all(|g| !g.name.is_empty() && (g.appid == 0 || !g.icon.is_empty() || !g.next.is_empty())));
     }
 
     #[test]
@@ -224,16 +224,14 @@ mod tests {
 
     #[test]
     fn guide() {
-        let g = crate::community::parse_guide(&page("guide.html"), 1);
+        let g = crate::guides::parse_guide(&page("guide.html"), 1);
         assert!(!g.title.is_empty());
-        assert!(!g.sections.is_empty() || !g.intro.is_empty());
-    }
-
-    #[test]
-    fn workshop_item() {
-        let shots = crate::workshopui::page_screenshots(&page("workshop_item.html"));
-        assert!(!shots.is_empty(), "mod screenshots not found");
-        assert!(shots.iter().all(|u| u.starts_with("https://")), "{shots:?}");
+        assert!(g.sections.len() > 1 && !g.creators.is_empty() && g.owner != 0 && !g.numbers.is_empty() && !g.dates.is_empty());
+        // The comments under the guide and the scripts of the page are not a part of its text.
+        let all = format!("{:?}", g.sections);
+        for junk in ["InitializeCommentThread", "$J(", "commentthread", "Subscribe to thread", "Подписаться на тему"] {
+            assert!(!all.contains(junk), "{junk}");
+        }
     }
 
     #[test]
@@ -285,7 +283,7 @@ mod tests {
         for junk in ["", "<html></html>", "{\"success\":false}", "<<<>>>\u{0}\u{feff}", "{\"clanID\":", "<div class=\"badge_row"] {
             assert!(crate::profile_extra::parse_page(junk).friends.is_empty());
             assert!(crate::profile_extra::parse_showcases(junk).is_empty());
-            assert!(crate::profile_extra::parse_comments(junk).is_empty());
+            assert!(crate::comments::parse_comments(junk).is_empty());
             assert!(crate::profile_extra::parse_groups(junk).is_empty());
             assert!(crate::badges::parse_badges_page(junk).is_empty());
             assert!(crate::community::parse_topics(junk).is_empty());
@@ -296,7 +294,7 @@ mod tests {
             assert!(crate::trade::parse_history(junk).map(|r| r.is_empty()).unwrap_or(true));
             assert!(crate::updater::parse_latest(junk.as_bytes(), "0.0.1").map(|r| r.is_none()).unwrap_or(true));
             let _ = crate::community::parse_topic(junk, "u");
-            let _ = crate::community::parse_guide(junk, 1);
+            let _ = crate::guides::parse_guide(junk, 1);
             let _ = crate::grouppage::parse(junk);
             let _ = crate::feed::parse(junk);
             let _ = crate::coplay::parse(junk);
@@ -325,11 +323,13 @@ mod tests {
                 let _ = crate::profile_extra::parse_counts(part);
                 let _ = crate::community::parse_topics(part);
                 let _ = crate::community::parse_topic(part, "u");
-                let _ = crate::community::parse_guide(part, 1);
+                let _ = crate::guides::parse_guide(part, 1);
                 let _ = crate::store::parse_reviews(part);
                 let _ = crate::store::parse_review_page(part);
                 let _ = crate::badges::parse_badges_page(part);
-                let _ = crate::workshopui::page_screenshots(part);
+                let _ = crate::guides::parse_list(part);
+                let _ = crate::grouppage::parse_members(part);
+                let _ = crate::comments::parse_comments(part);
             }
         }
     }

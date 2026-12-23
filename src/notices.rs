@@ -23,6 +23,7 @@ pub struct Notices {
     /// When we last asked to check discounts.
     sales_asked: Option<Instant>,
     sales_gen: u64,
+    free_asked: Option<Instant>,
     /// Download: (appid, already finished).
     install: Option<(u32, bool)>,
     /// A friend started a game whose name is still loading: (friend, name, game, waiting since).
@@ -34,6 +35,7 @@ impl LauncherApp {
         let s = &self.settings;
         crate::notify::set_messages(s.notify_on && s.notify_msg);
         popup::set_sound(s.notify_sound);
+        popup::set_mute(s.notify_mute);
         if self.notices.check.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
             return;
         }
@@ -41,7 +43,30 @@ impl LauncherApp {
         self.friends_notices(net);
         self.pending_games(net);
         self.sales_notices(net);
+        self.free_notices(net);
         self.install_notice(net);
+    }
+
+    /// Paid games given away: asked every 6 hours, reported once.
+    fn free_notices(&mut self, net: &NetState) {
+        if net.account.is_none() {
+            return;
+        }
+        if self.notices.free_asked.is_none_or(|t| t.elapsed() > SALES_EVERY) {
+            self.notices.free_asked = Some(Instant::now());
+            let _ = self.tx.send(Cmd::Store(store::StoreCmd::FreeNow));
+        }
+        if !self.settings.notify_on || !self.settings.notify_free {
+            return;
+        }
+        let list = net.store.lock().unwrap().free_now.clone();
+        for s in list {
+            if net.owned.iter().any(|g| g.app_id == s.appid) || self.settings.notified_free.get(&s.appid) == Some(&s.end) {
+                continue;
+            }
+            self.settings.notified_free.insert(s.appid, s.end);
+            popup::push(Kind::Free(s.appid), trf!("Бесплатно: {}", "Free: {}", s.name), tr!("Заберите сейчас, и игра останется у вас.", "Take it now and it stays yours."));
+        }
     }
 
     fn friends_notices(&mut self, net: &NetState) {

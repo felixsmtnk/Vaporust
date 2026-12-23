@@ -28,15 +28,7 @@ use crate::util::between;
 
 /// Text without tags and with &amp; and the like decoded.
 fn text(s: &str) -> String {
-    // Scripts and styles are code, not text (they leaked as "$J( function() { InitializeCommentThread...").
-    let mut s = s.to_string();
-    for tag in ["script", "style"] {
-        while let Some(a) = s.find(&format!("<{tag}")) {
-            let end = s[a..].find(&format!("</{tag}>")).map(|e| a + e + tag.len() + 3).unwrap_or(s.len());
-            s.replace_range(a..end, " ");
-        }
-    }
-    let s = s.as_str();
+    let s = crate::util::without_scripts(s);
     let mut out = String::new();
     let mut in_tag = false;
     for ch in s.chars() {

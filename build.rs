@@ -11,7 +11,7 @@ fn main() {
     let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
     // "0.2.0-alpha" -> 0,2,0,0 (the numeric resource version).
     let nums: Vec<u16> = version
-        .split(|c: char| c == '.' || c == '-')
+        .split(['.', '-'])
         .take(3)
         .map(|p| p.parse().unwrap_or(0))
         .collect();

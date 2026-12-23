@@ -7,6 +7,7 @@
 //! Can be added from any thread (`push`), drawn by the main loop (`LauncherApp::popups_ui`).
 
 use crate::LauncherApp;
+use crate::theme::QuietImage;
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -23,6 +24,8 @@ pub enum Kind {
     FriendOnline(u64),
     /// Discount on a wishlisted game - store page (0 - several games: the wishlist).
     Sale(u32),
+    /// A paid game is free to keep right now - store page.
+    Free(u32),
     /// Game downloaded - game page in the library.
     Download(u32),
     /// Just a message (a test) - open Vaporust.
@@ -52,12 +55,24 @@ const GAP: f32 = 0.0;
 
 static QUEUE: Mutex<Vec<Popup>> = Mutex::new(Vec::new());
 static CTX: OnceLock<egui::Context> = OnceLock::new();
+
+/// Draw the program again (from any thread).
+pub fn wake() {
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
 static SOUND: AtomicBool = AtomicBool::new(true);
+static MUTE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Clicks on cards - taken by the main loop.
 static CLICKED: Mutex<Vec<Kind>> = Mutex::new(Vec::new());
 
 pub fn init(ctx: &egui::Context) {
     let _ = CTX.set(ctx.clone());
+}
+
+pub fn set_mute(bits: u32) {
+    MUTE.store(bits, Ordering::Relaxed);
 }
 
 pub fn set_sound(on: bool) {
@@ -89,7 +104,16 @@ pub fn push_full(kind: Kind, title: String, body: String, image: Option<String>,
         let extra = q.len().saturating_sub(MAX);
         q.drain(..extra);
     }
-    if SOUND.load(Ordering::Relaxed) {
+    let bit = match kind {
+        Kind::Message(_) => 0,
+        Kind::FriendGame(_) => 1,
+        Kind::FriendOnline(_) => 2,
+        Kind::Sale(_) => 3,
+        Kind::Download(_) => 4,
+        Kind::Info | Kind::Game(_) => 5,
+        Kind::Free(_) => 6,
+    };
+    if SOUND.load(Ordering::Relaxed) && MUTE.load(Ordering::Relaxed) & (1 << bit) == 0 {
         sound::play(kind);
     }
     if let Some(ctx) = CTX.get() {
@@ -217,7 +241,7 @@ impl LauncherApp {
                             Kind::Message(id) | Kind::FriendGame(id) | Kind::FriendOnline(id) => {
                                 match avatars.get(&id) {
                                     Some(u) => {
-                                        egui::Image::new(u.as_str()).rounding(5.0).paint_at(ui, icon);
+                                        egui::Image::new(u.as_str()).rounding(5.0).paint_quiet(ui, icon);
                                     }
                                     None => {
                                         painter.rect_filled(icon, 3.0, crate::theme::SIDEBAR());
@@ -225,14 +249,14 @@ impl LauncherApp {
                                 }
                                 painter.rect_stroke(icon.expand(1.0), 5.0, egui::Stroke::new(2.0_f32, accent_color));
                             }
-                            Kind::Sale(a) | Kind::Download(a) | Kind::Game(a) if a != 0 => {
+                            Kind::Sale(a) | Kind::Free(a) | Kind::Download(a) | Kind::Game(a) if a != 0 => {
                                 // A square from the middle of the game header (460x215).
                                 let url = format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{a}/header.jpg");
                                 let k = 215.0 / 460.0;
                                 egui::Image::new(url)
                                     .uv(egui::Rect::from_min_max(egui::pos2(0.5 - k / 2.0, 0.0), egui::pos2(0.5 + k / 2.0, 1.0)))
                                     .rounding(5.0)
-                                    .paint_at(ui, icon);
+                                    .paint_quiet(ui, icon);
                             }
                             _ => {
                                 painter.rect_filled(icon, 3.0, crate::theme::SIDEBAR());
@@ -246,7 +270,7 @@ impl LauncherApp {
                                 egui::pos2(rect.right() - 32.0 - 40.0, rect.top() + (H - 40.0) / 2.0 + 4.0),
                                 egui::vec2(40.0, 40.0),
                             );
-                            egui::Image::new(url.as_str()).paint_at(ui, img_rect);
+                            egui::Image::new(url.as_str()).paint_quiet(ui, img_rect);
                             text_w -= 46.0;
                         }
                         // On top in small print - what kind of notification this is, below the name (or title) and text.
@@ -304,6 +328,7 @@ fn kind_label(k: Kind) -> &'static str {
         Kind::Message(_) => tr!("НОВОЕ СООБЩЕНИЕ", "NEW MESSAGE"),
         Kind::FriendGame(_) => tr!("ДРУГ ИГРАЕТ", "FRIEND IS PLAYING"),
         Kind::FriendOnline(_) => tr!("ДРУГ В СЕТИ", "FRIEND ONLINE"),
+        Kind::Free(_) => tr!("БЕСПЛАТНО", "FREE TO KEEP"),
         Kind::Sale(_) => tr!("СКИДКА В СПИСКЕ ЖЕЛАЕМОГО", "WISHLIST DISCOUNT"),
         Kind::Download(_) => tr!("ЗАГРУЗКА ЗАВЕРШЕНА", "DOWNLOAD COMPLETE"),
         Kind::Game(_) => tr!("БИБЛИОТЕКА", "LIBRARY"),
@@ -316,7 +341,7 @@ fn color(k: Kind) -> egui::Color32 {
         Kind::Message(_) => egui::Color32::from_rgb(90, 160, 240),
         Kind::FriendGame(_) => crate::theme::IN_GAME,
         Kind::FriendOnline(_) => egui::Color32::from_rgb(90, 190, 220),
-        Kind::Sale(_) => egui::Color32::from_rgb(240, 180, 60),
+        Kind::Sale(_) | Kind::Free(_) => egui::Color32::from_rgb(240, 180, 60),
         Kind::Download(_) => egui::Color32::from_rgb(120, 210, 140),
         Kind::Info => egui::Color32::from_gray(150),
         Kind::Game(_) => egui::Color32::from_gray(150),
@@ -340,7 +365,7 @@ mod sound {
             // Friend online: one soft note.
             Kind::FriendOnline(_) => &[(880.0, 0, 300)],
             // Discount: a ringing "ding-ding".
-            Kind::Sale(_) => &[(1318.5, 0, 200), (1760.0, 110, 200), (2093.0, 220, 380)],
+            Kind::Sale(_) | Kind::Free(_) => &[(1318.5, 0, 200), (1760.0, 110, 200), (2093.0, 220, 380)],
             // Download ready: up an octave.
             Kind::Download(_) => &[(392.0, 0, 220), (587.3, 120, 220), (784.0, 240, 450)],
             Kind::Info | Kind::Game(_) => &[(987.8, 0, 260)],
@@ -395,7 +420,7 @@ mod sound {
             Kind::Message(_) => 0,
             Kind::FriendGame(_) => 1,
             Kind::FriendOnline(_) => 2,
-            Kind::Sale(_) => 3,
+            Kind::Sale(_) | Kind::Free(_) => 3,
             Kind::Download(_) => 4,
             Kind::Info | Kind::Game(_) => 5,
         };
@@ -454,7 +479,7 @@ impl LauncherApp {
                     self.open_chat(ctx, id, name, net);
                 }
                 Kind::Sale(0) => self.open_wishlist(),
-                Kind::Sale(appid) => self.open_store(Some(appid), false),
+                Kind::Sale(appid) | Kind::Free(appid) => self.open_store(Some(appid), false),
                 Kind::Download(appid) | Kind::Game(appid) => {
                     self.close_extras(crate::View::Library);
                     self.view = crate::View::Library;

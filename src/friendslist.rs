@@ -1,6 +1,7 @@
 //! The friends panel on the right, as the Steam friends list, and opening a chat.
 
 use crate::*;
+use crate::theme::QuietImage;
 
 impl LauncherApp {
     pub(crate) fn friends_panel(&mut self, ui: &mut egui::Ui, net: &NetState) {
@@ -100,6 +101,12 @@ impl LauncherApp {
                 let mut job = theme::spaced(&tr!("Друзья", "Friends").to_uppercase(), theme::semibold(11.5), theme::TEXT2, 1.0);
                 job.append(&format!("  {online} / {}", list.len()), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(11.0), color: theme::DIM, ..Default::default() });
                 ui.add(egui::Label::new(job).selectable(false));
+                // "Add a friend", as the icon in the same bar of Steam.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if small_icon(ui, theme::icon_plus).on_hover_text(tr!("Добавить друга", "Add a friend")).clicked() {
+                        self.social_ui.add_open = true;
+                    }
+                });
             });
             ui.add_space(3.0);
             let w = ui.available_width();
@@ -122,6 +129,23 @@ impl LauncherApp {
             }
         };
         let mut toggle_group: Option<u8> = None;
+        // "GROUP CHATS" at the bottom, as in the Steam friends list.
+        let full = ui.available_rect_before_wrap();
+        let foot = full.with_min_y(full.bottom() - 30.0);
+        let groups_new = {
+            let resp = ui.interact(foot, ui.id().with("group_chats"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().rect_filled(foot, 2.0, if resp.hovered() { theme::BUTTON() } else { egui::Color32::from_rgb(44, 49, 57) });
+            theme::icon_chat(ui.painter(), egui::Rect::from_center_size(foot.left_center() + egui::vec2(16.0, 0.0), egui::vec2(13.0, 13.0)), theme::TEXT2);
+            let g = ui.painter().layout_job(theme::spaced(&tr!("Групповые чаты", "Group chats").to_uppercase(), theme::semibold(11.5), theme::TEXT2, 1.0));
+            ui.painter().galley(egui::pos2(foot.left() + 30.0, foot.center().y - g.size().y / 2.0), g, theme::TEXT2);
+            let mut new = false;
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(foot.shrink2(egui::vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                new = small_icon(ui, theme::icon_plus).on_hover_text(tr!("Создать групповой чат", "Create a group chat")).clicked();
+            });
+            (resp.clicked() && !new, new)
+        };
+        let list_rect = full.with_max_y(foot.top() - 4.0);
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(list_rect), |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (gid, gname) in [(3u8, tr!("Избранные", "Favorites")), (0, tr!("В игре", "In-Game")), (1, tr!("Друзья в сети", "Online Friends")), (2, tr!("Не в сети", "Offline"))] {
             let members: Vec<&(u64, String, u32, Option<String>, u32)> = list
@@ -162,6 +186,11 @@ impl LauncherApp {
                 ui.add_space(4.0);
                 continue;
             }
+            if gid == 3 {
+                ui.scope(|ui| favorites(ui, &members, &avatars, &mut open, &mut friend_act, net));
+                ui.add_space(6.0);
+                continue;
+            }
             for &(id, name, state, game, unread) in members.iter().map(|f| (&f.0, &f.1, &f.2, &f.3, &f.4)).collect::<Vec<_>>().iter() {
                 let note = notes.get(id).cloned().unwrap_or_default();
                 let (color, status) = match (state, game) {
@@ -183,7 +212,7 @@ impl LauncherApp {
                     let (ar, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
                     match avatars.get(id) {
                         Some(u) => {
-                            egui::Image::new(u.as_str()).rounding(2.0).paint_at(ui, ar);
+                            egui::Image::new(u.as_str()).rounding(2.0).paint_quiet(ui, ar);
                         }
                         None => {
                             ui.painter().rect_filled(ar, 2.0, theme::CARD());
@@ -193,9 +222,6 @@ impl LauncherApp {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.add(egui::Label::new(title).truncate());
-                            if favs.contains(id) {
-                                ui.label(egui::RichText::new(tr!("избранный", "favorite")).small().color(crate::theme::WARN));
-                            }
                             if *unread > 0 {
                                 ui.colored_label(egui::Color32::from_rgb(240, 200, 80), format!("● {unread}"));
                             }
@@ -220,7 +246,7 @@ impl LauncherApp {
                             let (ar, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
                             match avatars.get(id) {
                                 Some(u) => {
-                                    egui::Image::new(u.replace(".jpg", "_medium.jpg")).rounding(3.0).paint_at(ui, ar);
+                                    egui::Image::new(u.replace(".jpg", "_medium.jpg")).rounding(3.0).paint_quiet(ui, ar);
                                 }
                                 None => {
                                     ui.painter().rect_filled(ar, 3.0, theme::CARD());
@@ -255,6 +281,13 @@ impl LauncherApp {
             ui.add_space(4.0);
             }
         });
+        });
+        if groups_new.0 {
+            self.open_groups();
+        } else if groups_new.1 {
+            self.net.lock().unwrap().action_msg = None;
+            self.social_ui.group_create = Some((String::new(), Default::default()));
+        }
         if let Some(g) = toggle_group {
             if !self.settings.friend_groups_closed.remove(&g) {
                 self.settings.friend_groups_closed.insert(g);
@@ -287,25 +320,40 @@ impl LauncherApp {
             ctx.send_viewport_cmd_to(chatwin::viewport_id(), egui::ViewportCommand::Focus);
         }
     }
+    /// Whether the friends list is in its own window now: by the setting or called by the hot key.
+    pub(crate) fn friends_window_shown(&self, net: &NetState) -> bool {
+        net.account.is_some() && !self.settings.games_only && (crate::overlay::open() || (self.settings.friends_window && self.show_friends))
+    }
+
     /// The friends list as a separate window (setting), as the Steam friends list.
     pub(crate) fn friends_window(&mut self, ctx: &egui::Context, net: &NetState) {
-        if !self.settings.friends_window || !self.show_friends || net.account.is_none() || self.settings.games_only {
+        if !self.friends_window_shown(net) {
             return;
         }
+        let over = crate::overlay::open();
         // "Friends & Chat" in one window (as Steam): the open chat on the left, the list on the right.
-        let docked = self.settings.chat_docked && self.chat.lock().unwrap().is_some();
+        let docked = (self.settings.chat_docked || over) && self.chat.lock().unwrap().is_some();
         let builder = egui::ViewportBuilder::default()
             .with_title(if self.settings.chat_docked { tr!("Друзья и чат - Vaporust", "Friends & Chat - Vaporust") } else { tr!("Друзья - Vaporust", "Friends - Vaporust") })
             .with_inner_size([300.0, 620.0])
             .with_min_inner_size([240.0, 360.0])
             .with_icon(crate::icons::icon(crate::icons::Kind::Chat))
-            .with_decorations(crate::winframe::system());
+            .with_decorations(crate::winframe::system())
+            .with_window_level(if over { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal });
         let mut close = false;
         let mut close_chat = false;
         let id = egui::ViewportId::from_hash_of("vaporust_friends");
         // The window widens when a chat opens in it, and narrows back when it closes.
         let key = egui::Id::new("friends_docked_was");
         let was: bool = ctx.data(|d| d.get_temp(key)).unwrap_or(false);
+        // Called by the hot key: above the game and with the keyboard.
+        let over_key = egui::Id::new("friends_over_was");
+        if ctx.data(|d| d.get_temp::<bool>(over_key)).unwrap_or(false) != over {
+            ctx.data_mut(|d| d.insert_temp(over_key, over));
+            if over {
+                ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+            }
+        }
         if was != docked {
             ctx.data_mut(|d| d.insert_temp(key, docked));
             ctx.send_viewport_cmd_to(id, egui::ViewportCommand::InnerSize(if docked { egui::vec2(860.0, 620.0) } else { egui::vec2(300.0, 620.0) }));
@@ -328,7 +376,7 @@ impl LauncherApp {
             } else {
                 egui::CentralPanel::default().frame(frame).show(ctx, |ui| self.friends_panel(ui, net));
             }
-            if ctx.input(|i| i.viewport().close_requested()) {
+            if ctx.input(|i| i.viewport().close_requested()) || (over && theme::esc(ctx)) {
                 close = true;
             }
         });
@@ -336,7 +384,9 @@ impl LauncherApp {
             *self.chat.lock().unwrap() = None;
             crate::notify::set_open_chat(0);
         }
-        if close {
+        if close && over {
+            crate::overlay::close();
+        } else if close {
             self.show_friends = false;
             if docked {
                 // The chat is a part of this window: it closes too, not moves into its own.
@@ -344,5 +394,61 @@ impl LauncherApp {
                 crate::notify::set_open_chat(0);
             }
         }
+    }
+}
+
+/// A small icon in the bars of the list.
+fn small_icon(ui: &mut egui::Ui, icon: theme::Icon) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+    icon(ui.painter(), r.shrink(5.0), if resp.hovered() { egui::Color32::WHITE } else { theme::TEXT2 });
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Favorites: a row of large avatars with names under them, as at the top of the Steam list.
+fn favorites(
+    ui: &mut egui::Ui,
+    list: &[&(u64, String, u32, Option<String>, u32)],
+    avatars: &HashMap<u64, String>,
+    open: &mut Option<(u64, String)>,
+    act: &mut Option<socialwin::FriendAction>,
+    net: &NetState,
+) {
+    let w = ui.available_width();
+    let cols = (w / 66.0).floor().max(2.0);
+    let cell = w / cols;
+    ui.spacing_mut().item_spacing = egui::vec2(0.0, 4.0);
+    for row in list.chunks(cols as usize) {
+        ui.horizontal(|ui| {
+            for (id, name, state, game, unread) in row.iter().map(|f| (f.0, &f.1, f.2, &f.3, f.4)) {
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(cell, 68.0), egui::Sense::click());
+                let color = if game.is_some() { theme::IN_GAME } else if state == 0 { theme::OFFLINE } else { theme::ONLINE };
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, 3.0, egui::Color32::from_white_alpha(12));
+                }
+                let a = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 25.0), egui::vec2(42.0, 42.0));
+                ui.painter().rect_filled(a, 2.0, theme::CARD());
+                if let Some(u) = avatars.get(&id) {
+                    egui::Image::new(u.replace(".jpg", "_medium.jpg")).rounding(2.0).paint_quiet(ui, a);
+                }
+                ui.painter().rect_stroke(a.expand(1.0), 2.0, egui::Stroke::new(1.5_f32, color));
+                if unread > 0 {
+                    ui.painter().circle_filled(a.right_top(), 8.0, theme::ERROR);
+                    ui.painter().text(a.right_top(), egui::Align2::CENTER_CENTER, unread, egui::FontId::proportional(10.5), egui::Color32::WHITE);
+                }
+                let mut j = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, name), egui::FontId::proportional(11.0), color);
+                j.wrap = egui::text::TextWrapping::truncate_at_width(cell - 6.0);
+                let g = ui.painter().layout_job(j);
+                ui.painter().galley(egui::pos2(r.center().x - g.size().x / 2.0, r.bottom() - 17.0), g, color);
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(match game {
+                    Some(g) => format!("{name}\n{g}"),
+                    None => name.clone(),
+                });
+                if resp.clicked() {
+                    *open = Some((id, name.clone()));
+                }
+                let join = net.roster.read().unwrap().get(&id).and_then(|f| Some((f.game_app_id?, f.join.clone()?)));
+                socialwin::friend_menu(&resp, id, name, true, join, act);
+            }
+        });
     }
 }

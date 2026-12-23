@@ -1276,7 +1276,7 @@ pub fn update_via_steam(
         // While downloading, steamwebhelper is not needed - freeze it, as during play.
         if opts.freeze_webhelper
             && started.elapsed() >= Duration::from_secs(20)
-            && last_freeze.map_or(true, |t| t.elapsed() >= Duration::from_secs(10))
+            && last_freeze.is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
         {
             last_freeze = Some(Instant::now());
             frozen.freeze_new(procs.pids_in("steamwebhelper.exe", &steam.dir));
@@ -1407,7 +1407,7 @@ pub fn run_chain(
         // we pick up its new processes if Steam created them.
         if opts.freeze_webhelper
             && started.elapsed() >= Duration::from_secs(20)
-            && last_freeze.map_or(true, |t| t.elapsed() >= Duration::from_secs(10))
+            && last_freeze.is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
         {
             last_freeze = Some(Instant::now());
             let before = frozen.len();

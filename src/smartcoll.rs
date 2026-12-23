@@ -60,9 +60,7 @@ pub struct SmartEdit {
 }
 
 fn tri(ui: &mut egui::Ui, value: &mut Option<bool>, any: &str, yes: &str, no: &str) {
-    ui.radio_value(value, None, any);
-    ui.radio_value(value, Some(true), yes);
-    ui.radio_value(value, Some(false), no);
+    theme::segment(ui, value, &[(None, any), (Some(true), yes), (Some(false), no)]);
 }
 
 impl LauncherApp {
@@ -71,14 +69,9 @@ impl LauncherApp {
         if !self.smart_edit.open {
             return;
         }
-        let mut open = !crate::theme::esc(ctx); // Esc - cancel
+        let open = !crate::theme::esc(ctx); // Esc - cancel
         let mut create = false;
-        egui::Window::new(tr!("Новая умная коллекция", "New smart collection"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(420.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(tr!("Новая умная коллекция", "New smart collection"), 420.0)
             .show(ctx, |ui| {
                 let d = &mut self.smart_edit.draft;
                 ui.label(egui::RichText::new(tr!("Игры подбираются сами по правилам, как динамические коллекции Steam.", "Games are picked by the rules, like Steam dynamic collections.")).color(theme::WEAK));
@@ -112,7 +105,7 @@ impl LauncherApp {
                     ui.end_row();
                 });
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                crate::theme::dialog_buttons(ui, |ui| {
                     let ok = !d.name.trim().is_empty();
                     if ui.add_enabled(ok, egui::Button::new(egui::RichText::new(tr!("Создать", "Create")).color(egui::Color32::WHITE)).fill(theme::ACCENT())).clicked() {
                         create = true;

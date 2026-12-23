@@ -105,6 +105,8 @@ Vaporust использует ее как библиотеку и внес пе�
   любого пользователя (`user_screenshots`, для друзей).
 - `src/steam_client/vaporust_store.rs` - очередь открытий магазина (`discovery_queue`,
   `discovery_skip`); веб-токен доступа для методов Web API Steam (`web_access_token`).
+- `src/steam_client/vaporust_family.rs` - кто из семьи Steam сейчас играет в общую игру (`family_running`) и
+  владельцы ее копий.
 - `src/steam_client/vaporust_groups.rs` - групповые чаты: свои группы с каналами (`my_chat_groups`,
   `ChatGroup.top_members` - несколько участников для названия группы без имени; адрес значка группы
   `{sha}_64.jpg`, как в клиенте Steam, `_medium.jpg` давал 404), история канала (`group_messages`),
@@ -122,4 +124,9 @@ Vaporust использует ее как библиотеку и внес пе�
 - `src/steam_client/vaporust_props.rs` `language_depots`: номер манифеста читается через
   `extract_manifest_id_robust` (в двоичном PICS он бывает числом).
 - `Cargo.toml`: возможность `Win32_System_Com` у windows-sys (для папок Windows).
+- `src/steam_client/vaporust_chat.rs` `chat_items` - свои смайлики, стикеры и эффекты с именами, которые понимает чат.
+- `src/steam_client/vaporust_store.rs`: `guard_details` (Steam Guard, телефон, даты изменений), `cloud_quota`
+  (место игры в облаке), `request_free_license` (добавить бесплатную игру на аккаунт).
+- `src/steam_client/store_mapping.rs`: `StoreAppAssets.main_capsule`.
+- `src/web/web_session.rs` `steam_only`: запросы с ключами входа уходят только на сайты Steam и только по https.
 - `VAPORUST_CHANGES.md` и `VAPORUST_CHANGES.ru.md` - этот список.

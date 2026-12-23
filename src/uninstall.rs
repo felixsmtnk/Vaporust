@@ -44,10 +44,7 @@ impl LauncherApp {
         let neighbours = self.neighbours(appid);
         let mut close = crate::theme::esc(ctx); // Esc - cancel
         let mut go = false;
-        egui::Window::new(if custom { tr!("Сторонняя игра", "Non-Steam game") } else { tr!("Удаление игры", "Uninstall game") })
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(if custom { tr!("Сторонняя игра", "Non-Steam game") } else { tr!("Удаление игры", "Uninstall game") }, 440.0)
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
                 let title = if custom { trf!("Убрать «{name}» из библиотеки?", "Remove \"{name}\" from the library?") } else { trf!("Удалить «{name}»?", "Uninstall \"{name}\"?") };
@@ -86,7 +83,7 @@ impl LauncherApp {
                     ui.weak(tr!("Steam открыт: он заметит удаление после перезапуска.", "Steam is open: it notices the removal after a restart."));
                 }
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                crate::theme::dialog_buttons(ui, |ui| {
                     let red = egui::Button::new(egui::RichText::new(if custom { tr!("Убрать", "Remove") } else { tr!("Удалить", "Delete") }).color(egui::Color32::WHITE))
                         .fill(egui::Color32::from_rgb(170, 50, 50));
                     if ui.add_enabled(blocked.is_none(), red).clicked() {
@@ -167,10 +164,7 @@ impl LauncherApp {
         let mut go = false;
         let mut writable = true;
         let lib = self.libraries.get(self.lib_idx).cloned();
-        egui::Window::new(tr!("Установка игры", "Install game"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(tr!("Установка игры", "Install game"), 440.0)
             .show(ctx, |ui| {
                 ui.set_max_width(400.0);
                 ui.label(egui::RichText::new(trf!("Установить «{name}»?", "Install \"{name}\"?")).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
@@ -221,7 +215,7 @@ impl LauncherApp {
                     });
                 }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::theme::dialog_buttons(ui, |ui| {
                     if ui.add_enabled(writable, egui::Button::new(egui::RichText::new(tr!("Установить", "Install")).color(egui::Color32::WHITE)).fill(crate::theme::ACCENT())).clicked() {
                         go = true;
                     }

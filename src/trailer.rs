@@ -53,6 +53,7 @@ pub struct TrailerWin {
     drag: Option<f64>,
     /// The failure is already in the log.
     logged: bool,
+    full: bool,
 }
 
 fn clock(t: f64) -> String {
@@ -64,7 +65,7 @@ fn clock(t: f64) -> String {
 pub fn tick(ctx: &egui::Context, win: &mut Option<TrailerWin>, volume: &mut f32) {
     if let Some((url, title)) = REQ.lock().unwrap().take() {
         let opts = video::Options { autoplay: true, muted: false, volume: *volume, looping: false, width: 854 };
-        *win = Some(TrailerWin { player: video::Player::new(runtime().handle(), ctx, source(&url), opts), url, title, drag: None, logged: false });
+        *win = Some(TrailerWin { player: video::Player::new(runtime().handle(), ctx, source(&url), opts), url, title, drag: None, logged: false, full: false });
     }
     let Some(w) = win.as_mut() else { return };
     let mut close = false;
@@ -75,11 +76,22 @@ pub fn tick(ctx: &egui::Context, win: &mut Option<TrailerWin>, volume: &mut f32)
         .with_min_inner_size([480.0, 320.0])
         .with_icon(crate::icons::icon(crate::icons::Kind::Launcher));
     ctx.show_viewport_immediate(id, builder, |ctx, _| {
-        if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
+        let (closed, esc, f11, still) =
+            ctx.input(|i| (i.viewport().close_requested(), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::F11), i.pointer.time_since_last_movement()));
+        let was = w.full;
+        // Esc leaves the full screen first, then closes the window.
+        if closed || (esc && !w.full) {
             close = true;
+        } else if esc || f11 {
+            w.full = !w.full;
         }
         w.player.poll(ctx);
-        egui::TopBottomPanel::bottom("trailer_bar").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::symmetric(10.0, 6.0))).show(ctx, |ui| {
+        // On the full screen the bar and the mouse hide when the mouse rests.
+        let bar = !w.full || still < 2.5 || w.player.is_paused();
+        if !bar {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
+        egui::TopBottomPanel::bottom("trailer_bar").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::symmetric(10.0, 6.0))).show_animated(ctx, bar, |ui| {
             controls(ui, w, volume);
         });
         egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::BLACK)).show(ctx, |ui| {
@@ -116,7 +128,13 @@ pub fn tick(ctx: &egui::Context, win: &mut Option<TrailerWin>, volume: &mut f32)
             if resp.clicked() {
                 w.player.toggle();
             }
+            if resp.double_clicked() {
+                w.full = !w.full;
+            }
         });
+        if w.full != was {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(w.full));
+        }
     });
     if close {
         // Dropping the player stops the download, the decoders and the sound.
@@ -141,6 +159,10 @@ fn controls(ui: &mut egui::Ui, w: &mut TrailerWin, volume: &mut f32) {
         ui.label(egui::RichText::new(format!("{} / {}", clock(pos), clock(dur))).monospace().size(12.0));
         // Right side first, then the slider fills what is left.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let text = if w.full { tr!("Обычный размер", "Exit full screen") } else { tr!("На весь экран", "Full screen") };
+            if ui.small_button(text).on_hover_text("F11").clicked() {
+                w.full = !w.full;
+            }
             if ui.small_button(tr!("В браузере", "In the browser")).clicked() {
                 crate::util::open_url(ui.ctx(), &w.url);
             }

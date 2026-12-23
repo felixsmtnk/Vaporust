@@ -54,7 +54,7 @@ pub fn game_menu(ui: &mut egui::Ui, appid: u32) {
     if items.is_empty() {
         return;
     }
-    ui.separator();
+    crate::theme::menu_sep(ui);
     for (plugin, it) in items {
         if ui.button(&it.text).clicked() {
             CLICKS.lock().unwrap().push(Click::Game(plugin, it.id.clone(), appid));
@@ -73,7 +73,7 @@ pub fn friend_menu(ui: &mut egui::Ui, steam_id: u64) {
     if items.is_empty() {
         return;
     }
-    ui.separator();
+    crate::theme::menu_sep(ui);
     for (plugin, it) in items {
         if ui.button(&it.text).clicked() {
             CLICKS.lock().unwrap().push(Click::Friend(plugin, it.id.clone(), steam_id));
@@ -459,7 +459,7 @@ impl LauncherApp {
                 return;
             }
             "library" => View::Library,
-            "community" => View::Activity,
+            "community" => View::Hub,
             "downloads" => View::Downloads,
             "settings" => View::Settings,
             _ => {
@@ -585,8 +585,9 @@ impl LauncherApp {
             .map(|l| (l.plugin.manifest.id.clone(), l.plugin.manifest.page.as_ref().map(|p| p.title.clone()).unwrap_or_else(|| l.plugin.manifest.name.clone())))
             .collect();
         ui.menu_button(tr!("Плагины", "Plugins"), |ui| {
+            crate::theme::menu_style(ui);
             for (id, title) in pages {
-                if ui.button(title).clicked() {
+                if crate::theme::menu_item(ui, title) {
                     self.plugin_host.page = Some(id);
                     self.close_extras(crate::View::Plugin);
                     self.view = crate::View::Plugin;
@@ -594,8 +595,7 @@ impl LauncherApp {
                 }
             }
             if ui.button(tr!("Управление плагинами...", "Manage plugins...")).clicked() {
-                self.settings_section = crate::settingsui::PLUGINS_SECTION;
-                self.view = crate::View::Settings;
+                self.open_settings(crate::settingsui::Sect::Plugins);
                 ui.close_menu();
             }
         });
@@ -668,7 +668,7 @@ impl LauncherApp {
         if page == "url" {
             // Only Steam pages open in the browser.
             if let Some(a) = arg.filter(|a| a.starts_with("https://store.steampowered.com/") || a.starts_with("https://steamcommunity.com/")) {
-                crate::util::open_url(ui.ctx(), &a);
+                crate::route::open(a);
             }
             return;
         }

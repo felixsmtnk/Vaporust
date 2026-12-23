@@ -69,6 +69,7 @@ impl LauncherApp {
                                 p.add(egui::Shape::convex_polygon(vec![c + egui::vec2(0.5, -1.0), c + egui::vec2(4.0, -1.0), c + egui::vec2(-1.5, 7.0)], theme::TEXT, egui::Stroke::NONE));
                                 let idx = *i;
                                 resp.context_menu(|ui| {
+                                    crate::theme::menu_style(ui);
                                     if ui.button(tr!("Удалить умную коллекцию", "Delete the smart collection")).clicked() {
                                         delete_smart = Some(idx);
                                         ui.close_menu();

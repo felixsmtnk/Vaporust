@@ -102,7 +102,7 @@ impl Covers {
         self.get_kind(Kind::Logo, appid)
     }
 
-    /// Game icon for the list (only from the Steam cache, no internet).
+    /// Game icon for the list.
     pub fn icon(&self, appid: u32) -> Cover {
         self.get_kind(Kind::Icon, appid)
     }
@@ -135,6 +135,69 @@ fn cdn_file(appid: u32, file: &str) -> Option<Vec<u8>> {
     let url = format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{appid}/{file}");
     let (bytes, _) = crate::http::get(&url, 8 << 20, &|| true).ok()?;
     (!bytes.is_empty()).then_some(bytes)
+}
+
+/// Picture addresses of one game: newer games keep them in folders named by hash, so the plain
+/// address (library_600x900.jpg) answers 404 for them.
+#[derive(Clone, Default)]
+struct Assets {
+    cover: String,
+    hero: String,
+    header: String,
+    icon: String,
+}
+
+/// The addresses, from the public store method (no account needed); asked once per game.
+fn assets(appid: u32) -> Assets {
+    static KNOWN: Mutex<Option<HashMap<u32, Assets>>> = Mutex::new(None);
+    if let Some(a) = KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).get(&appid) {
+        return a.clone();
+    }
+    let input = serde_json::json!({
+        "ids": [{ "appid": appid }],
+        "context": { "language": crate::lang::steam(), "country_code": "US" },
+        "data_request": { "include_assets": true }
+    });
+    let url = format!("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json={}", crate::util::urlencode(&input.to_string()));
+    let mut out = Assets::default();
+    // Without a connection nothing is remembered: the next try can work.
+    let Ok((bytes, _)) = crate::http::get(&url, 2 << 20, &|| true) else { return out };
+    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+        let a = &v["response"]["store_items"][0]["assets"];
+        let format = a["asset_url_format"].as_str().unwrap_or_default();
+        let full = |k: &str| match a[k].as_str() {
+            Some(f) if !f.is_empty() && format.contains("${FILENAME}") => format!("https://shared.steamstatic.com/store_item_assets/{}", format.replace("${FILENAME}", f)),
+            _ => String::new(),
+        };
+        out = Assets { cover: full("library_capsule"), hero: full("library_hero"), header: full("header"), icon: String::new() };
+        if let Some(h) = a["community_icon"].as_str().filter(|h| !h.is_empty()) {
+            out.icon = format!("https://shared.steamstatic.com/community_assets/images/apps/{appid}/{h}.jpg");
+        }
+    }
+    KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).insert(appid, out.clone());
+    out
+}
+
+/// The present address of a game picture whose plain address (".../steam/apps/<id>/header.jpg") is gone.
+pub fn moved_picture(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once("/steam/apps/")?;
+    let (id, file) = rest.split_once('/')?;
+    let file = file.split('?').next().unwrap_or(file);
+    let a = assets(id.parse().ok()?);
+    let new = match file {
+        "header.jpg" | "capsule_184x69.jpg" | "capsule_231x87.jpg" | "capsule_sm_120.jpg" | "capsule_616x353.jpg" => a.header,
+        "library_600x900.jpg" | "library_600x900_2x.jpg" => a.cover,
+        "library_hero.jpg" => a.hero,
+        _ => return None,
+    };
+    (!new.is_empty() && new != url).then_some(new)
+}
+
+fn fetch(url: &str) -> Option<Vec<u8>> {
+    if url.is_empty() {
+        return None;
+    }
+    crate::http::get(url, 8 << 20, &|| true).ok().map(|x| x.0).filter(|b| !b.is_empty())
 }
 
 /// Game icon in the Steam cache: a file named by hash (40 hex characters).jpg.
@@ -178,7 +241,7 @@ fn load(ctx: &egui::Context, steam_dir: Option<&Path>, kind: Kind, appid: u32) -
         return Cover::Ready(ctx.load_texture(format!("icon{appid}"), color, egui::TextureOptions::LINEAR));
     }
     if kind == Kind::Icon {
-        let Some(bytes) = steam_dir.and_then(|d| local_icon(d, appid)) else { return Cover::Missing };
+        let Some(bytes) = steam_dir.and_then(|d| local_icon(d, appid)).or_else(|| fetch(&assets(appid).icon)) else { return Cover::Missing };
         let Ok(img) = crate::imgload::decode_limited(&bytes) else { return Cover::Missing };
         let small = image::imageops::resize(&img.to_rgba8(), 32, 32, image::imageops::FilterType::Triangle);
         let color = egui::ColorImage::from_rgba_unmultiplied([32, 32], small.as_raw());
@@ -189,7 +252,17 @@ fn load(ctx: &egui::Context, steam_dir: Option<&Path>, kind: Kind, appid: u32) -
         Kind::Logo => "logo.png",
         _ => "library_hero.jpg",
     };
-    let bytes = steam_dir.and_then(|d| local_file(d, appid, file)).or_else(|| cdn_file(appid, file));
+    let bytes = steam_dir.and_then(|d| local_file(d, appid, file)).or_else(|| cdn_file(appid, file)).or_else(|| {
+        let a = match kind {
+            Kind::Cover => assets(appid).cover,
+            Kind::Hero => {
+                let a = assets(appid);
+                if a.hero.is_empty() { a.header } else { a.hero }
+            }
+            _ => String::new(),
+        };
+        fetch(&a)
+    });
     let Some(bytes) = bytes else { return Cover::Missing };
     decode(ctx, kind, appid, &bytes).unwrap_or(Cover::Missing)
 }

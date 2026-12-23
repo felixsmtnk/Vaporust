@@ -2,13 +2,14 @@
 //! "Sent" and an "Add friend" button.
 
 use crate::net::{Cmd, NetState};
+use crate::theme::QuietImage;
 use crate::social::SocialCmd;
 use crate::{theme, LauncherApp, View};
 use eframe::egui;
 
 #[derive(Default)]
 pub struct FriendsPage {
-    /// 0 - my friends, 1 - requests, 2 - sent.
+    /// 0 - my friends, 1 - requests, 2 - sent, 3 - recent players, 4 - blocked, 5 - groups.
     pub tab: u8,
     pub filter: String,
     /// Whose profiles were already requested (names and avatars of those in requests).
@@ -36,8 +37,8 @@ impl LauncherApp {
     }
 
     pub(crate) fn friends_page_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        // List snapshot: friends (3), incoming (2), outgoing (4).
-        let mut lists: [Vec<Person>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        // List snapshot: friends (3), incoming (2), outgoing (4), blocked (1, 5, 6).
+        let mut lists: [Vec<Person>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         let mut ask = Vec::new();
         {
             let roster = net.roster.read().unwrap();
@@ -50,6 +51,7 @@ impl LauncherApp {
                     3 => 0,
                     2 => 1,
                     4 => 2,
+                    1 | 5 | 6 => 3,
                     _ => continue,
                 };
                 let prof = net.profiles.get(&f.steam_id).and_then(|p| p.as_ref().ok());
@@ -94,142 +96,135 @@ impl LauncherApp {
             a.group.cmp(&b.group).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
 
-        crate::theme::page_head(ui, None, tr!("Друзья", "Friends"), |ui| {
-            if crate::theme::accent_button(ui, tr!("Добавить друга", "Add a friend")).clicked() {
+        // The head as on Steam: own avatar, name, "Add a friend" on the right.
+        theme::page_head(ui, None, tr!("Друзья", "Friends"), |ui| {
+            if theme::accent_button(ui, tr!("Добавить друга", "Add a friend")).clicked() {
                 self.social_ui.add_open = true;
-            }
-            if self.friends_page.tab == 0 {
-                crate::theme::search_field(ui, &mut self.friends_page.filter, tr!("Поиск друзей", "Search friends"), 200.0);
             }
         });
         let mut chat = None;
         let mut profile = None;
-        ui.horizontal_top(|ui| {
-            // The menu on the left, as on the Steam friends page.
-            ui.vertical(|ui| {
-                ui.set_width(200.0);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for (i, label) in [
-                    trf!("Мои друзья ({})", "Your friends ({})", lists[0].len()),
-                    trf!("Заявки в друзья ({})", "Pending invites ({})", lists[1].len()),
-                    trf!("Отправленные ({})", "Sent invites ({})", lists[2].len()),
-                    tr!("Недавние игроки", "Recently played with").to_string(),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if theme::side_item(ui, self.friends_page.tab == i as u8, &label, None).clicked() {
-                        self.friends_page.tab = i as u8;
-                    }
+        let tx = self.tx.clone();
+        let side = if ui.available_width() > 760.0 { 200.0 } else { 160.0 };
+        let page = ui.available_rect_before_wrap();
+        let menu = page.with_max_x(page.left() + side);
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(menu), |ui| {
+            ui.set_width(side);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let fp = &mut self.friends_page;
+            let mut item = |ui: &mut egui::Ui, n: u8, label: &str, count: usize| {
+                let text = if count > 0 { format!("{label} ({count})") } else { label.to_string() };
+                if theme::side_item(ui, fp.tab == n, &text, None).clicked() {
+                    fp.tab = n;
+                    fp.filter.clear();
+                }
+            };
+            theme::caps_title(ui, tr!("Друзья", "Friends"), None);
+            ui.add_space(4.0);
+            item(ui, 0, tr!("Мои друзья", "Your friends"), lists[0].len());
+            item(ui, 1, tr!("Заявки в друзья", "Pending invites"), lists[1].len());
+            item(ui, 2, tr!("Отправленные", "Sent invites"), lists[2].len());
+            item(ui, 3, tr!("Недавние игроки", "Recently played with"), 0);
+            item(ui, 4, tr!("Заблокированные", "Blocked"), lists[3].len());
+            ui.add_space(12.0);
+            theme::caps_title(ui, tr!("Группы", "Groups"), None);
+            ui.add_space(4.0);
+            item(ui, 5, tr!("Мои группы", "Your groups"), 0);
+            if theme::side_item(ui, false, tr!("Групповые чаты", "Group chats"), None).clicked() {
+                self.open_groups();
+            }
+        });
+        let body = egui::Rect::from_min_max(egui::pos2(menu.right() + 16.0, page.top()), page.max);
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(body), |ui| {
+            let tab = self.friends_page.tab;
+            if tab == 3 {
+                self.coplay_contents(ui, net);
+                return;
+            }
+            if tab == 5 {
+                self.own_groups(ui, net);
+                return;
+            }
+            let people = &lists[match tab {
+                1 => 1,
+                2 => 2,
+                4 => 3,
+                _ => 0,
+            }];
+            // The bar of the Steam page: the section, how many are online, the search.
+            ui.horizontal(|ui| {
+                let (title, online) = match tab {
+                    1 => (tr!("Заявки в друзья", "Pending invites"), None),
+                    2 => (tr!("Отправленные заявки", "Sent invites"), None),
+                    4 => (tr!("Заблокированные", "Blocked"), None),
+                    _ => (tr!("Мои друзья", "Your friends"), Some(people.iter().filter(|p| p.group < 2).count())),
+                };
+                theme::caps_title(ui, title, None);
+                match online {
+                    Some(on) => ui.label(egui::RichText::new(trf!("{on} из {} в сети", "{on} of {} online", people.len())).size(12.5).color(theme::WEAK)),
+                    None => ui.label(egui::RichText::new(people.len().to_string()).size(12.5).color(theme::WEAK)),
+                };
+                if tab == 0 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let w = ui.available_width().min(240.0);
+                        theme::search_field(ui, &mut self.friends_page.filter, tr!("Поиск друзей", "Search friends"), w);
+                    });
                 }
             });
-            ui.add_space(14.0);
-            ui.vertical(|ui| {
-                if self.friends_page.tab == 3 {
-                    self.coplay_contents(ui, net);
-                    return;
-                }
-                let tab = self.friends_page.tab.min(2) as usize;
-                let filter = self.friends_page.filter.to_lowercase();
-                let people: Vec<&Person> = lists[tab].iter().filter(|p| tab != 0 || filter.is_empty() || p.name.to_lowercase().contains(&filter)).collect();
-                if people.is_empty() {
-                    ui.label(
-                        egui::RichText::new(match tab {
-                            0 => tr!("Никого не найдено.", "Nobody found."),
-                            1 => tr!("Новых заявок нет.", "No new requests."),
-                            _ => tr!("Отправленных заявок нет.", "No sent requests."),
-                        })
-                        .color(theme::WEAK),
-                    );
-                    return;
-                }
-                // Friends in groups (in game, online, offline), as on the Steam page; requests in one group.
-                let groups: Vec<(String, Vec<&Person>)> = if tab == 0 {
-                    let titles = [tr!("В игре", "In game"), tr!("В сети", "Online"), tr!("Не в сети", "Offline")];
-                    (0u8..).zip(titles).map(|(g, title)| (title.to_string(), people.iter().copied().filter(|p| p.group == g).collect())).collect()
-                } else {
-                    vec![(String::new(), people)]
+            ui.add_space(8.0);
+            if let Some(m) = &net.friend_msg {
+                ui.label(egui::RichText::new(m).color(theme::WEAK));
+            }
+            let filter = self.friends_page.filter.trim().to_lowercase();
+            let shown: Vec<&Person> = people.iter().filter(|p| tab != 0 || filter.is_empty() || p.name.to_lowercase().contains(&filter) || p.status.to_lowercase().contains(&filter)).collect();
+            if shown.is_empty() {
+                let (title, text) = match tab {
+                    0 if people.is_empty() => (tr!("Друзей пока нет", "No friends yet"), tr!("Кнопка «Добавить друга» находит человека по ссылке, коду друга или имени.", "The button finds a person by a link, friend code or name.")),
+                    0 => (tr!("Никого не найдено", "Nobody found"), ""),
+                    1 => (tr!("Новых заявок нет", "No new requests"), ""),
+                    2 => (tr!("Отправленных заявок нет", "No sent requests"), ""),
+                    _ => (tr!("Вы никого не блокировали", "You have not blocked anyone"), ""),
                 };
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    let card_w = 250.0;
-                    let cols = ((ui.available_width() + 6.0) / (card_w + 6.0)).floor().max(1.0) as usize;
-                    for (title, list) in groups.iter().filter(|g| !g.1.is_empty()) {
-                        if !title.is_empty() {
-                            theme::caps_title(ui, title, Some(list.len()));
-                            ui.add_space(4.0);
-                        }
-                        for chunk in list.chunks(cols) {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                for p in chunk {
-                                    egui::Frame::none().fill(crate::theme::CARD()).inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
-                                        ui.set_width(card_w - 12.0);
-                                        ui.horizontal(|ui| {
-                                            let (ar, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());
-                                            match &p.avatar {
-                                                Some(u) => {
-                                                    egui::Image::new(u.as_str()).paint_at(ui, ar);
-                                                }
-                                                None => {
-                                                    ui.painter().rect_filled(ar, 0.0, theme::SIDEBAR());
-                                                }
-                                            }
-                                            if tab == 0 {
-                                                ui.painter().rect_stroke(ar.expand(1.0), 0.0, egui::Stroke::new(1.5_f32, p.color));
-                                            }
-                                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                                profile = Some(p.id);
-                                            }
-                                            ui.vertical(|ui| {
-                                                ui.spacing_mut().item_spacing.y = 2.0;
-                                                let name = crate::richtext::fix(ui, &p.name);
-                                                let color = if tab == 0 { p.color } else { egui::Color32::WHITE };
-                                                if ui
-                                                    .add(egui::Label::new(egui::RichText::new(name).size(13.5).color(color)).truncate().sense(egui::Sense::click()))
-                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                    .on_hover_text(tr!("Профиль", "Profile"))
-                                                    .clicked()
-                                                {
-                                                    profile = Some(p.id);
-                                                }
-                                                match tab {
-                                                    0 => {
-                                                        ui.horizontal(|ui| {
-                                                            ui.add(egui::Label::new(egui::RichText::new(&p.status).size(11.5).color(p.color.gamma_multiply(0.85))).truncate());
-                                                        });
-                                                        if theme::text_link(ui, tr!("Написать", "Message")).clicked() {
-                                                            chat = Some((p.id, p.name.clone()));
-                                                        }
-                                                    }
-                                                    1 => {
-                                                        ui.horizontal(|ui| {
-                                                            if theme::accent_button(ui, tr!("Принять", "Accept")).clicked() {
-                                                                let _ = self.tx.send(Cmd::Social(SocialCmd::AddFriend(p.id)));
-                                                            }
-                                                            if ui.small_button(tr!("Отклонить", "Decline")).clicked() {
-                                                                let _ = self.tx.send(Cmd::Social(SocialCmd::RemoveFriend(p.id)));
-                                                            }
-                                                        });
-                                                    }
-                                                    _ => {
-                                                        if theme::text_link(ui, tr!("Отменить заявку", "Cancel invite")).clicked() {
-                                                            let _ = self.tx.send(Cmd::Social(SocialCmd::RemoveFriend(p.id)));
-                                                        }
-                                                    }
-                                                }
-                                            });
-                                        });
-                                    });
+                theme::empty(ui, theme::icon_friends, title, text);
+                return;
+            }
+            let titles = [tr!("В игре", "In game"), tr!("В сети", "Online"), tr!("Не в сети", "Offline")];
+            egui::ScrollArea::vertical().id_salt(("friends", tab)).auto_shrink([false, false]).show(ui, |ui| {
+                for g in 0..if tab == 0 { 3u8 } else { 1 } {
+                    let list: Vec<&&Person> = shown.iter().filter(|p| tab != 0 || p.group == g).collect();
+                    if list.is_empty() {
+                        continue;
+                    }
+                    if tab == 0 {
+                        theme::caps_title(ui, titles[g as usize], Some(list.len()));
+                        ui.add_space(4.0);
+                    }
+                    let gap = 8.0;
+                    let cols = ((ui.available_width() + gap) / (220.0 + gap)).floor().max(1.0) as usize;
+                    let w = (ui.available_width() + gap) / cols as f32 - gap;
+                    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                    for line in list.chunks(cols) {
+                        ui.horizontal(|ui| {
+                            for p in line {
+                                match card(ui, p, w, tab) {
+                                    Some(Do::Profile) => profile = Some(p.id),
+                                    Some(Do::Chat) => chat = Some((p.id, p.name.clone())),
+                                    Some(Do::Accept) => {
+                                        let _ = tx.send(Cmd::Social(SocialCmd::AddFriend(p.id)));
+                                    }
+                                    Some(Do::Remove) => {
+                                        let _ = tx.send(Cmd::Social(SocialCmd::RemoveFriend(p.id)));
+                                    }
+                                    Some(Do::Unblock) => {
+                                        let _ = tx.send(Cmd::Social(SocialCmd::Block(p.id, false)));
+                                    }
+                                    None => {}
                                 }
-                            });
-                            ui.add_space(6.0);
-                        }
-                        ui.add_space(8.0);
+                            }
+                        });
                     }
-                    if let Some(m) = &net.friend_msg {
-                        ui.label(egui::RichText::new(m).color(theme::WEAK));
-                    }
-                });
+                    ui.add_space(10.0);
+                }
             });
         });
         let ctx = ui.ctx().clone();
@@ -240,4 +235,110 @@ impl LauncherApp {
             self.open_profile(id, net);
         }
     }
+
+    /// "Your groups": the same list as in the profile.
+    fn own_groups(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        let Some(me) = net.my_id else {
+            crate::spin::spinner(ui);
+            return;
+        };
+        let key = (me, crate::person::Tab::Groups, 1);
+        theme::caps_title(ui, tr!("Мои группы", "Your groups"), None);
+        ui.add_space(8.0);
+        match net.person.get(&key) {
+            None => {
+                let mut s = self.net.lock().unwrap();
+                if let std::collections::hash_map::Entry::Vacant(e) = s.person.entry(key) {
+                    e.insert(None);
+                    drop(s);
+                    let _ = self.tx.send(Cmd::Person { id: me, tab: crate::person::Tab::Groups, page: 1 });
+                }
+                crate::spin::spinner(ui);
+            }
+            Some(None) => {
+                crate::spin::spinner(ui);
+            }
+            Some(Some(Err(e))) => theme::empty(ui, theme::icon_friends, tr!("Не удалось загрузить", "Could not load"), e),
+            Some(Some(Ok(l))) => {
+                if let crate::person::Data::Groups(g) = &l.data {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| crate::person::groups(ui, g));
+                }
+            }
+        }
+    }
+}
+
+enum Do {
+    Profile,
+    Chat,
+    Accept,
+    Remove,
+    Unblock,
+}
+
+/// A person's card: avatar with a colored edge, name, status; the buttons of the section.
+fn card(ui: &mut egui::Ui, p: &Person, w: f32, tab: u8) -> Option<Do> {
+    let mut act = None;
+    let h = if tab == 0 { 50.0 } else { 74.0 };
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    if !ui.is_rect_visible(r) {
+        return None;
+    }
+    let over = ui.rect_contains_pointer(r);
+    ui.painter().rect_filled(r, 2.0, if over { theme::BUTTON() } else { theme::CARD() });
+    let a = egui::Rect::from_min_size(r.min + egui::vec2(5.0, 5.0), egui::vec2(40.0, 40.0));
+    ui.painter().rect_filled(a, 0.0, theme::SIDEBAR());
+    if let Some(u) = &p.avatar {
+        egui::Image::new(u.as_str()).paint_quiet(ui, a);
+    }
+    let color = if tab == 0 { p.color } else { egui::Color32::WHITE };
+    if tab == 0 {
+        ui.painter().rect_filled(egui::Rect::from_min_size(a.right_top(), egui::vec2(2.0, 40.0)), 0.0, p.color);
+    }
+    let left = a.right() + 11.0;
+    let room = r.right() - left - if tab == 0 && over { 38.0 } else { 8.0 };
+    let line = |y: f32, t: &str, size: f32, c: egui::Color32| {
+        let mut j = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, t), egui::FontId::proportional(size), c);
+        j.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
+        ui.painter().galley(egui::pos2(left, y), ui.painter().layout_job(j), c);
+    };
+    line(r.top() + 7.0, &p.name, 13.5, color);
+    if tab == 0 {
+        line(r.top() + 27.0, &p.status, 11.5, p.color.gamma_multiply(0.85));
+    }
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        act = Some(Do::Profile);
+    }
+    let buttons = if tab == 0 { egui::Rect::from_center_size(egui::pos2(r.right() - 20.0, r.center().y), egui::vec2(28.0, 28.0)) } else { egui::Rect::from_min_max(egui::pos2(left, r.bottom() - 34.0), r.max - egui::vec2(6.0, 6.0)) };
+    if tab != 0 || over {
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            match tab {
+                0 => {
+                    if theme::icon_button(ui, theme::icon_chat, false).on_hover_text(tr!("Написать", "Message")).clicked() {
+                        act = Some(Do::Chat);
+                    }
+                }
+                1 => {
+                    if theme::accent_button(ui, tr!("Принять", "Accept")).clicked() {
+                        act = Some(Do::Accept);
+                    }
+                    if ui.button(tr!("Отклонить", "Decline")).clicked() {
+                        act = Some(Do::Remove);
+                    }
+                }
+                4 => {
+                    if crate::exp::button(ui, tr!("Разблокировать", "Unblock")).clicked() {
+                        act = Some(Do::Unblock);
+                    }
+                }
+                _ => {
+                    if ui.button(tr!("Отменить заявку", "Cancel invite")).clicked() {
+                        act = Some(Do::Remove);
+                    }
+                }
+            }
+        });
+    }
+    act
 }

@@ -102,6 +102,23 @@ pub fn excerpt(text: &str, max: usize) -> String {
     format!("{}...", head.trim_end_matches(|c: char| c.is_whitespace() || ",.;:-".contains(c)))
 }
 
+/// A page without its scripts and styles: they are code, not text.
+pub fn without_scripts(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    loop {
+        let next = ["<script", "<style"].iter().filter_map(|t| rest.find(t).map(|i| (i, *t))).min();
+        let Some((i, tag)) = next else { break };
+        out.push_str(&rest[..i]);
+        // Two neighbouring words must not stick together.
+        out.push(' ');
+        let close = if tag == "<script" { "</script>" } else { "</style>" };
+        rest = rest[i..].find(close).map_or("", |e| &rest[i + e + close.len()..]);
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Text between two markers (first occurrence).
 pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let i = s.find(start)? + start.len();

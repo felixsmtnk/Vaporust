@@ -74,6 +74,16 @@ pub fn memory() -> (u64, u64) {
     (c.WorkingSetSize as u64, c.PrivateUsage as u64)
 }
 
+/// How much this program has written to disks since it started (Windows counts it for every process).
+pub fn bytes_written() -> u64 {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessIoCounters, IO_COUNTERS};
+    let mut c: IO_COUNTERS = unsafe { std::mem::zeroed() };
+    if unsafe { GetProcessIoCounters(GetCurrentProcess(), &mut c) } == 0 {
+        return 0;
+    }
+    c.WriteTransferCount
+}
+
 /// Private working set of another process (what Task Manager shows in "Memory"), bytes.
 /// None when the process is gone or not accessible.
 pub fn memory_of(pid: u32) -> Option<u64> {

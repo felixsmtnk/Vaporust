@@ -155,6 +155,8 @@ pub use vaporust_chat::{RawChatEvent, RawChatKind, SentChatMessage}; // vaporust
 mod vaporust_media; // vaporust: screenshots in the Steam cloud
 pub use vaporust_media::CloudScreenshot; // vaporust
 mod vaporust_store; // vaporust: store discovery queue
+mod vaporust_family; // vaporust: who plays the family games now
+pub use vaporust_family::FamilyApps; // vaporust
 mod vaporust_groups; // vaporust: group chats
 pub use vaporust_groups::{ChatChannel, ChatGroup, GroupEvent, GroupMessage}; // vaporust
 mod vaporust_props; // vaporust: data for the "Game properties" window

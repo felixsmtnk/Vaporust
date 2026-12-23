@@ -156,6 +156,62 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
                 s.family_group = Some(fresh);
             });
         }
+        Cmd::AddFree(id, name, install) => {
+            // A promotion ("free for a day") goes by the package, a free-to-play game by its number.
+            let r = match client.request_free_license(id).await {
+                Ok(true) => Ok(()),
+                // Nothing new given: the free game is already in the account.
+                Ok(false) if install => Ok(()),
+                Ok(false) => a::add_free_package(client, id, &country).await,
+                Err(e) => Err(format!("{e:#}")),
+            };
+            upd(st, ctx, |s| {
+                if r.is_ok() {
+                    s.free_added = Some((id, name.clone(), install));
+                }
+                s.action_msg = Some(match &r {
+                    Ok(()) => trf!("«{name}» теперь в вашей библиотеке.", "\"{name}\" is now in your library."),
+                    Err(e) => trf!("«{name}» не добавлена: {e}", "\"{name}\" was not added: {e}"),
+                });
+            });
+        }
+        Cmd::LookLoad => {
+            let r = crate::profilelook::load(client).await;
+            upd(st, ctx, |s| s.profile_look = Some(r));
+        }
+        Cmd::LookSet(what) => {
+            let r = crate::profilelook::set(client, &what).await;
+            let fresh = crate::profilelook::load(client).await;
+            upd(st, ctx, |s| {
+                s.profile_edit_msg = Some(msg(r, tr!("Оформление профиля изменено.", "The look of the profile is changed.")));
+                s.profile_look = Some(fresh);
+            });
+            // The profile page shows the new look right away.
+            if let Some(me) = client.my_steam_id() {
+                let x = crate::profile_extra::load(client, me).await;
+                upd(st, ctx, |s| {
+                    if let Ok(x) = x {
+                        s.profile_extra.insert(me, Ok(x));
+                    }
+                });
+            }
+        }
+        Cmd::FamilyCreate(name) => {
+            let r = match client.my_steam_id() {
+                Some(me) => a::family_create(client, &name, me).await,
+                None => Err(tr!("нет входа", "not logged in").into()),
+            };
+            let fam = match (&r, client.my_steam_id()) {
+                (Ok(()), Some(me)) => Some(crate::family::load(client, me).await),
+                _ => None,
+            };
+            upd(st, ctx, |s| {
+                s.action_msg = r.err().map(|e| trf!("Семья не создана: {e}", "The family was not created: {e}"));
+                if let Some(f) = fam {
+                    s.family_group = Some(f);
+                }
+            });
+        }
         Cmd::FamilyCancel { family, steamid } => {
             let r = a::family_cancel(client, &family, steamid).await;
             let me = client.my_steam_id().unwrap_or(0);
@@ -169,12 +225,6 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             let r = a::ws_collections(client, appid, &text).await;
             upd(st, ctx, |s| {
                 s.ws_collections.insert((appid, text), r);
-            });
-        }
-        Cmd::WsCollectionItems(id) => {
-            let r = a::ws_collection_items(id).await;
-            upd(st, ctx, |s| {
-                s.ws_collection_items.insert(id, r);
             });
         }
         Cmd::WsVote { id, up } => {

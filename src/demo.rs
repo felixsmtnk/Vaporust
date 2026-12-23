@@ -62,11 +62,12 @@ pub fn clean(s: &mut crate::net::NetState) {
         x.frame = None;
         x.animated_avatar = None;
         x.groups.clear();
-        x.comments.clear();
-        x.comments_total = 0;
         x.showcases.clear();
         x.page.friends.clear();
     }
+    // Comments, the people of groups, the authors of topics: other people by name.
+    s.threads.clear();
+    s.group_members = None;
     for c in Arc::make_mut(&mut s.chats).values_mut() {
         c.lines.clear();
     }

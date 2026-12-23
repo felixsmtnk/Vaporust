@@ -68,7 +68,7 @@ impl LauncherApp {
             self.settings.downloads.retain(|q| q.appid != inst.appid);
             self.settings.downloads.insert(
                 0,
-                crate::settings::QueueItem { appid: inst.appid, name: inst.name.clone(), paused: false },
+                crate::settings::QueueItem { done: inst.done, total: inst.total, ..crate::settings::QueueItem::new(inst.appid, inst.name.clone(), false) },
             );
             self.install_note = trf!(
                 "«{}»: загрузка остановлена по расписанию, продолжится в {}.", "\"{}\": the download stopped by schedule, it continues at {}.",

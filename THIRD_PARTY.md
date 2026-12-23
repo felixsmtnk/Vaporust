@@ -10,7 +10,7 @@ list of changes ([VAPORUST_CHANGES.md](vendor/aurelia/VAPORUST_CHANGES.md)).
 
 ## SteamInRust
 
-https://github.com/madonchik123/SteamInRust (followed up to version 0.23.0)
+https://github.com/madonchik123/SteamInRust (followed up to version 0.24.1)
 
 Copied with small changes (each folder keeps the MIT license text below as `LICENSE`):
 - [vendor/steamclient](vendor/steamclient) - the steamclient DLL for games started without Steam

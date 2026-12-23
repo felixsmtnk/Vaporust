@@ -1,32 +1,20 @@
 //! The whole profile: level, avatar frame and animated avatar, profile background, recent games,
-//! groups and comments (you can write your own). Web API IPlayerService (GetSteamLevel,
-//! GetProfileItemsEquipped, GetRecentlyPlayedGames), profile in XML (groups), comments -
-//! the way the site loads them (comment/Profile/render).
+//! groups. Web API IPlayerService (GetSteamLevel, GetProfileItemsEquipped), profile in XML (groups).
+//! Comments are in comments.rs.
 
 
 use crate::webapi;
+use crate::theme::QuietImage;
 use aurelia::steam_client::SteamClient;
 use eframe::egui;
-
-#[derive(Clone, Debug, Default)]
-pub struct Comment {
-    pub author: String,
-    pub author_url: String,
-    pub avatar: String,
-    /// Author's avatar frame (a Steam item), if any.
-    pub frame: String,
-    pub time: u64,
-    pub text: String,
-    /// Comment id (for deletion) and whether it can be deleted (own profile or own comment).
-    pub id: String,
-    pub can_delete: bool,
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct Group {
     pub name: String,
     pub url: String,
     pub members: u64,
+    pub avatar: String,
+    pub primary: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -36,8 +24,6 @@ pub struct ProfileExtra {
     pub animated_avatar: Option<String>,
     pub background: Option<String>,
     pub groups: Vec<Group>,
-    pub comments: Vec<Comment>,
-    pub comments_total: u32,
     pub showcases: Vec<Showcase>,
     /// Profile right column counters: (caption, number, link) - badges, games, screenshots...
     pub counts: Vec<(String, String, String)>,
@@ -45,7 +31,7 @@ pub struct ProfileExtra {
     pub page: PageInfo,
 }
 
-const ITEMS_CDN: &str = "https://shared.fastly.steamstatic.com/community_assets/images/";
+pub const ITEMS_CDN: &str = "https://shared.fastly.steamstatic.com/community_assets/images/";
 
 fn item_url(v: &serde_json::Value, key: &str) -> Option<String> {
     let p = v.get(key)?.as_str()?;
@@ -69,56 +55,88 @@ pub fn parse_groups(xml: &str) -> Vec<Group> {
             let name = cdata(between(g, "<groupName>", "</groupName>")?);
             let url = cdata(between(g, "<groupURL>", "</groupURL>").unwrap_or(""));
             let members = between(g, "<memberCount>", "</memberCount>").and_then(|m| m.trim().parse().ok()).unwrap_or(0);
-            Some(Group { url: if url.is_empty() { String::new() } else { format!("https://steamcommunity.com/groups/{url}") }, name, members })
+            let avatar = between(g, "<avatarMedium>", "</avatarMedium>").map(cdata).unwrap_or_default();
+            let primary = g.starts_with("isPrimary=\"1\"");
+            Some(Group { avatar, primary, url: if url.is_empty() { String::new() } else { format!("https://steamcommunity.com/groups/{url}") }, name, members })
         })
         .collect()
 }
 
-/// Comments from comments_html.
-pub fn parse_comments(html: &str) -> Vec<Comment> {
-    html.split("class=\"commentthread_comment ")
+/// How a showcase is drawn, by its Steam markup.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Kind {
+    /// One game with hours and achievements.
+    Favorite,
+    /// A grid of wide game pictures.
+    Games,
+    /// Inventory items in coloured frames.
+    Items,
+    /// One large picture and a column of small ones (screenshots, artwork).
+    Art,
+    /// Awards with counters.
+    Awards,
+    #[default]
+    Other,
+}
+
+/// A picture of a showcase.
+#[derive(Clone, Debug, Default)]
+pub struct Pic {
+    pub url: String,
+    pub href: Option<String>,
+    /// "Achievements: 13", the number of awards.
+    pub caption: String,
+    /// Frame of an item (its rarity).
+    pub color: Option<[u8; 3]>,
+}
+
+/// Achievements of one game, as on the profile page: the line, the bar and the last pictures.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    pub text: String,
+    pub rare: String,
+    pub done: u32,
+    pub total: u32,
+    /// (picture, name).
+    pub icons: Vec<(String, String)>,
+    /// "+13" after the pictures.
+    pub more: String,
+}
+
+pub fn parse_progress(b: &str) -> Option<Progress> {
+    let head = between(b, "game_info_achievement_summary\">", "</span>")?;
+    let rare = between(b, "num_rare\">", "</span>").map(strip_tags).unwrap_or_default();
+    let mut text = strip_tags(head);
+    // The rare ones may stand inside the same line: they are shown apart.
+    if let Some(i) = text.find(rare.as_str()).filter(|i| *i > 0 && !rare.is_empty()) {
+        text = text[..i].trim().to_string();
+    }
+    let nums: Vec<u32> = text.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+    let (done, total) = (*nums.first()?, *nums.get(1)?);
+    // The rest of the page after this game is not its own.
+    let icons = b
+        .split("class=\"game_info_achievement\"")
         .skip(1)
-        .map(|c| {
-            // Avatar block: first (if present) the frame - "profile_avatar_frame", then the link with the avatar.
-            // Animated avatar: a <picture> with a still copy for "reduced-motion" - we take that.
-            let block = between(c, "commentthread_comment_avatar", "author_name_group")
-                .or_else(|| c.split("commentthread_author_link").next())
-                .unwrap_or("");
-            let (frame, rest) = match block.split_once("profile_avatar_frame") {
-                Some((_, f)) => {
-                    let (fr, rest) = f.split_once("</div>").unwrap_or((f, ""));
-                    (between(fr, "<img src=\"", "\"").unwrap_or("").to_string(), rest)
-                }
-                None => (String::new(), block),
-            };
-            let avatar = between(rest, "prefers-reduced-motion: reduce)\" srcset=\"", "\"")
-                .or_else(|| between(rest, "<img src=\"", "\""))
-                .or_else(|| between(rest, "<img srcset=\"", "\"").map(|s| s.split(' ').next().unwrap_or(s)))
-                .unwrap_or("")
-                .to_string();
-            let author_url = between(c, "commentthread_author_link\" href=\"", "\"").unwrap_or("").to_string();
-            let author = between(c, "<bdi>", "</bdi>").map(crate::store::plain_text).unwrap_or_default();
-            let time = between(c, "data-timestamp=\"", "\"").and_then(|t| t.parse().ok()).unwrap_or(0);
-            let text = between(c, "commentthread_comment_text\"", "</div>")
-                .and_then(|t| t.split_once('>').map(|x| x.1))
-                .map(|t| crate::store::plain_text(&t.replace("<br>", "\n")))
-                .unwrap_or_default();
-            let id = between(c, "id=\"comment_", "\"").unwrap_or("").to_string();
-            let can_delete = c.contains("DeleteComment");
-            Comment { author, author_url, avatar, frame, time, text: text.trim().to_string(), id, can_delete }
-        })
-        .collect()
+        .take(6)
+        .filter_map(|i| Some((between(i, "src=\"", "\"")?.to_string(), between(i, "data-tooltip-text=\"", "\"").map(crate::util::html_unescape).unwrap_or_default())))
+        .collect();
+    let more = between(b, "plus_more\"", "</div>").and_then(|m| m.rsplit_once('>')).map(|m| m.1.trim().to_string()).unwrap_or_default();
+    Some(Progress { rare, text, done, total, icons, more })
 }
 
-/// Profile showcase: title, images (with links) and text.
+/// Profile showcase: title, pictures and text.
 #[derive(Clone, Debug, Default)]
 pub struct Showcase {
     pub title: String,
-    pub images: Vec<(String, Option<String>)>,
+    pub kind: Kind,
+    pub images: Vec<Pic>,
     /// Showcase stats, as in Steam: a large number and a caption (2 456 / Hours played).
     pub stats: Vec<(String, String)>,
     /// Text by lines (HTML blocks are separate lines).
     pub text: String,
+    pub progress: Option<Progress>,
+    /// The game of "Favorite game".
+    pub game: String,
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
@@ -148,7 +166,21 @@ pub fn parse_showcases(html: &str) -> Vec<Showcase> {
         .into_iter()
         .filter(|b| !b.contains("customization_edit") && !b.contains("recent_game"))
         .filter_map(|b| {
-            let title = between(b, "profile_customization_header\">", "<").map(|t| t.trim().to_string()).unwrap_or_default();
+            // The class may carry more words ("... ellipsis" of a custom text).
+            let title = between(b, "profile_customization_header", "<").and_then(|t| t.split_once('>')).map(|t| decode(t.1)).unwrap_or_default();
+            let kind = if b.contains("favoritegame_showcase") {
+                Kind::Favorite
+            } else if b.contains("gamecollector") || b.contains("completionist") {
+                Kind::Games
+            } else if b.contains("item_showcase") {
+                Kind::Items
+            } else if b.contains("awards_showcase") {
+                Kind::Awards
+            } else if b.contains("screenshot_showcase") {
+                Kind::Art
+            } else {
+                Kind::Other
+            };
             let mut images = Vec::new();
             let mut pos = 0;
             while let Some(i) = b[pos..].find("<img") {
@@ -158,7 +190,7 @@ pub fn parse_showcases(html: &str) -> Vec<Showcase> {
                 pos = tag_end;
                 let Some(src) = attr(tag, "src").filter(|s| s.starts_with("http")) else { continue };
                 // Steam UI icons and placeholders are not needed.
-                if src.contains("trans.gif") || src.contains("/public/images/") || src.contains("/public/shared/images/") {
+                if src.contains("trans.gif") || (src.contains("/public/images/") && !src.contains("/loyalty/")) || src.contains("/public/shared/images/") {
                     continue;
                 }
                 let before = &b[..at];
@@ -171,17 +203,39 @@ pub fn parse_showcases(html: &str) -> Vec<Showcase> {
                     }
                     _ => None,
                 };
-                if images.len() < 16 && !images.iter().any(|(s, _)| *s == src) {
-                    images.push((src, href));
+                if src.contains("/community_assets/images/apps/") && matches!(kind, Kind::Favorite | Kind::Games) {
+                    continue; // pictures of achievements: they are in the progress
+                }
+                let after = &b[tag_end..b[tag_end..].find("<img").map_or(b.len(), |e| tag_end + e)];
+                let caption = match kind {
+                    Kind::Awards => between(after, "showcase_award_count\">", "<").map(decode).unwrap_or_default(),
+                    Kind::Games => between(after, "num_achievements\">", "<").map(decode).unwrap_or_default(),
+                    Kind::Art => between(after, "screenshot_showcase_itemname\">", "<").map(decode).unwrap_or_default(),
+                    _ => String::new(),
+                };
+                let color = (kind == Kind::Items)
+                    .then(|| before.rfind("border-color: #").and_then(|i| u32::from_str_radix(before.get(i + 15..i + 21)?, 16).ok()))
+                    .flatten()
+                    .map(|c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+                // Items may repeat (several equal ones on show), everything else is listed once.
+                if images.len() < 24 && (kind == Kind::Items || !images.iter().any(|p: &Pic| p.url == src)) {
+                    images.push(Pic { url: src, href, caption, color });
                 }
             }
             let body = b.split("<script").next().unwrap_or(b);
             let body = body.split_once("profile_customization_block").map(|x| x.1).unwrap_or(body);
             // The body starts inside the block tag (class="profile_customization_block">) - from its end.
             let body = body.split_once('>').map_or(body, |x| x.1);
-            let (stats, text) = stats_and_lines(body);
+            // Achievements are shown apart, not as lines of text.
+            let progress = parse_progress(body);
+            let game = between(body, "showcase_item_detail_title\">", "</a>").map(strip_tags).unwrap_or_default();
+            let body = body.split("class=\"game_info_stats\"").next().unwrap_or(body);
+            let (stats, mut text) = stats_and_lines(body);
+            if matches!(kind, Kind::Favorite | Kind::Games | Kind::Items | Kind::Art | Kind::Awards) {
+                text.clear();
+            }
             let text = if text.chars().count() > 400 { format!("{}...", text.chars().take(400).collect::<String>()) } else { text };
-            (!images.is_empty() || !text.is_empty() || !stats.is_empty()).then(|| Showcase { title: if title.is_empty() { tr!("Витрина", "Showcase").into() } else { title }, images, stats, text })
+            (!images.is_empty() || !text.is_empty() || !stats.is_empty()).then(|| Showcase { title: if title.is_empty() { tr!("Витрина", "Showcase").into() } else { title }, kind, images, stats, text, progress, game })
         })
         .collect()
 }
@@ -349,42 +403,9 @@ pub async fn load(client: &SteamClient, id: u64) -> Result<ProfileExtra, String>
         x.counts = parse_counts(&html);
         x.page = parse_page(&html);
     }
-    if let Ok(t) = web.get_text(&format!("https://steamcommunity.com/comment/Profile/render/{id}/-1/?start=0&count=10&l={}", crate::lang::steam())).await {
-        if let Ok(j) = serde_json::from_str::<serde_json::Value>(&t) {
-            x.comments_total = j["total_count"].as_u64().unwrap_or(0) as u32;
-            x.comments = parse_comments(j["comments_html"].as_str().unwrap_or(""));
-        }
-    }
     Ok(x)
 }
 
-/// Write a comment on a profile.
-pub async fn post_comment(client: &SteamClient, id: u64, text: &str) -> Result<(), String> {
-    let web = webapi::web_session(client).await?;
-    let fields = [
-        ("comment", text.to_string()),
-        ("count", "6".to_string()),
-        ("sessionid", web.sessionid().to_string()),
-        ("feature2", "-1".to_string()),
-    ];
-    let (status, body) = web
-        .post_form_text(
-            &format!("https://steamcommunity.com/comment/Profile/post/{id}/-1/"),
-            &fields,
-            &format!("https://steamcommunity.com/profiles/{id}/"),
-        )
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-    if status == 200 && v.get("success").and_then(|s| s.as_bool()) == Some(true) {
-        Ok(())
-    } else {
-        let why = v.get("error").and_then(|e| e.as_str()).map(crate::store::plain_text).unwrap_or_else(|| trf!("код {status}", "code {status}"));
-        Err(trf!("Комментарий не отправлен: {why}", "Comment not sent: {why}"))
-    }
-}
-
-/// Level - a circle with a number, as in Steam.
 pub fn level_badge(ui: &mut egui::Ui, level: u32) {
     level_badge_sized(ui, level, 34.0);
 }
@@ -392,6 +413,12 @@ pub fn level_badge(ui: &mut egui::Ui, level: u32) {
 /// Level of a given size (small in the friend list). Color by tens, as in Steam.
 pub fn level_badge_sized(ui: &mut egui::Ui, level: u32, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    level_circle(ui, rect, level);
+}
+
+/// The same drawn in a given place.
+pub fn level_circle(ui: &egui::Ui, rect: egui::Rect, level: u32) {
+    let size = rect.width();
     let color = match level {
         0..=9 => egui::Color32::from_rgb(154, 154, 154),
         10..=19 => egui::Color32::from_rgb(196, 40, 40),
@@ -415,9 +442,9 @@ pub fn avatar_with_frame(ui: &mut egui::Ui, avatar: &str, frame: Option<&str>, s
     let outer = size * 1.22;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(outer, outer), egui::Sense::hover());
     let inner = egui::Rect::from_center_size(rect.center(), egui::vec2(size, size));
-    egui::Image::new(avatar).paint_at(ui, inner);
+    egui::Image::new(avatar).paint_quiet(ui, inner);
     if let Some(f) = frame {
-        egui::Image::new(f).paint_at(ui, rect);
+        egui::Image::new(f).paint_quiet(ui, rect);
     }
 }
 
@@ -437,13 +464,13 @@ mod tests {
         <a class="hoverunderline commentthread_author_link" href="https://steamcommunity.com/id/a" data-miniprofile="1"><bdi>Аня</bdi></a>
         <span class="commentthread_comment_timestamp" data-timestamp="1700000000">x</span>
         <div class="commentthread_comment_text" id="comment_content_1">Привет<br>мир</div></div>"#;
-        let c = parse_comments(html);
+        let c = crate::comments::parse_comments(html);
         assert_eq!(c.len(), 1);
         assert_eq!((c[0].author.as_str(), c[0].time, c[0].avatar.as_str()), ("Аня", 1700000000, "https://a/x.jpg"));
         assert!(c[0].text.contains("Привет") && c[0].text.contains("мир"));
         // Avatar frame and animated avatar (as Steam returns them).
         let html = r#"<div class="commentthread_comment responsive_body_text" id="comment_2"><div class="commentthread_comment_avatar playerAvatar offline"><div class="profile_avatar_frame"><picture><source srcset="https://f/1.png"></source><img src="https://f/1.png"></picture></div><a href="u"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://a/still.jpg"></source><img srcset="https://a/anim.gif" ></picture></a></div><div class="author_name_group"><a class="hoverunderline commentthread_author_link" href="h"><bdi>Б</bdi></a></div><div class="commentthread_comment_text">т</div></div>"#;
-        let c = parse_comments(html);
+        let c = crate::comments::parse_comments(html);
         assert_eq!((c[0].avatar.as_str(), c[0].frame.as_str()), ("https://a/still.jpg", "https://f/1.png"));
     }
 
@@ -461,16 +488,13 @@ mod tests {
                 println!("{u} -> {:?}", r.map(|(b, mime)| (mime, b.len())));
             }
             println!(
-                "level {:?}, frame {}, animated avatar {}, background {}, groups {}, comments {} of {}, with text {}, with author {}",
+                "level {:?}, frame {}, animated avatar {}, background {}, groups {} (with avatars {})",
                 x.level,
                 x.frame.is_some(),
                 x.animated_avatar.is_some(),
                 x.background.is_some(),
                 x.groups.len(),
-                x.comments.len(),
-                x.comments_total,
-                x.comments.iter().filter(|c| !c.text.is_empty()).count(),
-                x.comments.iter().filter(|c| !c.author.is_empty() && c.time > 0).count()
+                x.groups.iter().filter(|g| !g.avatar.is_empty()).count()
             );
         });
     }
@@ -486,7 +510,7 @@ mod showcase_tests {
         let html = std::fs::read_to_string(format!("{dir}/profile_friend.html")).unwrap();
         let v = super::parse_showcases(&html);
         for s in &v {
-            println!("{} | images {} (with a link {}) | text {} chars", s.title, s.images.len(), s.images.iter().filter(|i| i.1.is_some()).count(), s.text.chars().count());
+            println!("{} | images {} (with a link {}) | text {} chars", s.title, s.images.len(), s.images.iter().filter(|i| i.href.is_some()).count(), s.text.chars().count());
             if s.title == "Витрина" { println!("   {}", s.text.chars().take(160).collect::<String>()); }
         }
         assert!(v.len() >= 5);
@@ -518,47 +542,9 @@ pub fn parse_counts(html: &str) -> Vec<(String, String, String)> {
     out
 }
 
-/// Profile comments from `start` (10 each, for "Show more"): (total, comments).
-pub async fn load_comments(client: &SteamClient, id: u64, start: u32) -> Result<(u32, Vec<Comment>), String> {
-    let web = webapi::web_session(client).await?;
-    let t = web
-        .get_text(&format!("https://steamcommunity.com/comment/Profile/render/{id}/-1/?start={start}&count=10&l={}", crate::lang::steam()))
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    let j: serde_json::Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
-    Ok((j["total_count"].as_u64().unwrap_or(0) as u32, parse_comments(j["comments_html"].as_str().unwrap_or(""))))
-}
-
-/// Delete a comment (any on own profile, own on someone else's).
-pub async fn delete_comment(client: &SteamClient, owner: u64, gid: &str) -> Result<(), String> {
-    let web = webapi::web_session(client).await?;
-    let fields = [
-        ("gidcomment", gid.to_string()),
-        ("start", "0".to_string()),
-        ("count", "10".to_string()),
-        ("sessionid", web.sessionid().to_string()),
-        ("feature2", "-1".to_string()),
-    ];
-    let (status, body) = web
-        .post_form_text(
-            &format!("https://steamcommunity.com/comment/Profile/delete/{owner}/-1/"),
-            &fields,
-            &format!("https://steamcommunity.com/profiles/{owner}/"),
-        )
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-    if status == 200 && v.get("success").and_then(|s| s.as_bool()) == Some(true) {
-        Ok(())
-    } else {
-        let why = v.get("error").and_then(|e| e.as_str()).map(crate::store::plain_text).unwrap_or_else(|| trf!("код {status}", "code {status}"));
-        Err(trf!("Комментарий не удален: {why}", "Comment not deleted: {why}"))
-    }
-}
-
 #[cfg(test)]
 mod counts_live {
-    /// Live test (read only): own profile counters and the first comments.
+    /// Live test (read only): own profile counters.
     #[test]
     #[ignore]
     fn counts_live() {
@@ -569,9 +555,6 @@ mod counts_live {
             let me = c.my_steam_id().unwrap();
             let x = super::load(&c, me).await.unwrap();
             println!("counters: {:?}", x.counts.iter().map(|(l, n, _)| format!("{l}={n}")).collect::<Vec<_>>());
-            println!("comments {}, with id {}, deletable {}", x.comments.len(), x.comments.iter().filter(|c| !c.id.is_empty()).count(), x.comments.iter().filter(|c| c.can_delete).count());
-            let (total, more) = super::load_comments(&c, me, 10).await.unwrap();
-            println!("total {total}, from the 10th: {}", more.len());
         });
     }
 }
@@ -603,6 +586,9 @@ pub struct PageGame {
     pub capsule: String,
     /// "519 ч. всего", "последний запуск 12 ноя".
     pub details: Vec<String>,
+    pub progress: Option<Progress>,
+    /// Badge of the game: picture, name, XP.
+    pub badge: Option<(String, String, String)>,
 }
 
 /// A friend in the profile's right column.
@@ -631,6 +617,10 @@ pub struct PageInfo {
     /// Status in the right column header ("В сети", "В игре") and the game.
     pub status: String,
     pub status_game: String,
+    /// Colour theme of the profile ("Cosmic", "Midnight"...).
+    pub theme: String,
+    /// "1 VAC ban on record", days since it.
+    pub bans: String,
 }
 
 /// Remove HTML tags and comments, collapse spaces.
@@ -672,7 +662,11 @@ pub fn parse_page(html: &str) -> PageInfo {
             .unwrap_or_default();
         let name = between(b, "class=\"game_name\">", "</div>").map(strip_tags).unwrap_or_default();
         if appid != 0 || !name.is_empty() {
-            p.recent.push(PageGame { appid, name, capsule, details });
+            let badge = b.split_once("class=\"game_info_badge_icon").map(|x| x.1).and_then(|g| {
+                let text = |c: &str| between(g, c, "</div>").map(strip_tags).unwrap_or_default();
+                Some((between(g, "src=\"", "\"")?.to_string(), text("class=\"name\">"), text("class=\"xp\">")))
+            });
+            p.recent.push(PageGame { appid, name, capsule, details, progress: parse_progress(b), badge });
         }
     }
     p.recent_total = between(html, "recentgame_recentplaytime\">", "</div>\n").map(strip_tags).or_else(|| between(html, "recentgame_recentplaytime\">", "</div> </div>").map(strip_tags)).unwrap_or_default();
@@ -715,7 +709,7 @@ pub fn parse_page(html: &str) -> PageInfo {
         let level = between(b, "friendPlayerLevelNum\">", "<").and_then(|l| l.trim().parse().ok());
         if !name.is_empty() {
             p.friends.push(PageFriend {
-                steamid: if account > 0 { account + crate::social::STEAMID64_BASE } else { 0 },
+                steamid: if account > 0 { account.checked_add(crate::social::STEAMID64_BASE).unwrap_or(0) } else { 0 },
                 name,
                 status,
                 avatar,
@@ -734,9 +728,26 @@ pub fn parse_page(html: &str) -> PageInfo {
             p.fav_badge = Some((icon, name, xp));
         }
     }
+    p.theme = between(html, "<body class=\"", "\"").and_then(|c| c.split_whitespace().find_map(|w| w.strip_suffix("Theme"))).unwrap_or_default().to_string();
+    p.bans = ban_text(html);
     p.status = between(html, "profile_in_game_header\">", "</div>").map(strip_tags).unwrap_or_default();
     p.status_game = between(html, "profile_in_game_name\">", "</div>").map(strip_tags).unwrap_or_default();
     p
+}
+
+/// "1 game ban on record / 2108 days since last ban" without the links to the help pages.
+fn ban_text(html: &str) -> String {
+    let Some(rest) = html.split_once("class=\"profile_ban_status\">").map(|x| x.1) else { return String::new() };
+    let end = ["responsive_count_link_area", "class=\"profile_leftcol", "class=\"responsive"].iter().filter_map(|m| rest.find(m)).min().unwrap_or(rest.len());
+    let mut b = rest[..end].rsplit_once('<').map_or(&rest[..end], |x| x.0);
+    let mut out = String::new();
+    while let Some((before, link)) = b.split_once("<a ") {
+        out.push_str(before);
+        b = link.split_once("</a>").map_or("", |x| x.1);
+    }
+    out.push_str(b);
+    let t = strip_tags(&out).lines().map(|l| l.trim().trim_end_matches('|').trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+    if t.chars().count() < 200 { t } else { String::new() }
 }
 
 #[cfg(test)]
@@ -809,7 +820,7 @@ mod friend_pages_live {
                 let x = super::load(&c, id).await.unwrap();
                 let name = mine.page.friends.iter().find(|f| f.steamid == id).map(|f| f.name.clone()).unwrap_or("me".into());
                 println!(
-                    "{name}: level {:?}, counters {}, recent {}, awards {}, badges {}, friends {}, showcases {}, groups {}, comments {}",
+                    "{name}: level {:?}, counters {}, recent {}, awards {}, badges {}, friends {}, showcases {}, groups {}",
                     x.level,
                     x.counts.len(),
                     x.page.recent.len(),
@@ -817,9 +828,56 @@ mod friend_pages_live {
                     x.page.badges.len(),
                     x.page.friends.len(),
                     x.showcases.len(),
-                    x.groups.len(),
-                    x.comments_total
+                    x.groups.len()
                 );
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod pages_dump_live {
+    /// Saves community pages (VAPORUST_URLS - a file with lines "name address", {me} - own SteamID) to VAPORUST_DUMP.
+    #[test]
+    #[ignore]
+    fn urls_dump() {
+        let dir = std::path::PathBuf::from(std::env::var("VAPORUST_DUMP").unwrap());
+        let list = std::fs::read_to_string(std::env::var("VAPORUST_URLS").unwrap()).unwrap();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            let me = c.my_steam_id().unwrap().to_string();
+            let web = crate::webapi::web_session(&c).await.unwrap();
+            for (name, url) in list.lines().filter_map(|l| l.split_once(' ')) {
+                match web.get_text(&url.replace("{me}", &me)).await {
+                    Ok(h) => {
+                        println!("{name}: {}", h.len());
+                        std::fs::write(dir.join(name), h).unwrap();
+                    }
+                    Err(e) => println!("{name}: {e:#}"),
+                }
+            }
+        });
+    }
+
+    /// Saves the profile pages of all friends to VAPORUST_DUMP/prof (to look at the kinds of showcases).
+    #[test]
+    #[ignore]
+    fn pages_dump() {
+        let dir = std::path::PathBuf::from(std::env::var("VAPORUST_DUMP").unwrap()).join("prof");
+        std::fs::create_dir_all(&dir).unwrap();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut c = aurelia::steam_client::SteamClient::new().unwrap();
+            c.restore_session().await.unwrap();
+            let v = crate::webapi::get(&c, "ISteamUserOAuth/GetFriendList/v1", &[]).await.unwrap_or_default();
+            let mut ids: Vec<u64> = v["friends"].as_array().into_iter().flatten().filter_map(|f| f["steamid"].as_str()?.parse().ok()).collect();
+            ids.insert(0, c.my_steam_id().unwrap());
+            println!("{} people", ids.len());
+            let web = crate::webapi::web_session(&c).await.unwrap();
+            for (i, id) in ids.iter().take(30).enumerate() {
+                if let Ok(h) = web.get_text(&format!("https://steamcommunity.com/profiles/{id}/?l=russian")).await {
+                    std::fs::write(dir.join(format!("{i:02}.html")), h).unwrap();
+                }
             }
         });
     }
@@ -858,6 +916,12 @@ mod showcase_parse_tests {
         let s = super::parse_showcases(html);
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].stats, vec![("2 456".to_string(), "Часов сыграно".to_string()), ("1".to_string(), "Достижений".to_string())]);
+        // The favorite game has its own place, its lines are not repeated as text.
+        assert_eq!((s[0].kind, s[0].game.as_str(), s[0].text.as_str()), (super::Kind::Favorite, "Counter-Strike 2", ""));
+        let s = super::parse_showcases(&html.replace("favoritegame_showcase", "customtext_showcase"));
         assert_eq!(s[0].text, "Counter-Strike 2\nGlobal Sentinel\n500 ед. опыта");
+        // Awards keep their pictures although they lie among the site's own images.
+        let s = super::parse_showcases(r#"<div class="profile_customization_area"><div class="profile_customization"><div class="profile_customization_header">Awards</div><div class="profile_customization_block"><div class="awards_showcase"><img class="showcase_award_icon" src="https://store.akamai.steamstatic.com/public/images/loyalty/reactions/still/19.png?v=5"/><span class="showcase_award_count">3</span></div></div></div><div class="profile_rightcol"></div>"#);
+        assert_eq!((s[0].kind, s[0].images.len(), s[0].images[0].caption.as_str()), (super::Kind::Awards, 1, "3"));
     }
 }

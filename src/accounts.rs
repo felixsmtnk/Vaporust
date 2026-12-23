@@ -203,7 +203,7 @@ pub(crate) fn flag_login(text: &str, login: &str) -> Option<String> {
         }
         if i == blocks[target].1 {
             if !seen_remember {
-                out.push(format!("\t\t\"RememberPassword\"\t\t\"1\""));
+                out.push("\t\t\"RememberPassword\"\t\t\"1\"".to_string());
             }
             if !seen_auto {
                 out.push(format!("\t\t\"{auto_key}\"\t\t\"1\""));
@@ -457,10 +457,7 @@ impl LauncherApp {
         let mut open = true;
         let mut switch = None;
         let mut remove = None;
-        egui::Window::new(tr!("Аккаунты", "Accounts"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(tr!("Аккаунты", "Accounts"), 440.0)
             .show(ctx, |ui| {
                 ui.weak(tr!("Vaporust помнит вход в каждый аккаунт отдельно. Переключение перезапускает программу.", "Vaporust remembers the login of each account separately. Switching restarts the program."));
                 ui.add_space(4.0);

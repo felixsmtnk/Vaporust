@@ -98,7 +98,9 @@ pub enum Cmd {
     CraftBadge { appid: u32, foil: bool },
     /// Steam Points: balance, catalog page, purchase.
     PointsBalance,
-    PointsQuery { class: u32, search: String, cursor: Option<String> },
+    PointsQuery { class: u32, search: String, cursor: Option<String>, games: Vec<u32> },
+    /// The storefront of the points shop: a few items of every kind (and from these own games).
+    PointsHome(Vec<u32>),
     PointsRedeem(crate::points::RewardItem),
     PointsOwned,
     /// Steam Family: members and games.
@@ -112,25 +114,35 @@ pub enum Cmd {
     /// Community group page by URL.
     GroupInfo(String),
     /// Join or leave a group.
-    GroupMembership { url: String, info: crate::grouppage::GroupInfo, join: bool },
-    PostComment { id: u64, text: String },
-    /// Delete a comment from a profile (id - whose profile).
-    DeleteComment { id: u64, gid: String },
-    /// Load profile comments starting from start.
-    MoreComments { id: u64, start: u32 },
-    /// Screenshot: comments, own comment, vote.
-    ShotComments { owner: u64, id: u64 },
-    ShotComment { owner: u64, id: u64, text: String },
+    GroupMembership { url: String, info: Box<crate::grouppage::GroupInfo>, join: bool },
+    /// A comment thread (profile, group, shared file): its page, a new comment, delete one.
+    Thread { key: crate::comments::Key, start: u32 },
+    ThreadPost { key: crate::comments::Key, text: String },
+    ThreadDelete { key: crate::comments::Key, gid: String },
+    /// A page of a group: topics (false) or members (true), from 1.
+    GroupList { url: String, page: u32, members: bool },
     ShotVote { id: u64, up: bool },
     /// Game community: discussion topics (page), topic, reply, guides.
     CommTopics { appid: u32, page: u32 },
-    CommTopic(String),
+    CommTopic { url: String, page: u32 },
     CommReply { topic: Box<crate::community::TopicView>, text: String },
-    CommGuides { appid: u32, search: String },
-    /// Popular community screenshots (kind 4) or artwork (2) of a game.
-    CommExplore { appid: u32, kind: u32 },
+    CommGuides { appid: u32, query: crate::guides::Query },
+    /// A page of a person (person.rs): badges, reviews, friends...
+    Person { id: u64, tab: crate::person::Tab, page: u32 },
+    PersonItems { id: u64, app: u32, contexts: Vec<u32> },
+    /// The community feed (hub.rs): its beginning or the next part.
+    Hub { key: crate::hub::Key, more: bool },
+    /// Popular hubs; hubs by a part of the name.
+    HubPopular,
+    HubFind(String),
     /// Open a guide in the program.
     CommGuide(u64),
+    /// Back to the list (handled by the window itself).
+    CommGuideClose,
+    /// Find out what a "sharedfiles" address is and open its page (answer: UiReq::Shared).
+    OpenShared(u64),
+    /// Open a page of a person known by the short name of the address.
+    OpenVanity(String, Option<crate::person::Tab>),
     /// Group chats: list, channel messages, sending.
     /// Friends activity feed: from what time (0 - from scratch).
     Feed { start: u64 },
@@ -171,9 +183,14 @@ pub enum Cmd {
     /// Steam Family: invite, cancel an invite.
     FamilyInvite { family: String, steamid: u64, role: u32 },
     FamilyCancel { family: String, steamid: u64 },
+    FamilyCreate(String),
+    /// Add a free game to the account: (game, name, install it right away).
+    AddFree(u32, String, bool),
+    /// The look of the own profile: what is owned and worn; a change.
+    LookLoad,
+    LookSet(crate::profilelook::Set),
     /// Workshop: game collections, collection contents, mod vote and favorite.
     WsCollections { appid: u32, text: String },
-    WsCollectionItems(u64),
     WsVote { id: u64, up: bool },
     WsFavorite { id: u64, appid: u32, add: bool },
     /// "Recent players" (who you played with).
@@ -232,7 +249,7 @@ pub enum Cmd {
     CloudSync { appid: u32, remote: PathBuf, dir: PathBuf, direction: u8, take: Option<bool> },
     /// Game launch table for launching without Steam.
     DirectSpec(u32),
-    /// How many achievements of these games are unlocked (for plugins).
+    /// How many achievements of these games are unlocked (statistics, plugins).
     AchProgress(Vec<u32>),
     /// The same table only for the choice in "Properties".
     LaunchChoices(u32),
@@ -310,6 +327,8 @@ pub struct PropsData {
     pub branches: Option<Result<Vec<(String, Option<String>)>, String>>,
     pub dlc: Option<Result<Vec<DlcRow>, String>>,
     pub cloud: Option<Result<Vec<CloudFile>, String>>,
+    /// Cloud space of the game: files, bytes, most files, most bytes.
+    pub cloud_quota: Option<(u32, u64, u32, u64)>,
     /// Cloud path rules of the game (root overrides from UFS) and the SteamID, so the cloud tab finds
     /// the saves where the sync looks for them.
     pub cloud_paths: Option<(Vec<aurelia::library::cloud_sync::UfsRootOverride>, u64)>,
@@ -385,6 +404,9 @@ pub struct NetState {
     pub owned: Arc<Vec<OwnedGame>>,
     /// Games of the Steam family group (others', not owned by this account).
     pub family: Arc<Vec<aurelia::steam_client::SharedApp>>,
+    /// Owners of the shared games and who of the family plays what right now.
+    pub family_owners: Arc<aurelia::steam_client::FamilyApps>,
+    pub family_running: Arc<aurelia::steam_client::FamilyApps>,
     pub achievements: Arc<HashMap<u32, Result<Vec<GameAchievement>, String>>>,
     /// Friends' achievements: (appid, SteamID64).
     pub friend_achievements: Arc<HashMap<(u32, u64), Result<Vec<GameAchievement>, String>>>,
@@ -420,10 +442,15 @@ pub struct NetState {
     /// Item images for notifications: item id -> image URL.
     pub notif_icons: HashMap<String, String>,
     pub badges: Option<Result<crate::badges::Badges, String>>,
+    /// A free game was added: refresh the library and, if asked, download it.
+    pub free_added: Option<(u32, String, bool)>,
+    pub profile_look: Option<Result<crate::profilelook::Look, String>>,
     pub badges_msg: Option<String>,
     pub points_balance: Option<u64>,
     pub points_page: Option<Result<crate::points::Page, String>>,
     pub points_busy: bool,
+    /// Shelves of the points shop: (kind, how many in all, the first items).
+    pub points_home: Vec<(u32, u64, Vec<crate::points::RewardItem>)>,
     pub points_msg: Option<String>,
     pub points_owned: Option<crate::points::Owned>,
     /// Chat effects bought in this session (the Steam inventory returns them with a delay).
@@ -435,15 +462,24 @@ pub struct NetState {
     pub profile_extra: HashMap<u64, Result<crate::profile_extra::ProfileExtra, String>>,
     pub groups_info: HashMap<String, Result<crate::grouppage::GroupInfo, String>>,
     pub group_msg: Option<String>,
-    pub comment_msg: Option<String>,
-    pub shot_comments: HashMap<u64, Result<(u32, Vec<crate::profile_extra::Comment>), String>>,
+    pub group_topics: Option<(String, u32, Result<Vec<crate::community::Topic>, String>)>,
+    pub group_members: Option<(String, u32, Result<Vec<crate::grouppage::Member>, String>)>,
+    pub threads: crate::comments::Threads,
+    /// The result of the last action in a comment thread.
+    pub thread_msg: Option<(crate::comments::Key, Result<String, String>)>,
     pub shot_msg: Option<String>,
     pub comm_topics: Option<Result<(u32, u32, Vec<crate::community::Topic>), String>>,
     pub comm_topic: Option<Result<crate::community::TopicView, String>>,
-    pub comm_guides: Option<Result<(u32, Vec<crate::community::Guide>), String>>,
-    pub comm_explore: Option<Result<(u32, u32, Vec<crate::community::Guide>), String>>,
+    pub comm_guides: Option<(u32, crate::guides::Query, Result<Arc<crate::guides::GuideList>, String>)>,
+    /// Pages of people (None - being loaded) and items of their inventories by game.
+    pub person: HashMap<(u64, crate::person::Tab, u32), Option<Result<Arc<crate::person::Loaded>, String>>>,
+    pub person_items: HashMap<(u64, u32), Option<crate::person::Items>>,
+    pub hub: Arc<crate::hub::Feed>,
+    pub hub_popular: Vec<crate::hub::Shortcut>,
+    /// Found hubs and the text they were searched by.
+    pub hub_found: Option<(String, Vec<crate::hub::Shortcut>)>,
     pub comm_msg: Option<String>,
-    pub comm_guide: Option<Result<crate::community::GuideView, String>>,
+    pub comm_guide: Option<Result<Arc<crate::guides::GuideView>, String>>,
     pub chat_groups: Option<Result<Vec<aurelia::steam_client::ChatGroup>, String>>,
     /// The last invite link made: (group, link).
     pub group_link: Option<(u64, Result<String, String>)>,
@@ -466,7 +502,6 @@ pub struct NetState {
     pub cart: Option<Result<crate::actions::Cart, String>>,
     pub app_packages: HashMap<u32, Result<Vec<(u32, String, String)>, String>>,
     pub ws_collections: HashMap<(u32, String), Result<Vec<crate::actions::WsCollection>, String>>,
-    pub ws_collection_items: HashMap<u64, Result<Vec<u64>, String>>,
     pub sessions: Option<Result<Vec<crate::sessions::Session>, String>>,
     pub security: Option<Result<crate::sessions::Security, String>>,
     /// News feed of own games.
@@ -970,8 +1005,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         Cmd::SetPersona(state) => {
             let c = client.clone();
             spawn_session(async move {
-                // The friends watcher announces the status from the Aurelia config by itself on login
-                // (invisible); we wait for it and announce ours on top.
+                // The friends watcher first asks for the data of all friends; ours goes on top of that.
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 let _ = c.announce_persona(state).await;
             });
@@ -1160,7 +1194,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 ask.extend(apps.iter().enumerate().map(|(i, a)| (format!("appids[{i}]"), a.to_string())));
                 let ask: Vec<(&str, String)> = ask.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
                 // A failure is in the log (webapi); the plugin just sees no numbers.
-                let Ok(v) = crate::webapi::get(&c, "IPlayerService/GetAchievementsProgress/v1", &ask).await else { return };
+                let Ok(v) = crate::webapi::post(&c, "IPlayerService/GetAchievementsProgress/v1", &ask).await else { return };
                 let num = |x: &serde_json::Value| x.as_u64().unwrap_or(0) as u32;
                 let found: Vec<(u32, (u32, u32))> =
                     v["achievement_progress"].as_array().into_iter().flatten().map(|p| (num(&p["appid"]), (num(&p["unlocked"]), num(&p["total"])))).collect();
@@ -1226,7 +1260,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                     if let Some(Ok(l)) = list {
                         p.cloud = Some(Ok(l
                             .into_iter()
-                            .map(|f| CloudFile { name: f.filename, size: f.size, time: f.timestamp as u64 })
+                            .map(|f| CloudFile { name: f.filename, size: f.size, time: f.timestamp })
                             .collect()));
                     }
                 });
@@ -1286,8 +1320,13 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         Cmd::LoadEmoticons => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
-                let lists = client.fetch_emoticons_and_stickers().await.unwrap_or_default();
-                upd(&st, &ctx, |s| s.emoticons = Some(lists));
+                let items = client.chat_items().await.unwrap_or_default();
+                upd(&st, &ctx, |s| {
+                    if items.effects.is_some() {
+                        s.chat_effects = items.effects;
+                    }
+                    s.emoticons = Some((items.emoticons, items.stickers));
+                });
             });
         }
         Cmd::ActivateKey(key) => {
@@ -1384,7 +1423,22 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 }
             });
         }
-        Cmd::PointsQuery { class, search, cursor } => {
+        Cmd::PointsHome(games) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                upd(&st, &ctx, |s| s.points_home.clear());
+                for class in [crate::points::MY_GAMES, 12, 14, 15, 11, 3, 13, 8, 4] {
+                    let own = class == crate::points::MY_GAMES;
+                    if own && games.is_empty() {
+                        continue;
+                    }
+                    if let Ok(p) = crate::points::query(&client, class, "", None, if own { &games } else { &[] }, 12).await {
+                        upd(&st, &ctx, |s| s.points_home.push((class, p.total, p.items)));
+                    }
+                }
+            });
+        }
+        Cmd::PointsQuery { class, search, cursor, games } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             upd(&st, &ctx, |s| s.points_busy = true);
             // Only the answer to the last question counts: a slow one for another category is dropped.
@@ -1392,7 +1446,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let n = LAST.fetch_add(1, Ordering::Relaxed) + 1;
             spawn_session(async move {
                 let more = cursor.is_some();
-                let r = crate::points::query(&client, class, &search, cursor.as_deref()).await;
+                let r = crate::points::query(&client, class, &search, cursor.as_deref(), &games, 60).await;
                 upd(&st, &ctx, |s| {
                     if LAST.load(Ordering::Relaxed) != n {
                         return;
@@ -1502,9 +1556,9 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             });
         }
         Cmd::GroupInfo(url) => {
-            let (st, ctx) = (st.clone(), ctx.clone());
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
-                let r = crate::grouppage::load(&url).await;
+                let r = crate::grouppage::load(&client, &url).await;
                 upd(&st, &ctx, |s| {
                     s.group_msg = None;
                     s.groups_info.insert(url, r);
@@ -1521,7 +1575,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                     Some(me) => Some((me, crate::profile_extra::load(&client, me).await)),
                     None => None,
                 };
-                let g = crate::grouppage::load(&url).await;
+                let g = crate::grouppage::load(&client, &url).await;
                 upd(&st, &ctx, |s| {
                     s.group_msg = Some(match r {
                         Ok(()) if join => tr!("Запрос отправлен. Если группа закрытая, нужно дождаться одобрения.", "Request sent. If the group is private, wait for approval.").into(),
@@ -1544,72 +1598,42 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 });
             });
         }
-        Cmd::DeleteComment { id, gid } => {
-            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-            upd(&st, &ctx, |s| s.comment_msg = Some(tr!("Удаляю...", "Deleting...").into()));
-            spawn_session(async move {
-                let r = crate::profile_extra::delete_comment(&client, id, &gid).await;
-                let fresh = crate::profile_extra::load(&client, id).await;
-                upd(&st, &ctx, |s| {
-                    s.comment_msg = Some(match r {
-                        Ok(()) => tr!("Комментарий удален.", "Comment deleted.").into(),
-                        Err(e) => e,
-                    });
-                    s.profile_extra.insert(id, fresh);
-                });
-            });
-        }
-        Cmd::MoreComments { id, start } => {
+        Cmd::GroupList { url, page, members } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
-                if let Ok((total, more)) = crate::profile_extra::load_comments(&client, id, start).await {
-                    upd(&st, &ctx, |s| {
-                        // Comment page (10 each), as in Steam.
-                        if let Some(Ok(x)) = s.profile_extra.get_mut(&id) {
-                            x.comments_total = total;
-                            x.comments = more;
-                        }
-                    });
+                if members {
+                    let r = crate::grouppage::load_members(&client, &url, page).await;
+                    upd(&st, &ctx, |s| s.group_members = Some((url, page, r)));
+                } else {
+                    let r = crate::grouppage::load_topics(&client, &url, page).await;
+                    upd(&st, &ctx, |s| s.group_topics = Some((url, page, r)));
                 }
             });
         }
-        Cmd::PostComment { id, text } => {
+        Cmd::Thread { key, start } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-            upd(&st, &ctx, |s| s.comment_msg = Some(tr!("Отправляю...", "Sending...").into()));
             spawn_session(async move {
-                let r = crate::profile_extra::post_comment(&client, id, &text).await;
-                let fresh = crate::profile_extra::load(&client, id).await;
+                let r = crate::comments::load(&client, key, start).await.map(Arc::new);
                 upd(&st, &ctx, |s| {
-                    s.comment_msg = Some(match r {
-                        Ok(()) => tr!("Комментарий опубликован.", "Comment posted.").into(),
-                        Err(e) => e,
-                    });
-                    s.profile_extra.insert(id, fresh);
+                    s.thread_msg = None;
+                    s.threads.insert(key, r);
                 });
             });
         }
-        Cmd::ShotComments { owner, id } => {
+        Cmd::ThreadPost { key, text } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            upd(&st, &ctx, |s| s.thread_msg = Some((key, Ok(tr!("Отправляю...", "Sending...").into()))));
             spawn_session(async move {
-                let r = crate::shotcomments::load(&client, owner, id).await;
-                upd(&st, &ctx, |s| {
-                    s.shot_comments.insert(id, r);
-                });
+                let r = crate::comments::post(&client, key, &text).await;
+                thread_done(&client, &st, &ctx, key, r, tr!("Комментарий опубликован.", "Comment posted.")).await;
             });
         }
-        Cmd::ShotComment { owner, id, text } => {
+        Cmd::ThreadDelete { key, gid } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-            upd(&st, &ctx, |s| s.shot_msg = Some(tr!("Отправляю...", "Sending...").into()));
+            upd(&st, &ctx, |s| s.thread_msg = Some((key, Ok(tr!("Удаляю...", "Deleting...").into()))));
             spawn_session(async move {
-                let r = crate::shotcomments::post(&client, owner, id, &text).await;
-                let fresh = crate::shotcomments::load(&client, owner, id).await;
-                upd(&st, &ctx, |s| {
-                    s.shot_msg = Some(match r {
-                        Ok(()) => tr!("Комментарий опубликован.", "Comment posted.").into(),
-                        Err(e) => e,
-                    });
-                    s.shot_comments.insert(id, fresh);
-                });
+                let r = crate::comments::delete(&client, key, &gid).await;
+                thread_done(&client, &st, &ctx, key, r, tr!("Комментарий удален.", "Comment deleted.")).await;
             });
         }
         Cmd::ShotVote { id, up } => {
@@ -1632,11 +1656,11 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 upd(&st, &ctx, |s| s.comm_topics = Some(r));
             });
         }
-        Cmd::CommTopic(url) => {
+        Cmd::CommTopic { url, page } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             upd(&st, &ctx, |s| s.comm_msg = Some(tr!("Открываю тему...", "Opening the topic...").into()));
             spawn_session(async move {
-                let r = crate::community::load_topic(&client, &url).await;
+                let r = crate::community::load_topic(&client, &url, page).await;
                 upd(&st, &ctx, |s| {
                     s.comm_msg = None;
                     s.comm_topic = Some(r);
@@ -1648,7 +1672,9 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             upd(&st, &ctx, |s| s.comm_msg = Some(tr!("Отправляю ответ...", "Sending the reply...").into()));
             spawn_session(async move {
                 let r = crate::community::reply(&client, &topic, &text).await;
-                let fresh = crate::community::load_topic(&client, &topic.url).await;
+                // The new reply is the last one: show the page it is on.
+                let last = (topic.total + r.is_ok() as u32).div_ceil(crate::community::REPLIES).max(1) - 1;
+                let fresh = crate::community::load_topic(&client, &topic.url, last).await;
                 upd(&st, &ctx, |s| {
                     s.comm_msg = Some(match r {
                         Ok(()) => tr!("Ответ опубликован.", "Reply posted.").into(),
@@ -1662,27 +1688,104 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             upd(&st, &ctx, |s| s.comm_msg = Some(tr!("Открываю руководство...", "Opening the guide...").into()));
             spawn_session(async move {
-                let r = crate::community::load_guide(&client, id).await;
+                let r = crate::guides::load_guide(&client, id).await.map(Arc::new);
                 upd(&st, &ctx, |s| {
                     s.comm_msg = None;
                     s.comm_guide = Some(r);
                 });
             });
         }
-        Cmd::CommExplore { appid, kind } => {
-            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-            upd(&st, &ctx, |s| s.comm_explore = None);
+        Cmd::OpenShared(id) => {
+            let (client, ctx) = (client.clone(), ctx.clone());
             spawn_session(async move {
-                let r = crate::community::explore(&client, appid, kind).await.map(|v| (appid, kind, v));
-                upd(&st, &ctx, |s| s.comm_explore = Some(r));
+                let html = match crate::webapi::web_session(&client).await {
+                    Ok(web) => web.get_text(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}&l=english")).await.unwrap_or_default(),
+                    Err(_) => String::new(),
+                };
+                crate::storewin::ask(crate::storewin::UiReq::Shared(id, crate::route::parse_shared(&html)));
+                ctx.request_repaint();
             });
         }
-        Cmd::CommGuides { appid, search } => {
-            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
-            upd(&st, &ctx, |s| s.comm_guides = None);
+        Cmd::OpenVanity(name, tab) => {
+            let ctx = ctx.clone();
             spawn_session(async move {
-                let r = crate::community::load_guides(&client, appid, &search).await.map(|v| (appid, v));
-                upd(&st, &ctx, |s| s.comm_guides = Some(r));
+                match crate::social::resolve_vanity(&name).await {
+                    Ok(id) => crate::storewin::ask(crate::storewin::UiReq::PersonPage(id, tab)),
+                    Err(e) => crate::popup::push(crate::popup::Kind::Info, tr!("Профиль", "Profile"), e),
+                }
+                ctx.request_repaint();
+            });
+        }
+        Cmd::Hub { key, more } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let next = if more { st.lock().unwrap().hub.next.clone() } else { Vec::new() };
+                let r = crate::hub::load(&client, &key, &next).await;
+                upd(&st, &ctx, |s| {
+                    // Another section was opened meanwhile.
+                    if s.hub.key != key {
+                        return;
+                    }
+                    let f = Arc::make_mut(&mut s.hub);
+                    f.busy = false;
+                    match r {
+                        Ok((cards, next)) => {
+                            for c in cards {
+                                if !f.cards.iter().any(|x| x.url == c.url) {
+                                    f.cards.push(c);
+                                }
+                            }
+                            f.next = next;
+                        }
+                        Err(e) => f.error = Some(e),
+                    }
+                });
+            });
+        }
+        Cmd::Person { id, tab, page } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::person::load(&client, id, tab, page).await.map(Arc::new);
+                upd(&st, &ctx, |s| {
+                    // A few people at a time: the pages are large.
+                    if s.person.len() > 24 {
+                        s.person.retain(|k, v| k.0 == id || v.is_none());
+                        s.person_items.retain(|k, _| k.0 == id);
+                    }
+                    s.person.insert((id, tab, page), Some(r));
+                });
+            });
+        }
+        Cmd::PersonItems { id, app, contexts } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::person::items(&client, id, app, &contexts).await.map(Arc::new);
+                upd(&st, &ctx, |s| {
+                    s.person_items.insert((id, app), Some(r));
+                });
+            });
+        }
+        Cmd::HubPopular => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                if let Ok(l) = crate::hub::popular(&client).await {
+                    upd(&st, &ctx, |s| s.hub_popular = l);
+                }
+            });
+        }
+        Cmd::HubFind(q) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let l = crate::hub::find(&client, &q).await.unwrap_or_default();
+                upd(&st, &ctx, |s| s.hub_found = Some((q, l)));
+            });
+        }
+        Cmd::CommGuideClose => {}
+        Cmd::CommGuides { appid, query } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::guides::load_list(&client, appid, &query).await.map(Arc::new);
+                upd(&st, &ctx, |s| s.comm_guides = Some((appid, query, r)));
             });
         }
         Cmd::Feed { start } => {
@@ -1777,8 +1880,11 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         | Cmd::Curators(_)
         | Cmd::FamilyInvite { .. }
         | Cmd::FamilyCancel { .. }
+        | Cmd::FamilyCreate(_)
+        | Cmd::AddFree(..)
+        | Cmd::LookLoad
+        | Cmd::LookSet(_)
         | Cmd::WsCollections { .. }
-        | Cmd::WsCollectionItems(_)
         | Cmd::WsVote { .. }
         | Cmd::WsFavorite { .. }) => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
@@ -2003,10 +2109,19 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             });
         }
         Cmd::LoadChatEffects => {
-            // Room effects: Steam does not tell a separate session which are bought - they are in the
-            // inventory (753/6), like stickers: type "Winter Sale Event 2019 Chat Effect", name "Confetti".
+            // Room effects: the client's own list knows them; the inventory (753/6) is only the spare way:
+            // type "Winter Sale Event 2019 Chat Effect", name "Confetti".
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
+                if let Ok(items) = client.chat_items().await {
+                    if items.effects.is_some() {
+                        upd(&st, &ctx, |s| {
+                            s.chat_effects = items.effects;
+                            s.emoticons = Some((items.emoticons, items.stickers));
+                        });
+                        return;
+                    }
+                }
                 let Ok(web) = crate::webapi::web_session(&client).await else { return };
                 let Ok(items) = aurelia::steam_client::inventory_via_lang(&web, 753, 6, "english").await else {
                     return;
@@ -2235,3 +2350,12 @@ fn es<E: std::fmt::Display>(e: E) -> String {
     format!("{e:#}")
 }
 
+
+/// After writing or deleting: say how it went and show the first page of the thread again.
+async fn thread_done(client: &SteamClient, st: &Shared, ctx: &egui::Context, key: crate::comments::Key, r: Result<(), String>, ok: &str) {
+    let fresh = crate::comments::load(client, key, 0).await.map(Arc::new);
+    upd(st, ctx, |s| {
+        s.thread_msg = Some((key, r.map(|()| ok.to_string())));
+        s.threads.insert(key, fresh);
+    });
+}

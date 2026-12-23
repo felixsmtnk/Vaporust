@@ -168,7 +168,9 @@ pub fn open_link(ctx: &egui::Context, url: &str) {
     };
     let host = chatfmt::host_of(url);
     if u.scheme() == "https" && chatfmt::is_steam_host(&host) {
-        crate::util::open_url(ctx, u.as_str());
+        // Pages the program has itself open in the main window, others in the browser.
+        crate::route::open(u.as_str());
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
     } else if let Ok(mut p) = PENDING_LINK.lock() {
         *p = Some(u.to_string());
     }
@@ -179,10 +181,7 @@ pub(crate) fn link_warning(ctx: &egui::Context) {
     let Some(url) = PENDING_LINK.lock().ok().and_then(|p| p.clone()) else { return };
     let host = chatfmt::host_of(&url);
     let mut close = false;
-    egui::Window::new(tr!("Ссылка на другой сайт", "Link to another site"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+    crate::theme::win(tr!("Ссылка на другой сайт", "Link to another site"), 440.0)
         .show(ctx, |ui| {
             ui.set_max_width(380.0);
             ui.label(tr!(
@@ -193,8 +192,8 @@ pub(crate) fn link_warning(ctx: &egui::Context) {
             ui.label(egui::RichText::new(&host).strong().size(16.0));
             ui.add(egui::Label::new(egui::RichText::new(&url).small().weak()).wrap());
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.button(tr!("Открыть", "Open")).clicked() {
+            crate::theme::dialog_buttons(ui, |ui| {
+                if crate::theme::accent_button(ui, tr!("Открыть", "Open")).clicked() {
                     crate::util::open_url(ctx, &url);
                     close = true;
                 }
@@ -329,6 +328,7 @@ impl ChatWin {
                                 }
                                 // The newest Steam screenshot on this PC, in one click (as SteamInRust's "+" menu).
                                 pic.context_menu(|ui| {
+                                    crate::theme::menu_style(ui);
                                     if ui.button(tr!("Отправить последний скриншот", "Send the latest screenshot")).clicked() {
                                         let newest = crate::local::find_steam().and_then(|s| crate::shots::scan_local(&s.dir).into_iter().next());
                                         match newest {
@@ -515,7 +515,7 @@ impl ChatWin {
                         egui::vec2(32.0, 30.0),
                         self.search_open,
                         tr!("Поиск в переписке (Ctrl+F)", "Search the conversation (Ctrl+F)"),
-                        |p, r, c| draw_magnifier(p, r, c),
+                        draw_magnifier,
                     );
                     if r.clicked() {
                         self.search_open = !self.search_open;
@@ -609,6 +609,7 @@ impl ChatWin {
                         if let Some(rect) = ui.data(|d| d.get_temp::<egui::Rect>(msg_key)) {
                             let r = ui.interact(rect, msg_key, egui::Sense::click());
                             r.context_menu(|ui| {
+                                crate::theme::menu_style(ui);
                                 if ui.button(tr!("Ответить", "Reply")).clicked() {
                                     self.reply = Some((who.to_string(), chatfmt::preview(&l.text).0));
                                     self.focus_input = true;
@@ -622,6 +623,7 @@ impl ChatWin {
                                 let mine = net.emoticons.as_ref().map(|e| e.0.clone()).unwrap_or_default();
                                 if l.ordinal > 0 || l.time > 0 {
                                     ui.menu_button(tr!("Реакция", "Reaction"), |ui| {
+                                        crate::theme::menu_style(ui);
                                         if mine.is_empty() {
                                             ui.weak(tr!("Нет своих смайликов Steam", "You have no Steam emoticons"));
                                             if net.emoticons.is_none() && !self.emoticons_requested {
@@ -811,7 +813,10 @@ impl ChatWin {
                         if list.is_empty() {
                             ui.vertical(|ui| {
                                 ui.weak(tr!("У вас нет эффектов комнаты. Их получают за очки в магазине очков Steam.", "You have no room effects. They are bought for points in the Steam Points Shop."));
-                                ui.hyperlink_to(tr!("Магазин очков Steam", "Steam Points Shop"), "https://store.steampowered.com/points/shop/");
+                                if ui.link(tr!("Магазин очков", "Points Shop")).clicked() {
+                                    crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::Points(12));
+                                    crate::tray::show_main();
+                                };
                             });
                         }
                         // Icon failed to load (network error) - forget the error once so egui tries again.
@@ -852,7 +857,8 @@ impl ChatWin {
                             ui.weak(tr!("У вас нет стикеров (или инвентарь Steam недоступен).", "You have no stickers (or the Steam inventory is unavailable)."));
                         }
                         for name in stickers {
-                            if picker_tile(ui, chatfmt::sticker_url(name), 72.0, &trf!("{name} - отправить", "{name} - send")).clicked()
+                            let shown = chatfmt::readable_name(name);
+                            if picker_tile(ui, chatfmt::sticker_url(name), 72.0, &trf!("{shown} - отправить", "{shown} - send")).clicked()
                             {
                                 // A sticker is sent with the /sticker command: the server turns it into [sticker type=...].
                                 // The server strips a ready-made [sticker] tag (the recipient sees an empty message).

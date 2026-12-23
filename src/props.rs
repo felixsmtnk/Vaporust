@@ -13,6 +13,8 @@ use std::sync::atomic::Ordering;
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     General,
+    Launch,
+    Updates,
     Betas,
     Files,
     Dlc,
@@ -124,6 +126,8 @@ impl PropsWin {
         self.tab = match step {
             "props_betas" => Tab::Betas,
             "props_files" => Tab::Files,
+            "props_launch" => Tab::Launch,
+            "props_updates" => Tab::Updates,
             "props_dlc" => Tab::Dlc,
             "props_cloud" => Tab::Cloud,
             "props_workshop" => Tab::Workshop,
@@ -226,13 +230,16 @@ impl LauncherApp {
             .exact_width(180.0)
             .frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::symmetric(8.0, 10.0)))
             .show_inside(ui, |ui| {
-                ui.add(egui::Label::new(crate::theme::spaced(&tr!("Свойства", "Properties").to_uppercase(), crate::theme::semibold(12.5), crate::theme::ACCENT(), 1.0)).selectable(false));
+                // The name of the game over the sections, as in Steam.
+                ui.add(egui::Label::new(egui::RichText::new(&w.name).font(crate::theme::semibold(14.0)).color(crate::theme::ACCENT())).wrap().selectable(false));
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (tab, label) in [
                     (Tab::General, tr!("Общие", "General")),
-                    (Tab::Betas, tr!("Версии и беты", "Versions and betas")),
+                    (Tab::Launch, tr!("Запуск", "Launch")),
+                    (Tab::Updates, tr!("Обновления", "Updates")),
                     (Tab::Files, tr!("Установленные файлы", "Installed files")),
+                    (Tab::Betas, tr!("Версии и беты", "Versions and betas")),
                     (Tab::Dlc, "DLC"),
                     (Tab::Cloud, tr!("Облако Steam", "Steam Cloud")),
                     (Tab::Workshop, tr!("Мастерская", "Workshop")),
@@ -251,7 +258,17 @@ impl LauncherApp {
         }
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(crate::theme::BG()).inner_margin(egui::Margin { left: 20.0, right: 14.0, top: 12.0, bottom: 8.0 })).show_inside(ui, |ui| {
-            ui.label(egui::RichText::new(&w.name).font(crate::theme::semibold(20.0)).color(egui::Color32::WHITE));
+            let title = match w.tab {
+                Tab::General => tr!("Общие", "General"),
+                Tab::Launch => tr!("Запуск", "Launch"),
+                Tab::Updates => tr!("Обновления", "Updates"),
+                Tab::Betas => tr!("Версии и беты", "Versions and betas"),
+                Tab::Files => tr!("Установленные файлы", "Installed files"),
+                Tab::Dlc => "DLC",
+                Tab::Cloud => tr!("Облако Steam", "Steam Cloud"),
+                Tab::Workshop => tr!("Мастерская", "Workshop"),
+            };
+            ui.label(egui::RichText::new(title).font(crate::theme::semibold(20.0)).color(egui::Color32::WHITE));
             if steam_running {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
@@ -264,7 +281,7 @@ impl LauncherApp {
                 });
             }
             let locked = steam_running || busy || op_active || w.job.is_some();
-            ui.separator();
+            ui.add_space(6.0);
             let Some(game) = game else {
                 ui.label(tr!("Игра не установлена.", "The game is not installed."));
                 return;
@@ -295,194 +312,8 @@ impl LauncherApp {
 
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match w.tab {
                 Tab::General => {
-                    crate::theme::caps_title(ui, tr!("Параметры запуска", "Launch options"), None);
-                    ui.add(
-                        egui::TextEdit::multiline(&mut w.launch_text)
-                            .desired_rows(2)
-                            .desired_width(f32::INFINITY)
-                            .hint_text(tr!("например: -novid -high -w 1280 -h 720", "for example: -novid -high -w 1280 -h 720")),
-                    );
-                    ui.weak(tr!("Можно использовать %command%, как в Steam.", "You can use %command%, as in Steam."));
-                    ui.horizontal(|ui| {
-                        let changed = w.launch_text.trim() != w.launch_saved.trim();
-                        if ui
-                            .add_enabled(w.lc_path.is_some() && !locked && changed, egui::Button::new(tr!("Сохранить", "Save")))
-                            .clicked()
-                        {
-                            if let Some(p) = &w.lc_path {
-                                match launchopts::write(p, w.appid, &w.launch_text) {
-                                    Ok(()) => {
-                                        w.launch_saved = w.launch_text.trim().to_string();
-                                        w.note = Some((false, tr!("Параметры запуска сохранены.", "Launch options saved.").into()));
-                                    }
-                                    Err(e) => w.note = Some((true, e)),
-                                }
-                            }
-                        }
-                        if ui.add_enabled(changed, egui::Button::new(tr!("Вернуть как было", "Revert"))).clicked() {
-                            w.launch_text = w.launch_saved.clone();
-                        }
-                    });
-
-                    // Auto-update of this game (the AutoUpdateBehavior field in appmanifest, as in
-                    // Steam's "Properties -> Updates"). Change only while Steam is closed.
-                    ui.add_space(12.0);
-                    crate::theme::caps_title(ui, tr!("Обновления", "Updates"), None);
-                    let cur = disk.auto_update;
-                    let names = [
-                        (0u8, tr!("Всегда обновлять эту игру", "Always keep this game updated")),
-                        (1, tr!("Обновлять только при запуске", "Only update when I launch it")),
-                        (2, tr!("Высокий приоритет (обновлять раньше других)", "High priority (update before others)")),
-                    ];
-                    let mut pick = cur;
-                    ui.add_enabled_ui(!locked, |ui| {
-                        egui::ComboBox::from_id_salt("auto_update")
-                            .width(320.0)
-                            .selected_text(names.iter().find(|n| n.0 == cur).map_or(tr!("Всегда обновлять эту игру", "Always keep this game updated"), |n| n.1))
-                            .show_ui(ui, |ui| {
-                                for (v, l) in names {
-                                    ui.selectable_value(&mut pick, v, l);
-                                }
-                            });
-                    })
-                    .response
-                    .on_disabled_hover_text(tr!("Сначала закройте Steam", "Close Steam first"));
-                    if pick != cur {
-                        let r = local::set_acf_top(&acf_path, "AutoUpdateBehavior", &pick.to_string());
-                        w.note = said(&mut touched, r.map(|_| tr!("Настройка обновлений сохранена.", "Update setting saved.").into()));
-                    }
-                    ui.weak(tr!("Так же, как в Steam. Vaporust сам игры в фоне не обновляет: кнопка «Обновить» появляется, когда обновление есть.", "The same as in Steam. Vaporust does not update games in the background itself: the \"Update\" button appears when an update is available."));
-
-                    ui.add_space(12.0);
-                    crate::theme::caps_title(ui, tr!("Запуск без Steam", "Launch without Steam"), None);
-                    // Family games (others', from the family library) - only through Steam: launching around
-                    // Steam would bypass family sharing rules (for example the lock while the owner plays).
-                    let family = crate::is_family_only(net, appid);
-                    let mut direct = self.settings.no_steam.contains(&appid) && !family;
-                    if crate::theme::switch(ui, !family, &mut direct, tr!("Запускать эту игру без Steam", "Launch this game without Steam"))
-                        .on_hover_text(tr!("Быстрее и легче: Steam не запускается вовсе. Только для игр без защиты Steam.", "Faster and lighter: Steam does not start at all. Only for games without Steam protection."))
-                        .on_disabled_hover_text(tr!("Игра из семейной библиотеки: запускается только через Steam, чтобы соблюдались правила семейного доступа.", "A game from the family library: it is launched only through Steam so that family sharing rules are followed."))
-                        .changed()
-                    {
-                        if direct {
-                            self.settings.no_steam.insert(appid);
-                        } else {
-                            self.settings.no_steam.remove(&appid);
-                        }
-                    }
-                    // What to start, when Steam lists several commands (as its own "Launch options" question).
-                    if direct && net.account.is_some() {
-                        if !w.choices_asked {
-                            w.choices_asked = true;
-                            let _ = self.tx.send(Cmd::LaunchChoices(appid));
-                        }
-                        if let Some(Ok(list)) = net.launch_choices.get(&appid).filter(|r| r.as_ref().is_ok_and(|l| l.len() > 1)) {
-                            let mut id = self.settings.direct_choice.get(&appid).filter(|id| list.iter().any(|c| c.id == **id)).cloned().unwrap_or_else(|| list[0].id.clone());
-                            let before = id.clone();
-                            ui.horizontal(|ui| {
-                                ui.label(tr!("Что запускать", "What to start"));
-                                let label = list.iter().find(|c| c.id == id).map(|c| c.label.clone()).unwrap_or_default();
-                                egui::ComboBox::from_id_salt(("launch_choice", appid)).width(340.0).truncate().selected_text(label).show_ui(ui, |ui| {
-                                    for c in list {
-                                        ui.selectable_value(&mut id, c.id.clone(), &c.label);
-                                    }
-                                });
-                            });
-                            if id != before {
-                                if id == list[0].id {
-                                    self.settings.direct_choice.remove(&appid);
-                                } else {
-                                    self.settings.direct_choice.insert(appid, id.clone());
-                                }
-                                // Also for a start without the internet.
-                                if let Some(s) = crate::direct::chosen(list, Some(&id)) {
-                                    self.settings.direct_specs.insert(appid, s);
-                                }
-                            }
-                        }
-                    }
-                    // Protection check: game files (SteamStub, steam_api) and store notes.
-                    let slot = w
-                        .drm
-                        .get_or_insert_with(|| {
-                            let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
-                            let (s, dir, ctx2) = (slot.clone(), game.dir.clone(), ui.ctx().clone());
-                            std::thread::spawn(move || {
-                                let r = crate::direct::check_drm(appid, &dir);
-                                *s.lock().unwrap() = Some(r);
-                                ctx2.request_repaint();
-                            });
-                            slot
-                        })
-                        .clone();
-                    let report = slot.lock().unwrap().clone();
-                    match report {
-                        None => {
-                            ui.horizontal(|ui| {
-                                crate::spin::spinner(ui);
-                                ui.weak(tr!("Проверяю защиту игры...", "Checking the game protection..."));
-                            });
-                        }
-                        Some(r) => {
-                            let (ok, text) = r.verdict();
-                            let color = match ok {
-                                Some(true) => GREEN,
-                                Some(false) => crate::theme::ERROR,
-                                None => YELLOW,
-                            };
-                            ui.colored_label(color, text);
-                            if !r.steamstub.is_empty() {
-                                ui.weak(trf!("Защищенные файлы: {}", "Protected files: {}", r.steamstub.join(", ")));
-                            }
-                            if let Some(n) = &r.drm_notice {
-                                ui.weak(trf!("Магазин Steam: защита {n}", "Steam store: protection {n}"));
-                            }
-                            if let Some(n) = &r.account_notice {
-                                ui.weak(trf!("Магазин Steam: нужен {n}", "Steam store: requires {n}"));
-                            }
-                            if direct && ok == Some(false) {
-                                ui.colored_label(YELLOW, tr!("Галочку лучше снять: игра будет запускаться через Steam.", "Better uncheck it: the game will be launched through Steam."));
-                            }
-                            if ui.button(tr!("Проверить еще раз", "Check again")).clicked() {
-                                w.drm = None;
-                            }
-                        }
-                    }
-                    ui.weak(tr!("Без Steam не работают облачные сохранения и оверлей. Достижения и время в игре - только со своим steamclient (экспериментальная функция в «Настройках»).", "Without Steam, cloud saves and the overlay do not work. Achievements and playtime - only with our own steamclient (an experimental feature in \"Settings\")."));
-
-                    ui.add_space(12.0);
-                    crate::theme::caps_title(ui, tr!("Скрипты запуска", "Launch scripts"), None);
-                    let mut sc = self.settings.scripts.get(&appid).cloned().unwrap_or_default();
-                    let before = sc.clone();
-                    egui::Grid::new("scripts").num_columns(2).show(ui, |ui| {
-                        ui.label(tr!("Перед запуском", "Before launch"));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut sc.before)
-                                .desired_width(380.0)
-                                .hint_text(tr!("например: start \"\" \"C:\\Tools\\mod.exe\"", "for example: start \"\" \"C:\\Tools\\mod.exe\"")),
-                        );
-                        ui.end_row();
-                        ui.label(tr!("После выхода", "After exit"));
-                        ui.add(egui::TextEdit::singleline(&mut sc.after).desired_width(380.0));
-                        ui.end_row();
-                    });
-                    ui.weak(
-                        tr!("Команды как в cmd.exe, выполняются в папке игры. Игра запускается, когда команда «перед \
-                         запуском» закончится (не дольше 2 минут). Есть переменные %VAPORUST_APPID%, \
-                         %VAPORUST_GAME_NAME%, %VAPORUST_GAME_DIR%. Берите их в кавычки: \"%VAPORUST_GAME_NAME%\" \
-                         (знак & в названии игры иначе выполнится как команда).", "Commands as in cmd.exe, run in the game folder. The game starts when the \"before launch\" command finishes (at most 2 minutes). Variables: %VAPORUST_APPID%, %VAPORUST_GAME_NAME%, %VAPORUST_GAME_DIR%. Put them in quotes: \"%VAPORUST_GAME_NAME%\" (otherwise an & in the game name runs as a command)."),
-                    );
-                    if sc != before {
-                        if sc.is_empty() {
-                            self.settings.scripts.remove(&appid);
-                        } else {
-                            self.settings.scripts.insert(appid, sc);
-                        }
-                    }
-
-                    ui.add_space(12.0);
                     crate::theme::caps_title(ui, tr!("Язык игры", "Game language"), None);
-                    match &data.languages {
+                    crate::theme::block(ui, |ui|                     match &data.languages {
                         None => {
                             crate::spin::spinner(ui);
                         }
@@ -534,11 +365,217 @@ impl LauncherApp {
                                 }
                             }
                         }
+                    });
+                    ui.add_space(12.0);
+                    crate::theme::caps_title(ui, tr!("Параметры запуска", "Launch options"), None);
+                    crate::theme::block(ui, |ui| {
+                        ui.label(egui::RichText::new(tr!("Команды для игры при запуске. Можно использовать %command%, как в Steam.", "Commands for the game at launch. You can use %command%, as in Steam.")).size(12.0).color(crate::theme::WEAK));
+                        ui.add_space(4.0);
+                        ui.add_enabled(
+                            w.lc_path.is_some() && !locked,
+                            egui::TextEdit::multiline(&mut w.launch_text)
+                                .desired_rows(2)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(tr!("например: -novid -high -w 1280 -h 720", "for example: -novid -high -w 1280 -h 720")),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let changed = w.launch_text.trim() != w.launch_saved.trim();
+                            if ui.add_enabled(w.lc_path.is_some() && !locked && changed, crate::theme::main_button(tr!("Сохранить", "Save"))).clicked() {
+                                if let Some(p) = &w.lc_path {
+                                    match launchopts::write(p, w.appid, &w.launch_text) {
+                                        Ok(()) => {
+                                            w.launch_saved = w.launch_text.trim().to_string();
+                                            w.note = Some((false, tr!("Параметры запуска сохранены.", "Launch options saved.").into()));
+                                        }
+                                        Err(e) => w.note = Some((true, e)),
+                                    }
+                                }
+                            }
+                            if ui.add_enabled(changed, egui::Button::new(tr!("Вернуть как было", "Revert"))).clicked() {
+                                w.launch_text = w.launch_saved.clone();
+                            }
+                        });
+                    });
+                }
+
+                Tab::Launch => {
+                    // Family games (others', from the family library) - only through Steam: launching around
+                    // Steam would bypass family sharing rules (for example the lock while the owner plays).
+                    let family = crate::is_family_only(net, appid);
+                    let mut direct = self.settings.no_steam.contains(&appid) && !family;
+                    let mut switched = false;
+                    let why = if family {
+                        tr!("Игра из семейной библиотеки: запускается только через Steam, чтобы соблюдались правила семейного доступа.", "A game from the family library: it is launched only through Steam so that family sharing rules are followed.")
+                    } else {
+                        tr!("Быстрее и легче: Steam не запускается вовсе. Облачные сохранения и оверлей не работают; достижения и время в игре - только со своим steamclient (экспериментальная функция в «Настройках»).", "Faster and lighter: Steam does not start at all. Cloud saves and the overlay do not work; achievements and playtime - only with our own steamclient (an experimental feature in \"Settings\").")
+                    };
+                    crate::settingsui::card_item(ui, tr!("Запускать без Steam", "Launch without Steam"), why, |ui| {
+                        ui.add_enabled_ui(!family, |ui| switched = crate::theme::toggle(ui, &mut direct).changed());
+                    });
+                    if switched
+                    {
+                        if direct {
+                            self.settings.no_steam.insert(appid);
+                        } else {
+                            self.settings.no_steam.remove(&appid);
+                        }
                     }
+                    // What to start, when Steam lists several commands (as its own "Launch options" question).
+                    if direct && net.account.is_some() {
+                        if !w.choices_asked {
+                            w.choices_asked = true;
+                            let _ = self.tx.send(Cmd::LaunchChoices(appid));
+                        }
+                        if let Some(Ok(list)) = net.launch_choices.get(&appid).filter(|r| r.as_ref().is_ok_and(|l| l.len() > 1)) {
+                            let mut id = self.settings.direct_choice.get(&appid).filter(|id| list.iter().any(|c| c.id == **id)).cloned().unwrap_or_else(|| list[0].id.clone());
+                            let before = id.clone();
+                            crate::settingsui::card_item(ui, tr!("Что запускать", "What to start"), "", |ui| {
+                                let label = list.iter().find(|c| c.id == id).map(|c| c.label.clone()).unwrap_or_default();
+                                egui::ComboBox::from_id_salt(("launch_choice", appid)).width(260.0).truncate().selected_text(label).show_ui(ui, |ui| {
+                                    for c in list {
+                                        ui.selectable_value(&mut id, c.id.clone(), &c.label);
+                                    }
+                                });
+                            });
+                            if id != before {
+                                if id == list[0].id {
+                                    self.settings.direct_choice.remove(&appid);
+                                } else {
+                                    self.settings.direct_choice.insert(appid, id.clone());
+                                }
+                                // Also for a start without the internet.
+                                if let Some(s) = crate::direct::chosen(list, Some(&id)) {
+                                    self.settings.direct_specs.insert(appid, s);
+                                }
+                            }
+                        }
+                    }
+                    // Protection check: game files (SteamStub, steam_api) and store notes.
+                    let slot = w
+                        .drm
+                        .get_or_insert_with(|| {
+                            let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+                            let (s, dir, ctx2) = (slot.clone(), game.dir.clone(), ui.ctx().clone());
+                            std::thread::spawn(move || {
+                                let r = crate::direct::check_drm(appid, &dir);
+                                *s.lock().unwrap() = Some(r);
+                                ctx2.request_repaint();
+                            });
+                            slot
+                        })
+                        .clone();
+                    let report = slot.lock().unwrap().clone();
+                    crate::theme::block(ui, |ui| match report {
+                        None => {
+                            ui.horizontal(|ui| {
+                                crate::spin::spinner(ui);
+                                ui.weak(tr!("Проверяю защиту игры...", "Checking the game protection..."));
+                            });
+                        }
+                        Some(r) => {
+                            let (ok, text) = r.verdict();
+                            let color = match ok {
+                                Some(true) => GREEN,
+                                Some(false) => crate::theme::ERROR,
+                                None => YELLOW,
+                            };
+                            ui.colored_label(color, text);
+                            if !r.steamstub.is_empty() {
+                                ui.weak(trf!("Защищенные файлы: {}", "Protected files: {}", r.steamstub.join(", ")));
+                            }
+                            if let Some(n) = &r.drm_notice {
+                                ui.weak(trf!("Магазин Steam: защита {n}", "Steam store: protection {n}"));
+                            }
+                            if let Some(n) = &r.account_notice {
+                                ui.weak(trf!("Магазин Steam: нужен {n}", "Steam store: requires {n}"));
+                            }
+                            if direct && ok == Some(false) {
+                                ui.colored_label(YELLOW, tr!("Галочку лучше снять: игра будет запускаться через Steam.", "Better uncheck it: the game will be launched through Steam."));
+                            }
+                            if ui.button(tr!("Проверить еще раз", "Check again")).clicked() {
+                                w.drm = None;
+                            }
+                        }
+                    });
+                    ui.add_space(12.0);
+                    crate::theme::caps_title(ui, tr!("Скрипты запуска", "Launch scripts"), None);
+                    let mut sc = self.settings.scripts.get(&appid).cloned().unwrap_or_default();
+                    let before = sc.clone();
+                    crate::theme::block(ui, |ui| {
+                        ui.label(tr!("Перед запуском", "Before launch"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut sc.before)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(tr!("например: start \"\" \"C:\\Tools\\mod.exe\"", "for example: start \"\" \"C:\\Tools\\mod.exe\"")),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(tr!("После выхода", "After exit"));
+                        ui.add(egui::TextEdit::singleline(&mut sc.after).desired_width(f32::INFINITY));
+                        ui.add_space(4.0);
+                    ui.weak(
+                        tr!("Команды как в cmd.exe, выполняются в папке игры. Игра запускается, когда команда «перед \
+                         запуском» закончится (не дольше 2 минут). Есть переменные %VAPORUST_APPID%, \
+                         %VAPORUST_GAME_NAME%, %VAPORUST_GAME_DIR%. Берите их в кавычки: \"%VAPORUST_GAME_NAME%\" \
+                         (знак & в названии игры иначе выполнится как команда).", "Commands as in cmd.exe, run in the game folder. The game starts when the \"before launch\" command finishes (at most 2 minutes). Variables: %VAPORUST_APPID%, %VAPORUST_GAME_NAME%, %VAPORUST_GAME_DIR%. Put them in quotes: \"%VAPORUST_GAME_NAME%\" (otherwise an & in the game name runs as a command)."),
+                    );
+                    });
+                    if sc != before {
+                        if sc.is_empty() {
+                            self.settings.scripts.remove(&appid);
+                        } else {
+                            self.settings.scripts.insert(appid, sc);
+                        }
+                    }
+                }
+
+                Tab::Updates => {
+                    // Auto-update of this game (the AutoUpdateBehavior field in appmanifest, as in
+                    // Steam's "Properties -> Updates"). Change only while Steam is closed.
+                    let cur = disk.auto_update;
+                    let names = [
+                        (0u8, tr!("Всегда обновлять эту игру", "Always keep this game updated")),
+                        (1, tr!("Обновлять только при запуске", "Only update when I launch it")),
+                        (2, tr!("Высокий приоритет (обновлять раньше других)", "High priority (update before others)")),
+                    ];
+                    let mut pick = cur;
+                    crate::settingsui::card_item(ui, tr!("Автоматические обновления", "Automatic updates"), tr!("Так же, как в Steam. Vaporust сам игры в фоне не обновляет: кнопка «Обновить» появляется, когда обновление есть.", "The same as in Steam. Vaporust does not update games in the background itself: the \"Update\" button appears when an update is available."), |ui| {
+                        ui.add_enabled_ui(!locked, |ui| {
+                            egui::ComboBox::from_id_salt("auto_update")
+                                .width(230.0)
+                                .truncate()
+                                .selected_text(names.iter().find(|n| n.0 == cur).map_or(tr!("Всегда обновлять эту игру", "Always keep this game updated"), |n| n.1))
+                                .show_ui(ui, |ui| {
+                                    for (v, l) in names {
+                                        ui.selectable_value(&mut pick, v, l);
+                                    }
+                                });
+                        });
+                    });
+                    if pick != cur {
+                        let r = local::set_acf_top(&acf_path, "AutoUpdateBehavior", &pick.to_string());
+                        w.note = said(&mut touched, r.map(|_| tr!("Настройка обновлений сохранена.", "Update setting saved.").into()));
+                    }
+                    if acf.last_updated > 0 {
+                        crate::settingsui::card_item(ui, tr!("Последнее обновление", "Last updated"), "", |ui| {
+                            ui.label(egui::RichText::new(fmt_date(acf.last_updated)).color(crate::theme::TEXT2));
+                        });
+                    }
+                    let desc = if acf.updating() {
+                        tr!("Игре нужно обновление (или смена языка/беты ждет загрузки).", "The game needs an update (or a language/beta change waits for a download).")
+                    } else {
+                        tr!("Steam откроется незаметно, скачает обновление и закроется. Игра не запускается.", "Steam opens unnoticed, downloads the update and closes. The game does not start.")
+                    };
+                    crate::settingsui::card_item(ui, tr!("Обновить через Steam", "Update via Steam"), desc, |ui| {
+                        if ui.add_enabled(!locked && pinned_real.is_none(), egui::Button::new(tr!("Обновить", "Update"))).clicked() {
+                            do_update = true;
+                        }
+                    });
                 }
 
                 Tab::Betas => {
                     let mounted = acf.mounted_beta.clone();
+                    crate::theme::caps_title(ui, tr!("Участие в бета-версиях", "Beta participation"), None);
                     ui.label(trf!("Установлена: {}", "Installed: {}", branch_name(&mounted)));
                     if acf.user_beta != mounted {
                         ui.colored_label(YELLOW, trf!(
@@ -589,8 +626,7 @@ impl LauncherApp {
                     }
 
                     // ---------- Pinning and rollback ----------
-                    ui.add_space(14.0);
-                    ui.separator();
+                    ui.add_space(12.0);
                     crate::theme::caps_title(ui, tr!("Версия игры", "Game version"), None);
                     match &pinned_real {
                         Some(_) => {
@@ -692,43 +728,27 @@ impl LauncherApp {
                 }
 
                 Tab::Files => {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(trf!("Папка: {}", "Folder: {}", game.dir.display()));
-                        if ui.button(tr!("Открыть", "Open")).clicked() {
+                    crate::settingsui::card_item(ui, &trf!("Размер на диске: {}", "Size of installation: {}", net::fmt_bytes(disk_size)), &game.dir.display().to_string(), |ui| {
+                        if ui.button(tr!("Открыть папку", "Browse...")).clicked() {
                             local::open_folder(&game.dir);
                         }
                     });
-                    ui.label(trf!("Размер на диске: {}", "Size on disk: {}", net::fmt_bytes(disk_size)));
-                    if acf.last_updated > 0 {
-                        ui.label(trf!("Обновлена: {}", "Updated: {}", fmt_date(acf.last_updated)));
-                    }
-                    if acf.updating() {
-                        ui.colored_label(YELLOW, tr!("Игре нужно обновление (или смена языка/беты ждет загрузки).", "The game needs an update (or a language/beta change waits for a download)."));
-                    }
-                    if ui
-                        .add_enabled(!locked && pinned_real.is_none(), egui::Button::new(tr!("Обновить через Steam", "Update via Steam")))
-                        .on_hover_text(tr!("Steam откроется незаметно, скачает обновление и закроется. Игра не запускается.", "Steam opens unnoticed, downloads the update and closes. The game does not start."))
-                        .clicked()
-                    {
-                        do_update = true;
-                    }
-                    ui.add_space(10.0);
-
                     if disk.twice {
                         ui.colored_label(
                             crate::theme::WARN,
                             tr!("Игра стоит в двух библиотеках сразу. Проверка и перенос недоступны, пока не удалена лишняя копия.", "The game is installed in two libraries at once. Verifying and moving are unavailable until the extra copy is uninstalled."),
                         );
                     }
-                    if ui
-                        .add_enabled(!locked && pinned_real.is_none() && !disk.twice, egui::Button::new(tr!("Проверить целостность файлов", "Verify integrity of game files")))
-                        .on_hover_text(tr!("Сравнить файлы с серверами Steam и докачать испорченные. Ход проверки - внизу главного окна.", "Compare the files with Steam servers and re-download damaged ones. The progress is at the bottom of the main window."))
-                        .clicked()
-                    {
-                        cmds.push(Cmd::Verify { appid: w.appid, name: w.name.clone() });
-                    }
-
-                    ui.add_space(10.0);
+                    crate::settingsui::card_item(
+                        ui,
+                        tr!("Проверить целостность файлов", "Verify integrity of game files"),
+                        tr!("Сравнить файлы с серверами Steam и докачать испорченные. Ход проверки - внизу главного окна.", "Compare the files with Steam servers and re-download damaged ones. The progress is at the bottom of the main window."),
+                        |ui| {
+                            if ui.add_enabled(!locked && pinned_real.is_none() && !disk.twice, egui::Button::new(tr!("Проверить", "Verify"))).clicked() {
+                                cmds.push(Cmd::Verify { appid: w.appid, name: w.name.clone() });
+                            }
+                        },
+                    );
                     let others: Vec<_> = self
                         .libraries
                         .iter()
@@ -736,12 +756,11 @@ impl LauncherApp {
                         .cloned()
                         .collect();
                     if others.is_empty() {
-                        ui.weak(tr!("Перенос: у Steam одна папка библиотеки, переносить некуда.", "Move: Steam has a single library folder, nowhere to move."));
+                        crate::settingsui::card_item(ui, tr!("Перенести на другой диск", "Move install folder"), tr!("У Steam одна папка библиотеки. Добавить другую можно в «Настройки -> Библиотека».", "Steam has a single library folder. Add another one in \"Settings -> Library\"."), |_| {});
                     } else {
                         w.move_idx = w.move_idx.min(others.len() - 1);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(tr!("Перенести в:", "Move to:"));
-                            egui::ComboBox::from_id_salt("move")
+                        crate::settingsui::card_item(ui, tr!("Перенести на другой диск", "Move install folder"), "", |ui| {
+                            egui::ComboBox::from_id_salt("move").width(200.0).truncate()
                                 .selected_text(others[w.move_idx].display().to_string())
                                 .show_ui(ui, |ui| {
                                     for (i, l) in others.iter().enumerate() {
@@ -763,7 +782,7 @@ impl LauncherApp {
 
                     // Relink: the game files already lie in another library (moved manually).
                     if let Some(steam) = self.steam.clone() {
-                        for lib in disk.relink.iter().cloned() {
+                        for lib in disk.relink.iter() {
                             ui.add_space(6.0);
                             ui.weak(trf!("Папка этой игры есть и в библиотеке {}.", "This game's folder is also in library {}.", lib.display()));
                             if ui
@@ -775,7 +794,7 @@ impl LauncherApp {
                                 )
                                 .clicked()
                             {
-                                let r = local::relink_game(&steam.dir, &game, &lib);
+                                let r = local::relink_game(&steam.dir, &game, lib);
                                 if r.is_ok() {
                                     self.rescan_needed.store(true, std::sync::atomic::Ordering::Relaxed);
                                 }
@@ -786,12 +805,14 @@ impl LauncherApp {
                         }
                     }
 
-                    ui.add_space(14.0);
                     if !w.confirm_uninstall {
-                        if ui.add_enabled(!locked, egui::Button::new(tr!("Удалить игру...", "Uninstall game..."))).clicked() {
-                            w.confirm_uninstall = true;
-                        }
+                        crate::settingsui::card_item(ui, tr!("Удалить игру", "Uninstall the game"), tr!("Игра останется на аккаунте, сохранения в облаке не пострадают.", "The game stays on the account, saves in the cloud are not affected."), |ui| {
+                            if ui.add_enabled(!locked, egui::Button::new(tr!("Удалить...", "Uninstall..."))).clicked() {
+                                w.confirm_uninstall = true;
+                            }
+                        });
                     } else {
+                        ui.add_space(8.0);
                         ui.colored_label(crate::theme::ERROR, trf!(
                             "Удалить «{}» с диска? Будет удалена папка игры ({}). Игра останется на аккаунте, \
                              сохранения в облаке Steam не пострадают.", "Remove \"{}\" from the disk? The game folder ({}) will be deleted. The game stays on the account, saves in the Steam cloud are not affected.",
@@ -799,7 +820,7 @@ impl LauncherApp {
                             net::fmt_bytes(disk_size)
                         ));
                         ui.horizontal_wrapped(|ui| {
-                            if ui.add_enabled(!locked, egui::Button::new(tr!("Да, удалить", "Yes, uninstall"))).clicked() {
+                            if ui.add_enabled(!locked, crate::theme::main_button(tr!("Да, удалить", "Yes, uninstall"))).clicked() {
                                 do_uninstall = true;
                                 w.confirm_uninstall = false;
                             }
@@ -818,12 +839,12 @@ impl LauncherApp {
                         ui.label(trf!("Не удалось получить DLC: {e}", "Could not get DLC: {e}"));
                     }
                     Some(Ok(list)) if list.is_empty() => {
-                        ui.label(tr!("У этой игры нет DLC.", "This game has no DLC."));
+                        crate::theme::empty(ui, crate::theme::icon_box, tr!("Дополнений нет", "No DLC"), tr!("У этой игры нет DLC.", "This game has no DLC."));
                     }
                     Some(Ok(list)) => {
                         let owned = list.iter().filter(|d| d.owned).count();
-                        ui.label(trf!("DLC: {}, куплено: {owned}", "DLC: {}, owned: {owned}", list.len()));
-                        ui.separator();
+                        ui.label(egui::RichText::new(trf!("Всего {}, куплено {owned}", "{} in total, {owned} owned", list.len())).size(12.5).color(crate::theme::WEAK));
+                        ui.add_space(2.0);
                         let mut unknown = Vec::new();
                         for d in list {
                             let name = net
@@ -835,14 +856,15 @@ impl LauncherApp {
                                     unknown.push(d.app_id);
                                     trf!("Дополнение без названия (№ {})", "DLC without a name (No. {})", d.app_id)
                                 });
-                            ui.horizontal_wrapped(|ui| {
+                            crate::settingsui::card_item(ui, &name, "", |ui| {
                                 if d.owned && d.installed {
                                     let mut on = !d.disabled;
-                                    if crate::theme::switch(ui, !locked, &mut on, name.as_str()).changed() {
-                                        cmds.push(Cmd::SetDlc { base: w.appid, dlc: d.app_id, enabled: on });
-                                    }
+                                    ui.add_enabled_ui(!locked, |ui| {
+                                        if crate::theme::toggle(ui, &mut on).changed() {
+                                            cmds.push(Cmd::SetDlc { base: w.appid, dlc: d.app_id, enabled: on });
+                                        }
+                                    });
                                 } else if d.owned {
-                                    ui.label(&name);
                                     if ui.add_enabled(!locked, egui::Button::new(tr!("Установить", "Install"))).clicked() {
                                         if let Some(lib) = game.dir.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
                                             cmds.push(Cmd::Install {
@@ -855,8 +877,9 @@ impl LauncherApp {
                                         }
                                     }
                                 } else {
-                                    ui.weak(&name);
-                                    ui.weak(tr!("- не куплено", "- not owned"));
+                                    if crate::theme::text_link(ui, tr!("Не куплено", "Not owned")).on_hover_text(tr!("Страница в магазине", "Store page")).clicked() {
+                                        crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::Store(d.app_id));
+                                    }
                                 }
                             });
                         }
@@ -882,6 +905,14 @@ impl LauncherApp {
 
                 Tab::Cloud => {
                     // ---------- Manual sync ----------
+                    if let Some((_, used, _, max)) = data.cloud_quota.filter(|q| q.3 > 0) {
+                        crate::theme::block(ui, |ui| {
+                            ui.label(trf!("{} сохранено", "{} stored", net::fmt_bytes(used)));
+                            crate::theme::progress(ui, used as f32 / max as f32, ui.available_width(), None);
+                            ui.label(egui::RichText::new(trf!("Доступно {}", "{} available", net::fmt_bytes(max.saturating_sub(used)))).size(12.0).color(crate::theme::WEAK));
+                        });
+                        ui.add_space(8.0);
+                    }
                     crate::theme::caps_title(ui, tr!("Синхронизация вручную", "Manual sync"), None);
                     ui.weak(
                         tr!("Steam сам синхронизирует сохранения при запуске игры и после выхода. Здесь это можно \
@@ -1037,7 +1068,7 @@ impl LauncherApp {
                                 ui.weak(net::fmt_bytes(size));
                                 if w.restore_confirm.as_ref() == Some(&zip) {
                                     ui.colored_label(YELLOW, tr!("Текущие сохранения будут заменены. Восстановить?", "The current saves will be replaced. Restore?"));
-                                    if ui.add_enabled(!locked, egui::Button::new(tr!("Да", "Yes"))).clicked() {
+                                    if ui.add_enabled(!locked, crate::theme::main_button(tr!("Да", "Yes"))).clicked() {
                                         // First - a backup of the current state so it is possible to go back.
                                         // If the backup failed (no space, no access) - replace nothing:
                                         // otherwise the current saves would be lost for good.

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const TILE: egui::Vec2 = egui::vec2(220.0, 124.0);
-const ROW_H: f32 = 124.0 + 24.0;
+const ROW_H: f32 = 24.0;
 
 /// A screenshot on this PC.
 #[derive(Clone)]
@@ -184,7 +184,7 @@ impl LauncherApp {
     }
 
     /// Game name by appid: the library, then the name cache.
-    fn game_name(&self, appid: u64, net: &NetState) -> String {
+    pub(crate) fn game_name(&self, appid: u64, net: &NetState) -> String {
         let id = appid as u32;
         if appid <= u32::MAX as u64 {
             if let Some(g) = self.games.iter().find(|g| g.appid == id) {
@@ -248,7 +248,7 @@ impl LauncherApp {
             .local
             .iter()
             .flatten()
-            .filter(|s| w.filter.map_or(true, |f| s.appid == f as u64))
+            .filter(|s| w.filter.is_none_or(|f| s.appid == f as u64))
             .cloned()
             .collect();
         let cloud_all = match &net.cloud_shots {
@@ -293,7 +293,7 @@ impl LauncherApp {
                 .into_iter()
                 .map(|a| (a, w.cloud_games.get(&a).cloned().unwrap_or_else(|| self.game_name(a as u64, net))))
                 .collect();
-            games.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+            games.sort_by_key(|a| a.1.to_lowercase());
             let current = w
                 .filter
                 .map(|f| w.cloud_games.get(&f).cloned().unwrap_or_else(|| self.game_name(f as u64, net)))
@@ -315,23 +315,25 @@ impl LauncherApp {
             if scanning {
                 crate::spin::spinner(ui);
             } else if local.is_empty() {
-                ui.weak(
-                    tr!("Скриншотов на этом ПК нет. Steam сохраняет их по клавише F12 в игре (папка Steam\\userdata\\…\\760). \
-                     Загруженные в облако - на вкладке «В облаке Steam»; скачанные оттуда появятся и здесь.", "There are no screenshots on this PC. Steam saves them with the F12 key in a game (folder Steam\\userdata\\…\\760). Uploaded ones are on the \"In the Steam cloud\" tab; downloaded from there, they appear here too."),
+                crate::theme::empty(
+                    ui,
+                    crate::theme::icon_picture,
+                    tr!("На этом ПК скриншотов нет", "No screenshots on this PC"),
+                    tr!("Нажмите F12 в игре, запущенной через Steam: снимок появится здесь. Загруженные раньше - на вкладке «В облаке Steam».", "Press F12 in a game launched through Steam: the picture appears here. Ones uploaded before are on the \"In the Steam cloud\" tab."),
                 );
             } else {
-                self.shots_grid(ui, local.len(), |app, ui, i| {
+                let all: Vec<(String, String)> = local.iter().map(|s| (file_uri(&s.path), format!("{} · {}", s.game.clone().unwrap_or_else(|| self.game_name(s.appid, net)), crate::fmt_day(s.time)))).collect();
+                self.shots_grid(ui, local.len(), |app, ui, i, size| {
                     let s = &local[i];
                     let uri = file_uri(s.thumb.as_ref().unwrap_or(&s.path));
-                    let resp = ui.add(
-                        egui::Image::new(uri).fit_to_exact_size(TILE).sense(egui::Sense::click()),
-                    );
+                    let resp = shot_tile(ui, size, &uri);
                     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Открыть в полном размере", "Open full size"));
                     if resp.clicked() {
-                        open_file(&s.path);
+                        crate::viewer::open(ui.ctx(), all.clone(), i);
                     }
                     resp.context_menu(|ui| {
-                        if ui.button(tr!("Открыть", "Open")).clicked() {
+                        crate::theme::menu_style(ui);
+                        if ui.button(tr!("Открыть в просмотрщике Windows", "Open in the Windows viewer")).clicked() {
                             open_file(&s.path);
                             ui.close_menu();
                         }
@@ -361,36 +363,32 @@ impl LauncherApp {
             match (&net.cloud_shots, &cloud_all) {
                 (_, Some((total, list))) => {
                     if list.is_empty() {
-                        ui.weak(if uid != 0 {
-                            tr!("У друга нет скриншотов, которые он показывает вам.", "The friend has no screenshots shown to you.")
-                        } else {
-                            tr!("В облаке Steam нет загруженных скриншотов. Загрузить можно в самом Steam (менеджер скриншотов).", "The Steam cloud has no uploaded screenshots. You can upload them in Steam itself (the screenshot manager).")
-                        });
+                        crate::theme::empty(
+                            ui,
+                            crate::theme::icon_picture,
+                            tr!("Скриншотов нет", "No screenshots"),
+                            if uid != 0 {
+                                tr!("У друга нет скриншотов, которые он показывает вам.", "The friend has no screenshots shown to you.")
+                            } else {
+                                tr!("В облаке Steam нет загруженных скриншотов. Загрузить можно в самом Steam (менеджер скриншотов).", "The Steam cloud has no uploaded screenshots. You can upload them in Steam itself (the screenshot manager).")
+                            },
+                        );
                     } else {
                         let list = list.clone();
                         let status = w.status.clone();
                         let rescan = w.rescan.clone();
-                        self.shots_grid(ui, list.len(), |app, ui, i| {
+                        let all: Vec<(String, String)> = list.iter().map(|s| (s.file_url.clone(), if s.caption.is_empty() { s.app_name.clone() } else { format!("{} · {}", s.caption, s.app_name) })).collect();
+                        self.shots_grid(ui, list.len(), |app, ui, i, size| {
                             let s = &list[i];
-                            let resp = ui.add(
-                                egui::Image::new(if s.preview_url.is_empty() { &s.file_url } else { &s.preview_url }).fit_to_exact_size(TILE).sense(egui::Sense::click()),
-                            );
+                            let resp = shot_tile(ui, size, if s.preview_url.is_empty() { &s.file_url } else { &s.preview_url });
                             let resp = resp
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .on_hover_text(if s.caption.is_empty() { tr!("Открыть в полном размере", "Open full size").to_string() } else { s.caption.clone() });
                             if resp.clicked() {
-                                crate::util::open_url(ui.ctx(), &s.file_url);
+                                crate::viewer::open(ui.ctx(), all.clone(), i);
                             }
                             resp.context_menu(|ui| {
-                                if ui.button(tr!("Открыть в браузере", "Open in browser")).clicked() {
-                                    crate::util::open_url(ui.ctx(), &s.file_url);
-                                    ui.close_menu();
-                                }
-                                if ui.button(tr!("Страница в Steam", "Page on Steam")).clicked() {
-                                    let url = format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", s.id);
-                                    crate::util::open_url(ui.ctx(), url);
-                                    ui.close_menu();
-                                }
+                                crate::theme::menu_style(ui);
                                 if ui.button(tr!("Скачать на компьютер", "Download to the computer")).clicked() {
                                     download(s.clone(), status.clone(), rescan.clone(), ui.ctx().clone());
                                     ui.close_menu();
@@ -453,26 +451,41 @@ impl LauncherApp {
         self.shots_win = Some(w);
     }
 
-    /// Grid: rows by window width, only visible ones are drawn.
-    fn shots_grid(&mut self, ui: &mut egui::Ui, n: usize, mut tile: impl FnMut(&mut LauncherApp, &mut egui::Ui, usize)) {
-        let cols = ((ui.available_width() + 8.0) / (TILE.x + 8.0)).floor().max(1.0) as usize;
-        let rows = n.div_ceil(cols);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, ROW_H, rows, |ui, range| {
+    /// Grid: as many pictures in a row as fit, stretched to the whole width; only visible ones are drawn.
+    fn shots_grid(&mut self, ui: &mut egui::Ui, n: usize, mut tile: impl FnMut(&mut LauncherApp, &mut egui::Ui, usize, egui::Vec2)) {
+        let gap = 10.0;
+        let all = ui.available_width() - 12.0;
+        let cols = ((all + gap) / (TILE.x + gap)).floor().max(1.0) as usize;
+        let w = (all + gap) / cols as f32 - gap;
+        let size = egui::vec2(w, w * TILE.y / TILE.x);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, size.y + ROW_H, n.div_ceil(cols), |ui, range| {
             for r in range {
                 ui.horizontal(|ui| {
-                    for c in 0..cols {
-                        let i = r * cols + c;
-                        if i >= n {
-                            break;
-                        }
-                        ui.allocate_ui(egui::vec2(TILE.x, ROW_H - 6.0), |ui| {
-                            ui.vertical(|ui| tile(self, ui, i));
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for i in (r * cols)..((r + 1) * cols).min(n) {
+                        ui.allocate_ui(egui::vec2(w, size.y + ROW_H), |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(w);
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                tile(self, ui, i, size);
+                            });
                         });
                     }
                 });
             }
         });
     }
+}
+
+/// A screenshot in the grid: fills its plate, a light edge on hover.
+fn shot_tile(ui: &mut egui::Ui, size: egui::Vec2, url: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    ui.painter().rect_filled(r, 0.0, crate::theme::CARD());
+    crate::newsfeed::cover_image(ui, r, url);
+    if resp.hovered() {
+        ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(2.0_f32, crate::theme::LIGHT_BLUE));
+    }
+    resp
 }
 
 /// Download a cloud screenshot to Pictures\Vaporust\<game>.
@@ -581,15 +594,12 @@ impl LauncherApp {
         let mut guard = SHOT_CAPTION.lock().unwrap();
         let Some((id, appid, text)) = guard.as_mut() else { return };
         let mut close = crate::theme::esc(ctx);
-        egui::Window::new(tr!("Подпись скриншота", "Screenshot caption"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(tr!("Подпись скриншота", "Screenshot caption"), 440.0)
             .show(ctx, |ui| {
                 ui.label(tr!("Подпись видна в вашем профиле и в облаке Steam.", "The caption is shown on your profile and in the Steam cloud."));
                 ui.add(egui::TextEdit::singleline(text).desired_width(360.0).char_limit(140));
-                ui.horizontal(|ui| {
-                    if ui.button(tr!("Сохранить", "Save")).clicked() {
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if crate::theme::accent_button(ui, tr!("Сохранить", "Save")).clicked() {
                         let _ = self.tx.send(Cmd::ShotCaption { id: *id, appid: *appid, caption: text.trim().to_string() });
                         close = true;
                     }
@@ -607,10 +617,7 @@ impl LauncherApp {
     pub(crate) fn shot_delete_dialog(&mut self, ctx: &egui::Context) {
         let Some((id, appid, caption)) = SHOT_DELETE.lock().unwrap().clone() else { return };
         let mut close = crate::theme::esc(ctx);
-        egui::Window::new(tr!("Удалить скриншот из Steam?", "Delete the screenshot from Steam?"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        crate::theme::win(tr!("Удалить скриншот из Steam?", "Delete the screenshot from Steam?"), 440.0)
             .show(ctx, |ui| {
                 if !caption.is_empty() {
                     ui.label(egui::RichText::new(&caption).italics());
@@ -619,8 +626,8 @@ impl LauncherApp {
                     "Скриншот пропадет из облака Steam и из вашего профиля вместе с оценками и комментариями. Отменить это нельзя. Файл на этом ПК (если есть) останется.",
                     "The screenshot disappears from the Steam cloud and your profile with its votes and comments. This cannot be undone. The file on this PC (if any) stays."
                 ));
-                ui.horizontal(|ui| {
-                    if ui.button(tr!("Удалить", "Delete")).clicked() {
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if crate::theme::accent_button(ui, tr!("Удалить", "Delete")).clicked() {
                         let _ = self.tx.send(Cmd::DeleteShot { id, appid });
                         close = true;
                     }

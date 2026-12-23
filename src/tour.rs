@@ -19,13 +19,47 @@ pub struct Tour {
     /// The step is applied, waiting for the section to finish loading.
     shown: Option<String>,
     started: Option<f64>,
+    /// Scrolled shots still to take of this step, and its name.
+    down: (u32, String),
+    clicks: Vec<Vec<Click>>,
+}
+
+/// What the mouse does in the tour: the events of one frame after another.
+static MOUSE: std::sync::Mutex<std::collections::VecDeque<Vec<egui::Event>>> = std::sync::Mutex::new(std::collections::VecDeque::new());
+
+/// The mouse of the tour instead of the real one (see raw_input_hook in main.rs).
+pub fn inject(raw: &mut egui::RawInput) {
+    if let Some(events) = MOUSE.lock().unwrap().pop_front() {
+        raw.events.extend(events);
+    }
+}
+
+fn mouse_to(x: f32, y: f32) {
+    MOUSE.lock().unwrap().push_back(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+}
+
+/// The place and the button (None - only the mouse over it).
+type Click = (egui::Pos2, Option<egui::PointerButton>);
+
+/// VAPORUST_TOUR_CLICK="x,y;x,y,r|x,y": after the picture of every page - one more for each group of
+/// clicks (r - the right button, h - only hover), menus of the previous group closed. Points of the window; a negative
+/// one counts from its right or bottom edge.
+fn clicks(size: egui::Vec2) -> Vec<Vec<Click>> {
+    let v = std::env::var("VAPORUST_TOUR_CLICK").unwrap_or_default();
+    let from = |s: &str, max: f32| s.trim().parse::<f32>().ok().map(|n| if n < 0.0 { max + n } else { n });
+    let one = |c: &str| {
+        let mut p = c.split(',');
+        let at = egui::pos2(from(p.next()?, size.x)?, from(p.next()?, size.y)?);
+        Some((at, match p.next() { Some("h") => None, Some(_) => Some(egui::PointerButton::Secondary), None => Some(egui::PointerButton::Primary) }))
+    };
+    v.split('|').map(|g| g.split(';').filter_map(one).collect()).filter(|g: &Vec<Click>| !g.is_empty()).collect()
 }
 
 impl Tour {
     pub fn from_env() -> Option<Self> {
         let dir = PathBuf::from(std::env::var_os("VAPORUST_TOUR")?);
         let _ = std::fs::create_dir_all(&dir);
-        Some(Tour { dir, step: 0, next_at: 0.0, waiting: None, asked_at: 0.0, shown: None, started: None })
+        Some(Tour { dir, step: 0, next_at: 0.0, waiting: None, asked_at: 0.0, shown: None, started: None, down: (0, String::new()), clicks: Vec::new() })
     }
 }
 
@@ -37,8 +71,11 @@ const STEPS: &[(&str, f64)] = &[
     ("library_empty", 2.0),
     ("game_page", 6.0),
     ("downloads", 3.0),
+    ("downloads_run", 8.0),
     ("profile", 8.0),
     ("friends", 5.0),
+    ("notifications", 5.0),
+    ("overlay_friends", 5.0),
     ("chat", 8.0),
     ("friends_window", 25.0),
     ("store_home", 10.0),
@@ -48,13 +85,21 @@ const STEPS: &[(&str, f64)] = &[
     ("store_charts", 8.0),
     ("store_discovery", 8.0),
     ("store_wishlist", 8.0),
-    ("store_page", 9.0),
-    ("store_page_scrolled", 3.0),
+    ("store_page", 12.0),
+    ("store_new", 8.0),
+    ("store_genre", 8.0),
+    ("store_tags", 4.0),
+    ("store_curators", 6.0),
+    ("store_panel_1", 4.0),
+    ("store_panel_2", 6.0),
+    ("store_panel_3", 4.0),
     ("profile_edit", 6.0),
     ("profile_edit_privacy", 2.0),
     ("friends_coplay", 6.0),
     ("achievements", 6.0),
     ("props_betas", 5.0),
+    ("props_launch", 5.0),
+    ("props_updates", 3.0),
     ("props_files", 5.0),
     ("props_dlc", 12.0),
     ("props_cloud", 5.0),
@@ -63,6 +108,8 @@ const STEPS: &[(&str, f64)] = &[
     ("music", 3.0),
     ("workshop_collections", 8.0),
     ("inventory", 8.0),
+    ("market", 6.0),
+    ("market_item", 6.0),
     ("inventory_sell", 10.0),
     ("news", 10.0),
     ("activity", 8.0),
@@ -72,8 +119,32 @@ const STEPS: &[(&str, f64)] = &[
     ("badges", 8.0),
     ("points", 8.0),
     ("family", 8.0),
+    ("stats_achievements", 6.0),
+    ("profile_look", 7.0),
+    ("profile_look_theme", 5.0),
     ("stats", 4.0),
     ("community", 8.0),
+    // Pages of the person VAPORUST_TOUR_PERSON (a SteamID), their profile first.
+    ("person", 8.0),
+    ("person_badges", 6.0),
+    ("person_inventory", 7.0),
+    ("person_friends", 5.0),
+    ("person_groups", 5.0),
+    ("person_reviews", 5.0),
+    ("person_artwork", 5.0),
+    ("person_videos", 5.0),
+    ("person_workshop", 5.0),
+    ("person_guides", 5.0),
+    ("person_awards", 5.0),
+    ("community_topics", 6.0),
+    ("community_guides", 6.0),
+    ("guide", 8.0),
+    ("topic", 6.0),
+    ("group", 9.0),
+    ("group_news", 3.0),
+    ("group_topics", 6.0),
+    ("group_members", 6.0),
+    ("hub", 8.0),
     ("workshop", 8.0),
     ("workshop_item", 6.0),
     ("points_stickers", 8.0),
@@ -87,6 +158,11 @@ const STEPS: &[(&str, f64)] = &[
     ("settings_7", 2.0),
     ("settings_8", 2.0),
     ("settings_9", 2.0),
+    ("settings_10", 2.0),
+    ("settings_11", 2.0),
+    ("settings_12", 2.0),
+    ("settings_13", 2.0),
+    ("settings_14", 2.0),
     ("theme_oled", 3.0),
     ("theme_classic", 3.0),
     ("plugin_backlog", 4.0),
@@ -94,6 +170,10 @@ const STEPS: &[(&str, f64)] = &[
     ("bigpicture", 4.0),
     ("bigpicture_plugin", 4.0),
 ];
+
+fn tour_down() -> u32 {
+    std::env::var("VAPORUST_TOUR_DOWN").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
 
 impl LauncherApp {
     pub(crate) fn tour_tick(&mut self, ctx: &egui::Context, net: &NetState) {
@@ -135,13 +215,24 @@ impl LauncherApp {
                 }
             }
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        // Windows of their own (properties, chat) are drawn inside the main one: they get into the pictures.
+        if !ctx.embed_viewports() && std::env::var_os("VAPORUST_TOUR_EMBED").is_some() {
+            ctx.set_embed_viewports(true);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(if MOUSE.lock().unwrap().is_empty() { 300 } else { 20 }));
         if t.waiting.is_some() && now - t.asked_at > 10.0 {
             t.asked_at = now;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
         }
         if t.waiting.is_some() || now < t.next_at {
             return;
+        }
+        // VAPORUST_TOUR_SIZE=760x460: the size of the window.
+        if t.started.is_none() {
+            let size = std::env::var("VAPORUST_TOUR_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some(egui::vec2(w.parse().ok()?, h.parse().ok()?))));
+            if let Some(s) = size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(s));
+            }
         }
         // Waiting for login and the library (up to 40 s).
         let started = *t.started.get_or_insert(now);
@@ -154,9 +245,37 @@ impl LauncherApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
             return;
         }
-        // VAPORUST_TOUR_STEPS=inventory,inventory_sell - only these steps (by name prefix).
+        if let Some(group) = t.clicks.pop() {
+            let key = |pressed| vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() }];
+            let mut q = MOUSE.lock().unwrap();
+            q.extend([key(true), key(false)]);
+            for (pos, button) in group {
+                // A few empty frames before the click: the menu of the previous one has to open first.
+                q.extend((0..15).map(|_| Vec::new()));
+                q.push_back(vec![egui::Event::PointerMoved(pos)]);
+                if let Some(button) = button {
+                    let press = |pressed| vec![egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() }];
+                    q.extend([press(true), press(false)]);
+                }
+            }
+            t.shown = Some(format!("{}_c{}", t.down.1, clicks(ctx.screen_rect().size()).len() - t.clicks.len()));
+            t.next_at = now + 1.6;
+            return;
+        }
+        // VAPORUST_TOUR_DOWN=N: every page also scrolled down N times (by most of the window height).
+        if t.down.0 > 0 {
+            t.down.0 -= 1;
+            let c = ctx.screen_rect().center();
+            mouse_to(c.x, c.y);
+            let delta = egui::vec2(0.0, -ctx.screen_rect().height() * 0.75);
+            MOUSE.lock().unwrap().push_back(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Default::default() }]);
+            t.shown = Some(format!("{}_down{}", t.down.1, tour_down() - t.down.0));
+            t.next_at = now + 2.5;
+            return;
+        }
+        // VAPORUST_TOUR_STEPS=inventory,settings_* - only these steps (a star - any ending).
         let only: Vec<String> = std::env::var("VAPORUST_TOUR_STEPS").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default();
-        while !only.is_empty() && STEPS.get(t.step).is_some_and(|(n, _)| !only.iter().any(|o| n.starts_with(o.as_str()))) {
+        while !only.is_empty() && STEPS.get(t.step).is_some_and(|(n, _)| !only.iter().any(|o| o.strip_suffix('*').map_or(n == o, |p| n.starts_with(p)))) {
             t.step += 1;
         }
         let Some(&(name, wait)) = STEPS.get(t.step) else {
@@ -168,6 +287,10 @@ impl LauncherApp {
         t.step += 1;
         t.shown = Some(format!("{:02}_{name}", idx + 1));
         t.next_at = now + wait;
+        t.down = (tour_down(), format!("{:02}_{name}", idx + 1));
+        t.clicks = clicks(ctx.screen_rect().size());
+        t.clicks.reverse();
+        mouse_to(-1.0, -1.0);
         self.tour_apply(ctx, name, net);
     }
 
@@ -217,15 +340,21 @@ impl LauncherApp {
             "workshop_item" => {
                 let id = net.workshop.lock().unwrap().results.get(&self.ws_ui.appid).and_then(|r| r.as_ref().ok()).and_then(|v| v.first()).map(|i| i.id);
                 if let Some(id) = id {
-                    self.ws_ui.item = Some(id);
-                    let _ = self.tx.send(crate::net::Cmd::Social(crate::social::SocialCmd::WorkshopDetail(id)));
+                    self.ws_ui.open(id);
                 }
             }
             "points_stickers" => {
                 self.open_points();
                 self.points_ui.class = 11;
             }
-            "friends" => self.open_friends_page(1),
+            "friends" => self.open_friends_page(0),
+            "overlay_friends" => crate::overlay::toggle(),
+            "notifications" => {
+                self.view = View::Library;
+                self.settings.fav_friends = net.roster.read().unwrap().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).take(5).map(|f| f.steam_id).collect();
+                self.show_friends = true;
+                crate::steamnotif::TOUR_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             "friends_window" => {
                 // The friends list as a separate window (not saved: the tour does not write settings).
                 self.settings.friends_window = true;
@@ -255,6 +384,30 @@ impl LauncherApp {
                     self.open_chat(ctx, id, name, net);
                 }
             }
+            // A download that is not real (nothing is fetched or written): the page while something runs.
+            "downloads_run" => {
+                let mut mine: Vec<(u32, String)> = net.owned.iter().filter(|g| !self.games.iter().any(|x| x.appid == g.app_id)).map(|g| (g.app_id, g.name.clone())).collect();
+                mine.sort_by(|a, b| a.1.cmp(&b.1));
+                const MB: u64 = 1024 * 1024;
+                if let Some((appid, name)) = game.clone().or_else(|| mine.first().cloned()) {
+                    self.net.lock().unwrap().install = Some(crate::net::Install {
+                        appid,
+                        name,
+                        stage: String::new(),
+                        done: 367 * MB,
+                        total: 963 * MB,
+                        speed: 47.0 * MB as f64,
+                        result: None,
+                        abort: Default::default(),
+                        done_text: String::new(),
+                        download: true,
+                    });
+                    self.settings.downloads = mine.iter().skip(1).take(3).enumerate().map(|(i, g)| crate::settings::QueueItem { done: 159 * MB * i as u64, total: 962 * MB, ..crate::settings::QueueItem::new(g.0, g.1.clone(), i == 2) }).collect();
+                }
+                crate::downloads::tour_fill(mine.get(4).cloned());
+                self.close_extras(View::Downloads);
+                self.view = View::Downloads;
+            }
             "downloads" => {
                 self.close_extras(View::Downloads);
                 self.view = View::Downloads;
@@ -272,9 +425,38 @@ impl LauncherApp {
                 let _ = self.tx.send(crate::net::Cmd::Store(crate::store::StoreCmd::Search("portal".into())));
             }
             "store_home" => store_tab(self, Tab::Home),
+            "store_curators" => store_tab(self, Tab::Curators),
+            "store_panel_1" => {
+                store_tab(self, Tab::Home);
+                mouse_to(50.0, 88.0);
+            }
+            "store_panel_2" => mouse_to(170.0, 88.0),
+            "store_panel_3" => mouse_to(300.0, 88.0),
+            "store_new" | "store_genre" => {
+                store_tab(self, Tab::Home);
+                if let Some(w) = self.store_win.as_mut() {
+                    let (t, q) = if name == "store_new" { ("Популярные новинки", "filter=popularnew&sort_by=Released_DESC&os=win") } else { ("Ролевая игра", "tags=122") };
+                    w.tour_page(t, q);
+                }
+            }
+            "store_tags" => {
+                store_tab(self, Tab::Home);
+                if let Some(w) = self.store_win.as_mut() {
+                    w.tour_page("", "");
+                }
+            }
             "cart" => self.open_cart(),
             "profile_edit" => self.open_profile_edit(),
             "profile_edit_privacy" => self.edit_ui.tab = 2,
+            "profile_look" => {
+                self.open_profile_edit();
+                self.edit_ui.tab = 3;
+            }
+            "profile_look_theme" => self.edit_ui.tab = 7,
+            "stats_achievements" => {
+                self.open_stats();
+                self.stats_ui.tab = 1;
+            }
             "friends_coplay" => self.open_friends_page(3),
             "achievements" => {
                 if let Some((id, n)) = game.clone() {
@@ -293,7 +475,7 @@ impl LauncherApp {
             "workshop_collections" => {
                 if let Some((id, n)) = game.clone() {
                     self.open_workshop(id, n, false);
-                    self.ws_ui.item = None;
+                    self.ws_ui.ensure(self.ws_open.as_ref().map_or(0, |w| w.0), &mut Vec::new());
                     self.ws_ui.collections = true;
                 }
             }
@@ -302,7 +484,6 @@ impl LauncherApp {
             "store_discovery" => store_tab(self, Tab::Discovery),
             "store_wishlist" => store_tab(self, Tab::Wishlist),
             "store_page" => self.open_store(Some(620), false),
-            "store_page_scrolled" => crate::storewin::TOUR_SCROLL.store(1400, std::sync::atomic::Ordering::Relaxed),
             "inventory" => self.open_inventory(false),
             "inventory_sell" => {
                 // The first sellable item of the loaded inventory (nothing is sold - only the block is shown).
@@ -326,7 +507,49 @@ impl LauncherApp {
             "badges" => self.open_badges(),
             "points" => self.open_points(),
             "family" => self.open_family(),
-            "stats" => self.open_stats(),
+            "stats" => {
+                self.open_stats();
+                self.stats_ui.tab = 0;
+            }
+            "market" => {
+                self.open_market();
+                self.inv_win.as_mut().unwrap().tour_search("Mann Co. Supply Crate Key");
+                let _ = self.tx.send(crate::net::Cmd::Inv(crate::invent::InvCmd::Search { query: "Mann Co. Supply Crate Key".into(), start: 0 }));
+            }
+            "market_item" => {
+                self.open_market();
+                self.inv_win.as_mut().unwrap().mk.item = Some(crate::tradeui::MarketItem { appid: 440, hash: "Mann Co. Supply Crate Key".into(), name: "Mann Co. Supply Crate Key".into(), icon: None, about: "Team Fortress 2".into() });
+            }
+            "hub" => self.open_hub(),
+            p if p == "person" || p.starts_with("person_") => {
+                if let Some(id) = std::env::var("VAPORUST_TOUR_PERSON").ok().and_then(|p| p.parse().ok()).or(net.my_id) {
+                    match crate::person::Tab::from_section(p.trim_start_matches("person_").replace("artwork", "images").replace("workshop", "myworkshopfiles").as_str()) {
+                        Some(t) => self.open_person(id, String::new(), t),
+                        None => self.open_profile(id, net),
+                    }
+                }
+            }
+            "guide" => {
+                if let Some((_, _, Ok(l))) = &net.comm_guides {
+                    if let Some(g) = l.list.first() {
+                        let _ = self.tx.send(crate::net::Cmd::CommGuide(g.id));
+                    }
+                }
+            }
+            "topic" => {
+                self.community_ui.tab = 0;
+                if let Some(Ok((_, _, l))) = &net.comm_topics {
+                    if let Some(t) = l.iter().max_by_key(|t| t.replies) {
+                        let _ = self.tx.send(crate::net::Cmd::CommTopic { url: t.url.clone(), page: 0 });
+                    }
+                }
+            }
+            "group" => self.open_group("https://steamcommunity.com/groups/steamuniverse".into()),
+            "group_news" => self.group_ui.tab = crate::grouppage::Tab::News,
+            "group_topics" => self.group_ui.tab = crate::grouppage::Tab::Topics,
+            "group_members" => self.group_ui.tab = crate::grouppage::Tab::Members,
+            "community_topics" => self.community_ui.tab = 0,
+            "community_guides" => self.community_ui.tab = 1,
             "community" => {
                 if let Some((id, n)) = game.clone() {
                     self.open_community(id, n);
@@ -340,7 +563,8 @@ impl LauncherApp {
             s if s.starts_with("settings_") => {
                 self.close_extras(View::Settings);
                 self.view = View::Settings;
-                self.settings_section = s[9..].parse().unwrap_or(0);
+                let i: usize = s[9..].parse().unwrap_or(0);
+                self.settings_section = crate::settingsui::Sect::ALL.get(i).copied().unwrap_or(crate::settingsui::Sect::About);
             }
             "theme_oled" | "theme_classic" => {
                 self.view = View::Library;

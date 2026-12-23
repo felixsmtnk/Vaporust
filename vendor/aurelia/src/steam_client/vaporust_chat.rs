@@ -15,7 +15,45 @@ fn success_of(v: &serde_json::Value) -> i64 {
         .unwrap_or(0)
 }
 
+/// What the account can send in the chat. The names are Steam's internal ones: they are what the
+/// `/sticker` and `/roomeffect` commands and the image URLs take ("SteamHappy", not "Steam Happy").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatItems {
+    pub emoticons: Vec<String>,
+    pub stickers: Vec<String>,
+    /// None - Steam did not say (the old way of asking knows nothing about effects).
+    pub effects: Option<Vec<String>>,
+}
+
 impl SteamClient {
+    /// The list the Steam client itself uses (EMsg 9330 -> 9331): emoticons, stickers and room effects
+    /// with their internal names. The inventory shows only display names, and those do not always work.
+    pub async fn chat_items(&self) -> Result<ChatItems> {
+        use steam_vent_proto::steammessages_clientserver_friends::{CMsgClientEmoticonList, CMsgClientGetEmoticonList};
+        use tokio_stream::StreamExt as _;
+        let connection = self.require_connection()?;
+        {
+            let mut lists = std::pin::pin!(connection.on::<CMsgClientEmoticonList>());
+            if connection.send(CMsgClientGetEmoticonList::new()).await.is_ok() {
+                if let Ok(Some(Ok(m))) = tokio::time::timeout(std::time::Duration::from_secs(12), lists.next()).await {
+                    let sorted = |mut v: Vec<(u32, String)>| -> Vec<String> {
+                        v.retain(|(_, n)| !n.is_empty());
+                        v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+                        let mut seen = std::collections::HashSet::new();
+                        v.into_iter().map(|(_, n)| n).filter(|n| seen.insert(n.clone())).collect()
+                    };
+                    return Ok(ChatItems {
+                        emoticons: sorted(m.emoticons.iter().map(|e| (e.use_count(), e.name().trim_matches(':').to_string())).collect()),
+                        stickers: sorted(m.stickers.iter().map(|e| (e.use_count(), e.name().to_string())).collect()),
+                        effects: Some(sorted(m.effects.iter().map(|e| (0, e.name().to_string())).collect())),
+                    });
+                }
+            }
+        }
+        let (emoticons, stickers) = self.fetch_emoticons_and_stickers().await?;
+        Ok(ChatItems { emoticons, stickers, effects: None })
+    }
+
     /// Own emoticons and stickers (names without colons), most used first.
     ///
     /// Emoticons - Player.GetEmoticonList; this response has no stickers (checked), they are in the inventory.

@@ -82,17 +82,15 @@ pub fn item_actions(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &c
             }
         });
     }
-    if appid == 753 && it.can_grind && it.market_fee_app > 0 {
-        if crate::exp::small_button(ui, tr!("Превратить в самоцветы...", "Turn into gems...")).clicked() {
+    if appid == 753 && it.can_grind && it.market_fee_app > 0
+        && crate::exp::small_button(ui, tr!("Превратить в самоцветы...", "Turn into gems...")).clicked() {
             req(EconCmd::GooValue { game: it.market_fee_app, ctx, asset: it.asset_id.clone() });
             e.grind = Some((it.market_fee_app, ctx, it.asset_id.clone(), it.name.clone()));
         }
-    }
-    if appid == 753 && it.is_booster && it.market_fee_app > 0 {
-        if crate::exp::small_button(ui, tr!("Открыть набор...", "Open the pack...")).clicked() {
+    if appid == 753 && it.is_booster && it.market_fee_app > 0
+        && crate::exp::small_button(ui, tr!("Открыть набор...", "Open the pack...")).clicked() {
             e.open_booster = Some((it.market_fee_app, it.asset_id.clone(), it.name.clone()));
         }
-    }
 }
 
 /// "Buy" next to a market search result.
@@ -104,8 +102,8 @@ pub fn search_buy(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &cra
     }
 }
 
-fn window(title: &str) -> egui::Window<'static> {
-    egui::Window::new(title.to_string()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+fn window(title: &str) -> crate::theme::Win {
+    crate::theme::win(title.to_string(), 440.0)
 }
 
 fn wallet_line(ui: &mut egui::Ui, st: &crate::invent::InvState) -> Option<crate::economy::PurchaseInfo> {
@@ -174,7 +172,7 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
                         }
 
                         ui.weak(tr!("Деньги спишутся с кошелька Steam сразу. Вернуть покупку на площадке нельзя.", "The money is taken from the Steam wallet at once. Market purchases cannot be refunded."));
-                        ui.horizontal(|ui| {
+                        crate::theme::dialog_buttons(ui, |ui| {
                             if ui.add_enabled(enough && !busy, egui::Button::new(trf!("Купить за {}", "Buy for {}", m(c.total as i64)))).clicked() {
                                 req(EconCmd::BuyListing { listing: l.clone(), info: i.clone() });
                                 keep = false;
@@ -274,8 +272,8 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
         window(tr!("Открыть набор карточек", "Open the booster pack")).show(ctx, |ui| {
             ui.strong(&name);
             ui.label(tr!("Набор исчезнет, вместо него в инвентаре появятся 3 карточки.", "The pack goes away, 3 cards appear in the inventory instead."));
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!busy, egui::Button::new(tr!("Открыть", "Open"))).clicked() {
+            crate::theme::dialog_buttons(ui, |ui| {
+                if ui.add_enabled(!busy, crate::theme::main_button(tr!("Открыть", "Open"))).clicked() {
                     req(EconCmd::OpenBooster { game, asset: asset.clone() });
                     e.show_cards = true;
                     keep = false;
@@ -327,7 +325,7 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
             ui.strong(&g.name);
             ui.label(trf!("Стоимость: {} самоцветов.", "Cost: {} gems.", g.gems));
             ui.weak(tr!("Набор появится в инвентаре Steam. Для одной игры набор можно создавать раз в сутки.", "The pack appears in the Steam inventory. One pack per game a day."));
-            ui.horizontal(|ui| {
+            crate::theme::dialog_buttons(ui, |ui| {
                 if ui.add_enabled(!busy, egui::Button::new(trf!("Создать за {} самоцветов", "Make for {} gems", g.gems))).clicked() {
                     req(EconCmd::MakeBooster { appid: g.appid, series: g.series, preference: pref, name: g.name.clone() });
                     keep = false;
@@ -351,8 +349,8 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
                 (true, false) => tr!("Принять и оставить в инвентаре?", "Accept and keep it in the inventory?"),
                 _ => tr!("Отклонить подарок? Отправитель получит деньги обратно.", "Decline the gift? The sender gets a refund."),
             });
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!busy, egui::Button::new(tr!("Да", "Yes"))).clicked() {
+            crate::theme::dialog_buttons(ui, |ui| {
+                if ui.add_enabled(!busy, crate::theme::main_button(tr!("Да", "Yes"))).clicked() {
                     req(EconCmd::AnswerGift { id, accept, to_library, sender });
                     keep = false;
                 }
@@ -489,6 +487,15 @@ pub fn offer_button(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi) {
     }
 }
 
+/// The offer window for this friend.
+pub fn offer_to(mk: &mut crate::tradeui::MarketUi, friend: u64) {
+    if crate::exp::on() {
+        mk.econ.offer = Some(OfferDlg { appid: 753, ctx: 6, target: friend.to_string(), partner: Some((friend, String::new())), ..Default::default() });
+    } else {
+        crate::exp::ask(tr!("Новое предложение обмена", "New trade offer"));
+    }
+}
+
 /// Own inventory section the offer window needs (the inventory page loads it).
 pub fn wanted_inventory(mk: &mut crate::tradeui::MarketUi) -> Option<(u32, u32)> {
     mk.econ.inv_wanted.take()
@@ -498,10 +505,7 @@ pub fn offer_window(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: 
     let e = &mut mk.econ;
     let Some(mut d) = e.offer.take() else { return };
     let mut keep = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    egui::Window::new(tr!("Новое предложение обмена", "New trade offer"))
-        .collapsible(false)
-        .default_width(720.0)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+    crate::theme::win(tr!("Новое предложение обмена", "New trade offer"), 720.0)
         .show(ctx, |ui| {
             ui.label(tr!(
                 "Ссылка на обмен (Steam -> Инвентарь -> Предложения обмена -> Кто может отправлять мне предложения) или SteamID друга:",
@@ -557,10 +561,10 @@ pub fn offer_window(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: 
             let to_assets = |set: &std::collections::BTreeSet<String>| -> Vec<Asset> {
                 set.iter().map(|id| Asset { appid, ctx: cx, assetid: id.clone(), amount: 1 }).collect()
             };
-            ui.horizontal(|ui| {
+            crate::theme::dialog_buttons(ui, |ui| {
                 if d.confirm {
                     ui.colored_label(crate::theme::WARN, trf!("Отправить: отдаете {}, получаете {}?", "Send: you give {}, you get {}?", d.give.len(), d.get.len()));
-                    if ui.add_enabled(!st.trade.busy, egui::Button::new(tr!("Отправить", "Send"))).clicked() {
+                    if ui.add_enabled(!st.trade.busy, crate::theme::main_button(tr!("Отправить", "Send"))).clicked() {
                         req(EconCmd::SendOffer { partner, token: token.clone(), give: to_assets(&d.give), get: to_assets(&d.get), message: d.message.clone() });
                         keep = false;
                     }
@@ -608,7 +612,7 @@ fn pick_list(
             egui::ScrollArea::vertical().id_salt(id).max_height(300.0).show(ui, |ui| {
                 for it in tradable.iter().take(500) {
                     let mut on = chosen.contains(&it.asset_id);
-                    if ui.checkbox(&mut on, &it.name).changed() {
+                    if crate::theme::switch(ui, true, &mut on, &it.name).changed() {
                         if on {
                             chosen.insert(it.asset_id.clone());
                         } else {

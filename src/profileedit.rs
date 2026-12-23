@@ -201,12 +201,145 @@ pub async fn set_nickname(c: &SteamClient, friend: u64, nick: &str) -> Result<()
     }
 }
 
+/// Countries of the profile: (code, name).
+fn countries() -> Vec<(&'static str, &'static str)> {
+    let mut v = vec![
+        ("AE", tr!("ОАЭ", "United Arab Emirates")),
+        ("AF", tr!("Афганистан", "Afghanistan")),
+        ("AL", tr!("Албания", "Albania")),
+        ("AM", tr!("Армения", "Armenia")),
+        ("AO", tr!("Ангола", "Angola")),
+        ("AR", tr!("Аргентина", "Argentina")),
+        ("AT", tr!("Австрия", "Austria")),
+        ("AU", tr!("Австралия", "Australia")),
+        ("AZ", tr!("Азербайджан", "Azerbaijan")),
+        ("BA", tr!("Босния и Герцеговина", "Bosnia & Herzegovina")),
+        ("BD", tr!("Бангладеш", "Bangladesh")),
+        ("BE", tr!("Бельгия", "Belgium")),
+        ("BG", tr!("Болгария", "Bulgaria")),
+        ("BH", tr!("Бахрейн", "Bahrain")),
+        ("BO", tr!("Боливия", "Bolivia")),
+        ("BR", tr!("Бразилия", "Brazil")),
+        ("BY", tr!("Беларусь", "Belarus")),
+        ("CA", tr!("Канада", "Canada")),
+        ("CH", tr!("Швейцария", "Switzerland")),
+        ("CL", tr!("Чили", "Chile")),
+        ("CN", tr!("Китай", "China")),
+        ("CO", tr!("Колумбия", "Colombia")),
+        ("CR", tr!("Коста-Рика", "Costa Rica")),
+        ("CU", tr!("Куба", "Cuba")),
+        ("CY", tr!("Кипр", "Cyprus")),
+        ("CZ", tr!("Чехия", "Czechia")),
+        ("DE", tr!("Германия", "Germany")),
+        ("DK", tr!("Дания", "Denmark")),
+        ("DO", tr!("Доминиканская Республика", "Dominican Republic")),
+        ("DZ", tr!("Алжир", "Algeria")),
+        ("EC", tr!("Эквадор", "Ecuador")),
+        ("EE", tr!("Эстония", "Estonia")),
+        ("EG", tr!("Египет", "Egypt")),
+        ("ES", tr!("Испания", "Spain")),
+        ("ET", tr!("Эфиопия", "Ethiopia")),
+        ("FI", tr!("Финляндия", "Finland")),
+        ("FR", tr!("Франция", "France")),
+        ("GB", tr!("Великобритания", "United Kingdom")),
+        ("GE", tr!("Грузия", "Georgia")),
+        ("GH", tr!("Гана", "Ghana")),
+        ("GR", tr!("Греция", "Greece")),
+        ("GT", tr!("Гватемала", "Guatemala")),
+        ("HK", tr!("Гонконг (САР)", "Hong Kong SAR China")),
+        ("HN", tr!("Гондурас", "Honduras")),
+        ("HR", tr!("Хорватия", "Croatia")),
+        ("HU", tr!("Венгрия", "Hungary")),
+        ("ID", tr!("Индонезия", "Indonesia")),
+        ("IE", tr!("Ирландия", "Ireland")),
+        ("IL", tr!("Израиль", "Israel")),
+        ("IN", tr!("Индия", "India")),
+        ("IQ", tr!("Ирак", "Iraq")),
+        ("IR", tr!("Иран", "Iran")),
+        ("IS", tr!("Исландия", "Iceland")),
+        ("IT", tr!("Италия", "Italy")),
+        ("JM", tr!("Ямайка", "Jamaica")),
+        ("JO", tr!("Иордания", "Jordan")),
+        ("JP", tr!("Япония", "Japan")),
+        ("KE", tr!("Кения", "Kenya")),
+        ("KG", tr!("Киргизия", "Kyrgyzstan")),
+        ("KH", tr!("Камбоджа", "Cambodia")),
+        ("KR", tr!("Республика Корея", "South Korea")),
+        ("KW", tr!("Кувейт", "Kuwait")),
+        ("KZ", tr!("Казахстан", "Kazakhstan")),
+        ("LA", tr!("Лаос", "Laos")),
+        ("LB", tr!("Ливан", "Lebanon")),
+        ("LK", tr!("Шри-Ланка", "Sri Lanka")),
+        ("LT", tr!("Литва", "Lithuania")),
+        ("LU", tr!("Люксембург", "Luxembourg")),
+        ("LV", tr!("Латвия", "Latvia")),
+        ("LY", tr!("Ливия", "Libya")),
+        ("MA", tr!("Марокко", "Morocco")),
+        ("MD", tr!("Молдова", "Moldova")),
+        ("ME", tr!("Черногория", "Montenegro")),
+        ("MG", tr!("Мадагаскар", "Madagascar")),
+        ("MK", tr!("Северная Македония", "North Macedonia")),
+        ("MM", tr!("Мьянма (Бирма)", "Myanmar (Burma)")),
+        ("MN", tr!("Монголия", "Mongolia")),
+        ("MT", tr!("Мальта", "Malta")),
+        ("MX", tr!("Мексика", "Mexico")),
+        ("MY", tr!("Малайзия", "Malaysia")),
+        ("NG", tr!("Нигерия", "Nigeria")),
+        ("NI", tr!("Никарагуа", "Nicaragua")),
+        ("NL", tr!("Нидерланды", "Netherlands")),
+        ("NO", tr!("Норвегия", "Norway")),
+        ("NP", tr!("Непал", "Nepal")),
+        ("NZ", tr!("Новая Зеландия", "New Zealand")),
+        ("OM", tr!("Оман", "Oman")),
+        ("PA", tr!("Панама", "Panama")),
+        ("PE", tr!("Перу", "Peru")),
+        ("PH", tr!("Филиппины", "Philippines")),
+        ("PK", tr!("Пакистан", "Pakistan")),
+        ("PL", tr!("Польша", "Poland")),
+        ("PS", tr!("Палестинские территории", "Palestinian Territories")),
+        ("PT", tr!("Португалия", "Portugal")),
+        ("PY", tr!("Парагвай", "Paraguay")),
+        ("QA", tr!("Катар", "Qatar")),
+        ("RO", tr!("Румыния", "Romania")),
+        ("RS", tr!("Сербия", "Serbia")),
+        ("RU", tr!("Россия", "Russia")),
+        ("SA", tr!("Саудовская Аравия", "Saudi Arabia")),
+        ("SE", tr!("Швеция", "Sweden")),
+        ("SG", tr!("Сингапур", "Singapore")),
+        ("SI", tr!("Словения", "Slovenia")),
+        ("SK", tr!("Словакия", "Slovakia")),
+        ("SN", tr!("Сенегал", "Senegal")),
+        ("SV", tr!("Сальвадор", "El Salvador")),
+        ("SY", tr!("Сирия", "Syria")),
+        ("TH", tr!("Таиланд", "Thailand")),
+        ("TJ", tr!("Таджикистан", "Tajikistan")),
+        ("TM", tr!("Туркменистан", "Turkmenistan")),
+        ("TN", tr!("Тунис", "Tunisia")),
+        ("TR", tr!("Турция", "Türkiye")),
+        ("TW", tr!("Тайвань", "Taiwan")),
+        ("TZ", tr!("Танзания", "Tanzania")),
+        ("UA", tr!("Украина", "Ukraine")),
+        ("UG", tr!("Уганда", "Uganda")),
+        ("US", tr!("Соединенные Штаты", "United States")),
+        ("UY", tr!("Уругвай", "Uruguay")),
+        ("UZ", tr!("Узбекистан", "Uzbekistan")),
+        ("VE", tr!("Венесуэла", "Venezuela")),
+        ("VN", tr!("Вьетнам", "Vietnam")),
+        ("YE", tr!("Йемен", "Yemen")),
+        ("ZA", tr!("Южно-Африканская Республика", "South Africa")),
+        ("ZW", tr!("Зимбабве", "Zimbabwe")),
+    ];
+    v.sort_by_key(|c| c.1);
+    v
+}
+
 #[derive(Default)]
 pub struct EditUi {
     pub data: Option<ProfileEdit>,
     pub original: Option<ProfileEdit>,
     pub asked: bool,
     pub tab: u8,
+    pub look_asked: bool,
     /// Sent to Steam: which part (0 profile, 1 avatar, 2 privacy); the form waits for the answer.
     saving: Option<u8>,
 }
@@ -285,13 +418,25 @@ impl LauncherApp {
         // The section menu on the left, as on the Steam profile edit page.
         egui::SidePanel::left("pe_menu").resizable(false).show_separator_line(false).exact_width(200.0).frame(egui::Frame::none().inner_margin(egui::Margin { left: 0.0, right: 14.0, top: 0.0, bottom: 0.0 })).show_inside(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, t) in [tr!("Основное", "General"), tr!("Аватар", "Avatar"), tr!("Настройки приватности", "Privacy Settings")].into_iter().enumerate() {
-                if crate::theme::side_item(ui, self.edit_ui.tab == i as u8, t, None).clicked() {
-                    self.edit_ui.tab = i as u8;
+            let mut group = |ui: &mut egui::Ui, title: &str, items: &[(u8, &str)]| {
+                crate::theme::caps_title(ui, title, None);
+                for (i, t) in items {
+                    if crate::theme::side_item(ui, self.edit_ui.tab == *i, t, None).clicked() {
+                        self.edit_ui.tab = *i;
+                        self.net.lock().unwrap().profile_edit_msg = None;
+                    }
                 }
-            }
-            ui.add_space(10.0);
-            ui.label(egui::RichText::new(tr!("Фон, мини-профиль, тема и витрины - на сайте Steam.", "Background, mini profile, theme and showcases are on the Steam website.")).size(11.5).color(crate::theme::DIM));
+                ui.add_space(12.0);
+            };
+            group(ui, tr!("Профиль", "Profile"), &[(0, tr!("Основное", "General")), (1, tr!("Аватар", "Avatar")), (2, tr!("Приватность", "Privacy Settings"))]);
+            group(ui, tr!("Оформление", "Look"), &[
+                (3, tr!("Фон профиля", "Profile background")),
+                (4, tr!("Мини-профиль", "Mini profile")),
+                (5, tr!("Рамка аватара", "Avatar frame")),
+                (6, tr!("Анимированный аватар", "Animated avatar")),
+                (7, tr!("Тема", "Theme")),
+                (8, tr!("Избранный значок", "Featured badge")),
+            ]);
         });
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(ui.available_width().min(760.0));
@@ -316,8 +461,15 @@ impl LauncherApp {
                         ui.end_row();
                         ui.label(tr!("Страна", "Country"));
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut d.country).desired_width(40.0).hint_text("RU"));
-                            ui.weak(if d.country_name.is_empty() || d.country != orig.country { tr!("код страны из двух латинских букв, пусто - не показывать", "two-letter Latin country code, empty - do not show").to_string() } else { d.country_name.clone() });
+                            let all = countries();
+                            let name = |c: &str| all.iter().find(|(k, _)| *k == c).map(|c| c.1);
+                            let now = if d.country.is_empty() { tr!("Не показывать", "Do not show").to_string() } else { name(&d.country).map_or_else(|| if d.country_name.is_empty() { d.country.clone() } else { d.country_name.clone() }, str::to_string) };
+                            egui::ComboBox::from_id_salt("pe_country").selected_text(now).width(240.0).height(320.0).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut d.country, String::new(), tr!("Не показывать", "Do not show"));
+                                for (k, n) in &all {
+                                    ui.selectable_value(&mut d.country, k.to_string(), *n);
+                                }
+                            });
                         });
                         ui.end_row();
                         ui.label(tr!("О себе", "Summary"));
@@ -361,7 +513,7 @@ impl LauncherApp {
                     }
                     ui.weak(tr!("Анимированные аватары и рамки покупаются в магазине очков.", "Animated avatars and frames are bought in the Points Shop."));
                 }
-                _ => {
+                2 => {
                     egui::Grid::new("pe_priv").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                         level(ui, tr!("Мой профиль", "My profile"), &mut d.privacy.profile);
                         level(ui, tr!("Список игр", "Game list"), &mut d.privacy.games);
@@ -392,6 +544,11 @@ impl LauncherApp {
                     });
                     ui.weak(tr!("«Скрыто» у профиля прячет почти все: игры, друзей, комментарии.", "\"Private\" on the profile hides almost everything: games, friends, comments."));
                 }
+                _ => {}
+            }
+            if self.edit_ui.tab > 2 {
+                let tab = self.edit_ui.tab - 3;
+                self.profile_look_tab(ui, tab, net);
             }
             if let Some(m) = &net.profile_edit_msg {
                 ui.add_space(6.0);
