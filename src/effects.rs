@@ -14,7 +14,7 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, TextureHandle};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CDN: &str = "https://cdn.fastly.steamstatic.com/steamcommunity/public/assets/";
@@ -46,106 +46,35 @@ pub fn icon_url(name: &str) -> String {
     format!("{CDN}{}/roomeffects/96px/{}.png", sale_of(name), name.to_lowercase())
 }
 
-// ---------- Captions from Steam localization ----------
+// ---------- Captions, as Steam words them ----------
 
-static STEAM_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
-/// Captions in the interface language they were read for (it can change while running).
-type Labels = std::sync::Arc<HashMap<String, String>>;
-static LABELS: std::sync::Mutex<Option<(&'static str, Labels)>> = std::sync::Mutex::new(None);
-
-pub fn set_steam_dir(dir: &std::path::Path) {
-    let _ = STEAM_DIR.set(dir.to_path_buf());
+/// (the name for the panel, "a friend launches ...", "you launch ...").
+fn words(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match name.to_lowercase().as_str() {
+        "balloons" => (tr!("воздушные шарики", "balloons"), tr!("запускает воздушные шарики!", "releases some balloons!"), tr!("запускаете воздушные шарики!", "release some balloons!")),
+        "confetti" => (tr!("конфетти", "confetti"), tr!("запускает конфетти!", "throws some confetti!"), tr!("запускаете конфетти!", "throw some confetti!")),
+        "goldfetti" => (tr!("золотое конфетти", "golden confetti"), tr!("запускает золотое конфетти!", "throws some golden confetti!"), tr!("запускаете золотое конфетти!", "throw some golden confetti!")),
+        "firework" => (tr!("фейерверк", "fireworks"), tr!("запускает фейерверк!", "launches some fireworks!"), tr!("запускаете фейерверк!", "launch some fireworks!")),
+        "snow" => (tr!("снегопад", "snowfall"), tr!("начинает снегопад!", "starts a snowfall!"), tr!("начинаете снегопад!", "start a snowfall!")),
+        "snowball" => (tr!("снежок", "snowball"), tr!("бросает снежок!", "throws a snowball!"), tr!("бросаете снежок!", "throw a snowball!")),
+        "lny2020_lanterns" => (tr!("небесные фонарики", "sky lanterns"), tr!("запускает небесные фонарики!", "releases some sky lanterns!"), tr!("запускаете небесные фонарики!", "release some sky lanterns!")),
+        "lny2020_confetti" => (tr!("праздничное конфетти", "festive confetti"), tr!("запускает праздничное конфетти!", "throws some festive confetti!"), tr!("запускаете праздничное конфетти!", "throw some festive confetti!")),
+        "lny2020_firework" => (tr!("праздничный фейерверк", "festive fireworks"), tr!("запускает праздничный фейерверк!", "launches some festive fireworks!"), tr!("запускаете праздничный фейерверк!", "launch some festive fireworks!")),
+        _ => return None,
+    })
 }
 
-/// "%1$s launches balloons!" from Steam's translation file (steamui\localization).
-fn labels() -> Labels {
-    let lang = crate::lang::steam();
-    let mut cache = LABELS.lock().unwrap();
-    if let Some((_, l)) = cache.as_ref().filter(|(k, _)| *k == lang) {
-        return l.clone();
-    }
-    let l = Labels::new(read_labels(lang));
-    *cache = Some((lang, l.clone()));
-    l
-}
-
-fn read_labels(lang: &str) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let Some(dir) = STEAM_DIR.get() else { return map };
-    let Ok(text) = std::fs::read_to_string(dir.join(format!("steamui/localization/friendsui_{lang}-json.js"))) else {
-        return map;
-    };
-    let key = "\"ChatRoom_RoomEffect";
-    let mut rest = text.as_str();
-    while let Some(p) = rest.find(key) {
-        rest = &rest[p + key.len()..];
-        let Some(q) = rest.find('"') else { break };
-        let name = rest[..q].to_lowercase();
-        let after = &rest[q..];
-        if let Some(v) = after.strip_prefix("\":\"") {
-            if let Some(end) = v.find('"') {
-                if !name.is_empty() {
-                    map.insert(name, unescape(&v[..end]));
-                }
-            }
-        }
-    }
-    map
-}
-
-/// \uXXXX -> character (that is how JSON is written in Steam files).
-fn unescape(s: &str) -> String {
-    let mut out = String::new();
-    let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
-        if c == '\\' && it.peek() == Some(&'u') {
-            it.next();
-            let hex: String = it.by_ref().take(4).collect();
-            if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                out.push(ch);
-                continue;
-            }
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// "Friend launches balloons!" (as in Steam), otherwise "room effect: balloons".
+/// "Friend releases some balloons!"; an effect we do not know - by its Steam name.
 pub fn label(name: &str, sender: &str) -> String {
-    let text = match labels().get(&name.to_lowercase()) {
-        Some(t) => t.replace("%1$s", sender),
+    match words(name) {
+        Some((_, they, you)) => format!("{sender} {}", if sender == tr!("Вы", "You") { you } else { they }),
         None => trf!("{sender}: эффект комнаты «{name}»", "{sender}: room effect \"{name}\""),
-    };
-    if sender != tr!("Вы", "You") {
-        return text;
     }
-    // Steam writes a name; for us "Вы" needs the second-person verb: "Вы запускаете конфетти!".
-    let mut text = text;
-    for (a, b) in [(tr!("запускает", "launches"), tr!("запускаете", "launch")), (tr!("пускает", "releases"), tr!("пускаете", "release")), (tr!("бросает", "throws"), tr!("бросаете", "throw"))] {
-        if text.contains(a) {
-            text = text.replacen(a, b, 1);
-            break;
-        }
-    }
-    text
 }
 
 /// Without the sender name: "balloons" and the like (for notifications and the picker panel).
 pub fn short_name(name: &str) -> String {
-    if name.eq_ignore_ascii_case("snow") {
-        return tr!("снегопад", "snowfall").into(); // Steam says "пускает снежок" - easy to confuse with the snowball effect
-    }
-    match labels().get(&name.to_lowercase()) {
-        Some(t) => t
-            .replace("%1$s", "")
-            .trim()
-            .trim_end_matches('!')
-            .split_once(' ')
-            .map(|(_, rest)| rest.to_string())
-            .unwrap_or_else(|| t.clone()),
-        None => name.to_string(),
-    }
+    words(name).map_or(name, |w| w.0).to_string()
 }
 
 // ---------- "Show again" ----------
@@ -869,22 +798,9 @@ fn draw_confetti(p: &egui::Painter, a: Rect, te: f32, list: &[Particle]) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn steam_labels() {
-        super::set_steam_dir(std::path::Path::new(r"C:\Program Files (x86)\Steam"));
-        let l = super::label("balloons", "Друг");
-        println!("{l} | {}", super::short_name("lny2020_firework"));
-        if super::labels().is_empty() {
-            return; // Steam is not installed (for example on the GitHub build machine)
-        }
-        assert!(l.starts_with("Друг "));
-        assert!(!l.contains("%1$s"));
-        assert!(super::label("confetti", "Вы").starts_with("Вы запускаете"));
-    }
-
-    #[test]
     fn known_effects_build() {
         for (n, _) in super::KNOWN {
-            assert!(super::Effect::new(n).is_some(), "{n}");
+            assert!(super::Effect::new(n).is_some() && super::words(n).is_some(), "{n}");
         }
         assert!(super::Effect::new("unknown_new_effect").is_none());
     }

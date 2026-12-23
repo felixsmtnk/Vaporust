@@ -7,6 +7,9 @@
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// The main window covers the whole monitor (a trailer, Big Picture): no edges, its size is not remembered.
+pub static FULL: AtomicBool = AtomicBool::new(false);
+
 static SYSTEM: AtomicBool = AtomicBool::new(false);
 
 /// Title bar height.
@@ -313,7 +316,7 @@ pub fn caption_forced() -> Option<String> {
 /// and a thin outline. Window buttons are in the section row (window_buttons), dragging -
 /// by the empty space of that row (drag_behind).
 pub fn frame_only(ctx: &egui::Context) {
-    if system() {
+    if system() || FULL.load(Ordering::Relaxed) {
         return;
     }
     if !ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {

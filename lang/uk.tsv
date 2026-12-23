@@ -5,7 +5,6 @@
   (family)	  (сім'я)
   ({} free)	  (вільно {})
   ·  {} comments	  ·  коментарів: {}
- ({free} free)	 (вільно {free})
  ({} free)	 (вільно {})
  - Update	 - оновлення
  - downloading	 - завантаження
@@ -131,7 +130,6 @@ Accept invite	Прийняти запрошення
 Accept the trade? The items move after confirmation in the mobile app.	Прийняти обмін? Предмети перейдуть після підтвердження в мобільному застосунку.
 Accept...	Прийняти...
 Accepting or declining a trade is an experimental feature (Settings -> Account).	Прийняти або відхилити обмін: експериментальна функція (Налаштування -> Акаунт).
-Access	Доступ
 Account	Акаунт
 Account and security	Акаунт і безпека
 Account data	Дані акаунта
@@ -186,7 +184,6 @@ Add up the memory of Vaporust and all Steam processes	Скласти пам'ят
 Added to favorites.	Додано в обране.
 Added to your cart!	Додано в кошик!
 Adding: {name}	Додавання: {name}
-Address copied.	Адресу скопійовано.
 Adult	Дорослий
 Adult only sexual content	Лише для дорослих
 Afghanistan	Афганістан
@@ -199,7 +196,6 @@ Algeria	Алжир
 All	Усі
 All\n({n})	Усі\n({n})
 All Games	Усі ігри
-All achievements of the game, comparison with a friend	Усі досягнення гри, порівняння з другом
 All badges and cards	Усі значки й картки
 All categories	Усі категорії
 All curators ({})	Усі куратори ({})
@@ -209,7 +205,6 @@ All games: installed or not, size, hours, collections - for Excel	Усі ігр�
 All languages	Усіма мовами
 All news	Усі новини
 All news of the game	Усі новини гри
-All recently played	Усі нещодавно запущені
 All reviews:	Усі рецензії:
 All tags	Усі мітки
 All time	За весь час
@@ -337,7 +332,6 @@ Brazil	Бразилія
 Bring it back - Settings, "Library" section	Повернути - Налаштування, розділ «Бібліотека»
 Broadcasts	Трансляції
 Browse	Огляд
-Browse Files	Тека гри
 Browse all workshops	Усі майстерні
 Browse by category	Огляд за категоріями
 Browse local files	Відкрити теку гри
@@ -437,11 +431,9 @@ Choose...	Обрати...
 Chosen listing: {} (the seller gets {}, fee {})	Вибраний лот: {} (продавець отримає {}, комісія {})
 Circle	Коло
 Clear	Очистити
-Clear All	Очистити
 Clear all	Скинути все
 Clear filters	Скинути відбір
 Clear selection	Зняти вибір
-Click to copy	Натисніть, щоб скопіювати
 Click to open it in the browser	Клацніть, щоб відкрити його в браузері
 Click to remove	Натисніть, щоб прибрати
 Click to unsubscribe	Клацніть, щоб відписатися
@@ -523,7 +515,6 @@ Copy page URL	Копіювати посилання на сторінку
 Copy text	Копіювати текст
 Copy text to the clipboard	Копіювати текст у буфер обміну
 Copy the diagnostics and paste them into the GitHub report. They contain no login, SteamID or keys.	Скопіюйте діагностику та вставте її у звіт на GitHub. У ній немає логіна, SteamID і ключів.
-Copy the profile address	Скопіювати адресу профілю
 Copy title and link	Копіювати назву й посилання
 Copying cancelled.	Копіювання скасовано.
 Copying files...	Копіюю файли...
@@ -531,7 +522,6 @@ Cosmic	Космос
 Cost: {} gems.	Вартість: {} самоцвітів.
 Costa Rica	Коста-Рика
 Could not add the game: {}	Не вдалося додати гру: {}
-Could not add the library folder: {e}	Не вдалося додати теку бібліотеки: {e}
 Could not check for updates: {e}	Не вдалося перевірити оновлення: {e}
 Could not check the friend's region: {e}	Не вдалося перевірити регіон друга: {e}
 Could not check: {why}. Steam decides at checkout.	Перевірити не вдалося: {why}. Steam вирішить під час оплати.
@@ -632,7 +622,6 @@ Current subscribers	Підписників зараз
 Current version	Версія зараз
 Currently In-Game	Зараз грає
 Custom URL	Своя адреса
-Custom artwork...	Свої зображення...
 Custom artwork: {name}	Свої зображення: {name}
 Customer reviews for {}	Рецензії покупців: {}
 Customization	Оформлення
@@ -679,8 +668,6 @@ Deleting...	Видаляю...
 Demos	Демоверсії
 Denmark	Данія
 Description	Опис
-Desktop shortcut	Ярлик на робочому столі
-Desktop shortcut: launch the game through Vaporust	Ярлик на робочому столі: запуск гри через Vaporust
 Details	Докладніше
 Developer	Розробник
 Developer support	Підтримка розробника
@@ -692,7 +679,6 @@ Discounted only	Лише зі знижкою
 Discussion	Обговорення
 Discussions	Обговорення
 Discussions and guides	Обговорення та посібники
-Discussions and guides of the game	Обговорення і посібники гри
 Disk space	Місце на диску
 Dislike	Не подобається
 Display	Показувати
@@ -815,7 +801,6 @@ Feb	лют
 February	Лютий
 Fewest listings	Менше лотів
 File size	Розмір
-File, name, launch options	Файл, назва, параметри запуску
 Files downloaded: {}, uploaded: {}.	Завантажено файлів: {}, надіслано: {}.
 Files in the cloud: {}, total {}	Файлів у хмарі: {}, усього {}
 Files restored: {n}.	Відновлено файлів: {n}.
@@ -839,7 +824,6 @@ Folder "{folder}" did not load: {why}	Тека «{folder}» не заванта�
 Folder for Steam games	Тека для ігор Steam
 Folder with the files of "{name}" (inside steamapps\\common)	Тека з файлами «{name}» (всередині steamapps\\common)
 Folder {} moved to the Recycle Bin.	Теку {} переміщено до Кошика.
-Folder, shortcut, notes, support, trailer	Тека, ярлик, нотатка, підтримка, трейлер
 Follow	Підписатися
 Follow the creators	Стежити за авторами
 Followed games	Ігри
@@ -883,7 +867,6 @@ Frequent violence or gore	Часте насильство або жорсток�
 Friend	Друг
 Friend code	Код друга
 Friend code, SteamID64 or profile link (…/profiles/… or …/id/name)	Код друга, SteamID64 або посилання на профіль (…/profiles/… або …/id/ім'я)
-Friend code: {code}	Код друга: {code}
 Friend invite	Запрошення дружити
 Friend list	Список друзів
 Friend request	Запит у друзі
@@ -944,7 +927,6 @@ Game processes not found.	Процеси гри не знайдено.
 Game profiles	Ігрові профілі
 Game release	Вихід гри
 Game started without Steam: {}	Гру запущено без Steam: {}
-Game support: the developer's website or Steam Support	Підтримка гри: сайт розробника або допомога Steam
 Game tags from the Steam store	Мітки ігор з магазину Steam
 Game updates	Оновлення ігор
 Game version	Версія гри
@@ -1089,7 +1071,6 @@ In a separate window	Окремим вікном
 In collections	Є в колекціях
 In game	У грі
 In game: {g}	У грі: {g}
-In game: {}	У грі: {}
 In library	У бібліотеці
 In progress	У процесі
 In the Steam cloud	У хмарі Steam
@@ -1106,12 +1087,9 @@ Includes {} Steam Achievements	Містить досягнень Steam: {}
 India	Індія
 Indonesia	Індонезія
 Indonesian	Індонезійська
-Information	Інформація
 Informational	Інформаційний огляд
 Install	Встановити
-Install "{name}"?	Встановити «{name}»?
 Install Game	Встановити
-Install game	Встановлення гри
 Install new games to	Встановлювати нові ігри в
 Install this game first.	Спочатку встановіть цю гру.
 Installation	Встановлення
@@ -1236,7 +1214,6 @@ Level {}	Рівень {}
 Library	Бібліотека
 Library as a table	Бібліотека таблицею
 Library as covers	Бібліотека плиткою
-Library folder added: {}	Теку бібліотеки додано: {}
 Library folder not found	Не знайдено теку бібліотеки
 Library folders	Теки бібліотек
 Library page	Сторінка в бібліотеці
@@ -1266,7 +1243,6 @@ Loading the library...	Завантажую бібліотеку...
 Loading the list...	Завантажую список...
 Loading your effects...	Завантажую ваші ефекти...
 Loading your emoticons and stickers...	Завантажую ваші смайлики і стікери...
-Loading...	Завантаження...
 Local area network	Локальною мережею
 Local multiplayer & party	Спільний екран і вечірки
 Locked	Закрита
@@ -1338,7 +1314,6 @@ Memory (Task Manager)	Пам'ять (Диспетчер завдань)
 Memory now	Пам'ять зараз
 Message	Написати
 Message (optional)	Повідомлення (не обов'язково)
-Message, Enter - send	Повідомлення, Enter - надіслати
 Messages did not load: {e}	Повідомлення не завантажилися: {e}
 Messages, friends in game, wishlist sales, downloaded games.	Повідомлення, друзі в грі, знижки зі списку бажаного, завантажені ігри.
 Mexico	Мексика
@@ -1350,7 +1325,6 @@ Mobile authenticator	Мобільний автентифікатор
 Mod page	Сторінка мода
 Model	Модель
 Moderator message	Повідомлення модератора
-Mods and items of the game	Моди і предмети гри
 Mods enabled: {} of {}	Увімкнено модів: {} з {}
 Moldova	Молдова
 Mongolia	Монголія
@@ -1636,7 +1610,6 @@ Open the Steam mobile app and scan the code.	Відкрийте мобільни
 Open the backups folder	Відкрити теку копій
 Open the booster pack	Відкрити набір карток
 Open the folder in Explorer	Відкрити теку в Провіднику
-Open the game folder in Explorer	Відкрити теку гри в Провіднику
 Open the game's store page	Відкрити сторінку гри в магазині
 Open the pack...	Відкрити набір...
 Open the page of an item and press "Add to watchlist": it will be here and on the market in Steam itself.	Відкрийте сторінку предмета і натисніть «Стежити»: він буде тут і на майданчику в самому Steam.
@@ -1730,7 +1703,6 @@ Playtime history from earlier Vaporust versions found	Знайдено істо�
 Playtime request	Прохання додати час
 Plugins	Плагіни
 Plugins are small Rhai scripts: friend alerts, picking an unplayed game, wishlist sales and so on. The format is the same as in SteamInRust. A plugin runs in a sandbox: no access to files or programs, only the permissions you see below.	Плагіни - невеликі скрипти мовою Rhai: сповіщення про друзів, вибір гри з непройдених, знижки бажаного тощо. Формат той самий, що в SteamInRust. Плагін працює в пісочниці: без доступу до файлів і програм, лише з дозволами, які ви бачите нижче.
-Point to a folder with already downloaded game files (for example copied from another PC)	Указати теку з уже завантаженими файлами гри (наприклад, скопійованою з іншого ПК)
 Points Shop	Магазин очок
 Points Shop items available	Товари в магазині очок
 Points are earned for purchases on Steam: 100 for every dollar. They do not expire.	Очки дають за покупки в Steam: 100 за кожен долар. Вони не згорають.
@@ -1843,7 +1815,6 @@ Real name	Справжнє ім'я
 Really remove? The game files are not deleted	Точно прибрати? Файли гри не видаляються
 Recent	Недавні
 Recent Games	Нещодавні ігри
-Recent activity	Нещодавня активність
 Recent announcements	Останні оголошення
 Recent events & announcements	Недавні події та оголошення
 Recent first	Спочатку нещодавні
@@ -2014,7 +1985,6 @@ Search purchases	Пошук по покупках
 Search settings	Пошук налаштування
 Search the Workshop	Пошук у Майстерні
 Search the conversation (Ctrl+F)	Пошук у листуванні (Ctrl+F)
-Search the conversation, Esc - close	Пошук у листуванні, Esc - закрити
 Search the list	Пошук у списку
 Search: {q}	Пошук: {q}
 Search: {}	Пошук: {}
@@ -2043,7 +2013,6 @@ Selling and trades, version pinning and rollback, comments, ratings, awards, gro
 Selling is unavailable: Steam did not send the price rules for your currency. Refresh the wallet ("My listings" tab) or sell on the Steam website.	Продаж недоступний: Steam не надіслав правила цін для вашої валюти. Оновіть гаманець (вкладка «Мої лоти») або продайте на сайті Steam.
 Selling on the market	Продаж на майданчику
 Send	Надіслати
-Send (Enter)	Надіслати (Enter)
 Send Message	Надіслати повідомлення
 Send a Trade Offer...	Запропонувати обмін...
 Send an image (or drag a file into the window, or Ctrl+V; right click - the latest screenshot)	Надіслати зображення (або перетягніть файл у вікно, або Ctrl+V; правий клік - останній скриншот)
@@ -2463,7 +2432,6 @@ The game is downloading now: press "Pause" or "Cancel" in "Downloads" first.	Г�
 The game is in two libraries at once - because of this Steam may update it endlessly. Delete the extra copy (the steamapps\\common\\<game> folder and the appmanifest_<number>.acf file) while Steam is closed.	Гра лежить у двох бібліотеках одразу - Steam через це може без кінця її оновлювати. Видаліть зайву копію (теку steamapps\\common\\<гра> і файл appmanifest_<номер>.acf) при закритому Steam.
 The game is not finished, and an open Steam may download it itself: close Steam first.	Гра не довантажена, і відкритий Steam може завантажувати її сам: спочатку закрийте Steam.
 The game is not installed.	Гру не встановлено.
-The game is not installed. Vaporust downloads it to the library:	Гру не встановлено. Vaporust завантажить її до бібліотеки:
 The game is running, waiting for it to exit...	Гру запущено, чекаю виходу...
 The game is running, waiting for it to exit... (steamwebhelper frozen, processes: {})	Гру запущено, чекаю виходу... (steamwebhelper заморожено, процесів: {})
 The game is updated.	Гру оновлено.
@@ -2936,13 +2904,10 @@ Your groups	Ваші групи
 Your items	Ваші предмети
 Your nickname for the friend: only you see it (in Steam and in Vaporust). Empty - remove.	Ваш нік для друга: видно лише вам (у Steam і у Vaporust). Порожньо - прибрати.
 Your offer	Ваша пропозиція
-Your own cover, background, logo and icon for the game	Своя обкладинка, тло, логотип і значок гри
 Your own free IsThereAnyDeal key: game pages then show the Steam price history. The key stays on this PC and is sent only to isthereanydeal.com.	Свій безкоштовний ключ IsThereAnyDeal: на сторінці гри з'явиться історія цін у Steam. Ключ зберігається лише на цьому ПК і йде лише на isthereanydeal.com.
-Your own note for the game (only you see it)	Своя нотатка до гри (видно лише вам)
 Your own translation: a <code>.tsv file in this folder (sample: lang/template.tsv on GitHub). It shows in the list after a restart.	Власний переклад: файл <код>.tsv у цій теці (зразок - lang/template.tsv на GitHub). З'явиться у списку після перезапуску.
 Your points: {}	У вас очок: {}
 Your review	Ваша рецензія
-Your screenshots of this game: on the PC and in the Steam cloud	Ваші скриншоти цієї гри: на ПК і в хмарі Steam
 Your shopping cart (items: {n})	Ваш кошик (товарів: {n})
 Your turn in a game	Ваш хід у грі
 Your turn in an asynchronous game	Ваш хід у покроковій грі
@@ -3086,7 +3051,6 @@ language changed.	мову змінено.
 last time {}	востаннє {}
 launch	запускаєте
 launched	запускали
-launches	запускає
 libraryfolders.vdf is damaged	libraryfolders.vdf пошкоджено
 limited account	обмежений акаунт
 loading tags: {loaded} of {}	завантажую мітки: {loaded} з {}
@@ -3178,9 +3142,7 @@ queued	у черзі
 rare	рідкісне
 recently played	нещодавно запущені
 recommends	рекомендує
-release	запускаєте
 released {}	вийшла {}
-releases	запускає
 request already sent	запит уже надіслано
 request sent	запит надіслано
 required	потрібен
@@ -3253,8 +3215,6 @@ there is no {DLL_NAME} next to vaporust.exe	поруч із vaporust.exe нем�
 this folder is already in the library list	ця тека вже є в списку бібліотек
 this folder is also used by another game ({other}), it cannot be deleted entirely	цю теку використовує й інша гра ({other}), цілком її видаляти не можна
 this profile	цей профіль
-throw	кидаєте
-throws	кидає
 to	до
 today	сьогодні
 tokio, image, windows-rs and others - the full list is in the README	tokio, image, windows-rs та інші - повний список у README
@@ -3387,3 +3347,76 @@ yours	ваш лот
 {}/s	{}/с
 {}: could not unpin: {e}	{}: відкріпити не вдалося: {e}
 {}: version unpinned.	{}: версію відкріплено.
+Add Friend	Додати в друзі
+All screenshots: {}	Усі знімки екрана: {}
+Clear the list	Очистити список
+Copied.	Скопійовано.
+Copy Page URL	Скопіювати адресу профілю
+Copy the friend code	Скопіювати код друга
+Currently Offline	Не в мережі
+Currently Online	У мережі
+Edit Profile	Редагувати профіль
+Featured Games	Улюблені ігри
+Franchise	Серія
+Game information	Відомості про гру
+Message...	Повідомлення...
+Recent Activity	Нещодавня активність
+Search the conversation	Пошук у листуванні
+Send (Enter), new line - Shift+Enter	Надіслати (Enter), новий рядок - Shift+Enter
+Start a group chat with this friend	Створити груповий чат із цим другом
+The emoticons and stickers you have sent will appear here.	Тут з'являться смайлики та стікери, які ви надсилали.
+View All Recently Played	Усі нещодавно запущені
+View less	Згорнути
+View more info	Докладніше
+View profile	Переглянути профіль
+You have blocked this user	Ви заблокували цю людину
+balloons	повітряні кульки
+confetti	конфеті
+festive confetti	святкове конфеті
+festive fireworks	святковий феєрверк
+fireworks	феєрверк
+golden confetti	золоте конфеті
+launch some festive fireworks!	запускаєте святковий феєрверк!
+launch some fireworks!	запускаєте феєрверк!
+launches some festive fireworks!	запускає святковий феєрверк!
+launches some fireworks!	запускає феєрверк!
+release some balloons!	запускаєте повітряні кульки!
+release some sky lanterns!	запускаєте небесні ліхтарики!
+releases some balloons!	запускає повітряні кульки!
+releases some sky lanterns!	запускає небесні ліхтарики!
+sky lanterns	небесні ліхтарики
+snowball	сніжка
+start a snowfall!	починаєте снігопад!
+starts a snowfall!	починає снігопад!
+throw a snowball!	кидаєте сніжку!
+throw some confetti!	запускаєте конфеті!
+throw some festive confetti!	запускаєте святкове конфеті!
+throw some golden confetti!	запускаєте золоте конфеті!
+throws a snowball!	кидає сніжку!
+throws some confetti!	запускає конфеті!
+throws some festive confetti!	запускає святкове конфеті!
+throws some golden confetti!	запускає золоте конфеті!
+A SteamLibrary folder appears on the chosen drive, and games can be installed there.	На вибраному диску з'явиться папка SteamLibrary, і туди можна буде ставити ігри.
+Add a drive or folder...	Додати диск або папку...
+Asking Steam...	Дізнаюся у Steam...
+Choose another folder...	Вибрати іншу папку...
+Choose folder...	Вибрати папку...
+Could not load the agreement.	Не вдалося завантажити угоду.
+Create desktop shortcut	Створити ярлик на робочому столі
+Create start menu shortcut	Створити ярлик у меню «Пуск»
+Every drive of this PC already has a place for Steam games. You can choose a separate folder, or make a new one in the window that opens.	На кожному диску цього ПК вже є місце для ігор Steam. Можна вибрати окрему папку або створити нову у вікні вибору.
+Folder for games	Папка для ігор
+Install to:	Встановити в:
+License agreement	Ліцензійна угода
+Local drive	Локальний диск
+Manage storage	Керування сховищем
+New folder for games	Нова папка для ігор
+Removable drive	Знімний диск
+The chosen drive has not enough space or is not connected. Choose another one.	На вибраному диску не вистачає місця або він не підключений. Виберіть інший.
+To install "{}", you have to accept the agreement.	Щоб встановити «{}», потрібно прийняти угоду.
+agreement	угода
+drive not connected	диск не підключений
+library folder	папка бібліотеки
+not enough space: {}	мало місця: {}
+the folder did not appear in the library list	папка не з'явилася у списку бібліотек
+{} free of {}	вільно {} з {}

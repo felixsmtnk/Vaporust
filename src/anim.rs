@@ -113,9 +113,15 @@ impl Cache {
 
 // ---------- Small moving pictures: avatars and frames ----------
 
-/// Frames kept of one avatar or frame, and the memory all of them may take.
+/// Frames kept of one avatar or frame (a large one, on a profile, moves smoothly), and the memory all
+/// of them may take.
 const SMALL_FRAMES: usize = 36;
-const SMALL_BYTES: usize = 24 << 20;
+const LARGE_FRAMES: usize = 90;
+const SMALL_BYTES: usize = 40 << 20;
+/// Pictures wider than this are large.
+const LARGE: u32 = 128;
+/// Repaints per second for the large ones.
+const LARGE_FPS: f64 = 30.0;
 /// How many are unpacked at the same time.
 const SMALL_WORK: usize = 2;
 
@@ -143,12 +149,8 @@ pub fn paint(ui: &egui::Ui, url: &str, r: egui::Rect) -> bool {
         return false;
     }
     let ctx = ui.ctx();
-    let px = match r.width() * ctx.pixels_per_point() {
-        w if w <= 48.0 => 48,
-        w if w <= 80.0 => 80,
-        w if w <= 128.0 => 128,
-        _ => 224,
-    };
+    // Exactly the size on the screen: a picture stretched even a little is blurred.
+    let px = (r.width() * ctx.pixels_per_point()).round().clamp(16.0, 448.0) as u32;
     let key = format!("{url}@{px}");
     let now = ui.input(|i| i.time);
     SMALLS.with(|s| {
@@ -195,7 +197,7 @@ pub fn paint(ui: &egui::Ui, url: &str, r: egui::Rect) -> bool {
         ui.painter().image(a.frames[i].0.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
         // Another program is in front: the picture stays.
         if ui.is_rect_visible(r) && ctx.input(|i| i.focused || i.pointer.has_pointer()) {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64((end - t).max(1.0 / MAX_FPS)));
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64((end - t).max(1.0 / if px > LARGE { LARGE_FPS } else { MAX_FPS })));
         }
         true
     })
@@ -224,11 +226,19 @@ fn decode_small(bytes: &[u8], px: u32) -> Frames {
     while let Some(Ok(f)) = it.next() {
         let (n, d) = f.delay().numer_denom_ms();
         let secs = if n == 0 { 0.1 } else { n as f64 / d.max(1) as f64 / 1000.0 }.max(0.02);
-        let b = f.into_buffer();
+        let mut b = f.into_buffer();
+        // Multiplied by the opacity before it is made smaller: otherwise the hidden colour of clear
+        // points gets into the edges as a dark fringe.
+        for p in b.pixels_mut() {
+            let a = p.0[3] as u16;
+            for c in &mut p.0[..3] {
+                *c = (*c as u16 * a / 255) as u8;
+            }
+        }
         let k = (px as f32 / b.width().max(b.height()) as f32).min(1.0);
         let (w, h) = (((b.width() as f32 * k) as u32).max(1), ((b.height() as f32 * k) as u32).max(1));
         let b = if k < 1.0 { image::imageops::thumbnail(&b, w, h) } else { b };
-        raw.push((egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], b.as_raw()), secs));
+        raw.push((egui::ColorImage { size: [w as usize, h as usize], pixels: b.pixels().map(|p| egui::Color32::from_rgba_premultiplied(p.0[0], p.0[1], p.0[2], p.0[3])).collect() }, secs));
         if raw.len() >= MAX_FRAMES {
             break;
         }
@@ -236,7 +246,7 @@ fn decode_small(bytes: &[u8], px: u32) -> Frames {
     if raw.len() < 2 {
         return None;
     }
-    let step = raw.len().div_ceil(SMALL_FRAMES);
+    let step = raw.len().div_ceil(if px > LARGE { LARGE_FRAMES } else { SMALL_FRAMES });
     let mut out: Vec<(egui::ColorImage, f64)> = Vec::new();
     for (i, (img, secs)) in raw.into_iter().enumerate() {
         match out.last_mut() {

@@ -13,6 +13,7 @@ pub fn install(ctx: &egui::Context) {
     for (name, file) in [
         ("segoe_ui", "segoeui.ttf"),
         ("segoe_semibold", "seguisb.ttf"),
+        ("segoe_light", "segoeuil.ttf"),
         ("segoe_symbol", "seguisym.ttf"),
         ("segoe_emoji", "seguiemj.ttf"),
         ("yahei", "msyh.ttc"),
@@ -32,14 +33,14 @@ pub fn install(ctx: &egui::Context) {
         };
         // Segoe UI leaves more room above the letters than below: on buttons and plates the text sat a
         // point or two too low.
-        let y_offset_factor = if name.starts_with("segoe_ui") || name == "segoe_semibold" { -0.09 } else { 0.0 };
+        let y_offset_factor = if matches!(name, "segoe_ui" | "segoe_semibold" | "segoe_light") { -0.09 } else { 0.0 };
         let data = data.tweak(egui::FontTweak { y_offset_factor, ..Default::default() });
         fonts.font_data.insert(name.to_string(), data);
         added.push(name.to_string());
     }
     // Segoe UI first, as the Windows look closest to Steam's own font; the egui fonts and the other
-    // system ones after it, for characters Segoe UI lacks. The semibold one is only for titles.
-    let fallbacks: Vec<String> = added.iter().filter(|n| *n != "segoe_semibold").cloned().collect();
+    // system ones after it, for characters Segoe UI lacks. The semibold and the light one are only for titles.
+    let fallbacks: Vec<String> = added.iter().filter(|n| !matches!(n.as_str(), "segoe_semibold" | "segoe_light")).cloned().collect();
     if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
         let builtin: Vec<String> = list.clone();
         let mut l: Vec<String> = fallbacks.iter().filter(|n| *n == "segoe_ui").cloned().collect();
@@ -50,10 +51,12 @@ pub fn install(ctx: &egui::Context) {
     if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
         list.extend(fallbacks.iter().cloned());
     }
-    // "semibold" always exists (egui panics on an unknown family): Segoe UI Semibold if present.
-    let mut semi: Vec<String> = added.iter().filter(|n| *n == "segoe_semibold").cloned().collect();
-    semi.extend(fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default());
-    fonts.families.insert(egui::FontFamily::Name("semibold".into()), semi);
+    // "semibold" and "light" always exist (egui panics on an unknown family), with the font if present.
+    for (family, file) in [("semibold", "segoe_semibold"), ("light", "segoe_light")] {
+        let mut list: Vec<String> = added.iter().filter(|n| *n == file).cloned().collect();
+        list.extend(fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default());
+        fonts.families.insert(egui::FontFamily::Name(family.into()), list);
+    }
     ctx.set_fonts(fonts);
 }
 

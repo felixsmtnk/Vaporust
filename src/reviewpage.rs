@@ -73,7 +73,7 @@ pub async fn load(client: &SteamClient, url: &str) -> Result<Page, String> {
     let mut p = parse(&html, app).ok_or_else(|| tr!("Обзор удален или скрыт.", "The review was removed or is hidden.").to_string())?;
     if p.owner == 0 {
         // Closed comments: the number of the author stands in the address or not at all.
-        p.owner = num(&serde_json::Value::String(between(&format!("{base}/"), "/profiles/", "/").unwrap_or("").to_string())).max(0) as u64;
+        p.owner = num(&serde_json::Value::String(between(&format!("{base}/"), "/profiles/", "/").unwrap_or("").to_string()));
     }
     Ok(p)
 }

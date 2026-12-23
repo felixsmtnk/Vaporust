@@ -1133,7 +1133,7 @@ impl LauncherApp {
                         let free = local::free_space(p)
                             .map(|f| trf!("  (свободно {})", "  ({} free)", net::fmt_bytes(f)))
                             .unwrap_or_default();
-                        format!("{}{free}", p.display())
+                        format!("{}{free}", crate::installask::library_name(p, &self.libraries))
                     };
                     let current = self.libraries.get(self.lib_idx).map(label).unwrap_or_default();
                     egui::ComboBox::from_id_salt("settings_library").selected_text(current).show_ui(ui, |ui| {
@@ -1148,26 +1148,12 @@ impl LauncherApp {
                     }
         });
         item(ui, tr!("Папки библиотек", "Library folders"), tr!("Steam увидит новую папку при следующем запуске. Переносить игры между папками - в «Свойства» -> «Установленные файлы».", "Steam sees the new folder the next time it starts. Move games between folders in \"Properties\" -> \"Installed files\"."), |ui| {
-                    let steam_open = self.steam_running();
                     if ui
-                        .add_enabled(!steam_open && self.steam.is_some(), egui::Button::new(tr!("Добавить папку...", "Add folder...")))
+                        .add_enabled(self.steam.is_some(), egui::Button::new(tr!("Добавить папку...", "Add folder...")))
                         .on_hover_text(tr!("Новая папка для игр, например на другом диске (как «Хранилище -> Добавить диск» в Steam)", "A new folder for games, for example on another drive (like \"Storage -> Add Drive\" in Steam)"))
-                        .on_disabled_hover_text(tr!("Сначала закройте Steam", "Close Steam first"))
                         .clicked()
                     {
-                        if let (Some(dir), Some(steam)) = (rfd::FileDialog::new().set_title(tr!("Папка для игр Steam", "Folder for Steam games")).pick_folder(), self.steam.clone()) {
-                            let text = match local::add_library(&steam.dir, &dir) {
-                                Ok(p) => {
-                                    self.rescan();
-                                    if let Some(i) = self.libraries.iter().position(|l| local::pretty_path(l) == local::pretty_path(&p)) {
-                                        self.lib_idx = i;
-                                    }
-                                    trf!("Папка библиотеки добавлена: {}", "Library folder added: {}", local::pretty_path(&p))
-                                }
-                                Err(e) => trf!("Не удалось добавить папку библиотеки: {e}", "Could not add the library folder: {e}"),
-                            };
-                            *self.launch_status.lock().unwrap() = text;
-                        }
+                        self.open_add_drive(ui.ctx());
                     }
         });
         let text = if self.duplicates.as_ref().is_some_and(|d| !d.is_empty()) { tr!("Игра лежит в двух библиотеках сразу - Steam из-за этого может без конца ее обновлять. Удалите лишнюю копию (папку steamapps\\common\\<игра> и файл appmanifest_<номер>.acf) при закрытом Steam.", "The game is in two libraries at once - because of this Steam may update it endlessly. Delete the extra copy (the steamapps\\common\\<game> folder and the appmanifest_<number>.acf file) while Steam is closed.") } else { tr!("Если на ПК несколько папок библиотек Steam (например, на дисках C: и D:), одна и та же игра \
@@ -1728,6 +1714,7 @@ impl LauncherApp {
         self.ws_ui = Default::default();
         self.lang_asked.clear();
         self.lang_pick = None;
+        self.install_ui = Default::default();
         self.friends_page = Default::default();
         self.notifs_seen.clear();
         *self.chat.lock().unwrap() = None;

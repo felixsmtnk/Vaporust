@@ -117,6 +117,9 @@ const STEPS: &[(&str, f64)] = &[
     ("friends", 5.0),
     ("notifications", 5.0),
     ("overlay_friends", 5.0),
+    ("install_ask", 8.0),
+    ("install_add", 2.0),
+    ("install_eula", 5.0),
     ("chat", 8.0),
     ("friends_window", 25.0),
     ("store_home", 10.0),
@@ -313,7 +316,10 @@ impl LauncherApp {
         if let Some(group) = t.clicks.pop() {
             let key = |pressed| vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() }];
             let mut q = MOUSE.lock().unwrap();
-            q.extend([key(true), key(false)]);
+            // Not before the first one: the page may be a dialog, and Esc closes it.
+            if t.clicks.len() + 1 < clicks(ctx.screen_rect().size()).len() {
+                q.extend([key(true), key(false)]);
+            }
             for (pos, button) in group {
                 // A few empty frames before the click: the menu of the previous one has to open first.
                 q.extend((0..15).map(|_| Vec::new()));
@@ -442,7 +448,28 @@ impl LauncherApp {
                     }
                 }
             }
+            // The "Install game" window (nothing is installed).
+            "install_ask" => {
+                self.view = View::Library;
+                // VAPORUST_TOUR_LIBRARY: a second library, as one added with Steam open (tours save nothing).
+                if let Ok(dir) = std::env::var("VAPORUST_TOUR_LIBRARY") {
+                    if self.settings.pending_libraries.is_empty() {
+                        self.settings.pending_libraries.push(dir);
+                        self.rescan();
+                    }
+                }
+                // A game that is not installed, when it is asked for.
+                let wanted = std::env::var("VAPORUST_TOUR_APP").ok().and_then(|v| v.parse::<u32>().ok());
+                let other = net.owned.iter().find(|g| Some(g.app_id) == wanted).map(|g| (g.app_id, g.name.clone()));
+                if let Some((id, n)) = other.or(game.clone()) {
+                    self.ask_install(id, n);
+                }
+            }
+            "install_add" => self.tour_install(false, ctx),
+            "install_eula" => self.tour_install(true, ctx),
             "chat" => {
+                self.install_ask = None;
+                self.install_ui = Default::default();
                 // The chat with a friend (its window is not in the screenshot: it shows the friends list).
                 self.show_friends = true;
                 self.view = View::Library;
@@ -450,9 +477,13 @@ impl LauncherApp {
                     let roster = net.roster.read().unwrap();
                     let mut friends: Vec<_> = roster.values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).collect();
                     friends.sort_by_key(|f| std::cmp::Reverse(net.chats.get(&f.steam_id).map_or(0, |c| c.lines.len())));
-                    friends.first().map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_default()))
+                    // VAPORUST_TOUR_CHAT=<name>: this friend, with another conversation in a second tab.
+                    let wanted = std::env::var("VAPORUST_TOUR_CHAT").ok();
+                    let one = friends.iter().find(|f| wanted.is_some() && f.persona_name.as_deref().map(str::trim) == wanted.as_deref());
+                    let first = friends.first().filter(|f| one.is_some_and(|o| o.steam_id != f.steam_id));
+                    [first.or(one).or(friends.first()), one.filter(|_| first.is_some())].map(|f| f.map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_default())))
                 };
-                if let Some((id, name)) = pick {
+                for (id, name) in pick.into_iter().flatten() {
                     self.open_chat(ctx, id, name, net);
                 }
             }

@@ -5,6 +5,42 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## ✅ 0.13.1-alpha: installing games as in Steam, profiles, chats
+
+**Profiles as in Steam**
+- The profile page is rebuilt: themes and backgrounds, the level with its real frame, every kind of showcase, awards,
+  groups, comments with formatting and links.
+- Animated avatars, frames and backgrounds are shown in full quality.
+
+**Library**
+- "All games" with a choice of order, arrows on the shelves, "Back to top"; the game page has "Information", its links in
+  one line and a block of screenshots. Empty collections without a name are gone.
+- "Completed" in downloads: "Clear the list" stands by the title, not next to "Play".
+
+**Installing games as in Steam**
+- A new "Install" window: the size of the game, shortcuts on the desktop and in the Start menu, the list of drives with
+  their names and free space. The star marks the default drive, the gear opens the storage.
+- "Add a drive or folder": drives without Steam games yet, or any folder. Works with Steam open too: the folder gets into
+  its list when you close Steam.
+- If a game has a license agreement, it is shown before the install, in your language. Agreements already accepted in
+  Steam are not asked again, and Steam knows about those accepted in Vaporust.
+- "Install" in the store opens this window too (before, the game went to the default folder at once).
+- When a game is uninstalled, its shortcuts made by Vaporust go with it.
+
+**Chat**
+- Tabs with the avatar, status and number of new messages; a field of several lines (Shift+Enter - new line); "Recent"
+  emoticons and stickers and a search in them; older messages load by themselves when you scroll up.
+- The friend sees that you are typing. A message that was not sent comes back into the field.
+- Group chats look the same: avatars, time, messages of one person in one block.
+- Captions of room effects are back after the Steam update.
+
+**Player**
+- The picture is no longer stretched at the start, full screen opens on the same monitor, two slow clicks are not a
+  double click.
+
+**Safety**
+- Encryption and network libraries with known vulnerabilities are updated (rustls, aws-lc, h2, quinn, url, serde_json).
+
 ## ✅ 0.13.0-alpha: our own Steam library, a safer program, the store as in Steam
 
 **Our own Steam library instead of Aurelia**

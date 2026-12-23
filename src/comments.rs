@@ -25,6 +25,8 @@ pub struct Comment {
     /// Comment id (for deletion) and whether it can be deleted (own page or own comment).
     pub id: String,
     pub can_delete: bool,
+    /// By a blocked person: the page shows it only after a click.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -159,6 +161,8 @@ fn plain_lines(html: &str) -> String {
 pub fn parse_comments(html: &str) -> Vec<Comment> {
     html.split("class=\"commentthread_comment ")
         .skip(1)
+        // The stub of a hidden comment; the comment itself follows it.
+        .filter(|c| !c.starts_with("hidden_post"))
         .map(|c| {
             // Avatar block: first (if present) the frame - "profile_avatar_frame", then the link with the avatar.
             // Animated avatar: a <picture> with a still copy for "reduced-motion" - we take that.
@@ -188,7 +192,8 @@ pub fn parse_comments(html: &str) -> Vec<Comment> {
                 .unwrap_or_default();
             let id = between(c, "id=\"comment_", "\"").unwrap_or("").to_string();
             let can_delete = c.contains("DeleteComment");
-            Comment { author, author_url, author_id, avatar, frame, time, text: text.trim().to_string(), id, can_delete }
+            let hidden = c.split('"').next().is_some_and(|k| k.contains("commentthread_deleted_expanded"));
+            Comment { author, author_url, author_id, avatar, frame, time, text: text.trim().to_string(), id, can_delete, hidden }
         })
         .collect()
 }
@@ -322,7 +327,7 @@ pub fn text(ui: &mut egui::Ui, s: &str) {
             continue;
         }
         if !line.contains('ː') {
-            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, line)).size(13.0).color(theme::TEXT)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, line)).size(13.0).color(Color32::from_rgb(235, 235, 235))).wrap());
             continue;
         }
         ui.horizontal_wrapped(|ui| {
@@ -334,7 +339,7 @@ pub fn text(ui: &mut egui::Ui, s: &str) {
                     egui::Image::new(crate::chatfmt::emoticon_url(piece)).paint_quiet(ui, r);
                     resp.on_hover_text(format!(":{piece}:"));
                 } else if !piece.is_empty() {
-                    ui.label(egui::RichText::new(crate::richtext::fix(ui, piece)).size(13.0).color(theme::TEXT));
+                    ui.label(egui::RichText::new(crate::richtext::fix(ui, piece)).size(13.0).color(Color32::from_rgb(235, 235, 235)));
                 }
             }
         });
@@ -356,7 +361,7 @@ fn avatar(ui: &mut egui::Ui, url: &str, frame: &str, size: f32) -> bool {
 /// otherwise the profile at once. True - go to the profile.
 pub fn author_name(ui: &mut egui::Ui, name: &str, id: u64, url: &str, menu: bool) -> bool {
     let r = ui
-        .add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, name)).font(theme::semibold(13.0)).color(theme::LINK)).truncate().selectable(false).sense(egui::Sense::click()))
+        .add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, name)).size(14.0).color(Color32::from_rgb(235, 235, 235))).truncate().selectable(false).sense(egui::Sense::click()))
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if !menu || id == 0 {
         return r.clicked() && (id != 0 || !url.is_empty());
@@ -391,7 +396,7 @@ pub fn row_with(ui: &mut egui::Ui, m: &Comment, menu: bool, extra: impl FnOnce(&
     let id = ui.id().with(("comment_row", &m.id));
     let hovered = ui.ctx().data(|d| d.get_temp::<egui::Rect>(id)).zip(ui.input(|i| i.pointer.hover_pos())).is_some_and(|(r, p)| r.contains(p));
     let r = ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.spacing_mut().item_spacing.x = 16.0;
         let mut go = avatar(ui, &m.avatar, &m.frame, 36.0);
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
@@ -401,9 +406,9 @@ pub fn row_with(ui: &mut egui::Ui, m: &Comment, menu: bool, extra: impl FnOnce(&
                 extra(ui, hovered);
             });
             if m.time > 0 {
-                ui.label(egui::RichText::new(date(m.time)).size(11.0).color(theme::WEAK));
+                ui.label(egui::RichText::new(date(m.time)).size(12.5).color(theme::WEAK));
             }
-            ui.add_space(3.0);
+            ui.add_space(1.0);
             text(ui, &m.text);
         });
         if go {
@@ -413,9 +418,24 @@ pub fn row_with(ui: &mut egui::Ui, m: &Comment, menu: bool, extra: impl FnOnce(&
     ui.ctx().data_mut(|d| d.insert_temp(id, r.response.rect));
 }
 
-/// A comment thread: the count and the page numbers, the field, the comments, the numbers again.
+/// A comment thread: the page numbers, the field, the comments, the numbers again.
 /// `can_write` - Steam lets this account write here.
 pub fn show(ui: &mut egui::Ui, key: Key, can_write: bool, st: &mut CommentsUi, net: &NetState, cmds: &mut Vec<Cmd>) {
+    pages(ui, key, st, net, egui::Align::Max, cmds);
+    show_under(ui, key, can_write, st, net, cmds);
+}
+
+/// The page numbers of a thread.
+pub fn pages(ui: &mut egui::Ui, key: Key, st: &mut CommentsUi, net: &NetState, side: egui::Align, cmds: &mut Vec<Cmd>) {
+    let Some(Ok(t)) = net.threads.get(&key).filter(|_| st.key == Some(key)) else { return };
+    if let Some(n) = theme::pager(ui, side, st.start / key.per_page(), t.total.div_ceil(key.per_page())) {
+        st.start = n * key.per_page();
+        cmds.push(Cmd::Thread { key, start: st.start });
+    }
+}
+
+/// The thread without the numbers at its top (a page draws them in its own title).
+pub fn show_under(ui: &mut egui::Ui, key: Key, can_write: bool, st: &mut CommentsUi, net: &NetState, cmds: &mut Vec<Cmd>) {
     if st.key != Some(key) {
         *st = CommentsUi { key: Some(key), ..Default::default() };
         cmds.push(Cmd::Thread { key, start: 0 });
@@ -434,16 +454,10 @@ pub fn show(ui: &mut egui::Ui, key: Key, can_write: bool, st: &mut CommentsUi, n
         }
         Some(Ok(t)) => t.clone(),
     };
-    let per = key.per_page();
-    let pages = thread.total.div_ceil(per);
-    let mut page = None;
-    if pages > 1 {
-        page = theme::pager(ui, egui::Align::Max, st.start / per, pages);
-    }
     if can_write {
         let me = net.my_id.and_then(|m| net.profiles.get(&m)).and_then(|p| p.as_ref().ok()).and_then(|p| p.avatar_url.clone()).unwrap_or_default();
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.spacing_mut().item_spacing.x = 16.0;
             avatar(ui, &me, "", 36.0);
             ui.vertical(|ui| {
                 // One line until something is written.
@@ -457,6 +471,7 @@ pub fn show(ui: &mut egui::Ui, key: Key, can_write: bool, st: &mut CommentsUi, n
                 }
             });
         });
+        ui.add_space(12.0);
     }
     if let Some((_, m)) = net.thread_msg.as_ref().filter(|m| m.0 == key) {
         let (text, color) = match m {
@@ -472,11 +487,24 @@ pub fn show(ui: &mut egui::Ui, key: Key, can_write: bool, st: &mut CommentsUi, n
         ui.label(egui::RichText::new(tr!("Комментариев пока нет.", "No comments yet.")).size(12.5).color(theme::WEAK));
     }
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 12.0;
+        ui.spacing_mut().item_spacing.y = 20.0;
         if thread.start != st.start {
             ui.set_opacity(0.45);
         }
         for m in &thread.list {
+            let shown = ui.id().with(("shown", &m.id));
+            if m.hidden && !ui.data(|d| d.get_temp::<bool>(shown).unwrap_or(false)) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, 0.0, Color32::from_white_alpha(12));
+                    ui.label(egui::RichText::new(tr!("Вы заблокировали этого человека", "You have blocked this user")).size(13.0).color(theme::WEAK));
+                    if theme::text_link(ui, tr!("Показать", "Show")).clicked() {
+                        ui.data_mut(|d| d.insert_temp(shown, true));
+                    }
+                });
+                continue;
+            }
             row(ui, m, |ui, hovered| {
                 let confirm = st.confirm.as_deref() == Some(m.id.as_str());
                 if !m.can_delete || m.id.is_empty() || !(hovered || confirm) {
@@ -500,15 +528,11 @@ pub fn show(ui: &mut egui::Ui, key: Key, can_write: bool, st: &mut CommentsUi, n
             });
         }
     });
-    if pages > 1 {
+    if thread.total > key.per_page() {
         ui.add_space(4.0);
         let (l, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
         ui.painter().rect_filled(l, 0.0, Color32::from_white_alpha(18));
-        page = page.or(theme::pager(ui, egui::Align::Center, st.start / per, pages));
-    }
-    if let Some(n) = page {
-        st.start = n * per;
-        cmds.push(Cmd::Thread { key, start: st.start });
+        pages(ui, key, st, net, egui::Align::Center, cmds);
     }
 }
 
@@ -525,6 +549,9 @@ mod tests {
         assert_eq!(c[0].author, "A & B");
         assert_eq!(c[0].text, "ːsteamhappyː hi\nthere");
         assert_eq!(c[0].id, "7");
+        let c = parse_comments(&format!("<div class=\"commentthread_comment hidden_post\" id=\"hidden_comment_7\"></div>{}", html.replace("responsive", "commentthread_deleted_expanded")));
+        assert!(c.len() == 1 && c[0].hidden);
+        let c = parse_comments(html);
         assert!(!c[0].can_delete);
     }
 

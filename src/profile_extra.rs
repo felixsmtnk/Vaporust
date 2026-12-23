@@ -1,12 +1,11 @@
 //! The whole profile: level, avatar frame and animated avatar, profile background, recent games,
 //! groups. Web API IPlayerService (GetSteamLevel, GetProfileItemsEquipped), profile in XML (groups).
-//! Comments are in comments.rs.
+//! Comments are in comments.rs, the round level signs in levels.rs.
 
 
 use crate::webapi;
-use crate::theme::QuietImage;
+use crate::webtext::Line;
 use steam::steam_client::SteamClient;
-use eframe::egui;
 
 #[derive(Clone, Debug, Default)]
 pub struct Group {
@@ -14,7 +13,6 @@ pub struct Group {
     pub url: String,
     pub members: u64,
     pub avatar: String,
-    pub primary: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -25,7 +23,10 @@ pub struct ProfileExtra {
     pub background: Option<String>,
     /// The same background as a video (MP4), if it moves.
     pub background_movie: Option<String>,
+    /// The groups the page shows under their counter.
     pub groups: Vec<Group>,
+    /// All groups by number (own profile only).
+    pub group_ids: Vec<u64>,
     pub showcases: Vec<Showcase>,
     /// Profile right column counters: (caption, number, link) - badges, games, screenshots...
     pub counts: Vec<(String, String, String)>,
@@ -45,22 +46,22 @@ fn item_url(v: &serde_json::Value, key: &str) -> Option<String> {
 
 use crate::util::between;
 
-fn cdata(s: &str) -> String {
-    s.trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().to_string()
+/// Numbers of the groups from the XML profile.
+pub fn parse_group_ids(xml: &str) -> Vec<u64> {
+    xml.split("<groupID64>").skip(1).filter_map(|g| g.split('<').next()?.trim().parse().ok()).collect()
 }
 
-/// Groups from the XML profile.
-pub fn parse_groups(xml: &str) -> Vec<Group> {
-    xml.split("<group ")
+/// Groups under their counter on the profile page.
+pub fn parse_groups(html: &str) -> Vec<Group> {
+    html.split("class=\"profile_group_avatar\"")
         .skip(1)
         .filter_map(|g| {
-            let name = cdata(between(g, "<groupName>", "</groupName>")?);
-            let url = cdata(between(g, "<groupURL>", "</groupURL>").unwrap_or(""));
-            let members = between(g, "<memberCount>", "</memberCount>").and_then(|m| m.trim().parse().ok()).unwrap_or(0);
-            let avatar = between(g, "<avatarMedium>", "</avatarMedium>").map(cdata).unwrap_or_default();
-            let primary = g.starts_with("isPrimary=\"1\"");
-            Some(Group { avatar, primary, url: if url.is_empty() { String::new() } else { format!("https://steamcommunity.com/groups/{url}") }, name, members })
+            let (link, rest) = g.split_once("class=\"whiteLink\"")?.1.split_once("</a>")?;
+            let name = strip_tags(link.split_once('>')?.1);
+            let members = between(rest, "membercount\">", "<").map_or(0, |m| m.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0));
+            Some(Group { avatar: between(g, "<img src=\"", "\"").unwrap_or("").to_string(), url: attr(link, "href").unwrap_or_default(), name, members })
         })
+        .take(3)
         .collect()
 }
 
@@ -77,6 +78,10 @@ pub enum Kind {
     Art,
     /// Awards with counters.
     Awards,
+    /// One group with its members, how many play and are online.
+    Group,
+    /// Words of the person.
+    Text,
     #[default]
     Other,
 }
@@ -90,6 +95,22 @@ pub struct Pic {
     pub caption: String,
     /// Frame of an item (its rarity).
     pub color: Option<[u8; 3]>,
+    /// The place under an item offered for trade.
+    pub back: Option<[u8; 3]>,
+    /// The size Steam shows it in.
+    pub size: Option<[f32; 2]>,
+    /// Shown under the mouse: the name of an award or an achievement.
+    pub tip: String,
+}
+
+/// The group of "Favorite group".
+#[derive(Clone, Debug, Default)]
+pub struct FavGroup {
+    pub name: String,
+    pub url: String,
+    /// "Public group".
+    pub kind: String,
+    pub about: String,
 }
 
 /// Achievements of one game, as on the profile page: the line, the bar and the last pictures.
@@ -139,6 +160,46 @@ pub struct Showcase {
     pub progress: Option<Progress>,
     /// The game of "Favorite game".
     pub game: String,
+    /// Steam draws artwork without the header.
+    pub bare: bool,
+    /// "+ 19": how many pictures there are besides the shown ones, and where they are.
+    pub more: Option<(String, String)>,
+    /// Likes, comments and favorites of the large picture.
+    pub marks: [String; 3],
+    pub note: Vec<Line>,
+    /// Badge of the favorite game: picture, name, XP.
+    pub badge: Option<Badge>,
+    /// "Review 1", "Screenshots 12" of the favorite game and their addresses.
+    pub files: Vec<(String, String)>,
+    pub group: Option<FavGroup>,
+}
+
+/// Picture, name, XP.
+pub type Badge = (String, String, String);
+
+fn parse_badge(b: &str) -> Option<Badge> {
+    let g = b.split_once("class=\"game_info_badge_icon")?.1;
+    let text = |c: &str| between(g, c, "</div>").map(strip_tags).unwrap_or_default();
+    Some((between(g, "src=\"", "\"")?.to_string(), text("class=\"name\">"), text("class=\"xp\">")))
+}
+
+/// "Review 1", "Screenshots 12" under a game.
+fn parse_files(b: &str) -> Vec<(String, String)> {
+    b.split("class=\"published_file_link\"").skip(1).take(6).filter_map(|f| Some((strip_tags(f.split_once('>')?.1.split("</a>").next()?), attr(f.split('>').next()?, "href")?))).filter(|f| !f.0.is_empty()).collect()
+}
+
+/// "#8847ff" after `key` in the style of a tag.
+fn style_color(tag: &str, key: &str) -> Option<[u8; 3]> {
+    let v = tag.split_once(key)?.1.trim_start().strip_prefix('#')?;
+    let c = u32::from_str_radix(v.get(..6)?, 16).ok()?;
+    Some([(c >> 16) as u8, (c >> 8) as u8, c as u8])
+}
+
+/// The size a picture is asked in ("?imw=506&imh=358").
+fn asked_size(url: &str) -> Option<[f32; 2]> {
+    let q = url.split_once('?')?.1;
+    let side = |k: &str| q.split('&').find_map(|p| p.strip_prefix(k)).and_then(|v| v.parse::<f32>().ok()).filter(|v| (1.0..=4096.0).contains(v));
+    Some([side("imw=")?, side("imh=")?])
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
@@ -174,10 +235,14 @@ pub fn parse_showcases(html: &str) -> Vec<Showcase> {
                 Kind::Favorite
             } else if b.contains("gamecollector") || b.contains("completionist") {
                 Kind::Games
-            } else if b.contains("item_showcase") {
+            } else if b.contains("item_showcase") || b.contains("trade_showcase") {
                 Kind::Items
             } else if b.contains("awards_showcase") {
                 Kind::Awards
+            } else if b.contains("favoritegroup_showcase") {
+                Kind::Group
+            } else if b.contains("customtext_showcase") {
+                Kind::Text
             } else if b.contains("screenshot_showcase") {
                 Kind::Art
             } else {
@@ -215,13 +280,15 @@ pub fn parse_showcases(html: &str) -> Vec<Showcase> {
                     Kind::Art => between(after, "screenshot_showcase_itemname\">", "<").map(decode).unwrap_or_default(),
                     _ => String::new(),
                 };
-                let color = (kind == Kind::Items)
-                    .then(|| before.rfind("border-color: #").and_then(|i| u32::from_str_radix(before.get(i + 15..i + 21)?, 16).ok()))
-                    .flatten()
-                    .map(|c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+                // The box around the picture: its frame, its name.
+                let slot = before.rfind("class=\"showcase_slot").map_or("", |i| before[i..].split('>').next().unwrap_or(""));
+                let (color, back) = if kind == Kind::Items { (style_color(slot, "border-color:"), style_color(slot, "background-color:")) } else { (None, None) };
+                let near = &before[before.rfind("<img").map_or(0, |i| i)..];
+                let tip = ["data-tooltip-html=\"", "data-tooltip-text=\""].iter().find_map(|k| near.rsplit_once(k)).map(|t| strip_tags(&decode(t.1.split('"').next().unwrap_or("")))).unwrap_or_default();
+                let size = asked_size(&src);
                 // Items may repeat (several equal ones on show), everything else is listed once.
                 if images.len() < 24 && (kind == Kind::Items || !images.iter().any(|p: &Pic| p.url == src)) {
-                    images.push(Pic { url: src, href, caption, color });
+                    images.push(Pic { url: src, href, caption, color, back, size, tip });
                 }
             }
             let body = b.split("<script").next().unwrap_or(b);
@@ -233,11 +300,48 @@ pub fn parse_showcases(html: &str) -> Vec<Showcase> {
             let game = between(body, "showcase_item_detail_title\">", "</a>").map(strip_tags).unwrap_or_default();
             let body = body.split("class=\"game_info_stats\"").next().unwrap_or(body);
             let (stats, mut text) = stats_and_lines(body);
-            if matches!(kind, Kind::Favorite | Kind::Games | Kind::Items | Kind::Art | Kind::Awards) {
+            if kind != Kind::Other {
                 text.clear();
             }
             let text = if text.chars().count() > 400 { format!("{}...", text.chars().take(400).collect::<String>()) } else { text };
-            (!images.is_empty() || !text.is_empty() || !stats.is_empty()).then(|| Showcase { title: if title.is_empty() { tr!("Витрина", "Showcase").into() } else { title }, kind, images, stats, text, progress, game })
+            let note = if kind == Kind::Text { between(b, "showcase_notes", "<script").or_else(|| b.split_once("showcase_notes").map(|x| x.1)).and_then(|n| n.split_once('>')).map(|n| crate::webtext::parse(crate::util::div_inside(n.1))).unwrap_or_default() } else { Vec::new() };
+            let group = (kind == Kind::Group).then(|| {
+                let row = b.split_once("favoritegroup_namerow").map_or("", |x| x.1);
+                let (link, rest) = row.split_once("</a>").unwrap_or((row, ""));
+                FavGroup {
+                    name: link.rsplit_once('>').map(|n| decode(n.1)).unwrap_or_default(),
+                    url: attr(link, "href").unwrap_or_default(),
+                    kind: strip_tags(rest.split("</div>").next().unwrap_or("")).trim_start_matches(['-', ' ']).to_string(),
+                    about: between(b, "favoritegroup_description\">", "</div>").map(strip_tags).unwrap_or_default(),
+                }
+            });
+            let more = between(b, "screenshot_count\"", "</a>").map(|m| (strip_tags(m.split_once('>').map_or("", |x| x.1)).replace(' ', ""), attr(m, "href").unwrap_or_default())).filter(|m| !m.0.is_empty());
+            let mut marks: [String; 3] = Default::default();
+            for m in b.split("class=\"screenshot_showcase_stat\"").skip(1) {
+                let m = m.split("</span> <").next().unwrap_or(m);
+                let i = if m.contains("icon_rate") { 0 } else if m.contains("icon_btn_comment") { 1 } else { 2 };
+                // The number ends the entry; other numbers of the showcase go on after it.
+                let n = strip_tags(m.split_once('>').map_or("", |x| x.1).split("</div>").next().unwrap_or(""));
+                marks[i] = n.split_whitespace().filter(|w| w.chars().all(|c| c.is_ascii_digit() || c == ',')).collect::<Vec<_>>().join("\u{a0}");
+            }
+            // The class of artwork ("myart"): its header is hidden by the styles of the site.
+            let bare = kind == Kind::Art && b.split('>').next().unwrap_or("").contains("myart");
+            (!images.is_empty() || !text.is_empty() || !stats.is_empty() || !note.is_empty()).then(|| Showcase {
+                title: if title.is_empty() { tr!("Витрина", "Showcase").into() } else { title },
+                badge: if kind == Kind::Favorite { parse_badge(b) } else { None },
+                files: if kind == Kind::Favorite { parse_files(b) } else { Vec::new() },
+                kind,
+                images,
+                stats,
+                text,
+                progress,
+                game,
+                bare,
+                more,
+                marks,
+                note,
+                group,
+            })
         })
         .collect()
 }
@@ -394,61 +498,23 @@ pub async fn load(client: &SteamClient, id: u64) -> Result<ProfileExtra, String>
         x.frame = item_url(&v["avatar_frame"], "image_small");
         x.animated_avatar = item_url(&v["animated_avatar"], "image_small");
         x.background = item_url(&v["profile_background"], "image_large");
-        x.background_movie = item_url(&v["profile_background"], "movie_mp4_small").or_else(|| item_url(&v["profile_background"], "movie_mp4"));
+        // The full one: the small video is blurred over a whole page.
+        x.background_movie = item_url(&v["profile_background"], "movie_mp4").or_else(|| item_url(&v["profile_background"], "movie_mp4_small"));
     }
     // Recent games come from the profile page itself (page.recent): no separate request.
     let web = webapi::web_session(client).await?;
-    if let Ok(xml) = web.get_text(&format!("https://steamcommunity.com/profiles/{id}/?xml=1")).await {
-        x.groups = parse_groups(&xml);
+    if client.steam_id() == Some(id) {
+        if let Ok(xml) = web.get_text(&format!("https://steamcommunity.com/profiles/{id}/?xml=1")).await {
+            x.group_ids = parse_group_ids(&xml);
+        }
     }
     if let Ok(html) = web.get_text(&format!("https://steamcommunity.com/profiles/{id}/?l={lang}", lang = crate::lang::steam())).await {
         x.showcases = parse_showcases(&html);
         x.counts = parse_counts(&html);
         x.page = parse_page(&html);
+        x.groups = parse_groups(&html);
     }
     Ok(x)
-}
-
-pub fn level_badge(ui: &mut egui::Ui, level: u32) {
-    level_badge_sized(ui, level, 34.0);
-}
-
-/// Level of a given size (small in the friend list). Color by tens, as in Steam.
-pub fn level_badge_sized(ui: &mut egui::Ui, level: u32, size: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    level_circle(ui, rect, level);
-}
-
-/// The same drawn in a given place.
-pub fn level_circle(ui: &egui::Ui, rect: egui::Rect, level: u32) {
-    let size = rect.width();
-    let color = match level {
-        0..=9 => egui::Color32::from_rgb(154, 154, 154),
-        10..=19 => egui::Color32::from_rgb(196, 40, 40),
-        20..=29 => egui::Color32::from_rgb(214, 115, 0),
-        30..=39 => egui::Color32::from_rgb(201, 172, 0),
-        40..=49 => egui::Color32::from_rgb(76, 165, 0),
-        50..=59 => egui::Color32::from_rgb(30, 130, 200),
-        60..=69 => egui::Color32::from_rgb(130, 70, 200),
-        70..=79 => egui::Color32::from_rgb(200, 70, 170),
-        80..=89 => egui::Color32::from_rgb(140, 50, 70),
-        90..=99 => egui::Color32::from_rgb(160, 125, 80),
-        _ => egui::Color32::from_rgb(220, 90, 140),
-    };
-    let r = size / 2.0 - 2.0;
-    ui.painter().circle_stroke(rect.center(), r, egui::Stroke::new(if size > 30.0 { 2.5 } else { 1.8_f32 }, color));
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, level.to_string(), egui::FontId::proportional(if size > 30.0 { 14.0 } else { 10.5 }), ui.visuals().strong_text_color());
-}
-
-/// Avatar with a frame (the Steam frame is about 22% wider than the avatar).
-pub fn avatar_with_frame(ui: &mut egui::Ui, avatar: &str, frame: Option<&str>, size: f32) {
-    let outer = size * 1.22;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(outer, outer), egui::Sense::hover());
-    let inner = egui::Rect::from_center_size(rect.center(), egui::vec2(size, size));
-    if !crate::anim::paint(ui, avatar, inner) {
-        egui::Image::new(crate::imgload::still(avatar)).paint_quiet(ui, inner);
-    }
-    crate::looks::frame_url(ui, inner, frame.unwrap_or_default());
 }
 
 #[cfg(test)]
@@ -458,11 +524,13 @@ mod tests {
     #[test]
     fn parse_xml_and_comments() {
         let xml = r#"<groups><group isPrimary="1"><groupID64>1</groupID64><groupName><![CDATA[Тест группа]]></groupName><groupURL><![CDATA[testgroup]]></groupURL><memberCount>1234</memberCount></group></groups>"#;
-        let g = parse_groups(xml);
+        assert_eq!(parse_group_ids(xml), [1]);
+        let g = parse_groups(r#"<div class="profile_group_links x"></div><div class="profile_group profile_primary_group"> <div class="profile_group_avatar"> <a href="u"> <img src="https://a/g_medium.jpg"> </a> </div>
+            <a class="whiteLink" href="https://steamcommunity.com/groups/testgroup"> Тест &amp; группа </a> <div class="profile_group_membercount">Участников: 1 234</div></div>"#);
         assert_eq!(g.len(), 1);
-        assert_eq!(g[0].name, "Тест группа");
+        assert_eq!(g[0].name, "Тест & группа");
         assert_eq!(g[0].url, "https://steamcommunity.com/groups/testgroup");
-        assert_eq!(g[0].members, 1234);
+        assert_eq!((g[0].members, g[0].avatar.as_str()), (1234, "https://a/g_medium.jpg"));
         let html = r#"<div class="commentthread_comment responsive_body_text" id="comment_1"><div class="commentthread_comment_avatar"><a href="u"><img src="https://a/x.jpg"></a></div>
         <a class="hoverunderline commentthread_author_link" href="https://steamcommunity.com/id/a" data-miniprofile="1"><bdi>Аня</bdi></a>
         <span class="commentthread_comment_timestamp" data-timestamp="1700000000">x</span>
@@ -591,7 +659,9 @@ pub struct PageGame {
     pub details: Vec<String>,
     pub progress: Option<Progress>,
     /// Badge of the game: picture, name, XP.
-    pub badge: Option<(String, String, String)>,
+    pub badge: Option<Badge>,
+    /// "Review 1", "Screenshots 12" and their addresses.
+    pub files: Vec<(String, String)>,
 }
 
 /// A friend in the profile's right column.
@@ -616,7 +686,13 @@ pub struct PageInfo {
     pub badges: Vec<String>,
     pub friends: Vec<PageFriend>,
     /// Favorite badge: image, name, XP.
-    pub fav_badge: Option<(String, String, String)>,
+    pub fav_badge: Option<Badge>,
+    /// Real name, place and the flag of the country.
+    pub real_name: String,
+    pub place: String,
+    pub flag: String,
+    /// What the person wrote about themself.
+    pub about: Vec<Line>,
     /// Status in the right column header ("В сети", "В игре") and the game.
     pub status: String,
     pub status_game: String,
@@ -665,11 +741,7 @@ pub fn parse_page(html: &str) -> PageInfo {
             .unwrap_or_default();
         let name = between(b, "class=\"game_name\">", "</div>").map(strip_tags).unwrap_or_default();
         if appid != 0 || !name.is_empty() {
-            let badge = b.split_once("class=\"game_info_badge_icon").map(|x| x.1).and_then(|g| {
-                let text = |c: &str| between(g, c, "</div>").map(strip_tags).unwrap_or_default();
-                Some((between(g, "src=\"", "\"")?.to_string(), text("class=\"name\">"), text("class=\"xp\">")))
-            });
-            p.recent.push(PageGame { appid, name, capsule, details, progress: parse_progress(b), badge });
+            p.recent.push(PageGame { appid, name, capsule, details, progress: parse_progress(b), badge: parse_badge(b), files: parse_files(b) });
         }
     }
     p.recent_total = between(html, "recentgame_recentplaytime\">", "</div>\n").map(strip_tags).or_else(|| between(html, "recentgame_recentplaytime\">", "</div> </div>").map(strip_tags)).unwrap_or_default();
@@ -730,6 +802,14 @@ pub fn parse_page(html: &str) -> PageInfo {
         if !icon.is_empty() {
             p.fav_badge = Some((icon, name, xp));
         }
+    }
+    if let Some(b) = between(html, "header_real_name", "profile_header_badgeinfo") {
+        p.real_name = between(b, "<bdi>", "</bdi>").map(strip_tags).unwrap_or_default();
+        if let Some(l) = between(b, "header_location\">", "</div>") {
+            p.flag = attr(l, "src").filter(|u| u.starts_with("https://")).unwrap_or_default();
+            p.place = strip_tags(l);
+        }
+        p.about = b.split_once("class=\"profile_summary\">").map(|x| crate::webtext::parse(crate::util::div_inside(x.1))).unwrap_or_default();
     }
     p.theme = between(html, "<body class=\"", "\"").and_then(|c| c.split_whitespace().find_map(|w| w.strip_suffix("Theme"))).unwrap_or_default().to_string();
     p.bans = ban_text(html);
@@ -921,7 +1001,7 @@ mod showcase_parse_tests {
         assert_eq!(s[0].stats, vec![("2 456".to_string(), "Часов сыграно".to_string()), ("1".to_string(), "Достижений".to_string())]);
         // The favorite game has its own place, its lines are not repeated as text.
         assert_eq!((s[0].kind, s[0].game.as_str(), s[0].text.as_str()), (super::Kind::Favorite, "Counter-Strike 2", ""));
-        let s = super::parse_showcases(&html.replace("favoritegame_showcase", "customtext_showcase"));
+        let s = super::parse_showcases(&html.replace("favoritegame_showcase", "unknown_showcase"));
         assert_eq!(s[0].text, "Counter-Strike 2\nGlobal Sentinel\n500 ед. опыта");
         // Awards keep their pictures although they lie among the site's own images.
         let s = super::parse_showcases(r#"<div class="profile_customization_area"><div class="profile_customization"><div class="profile_customization_header">Awards</div><div class="profile_customization_block"><div class="awards_showcase"><img class="showcase_award_icon" src="https://store.akamai.steamstatic.com/public/images/loyalty/reactions/still/19.png?v=5"/><span class="showcase_award_count">3</span></div></div></div><div class="profile_rightcol"></div>"#);

@@ -11,6 +11,9 @@ mod route;
 mod person;
 mod profilelook;
 mod profileui;
+mod profile_themes;
+mod levels;
+mod webtext;
 mod activity;
 mod anim;
 mod autostart;
@@ -142,6 +145,7 @@ mod econui;
 mod bigpicture;
 mod install;
 mod uninstall;
+mod installask;
 mod wallet;
 mod updater;
 mod webapi;
@@ -284,6 +288,8 @@ struct LauncherApp {
     pub(crate) lib_page: Option<u32>,
     /// For which game page achievements and news were already requested.
     pub(crate) page_loaded: Option<u32>,
+    /// Screenshots of the game whose page is open.
+    pub(crate) page_shots: Option<(u32, util::Later<Vec<shots::LocalShot>>)>,
     /// How many unread there were in the previous frame (for the window title).
     last_unread: u32,
     /// When the queue last started an install.
@@ -449,6 +455,9 @@ struct LauncherApp {
     lang_asked: std::collections::HashSet<u32>,
     /// The language chosen in the open "Install game" window (saved only on "Install").
     lang_pick: Option<(u32, String)>,
+    /// The library picked in the "Install game" window: (appid, folder).
+    pub(crate) lib_pick: Option<(u32, std::path::PathBuf)>,
+    install_ui: installask::InstallUi,
     dialogs: dialogs::Dialogs,
     accounts_open: bool,
     accounts_noted: Option<String>,
@@ -626,6 +635,7 @@ impl LauncherApp {
             lib_page: None,
             mem_place: None,
             page_loaded: None,
+            page_shots: None,
             // The window is created without a frame: the command is sent only if settings ask for the normal frame.
             frame_applied: Some(false),
             tour: tour::Tour::from_env(),
@@ -737,6 +747,8 @@ impl LauncherApp {
             install_ask: None,
             lang_asked: Default::default(),
             lang_pick: None,
+            lib_pick: None,
+            install_ui: Default::default(),
             dialogs: Default::default(),
             accounts_open: false,
             accounts_noted: None,
@@ -810,9 +822,7 @@ impl LauncherApp {
     fn rescan(&mut self) {
         self.last_rescan = std::time::Instant::now();
         self.steam = local::find_steam();
-        if let Some(s) = &self.steam {
-            effects::set_steam_dir(&s.dir);
-        }
+        local::set_pending_libraries(&self.settings.pending_libraries);
         self.games = self
             .steam
             .as_ref()
@@ -1192,7 +1202,8 @@ fn clipboard_image_file() -> Result<Option<std::path::PathBuf>, String> {
 
 /// One piece of a chat message: text, link, image, emoticon or sticker.
 /// Images load from Steam servers on first display (egui_extras), a spinner turns while loading.
-pub(crate) fn draw_seg(ui: &mut egui::Ui, seg: chatfmt::Seg, anims: &mut anim::Cache, who: &str) {
+/// One piece of a chat message. `emote` - the size of emoticons (chatfmt::emote_size).
+pub(crate) fn draw_seg(ui: &mut egui::Ui, seg: chatfmt::Seg, anims: &mut anim::Cache, who: &str, emote: f32) {
     use chatfmt::Seg;
     match seg {
         Seg::Spoiler(t) => {
@@ -1259,7 +1270,7 @@ pub(crate) fn draw_seg(ui: &mut egui::Ui, seg: chatfmt::Seg, anims: &mut anim::C
             }
         }
         Seg::Emoticon(name) => {
-            ui.add(egui::Image::new(chatfmt::emoticon_url(&name)).fit_to_exact_size(egui::vec2(30.0, 30.0)))
+            ui.add(egui::Image::new(chatfmt::emoticon_url(&name)).fit_to_exact_size(egui::vec2(emote, emote)))
                 .on_hover_text(format!(":{name}:"));
         }
         Seg::RoomEffect(kind) => {
@@ -1312,6 +1323,23 @@ pub(crate) fn draw_seg(ui: &mut egui::Ui, seg: chatfmt::Seg, anims: &mut anim::C
             }
         }
     }
+}
+
+/// "12 December 2023" for the headers of a feed.
+fn fmt_day_long(unix: u64) -> String {
+    use chrono::{Datelike, Local, TimeZone};
+    let day = fmt_day(unix);
+    let Some(t) = Local.timestamp_opt(unix as i64, 0).single().filter(|_| day.starts_with(|c: char| c.is_ascii_digit())) else { return day };
+    format!("{} {} {}", t.day(), month_of(t.month0() as usize), t.year())
+}
+
+/// The name of a month (0 - January) after a day.
+pub(crate) fn month_of(m: usize) -> &'static str {
+    let names = tr!(
+        "января февраля марта апреля мая июня июля августа сентября октября ноября декабря",
+        "January February March April May June July August September October November December"
+    );
+    names.split(' ').nth(m).unwrap_or("")
 }
 
 /// Last launch date: "сегодня", "вчера" or "03.11.2026".
@@ -1521,6 +1549,11 @@ impl eframe::App for LauncherApp {
         tour::keep_hidden();
         chatwin::ROOM_EFFECTS.store(self.settings.room_effects, Ordering::Relaxed);
         chatwin::PICTURES.store(self.settings.chat_pictures, Ordering::Relaxed);
+        match &mut *chatwin::RECENT.lock().unwrap() {
+            Some(r) if *r != self.settings.chat_recent => self.settings.chat_recent.clone_from(r),
+            Some(_) => {}
+            r => *r = Some(self.settings.chat_recent.clone()),
+        }
         viewer::tick(ctx);
         if crate::exp::ask_window(ctx) {
             self.settings.experimental = true;
@@ -1734,6 +1767,7 @@ impl eframe::App for LauncherApp {
             let status_text = self.launch_status.lock().unwrap().clone();
             let vc = libview::Ctx {
                 list_title: self.list_title(&net),
+                sort: self.settings.sort,
                 launching,
                 installing,
                 logged_in: net.account.is_some(),
@@ -1765,7 +1799,8 @@ impl eframe::App for LauncherApp {
                     .width_range(if ctx.screen_rect().width() < 900.0 { 170.0..=200.0 } else { 180.0..=420.0 })
                     .show(ctx, |ui| side_action = self.library_sidebar(ui, &net, &rows, &vc));
             }
-            let page_frame = if small { egui::Frame::none().fill(theme::SIDEBAR()) } else { egui::Frame::central_panel(&ctx.style()) };
+            // A profile has a background of its own up to the edges.
+            let page_frame = if small || self.view == View::Profile || (self.view == View::Library && self.lib_page.is_some()) { egui::Frame::none().fill(theme::SIDEBAR()) } else { egui::Frame::central_panel(&ctx.style()) };
             egui::CentralPanel::default().frame(page_frame).show(ctx, |ui| {
                 // Store, inventory, Workshop - instead of the library, in the same window.
                 // Each page (and each game) has its own scroll: otherwise a new page opened
@@ -1814,6 +1849,7 @@ impl eframe::App for LauncherApp {
                         support: ex.and_then(|e| e.support.as_deref()),
                         note: &note,
                         friends: ex.and_then(|e| e.friends.as_ref()),
+                        shots: self.page_shots.as_ref().filter(|s| s.0 == r.appid).and_then(|s| s.1.get()).map_or(&[], Vec::as_slice),
                     };
                     libview::page(ui, r, &vc, &self.covers, &data, self.settings.covers)
                 } else if self.collections_page {
@@ -1864,6 +1900,10 @@ impl eframe::App for LauncherApp {
                 if let Some(p) = self.lib_page {
                     if self.page_loaded != Some(p) && net.account.is_some() && !custom::is_custom(p) {
                         self.page_loaded = Some(p);
+                        if let Some(s) = &self.steam {
+                            let dir = s.dir.clone();
+                            self.page_shots = Some((p, util::Later::new(ctx, move || shots::scan_game(&dir, p))));
+                        }
                         if net.account.is_some() && !net.achievements.contains_key(&p) {
                             let _ = self.tx.send(Cmd::Achievements(p));
                         }
@@ -1889,10 +1929,10 @@ impl eframe::App for LauncherApp {
                         if self.games.iter().any(|g| g.appid == appid) || custom::is_custom(appid) {
                             self.enqueue(appid, name, &net)
                         } else {
-                            self.install_ask = Some((appid, name));
+                            self.ask_install(appid, name);
                         }
                     }
-                    Some(libview::Action::AskInstall(appid, name)) => self.install_ask = Some((appid, name)),
+                    Some(libview::Action::AskInstall(appid, name)) => self.ask_install(appid, name),
                     Some(libview::Action::Props(appid, name)) => self.open_props(appid, name),
                     Some(libview::Action::Achievements(appid, name)) => self.open_achievements(appid, name),
                     Some(libview::Action::Page(appid)) => {
@@ -1920,6 +1960,7 @@ impl eframe::App for LauncherApp {
                     }
                     Some(libview::Action::Badges) => self.open_badges(),
                     Some(libview::Action::Points) => self.open_points(),
+                    Some(libview::Action::SortBy(s)) => self.settings.sort = s,
                     Some(libview::Action::Market) => self.open_market(),
                     Some(libview::Action::Status(appid, text)) => {
                         let _ = self.tx.send(Cmd::PostStatus(text, appid));
@@ -2030,6 +2071,7 @@ impl eframe::App for LauncherApp {
         if std::env::var_os("VAPORUST_TOUR").is_none() {
             self.run_queue(&net);
             self.guard_partials(&net);
+            self.steam_closed_tick(false);
         }
 
         self.store_window(ctx, &net);
@@ -2041,7 +2083,7 @@ impl eframe::App for LauncherApp {
             self.net.lock().unwrap().free_added = None;
             let _ = self.tx.send(Cmd::RefreshLibrary);
             if install {
-                self.enqueue(id, name, &net);
+                self.ask_install(id, name);
             }
         }
         self.props_window(ctx, &net);
@@ -2060,7 +2102,7 @@ impl eframe::App for LauncherApp {
             self.smart_dialog(ctx, &genres);
         }
         self.accounts_window(ctx, &net);
-        self.install_ask_dialog(ctx, &net);
+        self.install_windows(ctx, &net);
         self.key_window(ctx, &net);
         self.wallet_window(ctx, &net);
         self.backup_window(ctx, &net);

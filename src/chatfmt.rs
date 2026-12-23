@@ -494,6 +494,12 @@ pub fn copy_text(msg: &str) -> String {
     out.trim().to_string()
 }
 
+/// Emoticons alone are large; among words they keep to the height of the line, as in Steam.
+pub fn emote_size(segs: &[Seg]) -> f32 {
+    let alone = segs.iter().all(|s| matches!(s, Seg::Emoticon(_)) || matches!(s, Seg::Text(t) if t.trim().is_empty()));
+    if alone { 36.0 } else { 20.0 }
+}
+
 /// For a popup notification: message text and image (first emoticon or sticker).
 pub fn preview(msg: &str) -> (String, Option<String>) {
     let mut text = String::new();

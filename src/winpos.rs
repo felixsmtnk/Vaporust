@@ -51,6 +51,9 @@ pub fn read(prev: Option<WinPos>) -> Option<WinPos> {
     if hwnd == 0 || crate::notify::in_tray() {
         return None;
     }
+    if crate::winframe::FULL.load(std::sync::atomic::Ordering::Relaxed) {
+        return prev;
+    }
     unsafe {
         if IsIconic(hwnd as _) != 0 {
             return None;

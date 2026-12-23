@@ -4,7 +4,7 @@
 //!
 //! One trailer plays at a time: on the page, over the whole window ("theater") or on the full screen.
 
-use crate::theme::{self, QuietImage};
+use crate::theme;
 use eframe::egui::{self, Color32};
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -25,6 +25,10 @@ static PREFS: Mutex<Prefs> = Mutex::new(Prefs { in_app: true, autoplay: true, mu
 fn prefs() -> Prefs {
     *PREFS.lock().unwrap()
 }
+
+/// The longest time between the clicks of a double one, in seconds. Shorter than in Windows: a pause and a
+/// start again, one after the other, must not open the full screen.
+const DOUBLE: f64 = 0.25;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -48,6 +52,10 @@ struct Live {
     seen: u64,
     /// Paused because it was scrolled out of view.
     hidden: bool,
+    /// When the picture was last clicked (for the double click).
+    clicked: f64,
+    /// The window was told to cover the monitor.
+    covers: bool,
 }
 
 thread_local! {
@@ -66,6 +74,8 @@ fn start(ctx: &egui::Context, url: &str, title: &str, mode: Mode, muted: bool, w
         logged: false,
         seen: ctx.cumulative_pass_nr(),
         hidden: false,
+        clicked: f64::NEG_INFINITY,
+        covers: false,
     };
     // Dropping the previous player stops its download, decoders and sound.
     LIVE.with(|l| *l.borrow_mut() = Some(live));
@@ -101,6 +111,31 @@ pub(crate) fn fetch() -> video::Fetch {
     std::sync::Arc::new(|url, max, needed| crate::http::get(url, max, needed).map(|r| r.0))
 }
 
+/// The picture of a trailer in full size: the shop gives the address of a small one.
+fn sharp(poster: &str) -> String {
+    match poster.rsplit_once('/') {
+        Some((path, file)) if file.starts_with("movie") => format!("{path}/movie_full.jpg"),
+        _ => poster.to_string(),
+    }
+}
+
+/// The picture under a trailer that does not play yet. The small one is stretched over the whole place
+/// only if there is no other.
+fn paint_poster(ui: &egui::Ui, r: egui::Rect, poster: &str) {
+    let full = sharp(poster);
+    let img = egui::Image::new(crate::imgload::still(&full));
+    match img.load_for_size(ui.ctx(), r.size()) {
+        Err(_) => crate::newsfeed::cover_image(ui, r, poster),
+        Ok(_) => crate::newsfeed::cover_image(ui, r, &full),
+    }
+}
+
+/// The main window over the whole monitor it stands on (and back).
+fn full_screen(ctx: &egui::Context, on: bool) {
+    crate::winframe::FULL.store(on, std::sync::atomic::Ordering::Relaxed);
+    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+}
+
 fn clock(t: f64) -> String {
     let s = t.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
@@ -115,7 +150,7 @@ pub fn show(ui: &mut egui::Ui, r: egui::Rect, url: &str, poster: &str, title: &s
     let can = p.in_app && playable(url);
     if !here {
         let resp = ui.interact(r, ui.id().with("trailer_poster"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        crate::newsfeed::cover_image(ui, r, poster);
+        paint_poster(ui, r, poster);
         ui.painter().circle_filled(r.center(), 32.0, Color32::from_black_alpha(if resp.hovered() { 200 } else { 150 }));
         theme::icon_play(ui.painter(), egui::Rect::from_center_size(r.center(), egui::vec2(24.0, 24.0)), Color32::WHITE);
         if can && ui.rect_contains_pointer(r) {
@@ -169,6 +204,9 @@ pub fn tick(ctx: &egui::Context, s: &mut crate::settings::Settings) {
     let Some(mut live) = LIVE.with(|l| l.borrow_mut().take()) else { return };
     // The page is gone (another section, another game): the trailer stops with it.
     if live.from_page && ctx.cumulative_pass_nr() > live.seen + 2 {
+        if live.covers {
+            full_screen(ctx, false);
+        }
         return;
     }
     let mut close = false;
@@ -193,12 +231,14 @@ pub fn tick(ctx: &egui::Context, s: &mut crate::settings::Settings) {
             close |= ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
         Mode::Full => {
-            let builder = egui::ViewportBuilder::default().with_title(&live.title).with_decorations(false).with_fullscreen(true).with_icon(crate::icons::icon(crate::icons::Kind::Launcher));
-            ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("vaporust_trailer"), builder, |ctx, _| {
-                live.player.poll(ctx);
-                close = ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::F11));
-                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::BLACK)).show(ctx, |ui| surface(ui, ui.max_rect(), &mut live, None));
+            // The main window itself takes the whole monitor: a second window opened on another one.
+            live.player.poll(ctx);
+            let screen = ctx.screen_rect();
+            egui::Area::new("trailer_full".into()).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
+                ui.allocate_rect(screen, egui::Sense::click());
+                surface(ui, screen, &mut live, None);
             });
+            close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) || i.consume_key(egui::Modifiers::NONE, egui::Key::F11));
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
@@ -207,6 +247,10 @@ pub fn tick(ctx: &egui::Context, s: &mut crate::settings::Settings) {
             return;
         }
         live.mode = if live.from_page { Mode::Page } else { Mode::Theater };
+    }
+    if (live.mode == Mode::Full) != live.covers {
+        live.covers = !live.covers;
+        full_screen(ctx, live.covers);
     }
     LIVE.with(|l| *l.borrow_mut() = Some(live));
 }
@@ -272,7 +316,7 @@ fn surface(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, poster: Option<&str>)
     }
     if status == video::Status::Failed {
         if let Some(u) = poster {
-            crate::newsfeed::cover_image(ui, r, u);
+            paint_poster(ui, r, u);
             ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(170));
         }
         let p = ui.painter();
@@ -292,14 +336,13 @@ fn surface(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, poster: Option<&str>)
         }
         None => {
             if let Some(u) = poster {
-                egui::Image::new(u).paint_quiet(ui, r);
+                paint_poster(ui, r, u);
             }
         }
     }
     let playing = !w.player.is_paused() && status != video::Status::Ended;
     if matches!(status, video::Status::Loading | video::Status::Buffering) {
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, tr!("Загрузка...", "Loading..."), egui::FontId::proportional(15.0), Color32::WHITE);
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        crate::spin::at(ui, egui::Rect::from_center_size(r.center(), egui::vec2(36.0, 36.0)));
     }
     // On the page the bar is there while the mouse is over the video, as in Steam; on the whole screen
     // it goes away when the mouse rests.
@@ -326,7 +369,17 @@ fn surface(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, poster: Option<&str>)
         controls(ui, r, w, playing, gear, &toggle);
     }
     let space = w.mode != Mode::Page && ui.input(|i| i.key_pressed(egui::Key::Space));
-    if resp.double_clicked() {
+    // The second click of a double one: soon after the first, both on the picture. Two clicks that came in
+    // one frame (the computer was busy) say nothing about the time between them.
+    let double = resp.clicked() && {
+        let (now, clicks) = ui.input(|i| (i.time, i.events.iter().filter(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. })).count()));
+        let double = clicks == 1 && now - w.clicked < DOUBLE;
+        w.clicked = if double { f64::NEG_INFINITY } else { now };
+        double
+    };
+    if double {
+        // The first click paused or started it: back as it was.
+        toggle(w);
         w.mode = if w.mode == Mode::Full { if w.from_page { Mode::Page } else { Mode::Theater } } else { Mode::Full };
     } else if space || resp.clicked() {
         toggle(w);
@@ -445,6 +498,15 @@ pub fn on_top() -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn posters() {
+        let base = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1";
+        for small in ["movie.293x165.jpg?t=1", "movie_600x337.jpg?t=2", "movie.jpg"] {
+            assert_eq!(super::sharp(&format!("{base}/{small}")), format!("{base}/movie_full.jpg"));
+        }
+        assert_eq!(super::sharp("https://x/header.jpg?t=1"), "https://x/header.jpg?t=1");
+    }
+
     #[test]
     fn what_plays() {
         assert!(super::playable("https://video.akamai.steamstatic.com/a/hls_264_master.m3u8?t=1"));

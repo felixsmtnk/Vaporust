@@ -159,8 +159,27 @@ pub fn kv_pub(line: &str) -> Option<(String, String)> {
     kv(line)
 }
 
-/// Steam libraries without duplicates (the main Steam folder first).
+/// Libraries made while Steam was open: written into its list when it has closed (see list_library).
+static PENDING_LIBRARIES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub fn set_pending_libraries(dirs: &[String]) {
+    *PENDING_LIBRARIES.lock().unwrap() = dirs.iter().map(PathBuf::from).collect();
+}
+
+/// Steam libraries without duplicates (the main Steam folder first), with those Steam does not know yet.
 pub fn library_dirs(steam_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = listed_libraries(steam_dir);
+    for p in PENDING_LIBRARIES.lock().unwrap().iter() {
+        let n = with_slash(p);
+        if p.is_dir() && !dirs.iter().any(|d| with_slash(d) == n) {
+            dirs.push(p.clone());
+        }
+    }
+    dirs
+}
+
+/// The libraries of Steam's own list.
+fn listed_libraries(steam_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![steam_dir.to_path_buf()];
     let vdf = steam_dir.join("steamapps").join("libraryfolders.vdf");
     if let Ok(text) = fs::read_to_string(vdf) {
@@ -177,6 +196,104 @@ pub fn library_dirs(steam_dir: &Path) -> Vec<PathBuf> {
         }
     }
     dirs
+}
+
+/// "D:\" of a folder; None - a network folder.
+pub fn drive_root(dir: &Path) -> Option<PathBuf> {
+    match dir.components().next()? {
+        std::path::Component::Prefix(p) => match p.kind() {
+            std::path::Prefix::Disk(d) | std::path::Prefix::VerbatimDisk(d) => Some(PathBuf::from(format!("{}:\\", d.to_ascii_uppercase() as char))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The name of the drive of a folder, as Steam and Explorer show it: "System (C:)".
+pub fn drive_name(dir: &Path) -> String {
+    let Some(root) = drive_root(dir) else { return dir.display().to_string() };
+    let letter = root.to_string_lossy().trim_end_matches('\\').to_string();
+    let (label, removable) = drive_label(&root);
+    let name = if !label.is_empty() {
+        label
+    } else if removable {
+        tr!("Съемный диск", "Removable drive").into()
+    } else {
+        tr!("Локальный диск", "Local drive").into()
+    };
+    format!("{name} ({letter})")
+}
+
+/// The label of a drive and whether it can be taken out. Remembered: it is drawn every frame.
+#[cfg(windows)]
+fn drive_label(root: &Path) -> (String, bool) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
+    static SEEN: Mutex<Vec<(PathBuf, std::time::Instant, (String, bool))>> = Mutex::new(Vec::new());
+    if let Some((_, _, v)) = SEEN.lock().unwrap().iter().find(|(p, t, _)| p == root && t.elapsed().as_secs() < 60) {
+        return v.clone();
+    }
+    let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut name = [0u16; 261];
+    // SAFETY: `wide` ends with a zero, the buffer is given with its size, the other results are not asked for.
+    let (ok, kind) = unsafe {
+        (GetVolumeInformationW(wide.as_ptr(), name.as_mut_ptr(), name.len() as u32, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0), GetDriveTypeW(wide.as_ptr()))
+    };
+    let end = name.iter().position(|c| *c == 0).unwrap_or(0);
+    let v = (if ok != 0 { String::from_utf16_lossy(&name[..end]) } else { String::new() }, kind == DRIVE_REMOVABLE);
+    let mut seen = SEEN.lock().unwrap();
+    seen.retain(|(p, _, _)| p != root);
+    seen.push((root.to_path_buf(), std::time::Instant::now(), v.clone()));
+    v
+}
+
+#[cfg(windows)]
+const DRIVE_REMOVABLE: u32 = 2;
+#[cfg(windows)]
+const DRIVE_FIXED: u32 = 3;
+
+/// A drive that can get a library.
+pub struct Drive {
+    pub root: PathBuf,
+    pub free: u64,
+    pub total: u64,
+}
+
+/// The drives of this PC without a library. Asks every drive: not for the window's thread.
+#[cfg(windows)]
+pub fn drives_without(libraries: &[PathBuf]) -> Vec<Drive> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
+    let taken: Vec<PathBuf> = libraries.iter().filter_map(|l| drive_root(l)).collect();
+    // SAFETY: a plain call without arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .filter_map(|i| {
+            let root = PathBuf::from(format!("{}:\\", (b'A' + i) as char));
+            if taken.contains(&root) {
+                return None;
+            }
+            let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
+            let (mut free, mut total) = (0u64, 0u64);
+            // SAFETY: `wide` ends with a zero; the numbers are written into our variables.
+            let ok = unsafe { matches!(GetDriveTypeW(wide.as_ptr()), DRIVE_FIXED | DRIVE_REMOVABLE) && GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) != 0 };
+            ok.then_some(Drive { root, free, total })
+        })
+        .collect()
+}
+
+/// Where the library goes for a picked folder: a drive or a folder with other files gets "SteamLibrary"
+/// inside; an empty folder and one that already is a library are taken as they are.
+pub fn library_folder(picked: &Path) -> PathBuf {
+    let picked = if picked.file_name().is_some_and(|n| n.eq_ignore_ascii_case("steamapps")) { picked.parent().unwrap_or(picked) } else { picked };
+    let own = picked.join("steamapps").is_dir() || picked.join("libraryfolder.vdf").is_file();
+    let empty = picked.parent().is_some() && fs::read_dir(picked).is_ok_and(|mut d| d.next().is_none());
+    if own || empty {
+        picked.to_path_buf()
+    } else {
+        picked.join("SteamLibrary")
+    }
 }
 
 /// Free space on the disk where the folder is.
@@ -2368,7 +2485,15 @@ mod acf_top_tests {
 /// Add a new Steam library folder (for example on another disk), like "Settings ->
 /// Storage -> Add drive" in Steam. Only while Steam is closed. Creates steamapps and
 /// libraryfolder.vdf in the folder, appends an entry to steamapps\libraryfolders.vdf (backup .vdf.vaporust.bak).
+#[cfg(test)]
 pub fn add_library(steam_dir: &Path, folder: &Path) -> Result<PathBuf, String> {
+    make_library(steam_dir, folder)?;
+    list_library(steam_dir, folder)?;
+    Ok(folder.to_path_buf())
+}
+
+/// Checks that the folder can be a library and creates what a library consists of.
+pub fn make_library(steam_dir: &Path, folder: &Path) -> Result<(), String> {
     if !folder.is_absolute() {
         return Err(tr!("нужен полный путь к папке", "a full folder path is needed").into());
     }
@@ -2385,7 +2510,7 @@ pub fn add_library(steam_dir: &Path, folder: &Path) -> Result<PathBuf, String> {
             return Err(tr!("папку нельзя добавить внутри другой библиотеки", "a folder cannot be added inside another library").into());
         }
     }
-    fs::create_dir_all(folder.join("steamapps")).map_err(|e| trf!("не удалось создать папку: {e}", "could not create the folder: {e}"))?;
+    fs::create_dir_all(folder.join("steamapps").join("common")).map_err(|e| trf!("не удалось создать папку: {e}", "could not create the folder: {e}"))?;
     // Library id, as in Steam: a random large number.
     let contentid = {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(1);
@@ -2396,6 +2521,18 @@ pub fn add_library(steam_dir: &Path, folder: &Path) -> Result<PathBuf, String> {
         fs::write(&marker, format!("\"libraryfolder\"\n{{\n\t\"contentid\"\t\t\"{contentid}\"\n\t\"label\"\t\t\"\"\n}}\n"))
             .map_err(|e| trf!("не удалось записать libraryfolder.vdf: {e}", "could not write libraryfolder.vdf: {e}"))?;
     }
+    Ok(())
+}
+
+/// Write a library into Steam's list. Steam must be closed: it rewrites the list when it exits.
+pub fn list_library(steam_dir: &Path, folder: &Path) -> Result<(), String> {
+    let n = with_slash(folder);
+    if listed_libraries(steam_dir).iter().any(|d| with_slash(d) == n) {
+        return Ok(());
+    }
+    // The id the folder already has (made by Steam or by make_library).
+    let marker = fs::read_to_string(folder.join("libraryfolder.vdf")).unwrap_or_default();
+    let contentid = marker.lines().filter_map(kv).find(|(k, _)| k == "contentid").map(|(_, v)| v).filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())).unwrap_or_else(|| "0".into());
     let vdf = steam_dir.join("steamapps").join("libraryfolders.vdf");
     let text = fs::read_to_string(&vdf).map_err(|e| trf!("не удалось прочитать libraryfolders.vdf: {e}", "could not read libraryfolders.vdf: {e}"))?;
     // Next entry number: one more than the largest.
@@ -2433,7 +2570,7 @@ pub fn add_library(steam_dir: &Path, folder: &Path) -> Result<PathBuf, String> {
         let _ = fs::copy(&vdf, &backup);
     }
     crate::util::write_atomic(&vdf, body.as_bytes()).map_err(|e| trf!("не удалось записать libraryfolders.vdf: {e}", "could not write libraryfolders.vdf: {e}"))?;
-    Ok(folder.to_path_buf())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2463,6 +2600,49 @@ mod add_library_tests {
         assert!(add_library(&steam, &lib).is_err());
         assert!(add_library(&steam, &lib.join("steamapps").join("x")).is_err());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// With Steam open: the folder is made and shown, Steam's list is written when it has closed.
+    #[test]
+    fn library_made_while_steam_is_open() {
+        let root = full_form(&std::env::temp_dir()).join(format!("vaporust_pendlib_{}", std::process::id()));
+        let steam = root.join("Steam");
+        fs::create_dir_all(steam.join("steamapps")).unwrap();
+        let vdf = steam.join("steamapps").join("libraryfolders.vdf");
+        fs::write(&vdf, "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"c:\\\\steam\"\n\t}\n}\n").unwrap();
+        // A folder with files gets its own one inside, an empty one and a library are taken as they are.
+        let games = root.join("Games");
+        fs::create_dir_all(&games).unwrap();
+        assert_eq!(library_folder(&games), games);
+        fs::write(games.join("a.txt"), "x").unwrap();
+        let lib = library_folder(&games);
+        assert_eq!(lib, games.join("SteamLibrary"));
+        assert_eq!(library_folder(Path::new("Q:\\")), PathBuf::from("Q:\\SteamLibrary"));
+        let before = fs::read_to_string(&vdf).unwrap();
+        make_library(&steam, &lib).unwrap();
+        assert_eq!(fs::read_to_string(&vdf).unwrap(), before);
+        assert_eq!(library_folder(&lib), lib);
+        assert_eq!(library_folder(&lib.join("steamapps")), lib);
+        set_pending_libraries(&[lib.to_string_lossy().into_owned()]);
+        assert!(library_dirs(&steam).contains(&lib));
+        // Steam has closed. The id is the one of the folder; a second time changes nothing.
+        list_library(&steam, &lib).unwrap();
+        set_pending_libraries(&[]);
+        let after = fs::read_to_string(&vdf).unwrap();
+        let id = fs::read_to_string(lib.join("libraryfolder.vdf")).unwrap().lines().filter_map(kv).find(|(k, _)| k == "contentid").unwrap().1;
+        assert!(after.contains(&id), "{after}");
+        assert_eq!(library_dirs(&steam).iter().filter(|d| with_slash(d) == with_slash(&lib)).count(), 1);
+        list_library(&steam, &lib).unwrap();
+        assert_eq!(fs::read_to_string(&vdf).unwrap(), after);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn drive_names() {
+        assert_eq!(drive_root(Path::new("d:\\Games\\Steam")), Some(PathBuf::from("D:\\")));
+        assert_eq!(drive_root(Path::new("\\\\pc\\share\\Steam")), None);
+        assert!(drive_name(Path::new("C:\\Windows")).ends_with("(C:)"));
+        assert!(drives_without(&[PathBuf::from("C:\\")]).iter().all(|d| d.root != Path::new("C:\\")));
     }
 }
 

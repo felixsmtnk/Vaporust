@@ -43,6 +43,14 @@ pub fn documents() -> PathBuf {
     home_sub("Documents")
 }
 
+/// The desktop (may be moved, as to OneDrive).
+pub fn desktop() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop);
+    #[cfg(not(windows))]
+    None
+}
+
 /// The Start menu "Programs" folder (may be moved, as by company settings).
 pub fn start_menu() -> Option<PathBuf> {
     #[cfg(windows)]

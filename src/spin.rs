@@ -7,6 +7,12 @@ use eframe::egui;
 pub fn spinner(ui: &mut egui::Ui) -> egui::Response {
     let size = ui.style().spacing.interact_size.y;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    at(ui, rect);
+    response
+}
+
+/// The same in a given place.
+pub fn at(ui: &egui::Ui, rect: egui::Rect) {
     if ui.is_rect_visible(rect) {
         let time = ui.input(|i| i.time);
         // Rotation in steps of 1/12 turn: a repaint is needed only on each step.
@@ -27,5 +33,4 @@ pub fn spinner(ui: &mut egui::Ui) -> egui::Response {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(83));
         }
     }
-    response
 }

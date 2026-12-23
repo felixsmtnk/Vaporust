@@ -373,6 +373,11 @@ impl SteamClient {
         Ok(picks.iter().filter(|p| p.dlc.is_none_or(|dlc| owned.contains(&dlc))).map(|p| p.size).sum())
     }
 
+    /// The licence agreements of a game.
+    pub async fn eulas(&self, app: u32) -> Result<Vec<super::appinfo::Eula>> {
+        Ok(self.app_info(app).await?.eulas())
+    }
+
     /// The languages a game can be installed in, and the one an installation takes by itself.
     pub async fn install_languages(&self, app: u32) -> Result<(Vec<String>, String)> {
         let info = self.app_info(app).await?;

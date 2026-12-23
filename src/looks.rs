@@ -197,7 +197,7 @@ pub fn video(ui: &egui::Ui, place: &'static str, r: egui::Rect, url: &str) -> bo
     LIVE.with(|l| {
         let mut l = l.borrow_mut();
         if l.get(place).is_none_or(|v| v.url != url) {
-            let width = ((r.width() * ctx.pixels_per_point()) as u32).clamp(320, 1280);
+            let width = ((r.width() * ctx.pixels_per_point()) as u32).clamp(320, 1920);
             let opts = video::Options { autoplay: true, sound: false, muted: true, volume: 0.0, looping: true, width };
             let player = video::Player::new(ctx, crate::trailer::fetch(), video::Source::Mp4(url.to_string()), &opts);
             l.insert(place, Live { url: url.to_string(), player, seen: 0 });
@@ -347,7 +347,7 @@ pub fn mini_card(ctx: &egui::Context, at: egui::Rect, who: &Who) {
                     ui.add_space(6.0);
                 }
                 if let Some(l) = m.level {
-                    row(ui, tr!("Уровень Steam", "Steam Level"), "", &mut |ui, q| crate::profile_extra::level_circle(ui, q.shrink(3.0), l));
+                    row(ui, tr!("Уровень Steam", "Steam Level"), "", &mut |ui, q| crate::levels::paint(ui, q.shrink(3.0), l));
                 }
             });
         }

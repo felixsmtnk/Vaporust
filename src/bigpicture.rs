@@ -85,6 +85,7 @@ impl LauncherApp {
     pub(crate) fn big_picture_toggle(&mut self, ctx: &egui::Context, on: bool) {
         self.bp.on = on;
         self.bp.plugin = None;
+        crate::winframe::FULL.store(on, std::sync::atomic::Ordering::Relaxed);
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
     }
 

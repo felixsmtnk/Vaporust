@@ -68,6 +68,15 @@ fn children<'a>(value: &'a Value<'static>, path: &[&str]) -> impl Iterator<Item 
     value.get_obj(path).into_iter().flat_map(Obj::iter).map(|(key, value)| (&**key, value))
 }
 
+/// A licence agreement of a game. A new version has to be accepted again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Eula {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub version: u64,
+}
+
 impl AppInfo {
     pub(super) fn new(app_id: u32, buffer: &[u8]) -> Result<Self> {
         Ok(Self { app_id, vdf: parse(buffer)? })
@@ -105,6 +114,14 @@ impl AppInfo {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// The licence agreements to accept before an install.
+    pub fn eulas(&self) -> Vec<Eula> {
+        children(self.root(), &["common", "eulas"])
+            .map(|(_, e)| Eula { id: text_at(e, &["id"]), name: text_at(e, &["name"]), url: text_at(e, &["url"]), version: number_at(e, &["version"]).unwrap_or(0) })
+            .filter(|e| !e.id.is_empty() && !e.url.is_empty())
+            .collect()
     }
 
     pub fn branches(&self) -> Vec<Branch> {

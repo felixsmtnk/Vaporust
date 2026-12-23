@@ -119,6 +119,10 @@ pub fn fix(ui: &egui::Ui, s: &str) -> String {
     ui.fonts(|f| {
         let mut out = String::with_capacity(s.len());
         for c in s.chars() {
+            // Steam cuts previews in the middle of a letter.
+            if c == '\u{FFFD}' {
+                continue;
+            }
             if c.is_ascii() || c == '\n' || f.has_glyph(&font, c) {
                 out.push(c);
                 continue;

@@ -532,8 +532,7 @@ impl LauncherApp {
                         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let find = enter || ui.button(tr!("Найти", "Find")).clicked();
                         let vanity = social::vanity_name(&self.social_ui.add_input);
-                        if find && vanity.is_some() {
-                            let name = vanity.unwrap();
+                        if let Some(name) = vanity.filter(|_| find) {
                             self.social_ui.add_error = None;
                             self.social_ui.add_found = None;
                             match net.vanity.get(&name) {

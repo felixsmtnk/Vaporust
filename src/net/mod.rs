@@ -52,10 +52,14 @@ pub enum Cmd {
     },
     /// Languages a game offers for an install (and the default one) - for the "Install game" window.
     InstallPreview(u32),
+    /// The text of a licence agreement (lang - as Steam names it).
+    EulaText { url: String, lang: String },
     /// Load the conversation history with a friend.
     OpenChat(u64),
     /// Send a message to a friend.
     SendChat { to: u64, text: String },
+    /// Tell the friend that we are typing.
+    Typing(u64),
     /// Look up game names by appid (for games friends are playing).
     ResolveApps(Vec<u32>),
     /// Game DLC for its library page: which are owned, and their names.
@@ -340,6 +344,8 @@ pub struct Conversation {
     pub oldest: Option<(u32, u32)>,
     pub more_history: bool,
     pub loading_older: bool,
+    /// A message that was not sent: the chat window puts it back into the field.
+    pub unsent: Option<String>,
 }
 
 /// "Properties" window data of one game; None - still loading.
@@ -452,6 +458,11 @@ pub struct NetState {
     pub cloud_shots_page: u32,
     /// Languages offered for an install: appid -> (languages, default).
     pub install_langs: HashMap<u32, Result<(Vec<String>, String), String>>,
+    /// Licence agreements of a game, and their texts by the address and the language.
+    pub install_eulas: HashMap<u32, Result<Vec<steam::steam_client::Eula>, String>>,
+    pub eula_texts: HashMap<(String, String), Result<crate::installask::EulaText, String>>,
+    /// Bytes on the disk a new game needs (its usual language).
+    pub install_sizes: HashMap<u32, u64>,
     /// Whose screenshots are in cloud_shots (0 - own).
     pub cloud_shots_user: u64,
     /// The country Steam sees the connection from.
@@ -904,9 +915,32 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         Cmd::InstallPreview(appid) => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
+                let eulas = client.eulas(appid).await.map_err(es);
                 let r = client.install_languages(appid).await.map_err(es);
                 upd(&st, &ctx, |s| {
                     s.install_langs.insert(appid, r);
+                    s.install_eulas.insert(appid, eulas);
+                });
+                // Only a hint for the window: without it the place is checked when the download starts.
+                if let Ok(size) = client.estimate_install_size(appid, None).await {
+                    upd(&st, &ctx, |s| {
+                        s.install_sizes.insert(appid, size);
+                    });
+                }
+            });
+        }
+        Cmd::EulaText { url, lang } => {
+            let (st, ctx) = (st.clone(), ctx.clone());
+            spawn_session(async move {
+                let address = crate::installask::eula_address(&url, &lang);
+                let res = tokio::task::spawn_blocking(move || {
+                    let (body, _) = crate::http::get(&address.ok_or("not a page of the store")?, 4 << 20, &|| true)?;
+                    crate::installask::parse_eula(&String::from_utf8_lossy(&body)).ok_or_else(|| "empty answer".to_string())
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                upd(&st, &ctx, |s| {
+                    s.eula_texts.insert((url, lang), res);
                 });
             });
         }
@@ -962,6 +996,13 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 add_names(&client, ids, &st, &ctx).await;
             });
         }
+        Cmd::Typing(to) => {
+            let client = client.clone();
+            // No answer is needed: at worst the friend does not see "typing...".
+            spawn_session(async move {
+                let _ = client.send_typing(to).await;
+            });
+        }
         Cmd::SendChat { to, mut text } => {
             // "/store <game>" (as SteamInRust's chat): the game's store link instead of the command.
             if let Some(name) = text.trim().strip_prefix("/store ").map(str::trim).filter(|n| !n.is_empty()) {
@@ -972,6 +1013,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             }
             let orig = text.clone();
             let res = client.send_chat_message(to, text.clone()).await;
+            let back = orig.replace('ː', ":");
             upd(st, ctx, |s| {
                 let conv = Arc::make_mut(&mut s.chats).entry(to).or_default();
                 match res {
@@ -997,7 +1039,11 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                             conv.status = Some(tr!("Отправлено, обновляю...", "Sent, refreshing...").into());
                         }
                     }
-                    Err(e) => conv.error = Some(trf!("Не отправлено: {e:#}", "Not sent: {e:#}")),
+                    Err(e) => {
+                        conv.error = Some(trf!("Не отправлено: {e:#}", "Not sent: {e:#}"));
+                        // Commands (a sticker, an effect) are one click away; a text would be lost.
+                        conv.unsent = Some(back).filter(|t| !t.starts_with('/'));
+                    }
                 }
             });
             let refresh = st.lock().unwrap().chats.get(&to).is_some_and(|c| c.status.is_some());

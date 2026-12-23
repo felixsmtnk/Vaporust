@@ -115,6 +115,7 @@ impl LauncherApp {
         self.settings.downloads.retain(|q| q.appid != appid);
         self.settings.holding.retain(|a| *a != appid);
         self.settings.staged.remove(&appid);
+        crate::gamemisc::remove_shortcuts(appid, &name);
         if self.settings.current_download.as_ref().is_some_and(|q| q.appid == appid) {
             self.settings.current_download = None;
         }
@@ -153,99 +154,6 @@ impl LauncherApp {
             .filter(|o| o.appid != appid && o.dir.to_string_lossy().to_lowercase() == dir)
             .map(|o| (o.appid, o.name.clone()))
             .collect()
-    }
-}
-
-impl LauncherApp {
-    /// "Install the game?" - after a double click on a non-installed game (as in Steam).
-    pub(crate) fn install_ask_dialog(&mut self, ctx: &egui::Context, net: &NetState) {
-        let Some((appid, name)) = self.install_ask.clone() else { return };
-        let mut close = crate::theme::esc(ctx); // Esc - cancel
-        let mut go = false;
-        let mut writable = true;
-        let lib = self.libraries.get(self.lib_idx).cloned();
-        crate::theme::win(tr!("Установка игры", "Install game"), 440.0)
-            .show(ctx, |ui| {
-                ui.set_max_width(400.0);
-                ui.label(egui::RichText::new(trf!("Установить «{name}»?", "Install \"{name}\"?")).font(crate::theme::semibold(16.0)).color(egui::Color32::WHITE));
-                ui.label(tr!("Игра не установлена. Vaporust скачает ее в библиотеку:", "The game is not installed. Vaporust downloads it to the library:"));
-                if let Some(l) = &lib {
-                    let free = local::free_space(l).map(crate::net::fmt_bytes).unwrap_or_default();
-                    ui.weak(format!("{}{}", l.display(), if free.is_empty() { String::new() } else { trf!(" (свободно {free})", " ({free} free)") }));
-                }
-                writable = lib.as_ref().is_none_or(|l| local::can_write_library_cached(l));
-                if let Some(l) = lib.as_ref().filter(|_| !writable) {
-                    ui.colored_label(crate::theme::WARN, local::read_only_library(l));
-                }
-                if net.install.as_ref().is_some_and(|i| i.active()) {
-                    ui.weak(tr!("Сейчас качается другая игра - эта встанет в очередь.", "Another game is downloading now - this one will be queued."));
-                }
-                // The game language, as Steam offers it: asked once per game.
-                if net.account.is_some() && !crate::custom::is_custom(appid) {
-                    if !net.install_langs.contains_key(&appid) && self.lang_asked.insert(appid) {
-                        let _ = self.tx.send(Cmd::InstallPreview(appid));
-                    }
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.label(tr!("Язык игры", "Game language"));
-                        match net.install_langs.get(&appid) {
-                            None => {
-                                crate::spin::spinner(ui);
-                            }
-                            Some(Err(_)) => {
-                                ui.weak(tr!("как решит Steam", "as Steam picks"));
-                            }
-                            Some(Ok((langs, default))) => {
-                                // The choice lives in the window until "Install": Cancel and Esc forget it.
-                                let mut pick = self
-                                    .lang_pick
-                                    .clone()
-                                    .filter(|(a, _)| *a == appid)
-                                    .map(|(_, l)| l)
-                                    .unwrap_or_else(|| default.clone());
-                                egui::ComboBox::from_id_salt(("install_lang", appid)).selected_text(steam_language_name(&pick)).height(300.0).show_ui(ui, |ui| {
-                                    for l in langs {
-                                        ui.selectable_value(&mut pick, l.clone(), steam_language_name(l));
-                                    }
-                                });
-                                self.lang_pick = Some((appid, pick));
-                            }
-                        }
-                    });
-                }
-                ui.add_space(6.0);
-                crate::theme::dialog_buttons(ui, |ui| {
-                    if ui.add_enabled(writable, egui::Button::new(egui::RichText::new(tr!("Установить", "Install")).color(egui::Color32::WHITE)).fill(crate::theme::ACCENT())).clicked() {
-                        go = true;
-                    }
-                    if ui.button(tr!("Отмена", "Cancel")).clicked() {
-                        close = true;
-                    }
-                });
-            });
-        if go || close {
-            self.answer_install(go, net);
-        }
-    }
-
-    /// "Install" or "Cancel" in that window (also from Big Picture).
-    pub(crate) fn answer_install(&mut self, yes: bool, net: &NetState) {
-        let Some((appid, name)) = self.install_ask.take() else { return };
-        let lang = self.lang_pick.take().filter(|(a, _)| *a == appid);
-        if yes {
-            if let Some((_, lang)) = lang {
-                self.settings.install_lang.insert(appid, lang);
-            }
-            self.enqueue(appid, name, net);
-        }
-    }
-
-    pub(crate) fn ask_install(&mut self, appid: u32, name: String) {
-        self.install_ask = Some((appid, name));
-    }
-
-    pub(crate) fn install_asked(&self) -> bool {
-        self.install_ask.is_some()
     }
 }
 

@@ -170,6 +170,8 @@ pub struct Settings {
     pub room_effects: bool,
     /// Pictures in the chat are shown at once (false - after a click).
     pub chat_pictures: bool,
+    /// Emoticons and stickers used last in the chat (chatwin::RECENT).
+    pub chat_recent: Vec<String>,
     /// Library home shelves in their order (rows.rs SHELF_KINDS or "coll:<id>"), editable as in Steam.
     pub shelves: Vec<String>,
     /// Normal Windows window frame instead of our own.
@@ -251,6 +253,15 @@ pub struct Settings {
     pub staged: std::collections::BTreeMap<u32, String>,
     /// The language chosen in the "Install game" window: appid -> Steam language name (kept for resumes).
     pub install_lang: std::collections::BTreeMap<u32, String>,
+    /// The library chosen in that window: appid -> its folder (kept while the game waits in the queue).
+    pub install_to: std::collections::BTreeMap<u32, String>,
+    /// Shortcuts to make when the game is installed (gamemisc::DESKTOP_LINK, MENU_LINK).
+    pub install_links: std::collections::BTreeMap<u32, u8>,
+    /// Library folders made while Steam was open: added to its list when it has closed.
+    pub pending_libraries: Vec<String>,
+    /// Agreements accepted here and not yet written into Steam's settings: the account, the game, the id
+    /// and the version of the agreement.
+    pub eulas_accepted: Vec<(u64, u32, String, u64)>,
     /// "Game Servers": favorites and the servers joined last.
     pub fav_servers: Vec<crate::servers::Server>,
     pub server_history: Vec<crate::servers::Server>,
@@ -361,6 +372,7 @@ impl Default for Settings {
             friends_compact: false,
             room_effects: true,
             chat_pictures: true,
+            chat_recent: Vec::new(),
             shelves: vec!["recent".into(), "next".into()],
             system_frame: false,
             frame_checked: false,
@@ -404,6 +416,10 @@ impl Default for Settings {
             pending_shortcuts: Vec::new(),
             staged: Default::default(),
             install_lang: Default::default(),
+            install_to: Default::default(),
+            install_links: Default::default(),
+            pending_libraries: Vec::new(),
+            eulas_accepted: Vec::new(),
             custom_games: Vec::new(),
         }
     }

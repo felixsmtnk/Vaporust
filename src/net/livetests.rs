@@ -37,6 +37,40 @@ pub(crate) mod live {
         true
     }
 
+    /// Sends to ONE friend named in VAPORUST_CHAT (their name) one message of every kind: two lines with an
+    /// emoticon, a sticker, the picture VAPORUST_PICTURE and a room effect. Does nothing without the name.
+    #[test]
+    #[ignore]
+    fn chat_send_live() {
+        let Ok(name) = std::env::var("VAPORUST_CHAT") else { return };
+        run(async {
+            let c = signed_in().await;
+            let roster: Arc<RwLock<Roster>> = Default::default();
+            let _ = tokio::time::timeout(Duration::from_secs(3), c.run_friends_watcher(roster.clone())).await;
+            crate::net::fill_roster(&c, &roster).await.unwrap();
+            let to = roster.read().unwrap().values().filter(|f| f.is_friend()).find(|f| f.persona_name.as_deref().map(str::trim) == Some(name.trim())).expect("no such friend").steam_id;
+            let mut ok = told("typing", c.send_typing(to).await, |_| String::new());
+            let items = c.chat_items().await.unwrap();
+            let mut texts = vec![format!("Vaporust: проверка чата\nвторая строка {}", items.emoticons.first().map(|e| format!("ː{e}ː")).unwrap_or_default())];
+            texts.extend(items.stickers.first().map(|s| format!("/sticker {s}")));
+            texts.extend(items.effects.first().map(|s| format!("/roomeffect {s}")));
+            for text in texts {
+                let what = text.split_whitespace().next().unwrap_or_default().to_string();
+                ok &= told(&what, c.send_chat_message(to, text).await, |m| m.modified_message.unwrap_or_default());
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            if let Ok(path) = std::env::var("VAPORUST_PICTURE") {
+                let (bytes, kind, w, h) = super::super::prepare_image(Path::new(&path)).unwrap();
+                ok &= told("picture", c.upload_chat_image(to, bytes, kind, (w, h)).await, |u| u);
+            }
+            let (list, _) = c.chat_history(to, 10, None).await.unwrap();
+            for m in list {
+                println!("{} {}", m.ordinal, m.message);
+            }
+            assert!(ok);
+        });
+    }
+
     /// Everything that only reads: numbers, no names of people.
     #[test]
     #[ignore]
@@ -235,6 +269,27 @@ pub(crate) mod live {
             out.sort();
             for (size, id, name) in out {
                 println!("{id} {name}: {} MB", size / 1_000_000);
+            }
+        });
+    }
+
+    /// Which games of the account have a licence agreement, and what its page answers. Reads only.
+    #[test]
+    #[ignore]
+    fn eulas_live() {
+        run(async {
+            let c = signed_in().await;
+            let mut seen = 0;
+            for g in c.fetch_owned_games().await.unwrap() {
+                for e in c.eulas(g.app_id).await.unwrap_or_default() {
+                    println!("{} {}: {e:?}", g.app_id, g.name);
+                    seen += 1;
+                    if seen <= 3 {
+                        let url = e.url.clone();
+                        let r = tokio::task::spawn_blocking(move || crate::http::get(&format!("{}{}eulaLang=russian&json=1", url.replace("http://", "https://"), if url.contains('?') { '&' } else { '?' }), 4 << 20, &|| true)).await.unwrap();
+                        println!("   {}", r.map(|(b, t)| format!("{t:?} {}", String::from_utf8_lossy(&b).chars().take(900).collect::<String>())).unwrap_or_else(|e| e));
+                    }
+                }
             }
         });
     }

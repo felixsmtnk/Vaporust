@@ -34,7 +34,7 @@ static HTTP_STATE: std::sync::OnceLock<Arc<Mutex<HttpState>>> = std::sync::OnceL
 /// Image cache size at the last check (for the stats.rs measurement log).
 pub static LAST_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// Larger side of an image in memory, pixels (nothing in the program is shown bigger).
+/// Larger side of an image in memory, pixels, unless its address asks for more (`sized`).
 pub fn max_side() -> u32 {
     if ECONOMY.load(Ordering::Relaxed) { 512 } else { 800 }
 }
@@ -389,7 +389,7 @@ impl ImageLoader for SmallLoader {
                     return Err(LoadError::NotSupported);
                 }
                 self.cache.lock().insert(uri.to_string(), Entry::Pending);
-                let max = max_from(uri).map_or(max_side(), |m| m.min(max_side()));
+                let max = max_from(uri).map_or(max_side(), |m| if ECONOMY.load(Ordering::Relaxed) { m.min(max_side()) } else { m.min(2560) });
                 // A large source is not kept, also when it is only for a thumbnail. The chat (sticker
                 // animation, anim.rs) needs the bytes again - it downloads them itself.
                 let big = bytes.len() > 200_000 || max_from(uri).is_some();

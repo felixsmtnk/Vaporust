@@ -19,8 +19,14 @@ pub struct ChatWin {
     pub name: String,
     input: String,
     picker_open: bool,
-    /// Panel tab: 0 emoticons, 1 stickers, 2 effects.
+    /// Panel tab: 0 recent, 1 emoticons, 2 stickers, 3 effects.
     picker_tab: u8,
+    /// Search in the panel.
+    picker_find: String,
+    /// When the friend was last told that we are typing.
+    typing_sent: Option<std::time::Instant>,
+    /// Older messages were asked for: how many lines there were and how high they stood.
+    older_from: Option<(usize, f32)>,
     /// Broken effect icons have already been reloaded once.
     icons_retried: bool,
     /// When we last asked for the list of own effects.
@@ -66,6 +72,7 @@ impl ChatWin {
             self.id = id;
             self.name = name;
             self.reply = None;
+            self.older_from = None;
             self.search.clear();
             self.search_open = false;
             self.focus_input = true;
@@ -81,7 +88,10 @@ impl ChatWin {
             name,
             input: String::new(),
             picker_open: false,
-            picker_tab: 0,
+            picker_tab: 1,
+            picker_find: String::new(),
+            typing_sent: None,
+            older_from: None,
             icons_retried: false,
             effects_asked: None,
             emoticons_requested: false,
@@ -153,6 +163,18 @@ static PENDING_LINK: Mutex<Option<String>> = Mutex::new(None);
 /// Settings.room_effects and Settings.chat_pictures (the chat window has no access to the settings).
 pub static ROOM_EFFECTS: AtomicBool = AtomicBool::new(true);
 pub static PICTURES: AtomicBool = AtomicBool::new(true);
+
+/// Emoticons ("e:name") and stickers ("s:name") used last, newest first. Kept in the settings;
+/// None - not read from them yet.
+pub static RECENT: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+fn used(what: String) {
+    let mut g = RECENT.lock().unwrap();
+    let list = g.get_or_insert_with(Vec::new);
+    list.retain(|x| *x != what);
+    list.insert(0, what);
+    list.truncate(32);
+}
 
 pub fn image_revealed(url: &str) -> bool {
     REVEALED.lock().map(|v| v.iter().any(|u| u == url)).unwrap_or(false)
@@ -230,6 +252,11 @@ impl ChatWin {
             }
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
+        if self.input.is_empty() && net.chats.get(&id).is_some_and(|c| c.unsent.is_some()) {
+            if let Some(text) = std::sync::Arc::make_mut(&mut shared.lock().unwrap().chats).get_mut(&id).and_then(|c| c.unsent.take()) {
+                self.input = text;
+            }
+        }
         let empty = crate::net::Conversation::default();
         // A reference, not a copy: the whole conversation was copied on every frame.
         let conv = net.chats.get(&id).unwrap_or(&empty);
@@ -260,7 +287,7 @@ impl ChatWin {
             }
             // "Effects" tab open - reread own effects (may have been bought), at most once per 20 s.
             if self.picker_open
-                && self.picker_tab == 2
+                && self.picker_tab == 3
                 && self.effects_asked.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(20))
             {
                 self.effects_asked = Some(std::time::Instant::now());
@@ -289,95 +316,69 @@ impl ChatWin {
                 ui.add_space(4.0);
             }
             ui.horizontal(|ui| {
-                const H: f32 = 34.0;
-                let send_w = H + 6.0;
-                // The field with the emoticon and picture buttons inside, as in Steam.
-                let field_w = ui.available_width() - send_w;
-                let mut enter = false;
-                let mut edit_resp = None;
-                egui::Frame::none()
-                    .fill(crate::theme::CARD())
-                    .rounding(6.0)
-                    .inner_margin(egui::Margin { left: 10.0, right: 4.0, top: 0.0, bottom: 0.0 })
-                    .show(ui, |ui| {
-                        ui.set_width(field_w - 14.0);
-                        ui.set_height(H);
-                        ui.horizontal_centered(|ui| {
-                            let edit = ui.add(
-                                egui::TextEdit::singleline(&mut self.input)
-                                    .frame(false)
-                                    .hint_text(tr!("Сообщение, Enter - отправить", "Message, Enter - send"))
-                                    .desired_width(ui.available_width() - 64.0),
-                            );
-                            if std::mem::take(&mut self.focus_input) {
-                                edit.request_focus();
-                            }
-                            enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                let pic = icon_button(
-                                    ui,
-                                    egui::vec2(28.0, 28.0),
-                                    false,
-                                    tr!("Отправить картинку (или перетащите файл в окно, или Ctrl+V; правый щелчок - последний скриншот)", "Send an image (or drag a file into the window, or Ctrl+V; right click - the latest screenshot)"),
-                                    draw_picture,
-                                );
-                                if pic.clicked() {
-                                    if let Some(path) = rfd::FileDialog::new()
-                                        .set_title(tr!("Картинка для отправки", "Image to send"))
-                                        .add_filter(tr!("Картинки", "Images"), &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
-                                        .pick_file()
-                                    {
-                                        send_image = Some(path);
-                                    }
-                                }
-                                // The newest Steam screenshot on this PC, in one click (as SteamInRust's "+" menu).
-                                pic.context_menu(|ui| {
-                                    crate::theme::menu_style(ui);
-                                    if ui.button(tr!("Отправить последний скриншот", "Send the latest screenshot")).clicked() {
-                                        let newest = crate::local::find_steam().and_then(|s| crate::shots::scan_local(&s.dir).into_iter().next());
-                                        match newest {
-                                            Some(s) => send_image = Some(s.path),
-                                            None => crate::popup::push(crate::popup::Kind::Info, tr!("Скриншоты", "Screenshots"), tr!("На этом ПК нет скриншотов Steam.", "There are no Steam screenshots on this PC.")),
-                                        }
-                                        ui.close_menu();
-                                    }
-                                });
-                                let smile = icon_button(
-                                    ui,
-                                    egui::vec2(28.0, 28.0),
-                                    self.picker_open,
-                                    tr!("Смайлики, стикеры и эффекты", "Emoticons, stickers and effects"),
-                                    draw_smiley,
-                                );
-                                if smile.clicked() {
-                                    self.picker_open = !self.picker_open;
-                                    if self.picker_open && net.emoticons.is_none() && !self.emoticons_requested {
-                                        self.emoticons_requested = true;
-                                        let _ = tx.send(Cmd::LoadEmoticons);
-                                    }
-                                }
-                            });
-                            edit_resp = Some(edit);
-                        });
-                    });
-                let has_text = !self.input.trim().is_empty();
-                let (sr, sresp) = ui.allocate_exact_size(egui::vec2(H, H), egui::Sense::click());
-                let sresp = sresp.on_hover_text(tr!("Отправить (Enter)", "Send (Enter)"));
-                let fill = match (has_text, sresp.hovered()) {
-                    (true, true) => egui::Color32::from_rgb(70, 180, 255),
-                    (true, false) => crate::theme::ACCENT(),
-                    _ => crate::theme::CARD(),
-                };
-                ui.painter().rect_filled(sr, 6.0, fill);
-                draw_send(ui.painter(), sr, if has_text { egui::Color32::WHITE } else { crate::theme::WEAK });
-                if has_text {
-                    sresp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+                const H: f32 = FIELD_H;
+                const TOOLS: f32 = 68.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let field_w = ui.available_width() - TOOLS - 6.0;
+                let focus = std::mem::take(&mut self.focus_input);
+                let (edit, go) = input_field(ui, &mut self.input, field_w, focus);
+                let field = edit.rect;
+                // Tell the friend that we are typing, as Steam does.
+                if edit.changed() && !self.input.trim().is_empty() && self.typing_sent.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(5)) {
+                    self.typing_sent = Some(std::time::Instant::now());
+                    let _ = tx.send(Cmd::Typing(id));
                 }
-                let clicked = sresp.clicked();
-                let edit = edit_resp.expect("input field drawn");
-                if (enter || clicked) && !self.input.trim().is_empty() {
+                // Emoticons and pictures: one group beside the field.
+                let (tools, _) = ui.allocate_exact_size(egui::vec2(TOOLS, field.height()), egui::Sense::hover());
+                let tools = tools.with_min_y(tools.bottom() - H);
+                ui.painter().rect_filled(tools, 3.0, crate::theme::CARD());
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tools).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let size = egui::vec2(TOOLS / 2.0, H);
+                    let smile = icon_button(ui, size, self.picker_open, tr!("Смайлики, стикеры и эффекты", "Emoticons, stickers and effects"), draw_smiley);
+                    if smile.clicked() {
+                        self.picker_open = !self.picker_open;
+                        self.picker_find.clear();
+                        if self.picker_open && RECENT.lock().unwrap().as_ref().is_some_and(|r| !r.is_empty()) {
+                            self.picker_tab = 0;
+                        }
+                        if self.picker_open && net.emoticons.is_none() && !self.emoticons_requested {
+                            self.emoticons_requested = true;
+                            let _ = tx.send(Cmd::LoadEmoticons);
+                        }
+                    }
+                    let pic = icon_button(
+                        ui,
+                        size,
+                        false,
+                        tr!("Отправить картинку (или перетащите файл в окно, или Ctrl+V; правый щелчок - последний скриншот)", "Send an image (or drag a file into the window, or Ctrl+V; right click - the latest screenshot)"),
+                        draw_picture,
+                    );
+                    if pic.clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title(tr!("Картинка для отправки", "Image to send"))
+                            .add_filter(tr!("Картинки", "Images"), &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+                            .pick_file()
+                        {
+                            send_image = Some(path);
+                        }
+                    }
+                    // The newest Steam screenshot on this PC, in one click (as SteamInRust's "+" menu).
+                    pic.context_menu(|ui| {
+                        crate::theme::menu_style(ui);
+                        if ui.button(tr!("Отправить последний скриншот", "Send the latest screenshot")).clicked() {
+                            let newest = crate::local::find_steam().and_then(|s| crate::shots::scan_local(&s.dir).into_iter().next());
+                            match newest {
+                                Some(s) => send_image = Some(s.path),
+                                None => crate::popup::push(crate::popup::Kind::Info, tr!("Скриншоты", "Screenshots"), tr!("На этом ПК нет скриншотов Steam.", "There are no Steam screenshots on this PC.")),
+                            }
+                            ui.close_menu();
+                        }
+                    });
+                });
+                if go {
                     let text = std::mem::take(&mut self.input).trim().to_string();
+                    self.typing_sent = None;
                     let mut msg = crate::emoticons_to_bbcode(&text, net);
                     // A reply is a quote with the author before the text (Steam shows it as a block).
                     if let Some((who, quoted)) = self.reply.take() {
@@ -388,9 +389,6 @@ impl ChatWin {
                         msg = format!("[quote author=\"{who}\"]{q}[/quote]\n{msg}");
                     }
                     send = Some(msg);
-                    edit.request_focus();
-                } else if enter {
-                    edit.request_focus();
                 }
             });
         });
@@ -420,65 +418,112 @@ impl ChatWin {
             .as_ref()
             .and_then(|f| f.avatar_hash.as_ref())
             .map(|h| format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"));
-        let my_avatar = net.my_id.and_then(|m| net.profiles.get(&m)).and_then(|p| p.as_ref().ok()).and_then(|p| p.avatar_url.clone());
-        let (status, status_color) = match friend.as_ref() {
-            Some(f) if f.game_app_id.is_some_and(|a| a > 0) || f.game_name.as_ref().is_some_and(|g| !g.is_empty()) => {
-                (trf!("В игре: {}", "In game: {}", net.friend_game(f).unwrap_or_default()), crate::theme::IN_GAME)
-            }
-            Some(f) if f.persona_state.unwrap_or(0) == 0 => (tr!("не в сети", "offline").to_string(), crate::theme::OFFLINE),
-            Some(f) if matches!(f.persona_state, Some(3 | 4)) => (tr!("отошел", "away").to_string(), crate::theme::ONLINE),
-            Some(_) => (tr!("в сети", "online").to_string(), crate::theme::ONLINE),
-            None => (String::new(), crate::theme::OFFLINE),
-        };
+        let me = net.my_id.and_then(|m| net.profiles.get(&m)).and_then(|p| p.as_ref().ok());
+        let my_avatar = me.and_then(|p| p.avatar_url.clone());
+        // A quote carries the real name of its author, not "You".
+        let my_name = me.and_then(|p| p.persona_name.clone()).unwrap_or_default();
+        let (_, status_color) = status_of(net, friend.as_ref());
         // Ctrl+F - search, Esc - close search.
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
             self.search_open = true;
             self.focus_search = true;
         }
-        if self.search_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.search_open = false;
-            self.search.clear();
+        // Esc closes one thing at a time: the search, the panel, the reply.
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.search_open {
+                self.search_open = false;
+                self.search.clear();
+            } else if self.picker_open {
+                self.picker_open = false;
+            } else {
+                self.reply = None;
+            }
             self.focus_input = true;
         }
-        // Conversation tabs (if more than one is open): name, unread, close cross.
+        // Conversation tabs, as in the Steam chat window: the picture, the name and what the friend does.
         let mut switch: Option<(u64, String)> = None;
         let mut close_tab: Option<u64> = None;
-        // As in the Steam chat window: a strip of conversation tabs is always on top.
-        {
-            egui::TopBottomPanel::top("chat_tabs").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin { left: 4.0, right: 4.0, top: 4.0, bottom: 0.0 })).show_inside(ui, |ui| {
-                egui::ScrollArea::horizontal().id_salt("chat_tabs_scroll").show(ui, |ui| {
+        egui::TopBottomPanel::top("chat_tabs").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin { left: 4.0, right: 6.0, top: 4.0, bottom: 0.0 })).show_separator_line(false).show_inside(ui, |ui| {
+            const TAB: f32 = 42.0;
+            let row = ui.available_rect_before_wrap();
+            let row = row.with_max_y(row.top() + TAB);
+            ui.allocate_rect(row, egui::Sense::hover());
+            let tools = row.with_min_x(row.right() - 64.0);
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tools).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let tip = tr!("Поиск в переписке (Ctrl+F)", "Search the conversation (Ctrl+F)");
+                if icon_button(ui, egui::vec2(30.0, 30.0), self.search_open, tip, draw_magnifier).clicked() {
+                    self.search_open = !self.search_open;
+                    self.focus_search = self.search_open;
+                    if !self.search_open {
+                        self.search.clear();
+                    }
+                }
+                let tip = tr!("Создать групповой чат с этим другом", "Start a group chat with this friend");
+                if icon_button(ui, egui::vec2(30.0, 30.0), false, tip, draw_add_person).clicked() {
+                    crate::storewin::ask(crate::storewin::UiReq::GroupWith(id));
+                    crate::tray::show_main();
+                }
+            });
+            let strip = row.with_max_x(tools.left() - 4.0);
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(strip), |ui| {
+                egui::ScrollArea::horizontal().id_salt("chat_tabs_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
+                        let roster = net.roster.read().unwrap();
+                        let w = (strip.width() / self.tabs.len().max(1) as f32 - 2.0).clamp(130.0, 230.0);
                         for (tid, tname) in &self.tabs {
+                            let who = roster.get(tid);
+                            let (status, color) = status_of(net, who);
                             let unread = net.chats.get(tid).map_or(0, |c| c.unread);
                             let on = *tid == id;
-                            let label = if unread > 0 && !on { format!("{tname} ({unread})") } else { tname.clone() };
-                            let color = if unread > 0 && !on { egui::Color32::from_rgb(240, 200, 80) } else if on { crate::theme::TEXT } else { crate::theme::WEAK };
-                            let galley = ui.painter().layout_no_wrap(crate::richtext::fix(ui, &label), egui::FontId::proportional(12.5), color);
-                            let w = (galley.size().x + 40.0).clamp(90.0, 220.0);
-                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::click());
-                            let fill = if on { crate::theme::BG() } else if resp.hovered() { egui::Color32::from_rgb(37, 43, 52) } else { crate::theme::TOP() };
+                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, TAB), egui::Sense::click());
+                            let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                            let fill = if on { BODY } else { crate::theme::lerp_color(crate::theme::TOP(), egui::Color32::from_rgb(37, 43, 52), t) };
                             ui.painter().rect_filled(rect, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, fill);
-                            ui.painter().with_clip_rect(rect.shrink2(egui::vec2(8.0, 0.0))).galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, color);
+                            let a = egui::Rect::from_center_size(egui::pos2(rect.left() + 21.0, rect.center().y), egui::vec2(28.0, 28.0));
+                            let url = who.and_then(|f| f.avatar_hash.as_ref()).map(|h| format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg")).unwrap_or_default();
+                            crate::looks::face(ui, a, *tid, &url);
+                            ui.painter().rect_stroke(a.expand(1.0), 2.0, egui::Stroke::new(1.5_f32, color));
+                            crate::looks::frame(ui, a, *tid);
+                            let x = egui::Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), egui::vec2(18.0, 18.0));
+                            let line = |text: &str, font: egui::FontId, color: egui::Color32, y: f32| {
+                                let mut j = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, text), font, color);
+                                j.wrap = egui::text::TextWrapping::truncate_at_width(x.left() - rect.left() - 46.0);
+                                let g = ui.painter().layout_job(j);
+                                ui.painter().galley(egui::pos2(rect.left() + 42.0, y - g.size().y / 2.0), g, color);
+                            };
+                            line(tname, crate::theme::semibold(13.0), color, rect.center().y - 7.0);
+                            line(&status, egui::FontId::proportional(11.0), color.gamma_multiply(0.75), rect.center().y + 8.0);
                             if resp.clicked() && !on {
                                 switch = Some((*tid, tname.clone()));
                             }
-                            // The close cross of a tab, on the right inside it (only when there are several).
-                            if self.tabs.len() > 1 {
-                                let x = egui::Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), egui::vec2(16.0, 16.0));
-                                let xr = ui.interact(x, ui.id().with(("tab_x", *tid)), egui::Sense::click()).on_hover_text(tr!("Закрыть беседу", "Close conversation"));
-                                if resp.hovered() || xr.hovered() || on {
-                                    draw_cross(ui.painter(), x.shrink(3.0), if xr.hovered() { egui::Color32::WHITE } else { crate::theme::WEAK });
+                            resp.context_menu(|ui| {
+                                crate::theme::menu_style(ui);
+                                if crate::theme::menu_item(ui, tr!("Посмотреть профиль", "View profile")) {
+                                    crate::storewin::ask(crate::storewin::UiReq::Person(*tid));
+                                    crate::tray::show_main();
                                 }
-                                if xr.clicked() {
+                                if crate::theme::menu_item(ui, tr!("Закрыть беседу", "Close conversation")) {
                                     close_tab = Some(*tid);
                                 }
+                            });
+                            // The number of new messages gives its place to the cross under the mouse.
+                            let xr = ui.interact(x, ui.id().with(("tab_x", *tid)), egui::Sense::click()).on_hover_text(tr!("Закрыть беседу", "Close conversation"));
+                            if unread > 0 && !on && !resp.hovered() && !xr.hovered() {
+                                ui.painter().circle_filled(x.center(), 8.0, crate::theme::ERROR);
+                                ui.painter().text(x.center(), egui::Align2::CENTER_CENTER, unread.min(99), egui::FontId::proportional(10.5), egui::Color32::WHITE);
+                            } else if resp.hovered() || xr.hovered() || on {
+                                draw_cross(ui.painter(), x, if xr.hovered() { egui::Color32::WHITE } else { crate::theme::WEAK });
+                            }
+                            if xr.clicked() {
+                                close_tab = Some(*tid);
                             }
                         }
                     });
                 });
             });
-        }
+        });
         if let Some((t, n)) = switch {
             self.switch_to(t, n);
         }
@@ -486,7 +531,14 @@ impl ChatWin {
             self.tabs.retain(|(x, _)| *x != t);
             self.drafts.remove(&t);
             if t == self.id {
-                if let Some((n, name)) = self.tabs.first().cloned() {
+                if self.tabs.is_empty() {
+                    // The last conversation: the window goes too (the friends window looks at the tabs itself).
+                    if crate::notify::chat_window_open() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                } else if let Some((n, name)) = self.tabs.first().cloned() {
                     // The current one was closed - go to the first remaining (the closed draft is not kept).
                     self.input.clear();
                     self.switch_to(n, name);
@@ -495,64 +547,21 @@ impl ChatWin {
                 }
             }
         }
-        egui::TopBottomPanel::top("chat_head")
-            .frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::symmetric(10.0, 8.0)))
-            .show_inside(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (ar, _) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
-                crate::looks::face(ui, ar, self.id, friend_avatar.as_deref().unwrap_or(""));
-                ui.painter().rect_stroke(ar.expand(1.0), 3.0, egui::Stroke::new(1.5_f32, status_color));
-                crate::looks::frame(ui, ar, self.id);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.label(egui::RichText::new(crate::richtext::fix(ui, &self.name)).font(crate::theme::semibold(15.0)).color(egui::Color32::WHITE));
-                    ui.add(egui::Label::new(egui::RichText::new(&status).size(12.0).color(status_color)).truncate());
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let r = icon_button(
-                        ui,
-                        egui::vec2(32.0, 30.0),
-                        self.search_open,
-                        tr!("Поиск в переписке (Ctrl+F)", "Search the conversation (Ctrl+F)"),
-                        draw_magnifier,
-                    );
-                    if r.clicked() {
-                        self.search_open = !self.search_open;
-                        if self.search_open {
-                            self.focus_search = true;
-                        } else {
-                            self.search.clear();
-                        }
-                    }
-                    if conv.loading_older {
-                        crate::spin::spinner(ui);
-                    }
-                });
+        // Search: closed by the magnifier or Esc, so no separate close button.
+        if self.search_open {
+            egui::TopBottomPanel::top("chat_search").frame(egui::Frame::none().fill(BODY).inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 8.0, bottom: 4.0 })).show_separator_line(false).show_inside(ui, |ui| {
+                let w = ui.available_width();
+                let edit = crate::theme::search_field(ui, &mut self.search, tr!("Поиск в переписке", "Search the conversation"), w);
+                if std::mem::take(&mut self.focus_search) {
+                    edit.request_focus();
+                }
             });
-            // Search: closed by the magnifier or Esc, so no separate close button.
-            if self.search_open {
-                ui.add_space(6.0);
-                egui::Frame::none().fill(crate::theme::CARD()).rounding(6.0).inner_margin(egui::Margin::symmetric(8.0, 5.0)).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let (ir, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                        draw_magnifier(ui.painter(), ir.translate(egui::vec2(-1.0, -1.0)), crate::theme::WEAK);
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(&mut self.search)
-                                .frame(false)
-                                .hint_text(tr!("Поиск в переписке, Esc - закрыть", "Search the conversation, Esc - close"))
-                                .desired_width(ui.available_width()),
-                        );
-                        if std::mem::take(&mut self.focus_search) {
-                            edit.request_focus();
-                        }
-                    });
-                });
-            }
-        });
+        }
         let query = self.search.trim().to_lowercase();
         // Conversation: messages grouped by sender (avatar, name, time), a separator between days.
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::from_rgb(30, 35, 42)).inner_margin(egui::Margin::symmetric(10.0, 4.0))).show_inside(ui, |ui| {
-            egui::ScrollArea::vertical()
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(BODY).inner_margin(egui::Margin::symmetric(10.0, 4.0))).show_inside(ui, |ui| {
+            let out = egui::ScrollArea::vertical()
+                .id_salt(("chat_lines", id))
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -566,8 +575,15 @@ impl ChatWin {
                         ui.add_space(20.0);
                         ui.vertical_centered(|ui| ui.weak(tr!("Переписки пока нет. Напишите первым.", "No messages yet. Write first.")));
                     }
-                    if conv.more_history && ui.add_enabled(!conv.loading_older, egui::Button::new(tr!("Показать более ранние сообщения", "Show earlier messages"))).clicked() {
-                        let _ = tx.send(Cmd::OlderChat(id));
+                    // Older messages come by themselves at the top; the button is for a request that failed.
+                    if conv.loading_older {
+                        ui.vertical_centered(crate::spin::spinner);
+                    } else if conv.more_history && self.older_from.is_some_and(|(n, _)| n == conv.lines.len()) {
+                        ui.vertical_centered(|ui| {
+                            if ui.button(tr!("Показать более ранние сообщения", "Show earlier messages")).clicked() {
+                                let _ = tx.send(Cmd::OlderChat(id));
+                            }
+                        });
                     }
                     if !query.is_empty() {
                         let n = conv.lines.iter().filter(|l| l.text.to_lowercase().contains(&query)).count();
@@ -582,18 +598,11 @@ impl ChatWin {
                         if l.text.trim().is_empty() {
                             continue; // empty ones (for example an effect the sender does not have) - not shown, as in Steam
                         }
-                        let day = crate::fmt_day(l.time);
+                        let day = crate::fmt_day_long(l.time);
                         if day != last_day {
                             last_day = day.clone();
                             last = None;
-                            // The day separator as in the Steam chat: the date between two thin lines.
-                            ui.add_space(8.0);
-                            let r = ui.vertical_centered(|ui| ui.label(egui::RichText::new(&day).size(11.0).color(crate::theme::DIM))).inner.rect;
-                            let full = ui.max_rect();
-                            let line = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(103, 112, 123, 60));
-                            ui.painter().hline(full.left() + 8.0..=r.left() - 10.0, r.center().y, line);
-                            ui.painter().hline(r.right() + 10.0..=full.right() - 8.0, r.center().y, line);
-                            ui.add_space(4.0);
+                            day_line(ui, &day);
                         }
                         let who = if l.from_self { tr!("Вы", "You") } else { self.name.as_str() };
                         // New group: another sender or a break longer than 5 minutes.
@@ -607,10 +616,18 @@ impl ChatWin {
                         let msg_key = egui::Id::new(("chat_msg", id, l.time, l.ordinal, l.text.len()));
                         if let Some(rect) = ui.data(|d| d.get_temp::<egui::Rect>(msg_key)) {
                             let r = ui.interact(rect, msg_key, egui::Sense::click());
+                            // The row under the mouse is lit and shows its time, as in Steam.
+                            if r.contains_pointer() || r.context_menu_opened() {
+                                ui.painter().rect_filled(rect.expand2(egui::vec2(6.0, 1.0)), 2.0, egui::Color32::from_white_alpha(7));
+                                if !new_group {
+                                    ui.painter().text(rect.left_top() + egui::vec2(16.0, 9.0), egui::Align2::CENTER_CENTER, crate::fmt_time(l.time), egui::FontId::proportional(10.0), crate::theme::DIM);
+                                }
+                            }
                             r.context_menu(|ui| {
                                 crate::theme::menu_style(ui);
                                 if ui.button(tr!("Ответить", "Reply")).clicked() {
-                                    self.reply = Some((who.to_string(), chatfmt::preview(&l.text).0));
+                                    let author = if l.from_self && !my_name.is_empty() { my_name.as_str() } else { who };
+                                    self.reply = Some((author.to_string(), chatfmt::preview(&l.text).0));
                                     self.focus_input = true;
                                     ui.close_menu();
                                 }
@@ -651,11 +668,17 @@ impl ChatWin {
                             if new_group {
                                 let who = if l.from_self { net.my_id.unwrap_or(0) } else { self.id };
                                 crate::looks::person(ui, ar, who, avatar.map_or("", |u| u.as_str()));
+                                let face = ui.interact(ar, msg_key.with("face"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if face.on_hover_text(tr!("Посмотреть профиль", "View profile")).clicked() {
+                                    crate::storewin::ask(crate::storewin::UiReq::Person(who));
+                                    crate::tray::show_main();
+                                }
                             }
                             ui.vertical(|ui| {
                                 if new_group {
                                     ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new(crate::richtext::fix(ui, who)).font(crate::theme::semibold(13.0)).color(color));
+                                        let name = if l.from_self && !my_name.is_empty() { my_name.as_str() } else { who };
+                                        ui.label(egui::RichText::new(crate::richtext::fix(ui, name)).font(crate::theme::semibold(13.0)).color(color));
                                         ui.label(egui::RichText::new(crate::fmt_time(l.time)).size(10.5).color(crate::theme::DIM));
                                     });
                                 }
@@ -664,8 +687,9 @@ impl ChatWin {
                                         self.parsed.clear();
                                     }
                                     let segs = self.parsed.entry(l.text.clone()).or_insert_with(|| chatfmt::parse(&l.text)).clone();
+                                    let emote = chatfmt::emote_size(&segs);
                                     for seg in segs {
-                                        crate::draw_seg(ui, seg, &mut self.anims, who);
+                                        crate::draw_seg(ui, seg, &mut self.anims, who, emote);
                                     }
                                 });
                                 // Reactions under a message: icon and count; click - add/remove own.
@@ -712,6 +736,22 @@ impl ChatWin {
                         }
                     }
                 });
+            // At the top of the loaded part: ask for older messages; when they come, stay at the same line.
+            let n = conv.lines.len();
+            match self.older_from {
+                Some((was, h)) if n > was && !conv.loading_older => {
+                    let mut st = out.state;
+                    st.offset.y += out.content_size.y - h;
+                    st.store(ui.ctx(), out.id);
+                    self.older_from = None;
+                    ui.ctx().request_repaint();
+                }
+                None if conv.history_loaded && conv.more_history && !conv.loading_older && query.is_empty() && out.state.offset.y < 30.0 => {
+                    self.older_from = Some((n, out.content_size.y));
+                    let _ = tx.send(Cmd::OlderChat(id));
+                }
+                _ => {}
+            }
         });
 
         // Ctrl+V with an image in the clipboard. egui reports a paste only for text,
@@ -766,37 +806,100 @@ impl ChatWin {
     /// a sticker is sent right away (returns the message text).
     fn picker(&mut self, ui: &mut egui::Ui, net: &NetState) -> Option<String> {
         let mut send = None;
-        // Tabs as in the program's top bar: text, the chosen one in white with an accent underline.
+        ui.set_width(ui.available_width());
+        // Tabs as in Steam: pictures, the open one with a blue line under it.
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
-            for (i, label) in [tr!("Смайлики", "Emoticons"), tr!("Стикеры", "Stickers"), tr!("Эффекты", "Effects")].into_iter().enumerate() {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let icons: [(&str, crate::theme::Icon); 4] = [
+                (tr!("Недавние", "Recent"), crate::theme::icon_clock),
+                (tr!("Смайлики", "Emoticons"), draw_smiley),
+                (tr!("Стикеры", "Stickers"), draw_sticker),
+                (tr!("Эффекты", "Effects"), crate::theme::icon_star),
+            ];
+            for (i, (label, icon)) in icons.into_iter().enumerate() {
                 let on = self.picker_tab == i as u8;
-                let text = egui::RichText::new(label.to_uppercase()).size(12.0).strong().color(if on { egui::Color32::WHITE } else { crate::theme::WEAK });
-                let r = ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(46.0, 30.0), egui::Sense::click());
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label);
+                let c = if on || resp.hovered() { egui::Color32::WHITE } else { crate::theme::WEAK };
+                icon(ui.painter(), egui::Rect::from_center_size(r.center(), egui::vec2(16.0, 16.0)), c);
                 if on {
-                    let y = r.rect.bottom() + 3.0;
-                    ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.right(), y)], egui::Stroke::new(2.0_f32, crate::theme::ACCENT()));
+                    ui.painter().rect_filled(r.with_min_y(r.bottom() - 2.0), 0.0, crate::theme::ACCENT());
                 }
-                if r.clicked() {
+                if resp.clicked() {
                     self.picker_tab = i as u8;
+                    self.picker_find.clear();
                 }
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(6.0);
+        let title = [tr!("Недавние", "Recent"), tr!("Смайлики", "Emoticons"), tr!("Стикеры", "Stickers"), tr!("Эффекты", "Effects")][self.picker_tab.min(3) as usize];
+        crate::theme::caps_title(ui, title, None);
+        ui.add_space(2.0);
+        const HIGH: f32 = 176.0;
         let Some((emoticons, stickers)) = &net.emoticons else {
             ui.horizontal(|ui| {
+                ui.set_min_height(HIGH);
                 crate::spin::spinner(ui);
                 ui.weak(tr!("Загружаю ваши смайлики и стикеры...", "Loading your emoticons and stickers..."));
             });
             return None;
         };
-        egui::ScrollArea::vertical()
-            .id_salt("picker")
-            .max_height(170.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if self.picker_tab == 2 {
+        let find = self.picker_find.trim().to_lowercase();
+        let hit = |name: &str| find.is_empty() || name.to_lowercase().contains(&find) || chatfmt::readable_name(name).to_lowercase().contains(&find);
+        let mut emoticon = None;
+        let mut sticker = None;
+        egui::ScrollArea::vertical().id_salt(("picker", self.picker_tab)).min_scrolled_height(HIGH).max_height(HIGH).auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                let mut emoticon_tile = |ui: &mut egui::Ui, name: &str| {
+                    if picker_tile(ui, chatfmt::emoticon_url(name), 30.0, &format!(":{name}:")).clicked() {
+                        emoticon = Some(name.to_string());
+                    }
+                };
+                let mut sticker_tile = |ui: &mut egui::Ui, name: &str, size: f32| {
+                    let shown = chatfmt::readable_name(name);
+                    if picker_tile(ui, chatfmt::sticker_url(name), size, &trf!("{shown} - отправить", "{shown} - send")).clicked() {
+                        sticker = Some(name.to_string());
+                    }
+                };
+                match self.picker_tab {
+                    0 => {
+                        // Only what this account has: the list is common for all accounts.
+                        let recent = RECENT.lock().unwrap().clone().unwrap_or_default();
+                        let mut any = false;
+                        for (kind, name) in recent.iter().filter_map(|x| x.split_once(':')) {
+                            if kind == "e" && emoticons.iter().any(|e| e == name) {
+                                any = true;
+                                emoticon_tile(ui, name);
+                            }
+                        }
+                        for (kind, name) in recent.iter().filter_map(|x| x.split_once(':')) {
+                            if kind == "s" && stickers.iter().any(|e| e == name) {
+                                any = true;
+                                sticker_tile(ui, name, 56.0);
+                            }
+                        }
+                        if !any {
+                            ui.weak(tr!("Здесь появятся смайлики и стикеры, которые вы отправляли.", "The emoticons and stickers you have sent will appear here."));
+                        }
+                    }
+                    1 => {
+                        if emoticons.is_empty() {
+                            ui.weak(tr!("У вас нет смайликов Steam.", "You have no Steam emoticons."));
+                        }
+                        for name in emoticons.iter().filter(|n| hit(n)) {
+                            emoticon_tile(ui, name);
+                        }
+                    }
+                    2 => {
+                        if stickers.is_empty() {
+                            ui.weak(tr!("У вас нет стикеров (или инвентарь Steam недоступен).", "You have no stickers (or the Steam inventory is unavailable)."));
+                        }
+                        for name in stickers.iter().filter(|n| hit(n)) {
+                            sticker_tile(ui, name, 72.0);
+                        }
+                    }
+                    _ => {
                         // Only purchased effects (from the Steam inventory; reread when the tab is opened).
                         let Some(list) = net.chat_effects.clone() else {
                             crate::spin::spinner(ui);
@@ -807,9 +910,9 @@ impl ChatWin {
                             ui.vertical(|ui| {
                                 ui.weak(tr!("У вас нет эффектов комнаты. Их получают за очки в магазине очков Steam.", "You have no room effects. They are bought for points in the Steam Points Shop."));
                                 if ui.link(tr!("Магазин очков", "Points Shop")).clicked() {
-                                    crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::Points(12));
+                                    crate::storewin::ask(crate::storewin::UiReq::Points(12));
                                     crate::tray::show_main();
-                                };
+                                }
                             });
                         }
                         // Icon failed to load (network error) - forget the error once so egui tries again.
@@ -824,44 +927,36 @@ impl ChatWin {
                         }
                         for name in &list {
                             let tip = trf!("{} - отправить", "{} - send", crate::effects::short_name(name));
-                            if picker_tile(ui, crate::effects::icon_url(name), 48.0, &tip).clicked()
-                            {
+                            if picker_tile(ui, crate::effects::icon_url(name), 48.0, &tip).clicked() {
                                 // As in the Steam client: the /roomeffect command, the server turns it into [roomeffect].
                                 send = Some(format!("/roomeffect {name}"));
                                 self.picker_open = false;
                             }
                         }
-                    } else if self.picker_tab == 0 {
-                        if emoticons.is_empty() {
-                            ui.weak(tr!("У вас нет смайликов Steam.", "You have no Steam emoticons."));
-                        }
-                        for name in emoticons {
-                            if picker_tile(ui, chatfmt::emoticon_url(name), 30.0, &format!(":{name}:")).clicked()
-                            {
-                                if !self.input.is_empty() && !self.input.ends_with(' ') {
-                                    self.input.push(' ');
-                                }
-                                self.input.push_str(&format!(":{name}: "));
-                                self.focus_input = true;
-                            }
-                        }
-                    } else {
-                        if stickers.is_empty() {
-                            ui.weak(tr!("У вас нет стикеров (или инвентарь Steam недоступен).", "You have no stickers (or the Steam inventory is unavailable)."));
-                        }
-                        for name in stickers {
-                            let shown = chatfmt::readable_name(name);
-                            if picker_tile(ui, chatfmt::sticker_url(name), 72.0, &trf!("{shown} - отправить", "{shown} - send")).clicked()
-                            {
-                                // A sticker is sent with the /sticker command: the server turns it into [sticker type=...].
-                                // The server strips a ready-made [sticker] tag (the recipient sees an empty message).
-                                send = Some(format!("/sticker {name}"));
-                                self.picker_open = false;
-                            }
-                        }
                     }
-                });
+                }
             });
+        });
+        if let Some(name) = emoticon {
+            if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
+                self.input.push(' ');
+            }
+            self.input.push_str(&format!(":{name}: "));
+            self.focus_input = true;
+            used(format!("e:{name}"));
+        }
+        if let Some(name) = sticker {
+            // A sticker is sent with the /sticker command: the server turns it into [sticker type=...].
+            // The server strips a ready-made [sticker] tag (the recipient sees an empty message).
+            send = Some(format!("/sticker {name}"));
+            self.picker_open = false;
+            used(format!("s:{name}"));
+        }
+        if matches!(self.picker_tab, 1 | 2) {
+            ui.add_space(6.0);
+            let w = ui.available_width();
+            crate::theme::search_field(ui, &mut self.picker_find, tr!("Поиск", "Search"), w);
+        }
         send
     }
 }
@@ -892,6 +987,108 @@ mod history_live {
             println!("no conversation longer than 50 messages");
         });
     }
+}
+
+/// Height of the message field with one line in it.
+const FIELD_H: f32 = 34.0;
+
+/// The message field with the send button inside it, as in Steam: Enter sends, Shift+Enter starts a new
+/// line, the field grows with the text. Returns its response (with the place of the whole field) and
+/// whether the text is to be sent.
+pub fn input_field(ui: &mut egui::Ui, text: &mut String, width: f32, focus: bool) -> (egui::Response, bool) {
+    let mut enter = false;
+    let mut edit = None;
+    let field = egui::Frame::none()
+        .fill(crate::theme::CARD())
+        .rounding(3.0)
+        .inner_margin(egui::Margin { left: 10.0, right: 36.0, top: 0.0, bottom: 0.0 })
+        .show(ui, |ui| {
+            ui.set_width(width - 46.0);
+            ui.set_min_height(FIELD_H);
+            let pad = ((FIELD_H - ui.text_style_height(&egui::TextStyle::Body)) / 2.0).floor();
+            egui::ScrollArea::vertical().id_salt("chat_edit").min_scrolled_height(FIELD_H).max_height(112.0).show(ui, |ui| {
+                let e = ui.add(
+                    egui::TextEdit::multiline(text)
+                        .frame(false)
+                        .margin(egui::Margin::symmetric(0.0, pad))
+                        .hint_text(tr!("Сообщение", "Message"))
+                        .desired_rows(1)
+                        .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
+                        .desired_width(ui.available_width()),
+                );
+                if focus {
+                    e.request_focus();
+                }
+                enter = e.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+                edit = Some(e);
+            });
+        })
+        .response
+        .rect;
+    let has_text = !text.trim().is_empty();
+    let at = egui::Rect::from_min_size(egui::pos2(field.right() - 33.0, field.bottom() - FIELD_H), egui::vec2(32.0, FIELD_H));
+    let button = ui.interact(at, ui.id().with("send"), egui::Sense::click()).on_hover_text(tr!("Отправить (Enter), новая строка - Shift+Enter", "Send (Enter), new line - Shift+Enter"));
+    let color = match (has_text, button.hovered()) {
+        (true, true) => egui::Color32::WHITE,
+        (true, false) => crate::theme::ACCENT(),
+        _ => crate::theme::DIM,
+    };
+    draw_send(ui.painter(), at, color);
+    let clicked = if has_text { button.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() } else { false };
+    let mut edit = edit.expect("input field drawn");
+    let go = has_text && (enter || clicked);
+    if go {
+        edit.request_focus();
+    }
+    edit.rect = field;
+    (edit, go)
+}
+
+/// The day of the messages below it: the date between two thin lines.
+pub fn day_line(ui: &mut egui::Ui, day: &str) {
+    ui.add_space(8.0);
+    let r = ui.vertical_centered(|ui| ui.label(egui::RichText::new(day).size(11.0).color(crate::theme::DIM))).inner.rect;
+    let full = ui.max_rect();
+    let line = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(103, 112, 123, 60));
+    ui.painter().hline(full.left() + 8.0..=r.left() - 10.0, r.center().y, line);
+    ui.painter().hline(r.right() + 10.0..=full.right() - 8.0, r.center().y, line);
+    ui.add_space(4.0);
+}
+
+/// Background of the messages.
+pub const BODY: egui::Color32 = egui::Color32::from_rgb(30, 35, 42);
+
+/// What a friend does now, with the color of it.
+fn status_of(net: &NetState, f: Option<&steam::steam_client::Friend>) -> (String, egui::Color32) {
+    let Some(f) = f else { return (String::new(), crate::theme::OFFLINE) };
+    if let Some(game) = net.friend_game(f) {
+        return (game, crate::theme::IN_GAME);
+    }
+    match f.persona_state.unwrap_or(0) {
+        0 => (tr!("не в сети", "Offline").into(), crate::theme::OFFLINE),
+        2 => (tr!("не беспокоить", "do not disturb").into(), crate::theme::ERROR),
+        3 | 4 => (tr!("отошел", "away").into(), crate::theme::ONLINE.gamma_multiply(0.8)),
+        _ => (tr!("в сети", "Online").into(), crate::theme::ONLINE),
+    }
+}
+
+/// A sticker: a rounded sheet with a turned corner.
+fn draw_sticker(p: &egui::Painter, r: egui::Rect, color: egui::Color32) {
+    let b = egui::Rect::from_center_size(r.center(), egui::vec2(14.0, 14.0));
+    let s = egui::Stroke::new(1.5_f32, color);
+    let fold = 5.5;
+    let (x, y) = (b.right(), b.bottom());
+    p.add(egui::Shape::closed_line(vec![b.left_top(), b.right_top(), egui::pos2(x, y - fold), egui::pos2(x - fold, y), b.left_bottom()], s));
+    p.add(egui::Shape::line(vec![egui::pos2(x, y - fold), egui::pos2(x - fold, y - fold), egui::pos2(x - fold, y)], s));
+}
+
+/// A person with a plus.
+fn draw_add_person(p: &egui::Painter, r: egui::Rect, color: egui::Color32) {
+    crate::theme::icon_person(p, egui::Rect::from_center_size(r.center() + egui::vec2(-3.0, 0.0), egui::vec2(14.0, 14.0)), color);
+    let c = r.center() + egui::vec2(8.0, -2.0);
+    let s = egui::Stroke::new(1.5_f32, color);
+    p.hline(c.x - 3.5..=c.x + 3.5, c.y, s);
+    p.vline(c.x, c.y - 3.5..=c.y + 3.5, s);
 }
 
 /// Magnifier icon (drawn with lines, no font).

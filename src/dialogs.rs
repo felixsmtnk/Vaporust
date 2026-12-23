@@ -306,6 +306,10 @@ impl LauncherApp {
                     self.open_profile(id, &net);
                 }
                 UiReq::Points(class) => self.open_points_class(class),
+                UiReq::GroupWith(id) => {
+                    self.net.lock().unwrap().action_msg = None;
+                    self.social_ui.group_create = Some((String::new(), std::collections::BTreeSet::from([id])));
+                }
                 UiReq::News(item) => self.open_news_item(item),
                 UiReq::HubNews(id, name) => {
                     self.open_community(id, name);

@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.13.0-alpha"><b>Download for Windows</b></a> ·
+  <a href="../../releases/tag/v0.13.1-alpha"><b>Download for Windows</b></a> ·
   <a href="#features">Features</a> ·
   <a href="#password-and-security">Security</a> ·
   <a href="#faq">FAQ</a> ·
@@ -96,7 +96,7 @@ Steam unnoticed, only for the time you play.
 ## Installation
 
 1. You need **Windows 10 or 11** and **Steam**, where you have logged in at least once with "Remember password".
-2. Download `Vaporust-0.13.0-alpha-windows-x64.zip` from the [release page](../../releases/tag/v0.13.0-alpha)
+2. Download `Vaporust-0.13.1-alpha-windows-x64.zip` from the [release page](../../releases/tag/v0.13.1-alpha)
    (`windows-x86` for 32-bit Windows).
 3. Unpack it into any folder and run `vaporust.exe`.
 4. Log in with a QR code from the Steam app or with a password. Or press "Without login": installed games are shown and

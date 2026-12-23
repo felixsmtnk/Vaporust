@@ -87,13 +87,14 @@ impl Collection {
     }
 }
 
-/// The collections in the answer of Steam.
+/// The collections in the answer of Steam. Those without a name are not collections: Steam does not show
+/// them either (early versions of Vaporust copied its notes, "NewContentRollup_...", under this prefix).
 fn collections_of(entries: &[CCloudConfigStore_Entry]) -> Vec<Collection> {
     let live = entries.iter().filter(|e| !e.is_deleted());
     live.filter_map(|e| {
         let id = e.key().strip_prefix(PREFIX)?;
         let raw: Value = serde_json::from_str(e.value()).ok().filter(Value::is_object)?;
-        Some(Collection::read(id, raw))
+        Some(Collection::read(id, raw)).filter(|c| c.is_builtin() || !c.name.trim().is_empty())
     })
     .collect()
 }
@@ -201,7 +202,7 @@ mod tests {
     #[test]
     fn unknown_things_of_steam_stay() {
         let raw = r#"{"id":"uc-1","name":"RPG","added":[10,20],"removed":[20],"new":{"x":1}}"#;
-        let mut list = collections_of(&[entry("user-collections.uc-1", raw), entry("showcases.1", "{}"), entry("user-collections.bad", "[")]);
+        let mut list = collections_of(&[entry("user-collections.uc-1", raw), entry("showcases.1", "{}"), entry("user-collections.bad", "["), entry("user-collections.NewContentRollup_730", r#"{"id":"NewContentRollup_730","name":"","added":[]}"#)]);
         assert_eq!(list.len(), 1);
         assert!(list[0].contains(10) && !list[0].contains(20));
         assert_eq!(apply(&mut list, &put("uc-1", 20, true)).unwrap(), "uc-1");
@@ -235,5 +236,23 @@ mod tests {
         let raw = r#"{"id":"uc-2","name":"Free","added":[],"removed":[],"filterSpec":{"filterGroups":[]}}"#;
         let mut list = collections_of(&[entry("user-collections.uc-2", raw)]);
         assert!(list[0].filter.is_some() && apply(&mut list, &put("uc-2", 5, true)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Live, only reading: what every collection entry of the cloud holds.
+    #[test]
+    #[ignore]
+    fn collections_live() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut c = SteamClient::new();
+            c.restore_session().await.unwrap();
+            for k in c.collections().await.unwrap() {
+                println!("{} | {:?} | +{} -{} | filter {} | {}", k.id, k.name, k.added.len(), k.removed.len(), k.filter.is_some(), k.raw.to_string().chars().take(120).collect::<String>());
+            }
+        });
     }
 }

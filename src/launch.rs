@@ -200,6 +200,7 @@ impl LauncherApp {
         if self.launching.load(Ordering::Relaxed) || self.closing.load(Ordering::Relaxed) {
             return;
         }
+        self.steam_closed_tick(true);
         // A game without Steam protection - launch directly (checkbox in "Properties").
         let family = is_family_only(&self.net.lock().unwrap(), appid);
         // Joining a friend goes through Steam even for such a game: only Steam passes the lobby on. A

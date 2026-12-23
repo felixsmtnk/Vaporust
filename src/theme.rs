@@ -151,6 +151,11 @@ pub fn semibold(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("semibold".into()))
 }
 
+/// The light font (Segoe UI Light) for large numbers and names, as on Steam's pages.
+pub fn light(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("light".into()))
+}
+
 pub fn apply(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG();
@@ -491,6 +496,13 @@ pub fn icon_pause(p: &egui::Painter, r: egui::Rect, c: Color32) {
     }
 }
 
+/// A thumb up: likes.
+pub fn icon_thumb(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let at = |x: f32, y: f32| r.min + egui::vec2(x * r.width(), y * r.height());
+    p.rect_filled(egui::Rect::from_min_max(at(0.04, 0.46), at(0.24, 0.96)), 0.0, c);
+    p.add(egui::Shape::convex_polygon(vec![at(0.32, 0.48), at(0.52, 0.04), at(0.64, 0.06), at(0.66, 0.4), at(0.98, 0.42), at(0.86, 0.94), at(0.32, 0.92)], c, egui::Stroke::NONE));
+}
+
 /// A cross: remove, stop.
 pub fn icon_cross(p: &egui::Painter, r: egui::Rect, c: Color32) {
     let s = egui::Stroke::new(1.6_f32, c);
@@ -817,10 +829,13 @@ pub fn pager(ui: &mut egui::Ui, side: egui::Align, current: u32, pages: u32) -> 
         list.push((pages.to_string(), Some(pages - 1)));
     }
     list.push((">".into(), Some(current + 1).filter(|n| *n < pages)));
-    let font = egui::FontId::proportional(13.0);
+    let font = egui::FontId::proportional(14.5);
     let cells: Vec<_> = list.into_iter().map(|(t, n)| (ui.painter().layout_no_wrap(t, font.clone(), Color32::PLACEHOLDER), n)).collect();
-    let width = |g: &std::sync::Arc<egui::Galley>| (g.size().x + 10.0).max(20.0);
-    let total: f32 = cells.iter().map(|c| width(&c.0)).sum();
+    // The arrows stand in boxes of their own, as in Steam.
+    let end = cells.len() - 1;
+    let width = |i: usize, g: &std::sync::Arc<egui::Galley>| if i == 0 || i == end { 42.0 } else { g.size().x + 7.0 };
+    let side_gap = |i: usize| if i == 0 || i + 1 == end { 12.0 } else { 0.0 };
+    let total: f32 = cells.iter().enumerate().map(|(i, c)| width(i, &c.0) + side_gap(i)).sum();
     let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
     let mut x = match side {
         egui::Align::Min => row.left(),
@@ -830,19 +845,29 @@ pub fn pager(ui: &mut egui::Ui, side: egui::Align, current: u32, pages: u32) -> 
     .max(row.left());
     let mut out = None;
     for (i, (g, n)) in cells.into_iter().enumerate() {
-        let r = egui::Rect::from_min_size(egui::pos2(x, row.top()), egui::vec2(width(&g), row.height()));
-        x = r.right();
+        let r = egui::Rect::from_min_size(egui::pos2(x, row.top()), egui::vec2(width(i, &g), row.height()));
+        x = r.right() + side_gap(i);
         let here = n == Some(current);
-        let mut c = if here { Color32::WHITE } else if n.is_some() { TEXT2 } else { DIM };
+        // The page being read is dim, the others lead somewhere.
+        let mut c = if here || n.is_none() { DIM } else { TEXT };
+        let arrow = i == 0 || i == end;
+        let mut fill = Color32::from_white_alpha(if n.is_some() { 32 } else { 10 });
         if let Some(n) = n.filter(|_| !here) {
             let resp = ui.interact(r, ui.id().with(("pager", row.top() as i32, i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.hovered() {
-                ui.painter().rect_filled(r.shrink(1.0), 2.0, BUTTON());
+                fill = Color32::from_white_alpha(60);
                 c = Color32::WHITE;
+                if !arrow {
+                    let y = r.center().y + g.size().y / 2.0;
+                    ui.painter().line_segment([egui::pos2(r.left() + 3.5, y), egui::pos2(r.right() - 3.5, y)], egui::Stroke::new(1.0_f32, c));
+                }
             }
             if resp.clicked() {
                 out = Some(n);
             }
+        }
+        if arrow {
+            ui.painter().rect_filled(egui::Rect::from_center_size(r.center(), egui::vec2(42.0, 16.0)), 3.0, fill);
         }
         ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, c);
     }
@@ -1377,6 +1402,13 @@ pub fn icon_linux(p: &egui::Painter, r: egui::Rect, c: Color32) {
     let k = r.width() / 2.0;
     p.circle_stroke(r.center(), k - 0.8, egui::Stroke::new(1.3_f32, c));
     p.circle_filled(r.center() + egui::vec2(k * 0.25, -k * 0.2), k * 0.38, c);
+}
+
+/// One line of text cut to a width, for the painter.
+pub fn fit_line(ui: &egui::Ui, text: &str, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    ui.painter().layout_job(job)
 }
 
 /// The blue main button of a dialog as a widget (for `add_enabled`).

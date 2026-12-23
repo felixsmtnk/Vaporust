@@ -234,7 +234,7 @@ pub async fn find_groups(client: &SteamClient, q: &str, page: u32) -> Result<(Ve
     if crate::util::num(&v["success"]) != 1 {
         return Err(tr!("Поиск сейчас недоступен", "Search is not available right now").into());
     }
-    Ok((parse_found_groups(v["html"].as_str().unwrap_or("")), crate::util::num(&v["search_result_count"]).max(0) as u32))
+    Ok((parse_found_groups(v["html"].as_str().unwrap_or("")), crate::util::num(&v["search_result_count"]) as u32))
 }
 
 pub fn parse_works(html: &str, tab: Tab) -> Vec<Work> {

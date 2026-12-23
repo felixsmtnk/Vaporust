@@ -183,7 +183,7 @@ pub enum Act {
 pub fn level_block(ui: &mut egui::Ui, b: &Badges) {
     theme::block(ui, |ui| {
         ui.horizontal(|ui| {
-            crate::profile_extra::level_badge_sized(ui, b.level, 46.0);
+            crate::levels::badge(ui, b.level, 46.0);
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;

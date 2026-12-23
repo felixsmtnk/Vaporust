@@ -210,6 +210,11 @@ impl LauncherApp {
     /// Desktop shortcut: launches the game through Vaporust (`vaporust.exe --run <appid>`),
     /// the icon comes from the game's exe (if found), otherwise Vaporust's.
     pub(crate) fn make_shortcut(&mut self, appid: u32, name: &str) {
+        self.make_shortcuts(appid, name, DESKTOP_LINK, true);
+    }
+
+    /// The same in the chosen places. `tell` - also when it went well.
+    pub(crate) fn make_shortcuts(&mut self, appid: u32, name: &str, places: u8, tell: bool) {
         let Ok(exe) = std::env::current_exe() else { return };
         // Icon: exe of a non-Steam game or the first exe in the Steam game folder.
         let icon = if crate::custom::is_custom(appid) {
@@ -221,7 +226,10 @@ impl LauncherApp {
         let file_name = crate::util::safe_filename(name);
         // PowerShell takes a second or more to start: not in the window's thread.
         std::thread::spawn(move || {
-            let text = match create_lnk(&exe, &format!("{RUN_ARG} {appid}"), &icon, &file_name) {
+            let args = format!("{RUN_ARG} {appid}");
+            let made = link_folders(places).iter().try_for_each(|dir| create_lnk(dir, &exe, &args, &icon, &file_name));
+            let text = match made {
+                Ok(()) if !tell => return,
                 Ok(()) => trf!("Ярлык «{file_name}» создан на рабочем столе.", "Shortcut \"{file_name}\" created on the desktop."),
                 Err(e) => {
                     crate::errlog::write(tr!("ярлык", "shortcut"), &e);
@@ -231,6 +239,33 @@ impl LauncherApp {
             // Right away (also while a game runs, when the status line is launch progress).
             crate::popup::push(crate::popup::Kind::Info, "Vaporust", text);
         });
+    }
+}
+
+/// Places for a shortcut.
+pub const DESKTOP_LINK: u8 = 1;
+pub const MENU_LINK: u8 = 2;
+
+/// The desktop and the "Steam" folder of the Start menu, where Steam puts its own ones.
+fn link_folders(places: u8) -> Vec<PathBuf> {
+    let desktop = crate::util::desktop().filter(|_| places & DESKTOP_LINK != 0);
+    let menu = crate::util::start_menu().filter(|_| places & MENU_LINK != 0).map(|m| m.join("Steam"));
+    desktop.into_iter().chain(menu).collect()
+}
+
+/// Whether a shortcut file starts this game through Vaporust. A .lnk keeps its arguments as UTF-16.
+fn is_our_link(lnk: &[u8], appid: u32) -> bool {
+    let want: Vec<u8> = format!("{RUN_ARG} {appid}").encode_utf16().flat_map(u16::to_le_bytes).collect();
+    lnk.windows(want.len()).enumerate().any(|(i, w)| w == want && !lnk.get(i + want.len()).is_some_and(|b| b.is_ascii_digit()))
+}
+
+/// The shortcuts of an uninstalled game go with it (only those made by Vaporust).
+pub fn remove_shortcuts(appid: u32, name: &str) {
+    let file = format!("{}.lnk", crate::util::safe_filename(name));
+    for p in link_folders(DESKTOP_LINK | MENU_LINK).iter().map(|d| d.join(&file)) {
+        if std::fs::metadata(&p).is_ok_and(|m| m.len() < 65536) && std::fs::read(&p).is_ok_and(|b| is_our_link(&b, appid)) {
+            let _ = std::fs::remove_file(&p);
+        }
     }
 }
 
@@ -251,19 +286,20 @@ fn first_exe(dir: &std::path::Path) -> Option<PathBuf> {
     exes.into_iter().next()
 }
 
-/// Create a .lnk on the desktop via WScript.Shell (PowerShell without a window). Paths and the name
+/// Create a .lnk in a folder via WScript.Shell (PowerShell without a window). Paths and the name
 /// are passed via environment variables - so quotes and Russian letters need no escaping.
 #[cfg(windows)]
-fn create_lnk(target: &std::path::Path, args: &str, icon: &std::path::Path, name: &str) -> Result<(), String> {
+fn create_lnk(dir: &std::path::Path, target: &std::path::Path, args: &str, icon: &std::path::Path, name: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let script = "$d=[Environment]::GetFolderPath('Desktop'); \
-                  $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d ($env:VP_NAME + '.lnk'))); \
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:VP_DIR ($env:VP_NAME + '.lnk'))); \
                   $s.TargetPath=$env:VP_TARGET; $s.Arguments=$env:VP_ARGS; \
                   if (-not $env:VP_ICON.Contains(',')) { $s.IconLocation=$env:VP_ICON + ',0' }; \
                   $s.WorkingDirectory=(Split-Path $env:VP_TARGET); $s.Save()";
     let out = crate::http::command(crate::util::system_exe("powershell.exe"))
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .env("VP_DIR", dir)
         .env("VP_NAME", name)
         .env("VP_TARGET", target)
         .env("VP_ARGS", args)
@@ -279,7 +315,7 @@ fn create_lnk(target: &std::path::Path, args: &str, icon: &std::path::Path, name
 }
 
 #[cfg(not(windows))]
-fn create_lnk(_t: &std::path::Path, _a: &str, _i: &std::path::Path, _n: &str) -> Result<(), String> {
+fn create_lnk(_d: &std::path::Path, _t: &std::path::Path, _a: &str, _i: &std::path::Path, _n: &str) -> Result<(), String> {
     Err(tr!("только Windows", "Windows only").into())
 }
 
@@ -324,4 +360,22 @@ pub(crate) fn art_grid(ui: &mut egui::Ui, art: &mut std::collections::BTreeMap<u
         });
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn shortcut_is_known_as_ours() {
+        let dir = std::env::temp_dir().join(format!("vaporust_lnk_{}", std::process::id()));
+        let exe = std::env::current_exe().unwrap();
+        create_lnk(&dir, &exe, &format!("{RUN_ARG} 48000"), &exe, "Игра").unwrap();
+        let lnk = std::fs::read(dir.join("Игра.lnk")).unwrap();
+        assert!(is_our_link(&lnk, 48000));
+        assert!(!is_our_link(&lnk, 4800), "a part of the number is another game");
+        assert!(!is_our_link(&lnk, 70));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

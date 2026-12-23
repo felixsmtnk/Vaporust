@@ -61,8 +61,13 @@ pub fn clean(s: &mut crate::net::NetState) {
         x.frame = None;
         x.animated_avatar = None;
         x.groups.clear();
+        x.group_ids.clear();
         x.showcases.clear();
         x.page.friends.clear();
+        x.page.real_name.clear();
+        x.page.place.clear();
+        x.page.flag.clear();
+        x.page.about.clear();
     }
     // Comments, the people of groups, the authors of topics: other people by name.
     s.threads.clear();

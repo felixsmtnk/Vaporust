@@ -5,7 +5,6 @@
   (family)	  (familia)
   ({} free)	  ({} libres)
   ·  {} comments	  ·  {} comentarios
- ({free} free)	 ({free} libres)
  ({} free)	 ({} libres)
  - Update	 - Actualizar
  - downloading	 - descargando
@@ -131,7 +130,6 @@ Accept invite	Aceptar invitación
 Accept the trade? The items move after confirmation in the mobile app.	¿Aceptar el intercambio? Los objetos se mueven tras confirmarlo en la app móvil.
 Accept...	Aceptar...
 Accepting or declining a trade is an experimental feature (Settings -> Account).	Aceptar o rechazar un intercambio es una función experimental (Ajustes -> Cuenta).
-Access	Acceso
 Account	Cuenta
 Account and security	Cuenta y seguridad
 Account data	Datos de la cuenta
@@ -186,7 +184,6 @@ Add up the memory of Vaporust and all Steam processes	Sumar la memoria de Vaporu
 Added to favorites.	Añadido a favoritos.
 Added to your cart!	¡Añadido a tu carrito!
 Adding: {name}	Añadiendo: {name}
-Address copied.	Dirección copiada.
 Adult	Adultos
 Adult only sexual content	Contenido sexual solo para adultos
 Afghanistan	Afganistán
@@ -199,7 +196,6 @@ Algeria	Argelia
 All	Todo
 All\n({n})	Todos\n({n})
 All Games	Todos los juegos
-All achievements of the game, comparison with a friend	Todos los logros del juego, comparación con un amigo
 All badges and cards	Todas las insignias y cromos
 All categories	Todas las categorías
 All curators ({})	Todos los mentores ({})
@@ -209,7 +205,6 @@ All games: installed or not, size, hours, collections - for Excel	Todos los jueg
 All languages	Todos los idiomas
 All news	Todas las noticias
 All news of the game	Todas las noticias del juego
-All recently played	Todo lo jugado recientemente
 All reviews:	Todas las reseñas:
 All tags	Todas las etiquetas
 All time	De siempre
@@ -337,7 +332,6 @@ Brazil	Brasil
 Bring it back - Settings, "Library" section	Recuperarlo: Ajustes, sección "Biblioteca"
 Broadcasts	Retransmisiones
 Browse	Explorar
-Browse Files	Explorar archivos
 Browse all workshops	Todos los Workshops
 Browse by category	Explorar por categoría
 Browse local files	Ver archivos locales
@@ -437,11 +431,9 @@ Choose...	Elegir...
 Chosen listing: {} (the seller gets {}, fee {})	Anuncio elegido: {} (el vendedor recibe {}, comisión {})
 Circle	Círculo
 Clear	Limpiar
-Clear All	Borrar todo
 Clear all	Quitar todo
 Clear filters	Quitar los filtros
 Clear selection	Quitar la selección
-Click to copy	Haz clic para copiar
 Click to open it in the browser	Haz clic para abrirlo en el navegador
 Click to remove	Haz clic para quitar
 Click to unsubscribe	Haz clic para cancelar la suscripción
@@ -523,7 +515,6 @@ Copy page URL	Copiar la URL de la página
 Copy text	Copiar texto
 Copy text to the clipboard	Copiar el texto al portapapeles
 Copy the diagnostics and paste them into the GitHub report. They contain no login, SteamID or keys.	Copia el diagnóstico y pégalo en el informe de GitHub. No contiene usuario, SteamID ni claves.
-Copy the profile address	Copiar la dirección del perfil
 Copy title and link	Copiar título y enlace
 Copying cancelled.	Copia cancelada.
 Copying files...	Copiando archivos...
@@ -531,7 +522,6 @@ Cosmic	Cósmico
 Cost: {} gems.	Coste: {} gemas.
 Costa Rica	Costa Rica
 Could not add the game: {}	No se pudo añadir el juego: {}
-Could not add the library folder: {e}	No se pudo añadir la carpeta de biblioteca: {e}
 Could not check for updates: {e}	No se pudo buscar actualizaciones: {e}
 Could not check the friend's region: {e}	No se pudo comprobar la región del amigo: {e}
 Could not check: {why}. Steam decides at checkout.	No se pudo comprobar: {why}. Steam decide al pagar.
@@ -632,7 +622,6 @@ Current subscribers	Suscriptores actuales
 Current version	Versión actual
 Currently In-Game	Jugando ahora
 Custom URL	URL personalizada
-Custom artwork...	Ilustraciones propias...
 Custom artwork: {name}	Ilustraciones propias: {name}
 Customer reviews for {}	Reseñas de clientes: {}
 Customization	Personalización
@@ -679,8 +668,6 @@ Deleting...	Eliminando...
 Demos	Demos
 Denmark	Dinamarca
 Description	Descripción
-Desktop shortcut	Acceso directo en el escritorio
-Desktop shortcut: launch the game through Vaporust	Acceso directo en el escritorio: iniciar el juego a través de Vaporust
 Details	Detalles
 Developer	Desarrollador
 Developer support	Soporte del desarrollador
@@ -692,7 +679,6 @@ Discounted only	Solo con descuento
 Discussion	Discusión
 Discussions	Discusiones
 Discussions and guides	Discusiones y guías
-Discussions and guides of the game	Discusiones y guías del juego
 Disk space	Espacio en disco
 Dislike	No me gusta
 Display	Mostrar
@@ -815,7 +801,6 @@ Feb	feb
 February	Febrero
 Fewest listings	Menos anuncios
 File size	Tamaño
-File, name, launch options	Archivo, nombre, opciones de inicio
 Files downloaded: {}, uploaded: {}.	Archivos descargados: {}, subidos: {}.
 Files in the cloud: {}, total {}	Archivos en la nube: {}, total {}
 Files restored: {n}.	Archivos restaurados: {n}.
@@ -839,7 +824,6 @@ Folder "{folder}" did not load: {why}	La carpeta "{folder}" no se cargó: {why}
 Folder for Steam games	Carpeta para juegos de Steam
 Folder with the files of "{name}" (inside steamapps\\common)	Carpeta con los archivos de "{name}" (dentro de steamapps\\common)
 Folder {} moved to the Recycle Bin.	Carpeta {} movida a la Papelera de reciclaje.
-Folder, shortcut, notes, support, trailer	Carpeta, acceso directo, notas, soporte, tráiler
 Follow	Seguir
 Follow the creators	Seguir a los autores
 Followed games	Juegos seguidos
@@ -883,7 +867,6 @@ Frequent violence or gore	Violencia o sangre frecuente
 Friend	Amigo
 Friend code	Código de amigo
 Friend code, SteamID64 or profile link (…/profiles/… or …/id/name)	Código de amigo, SteamID64 o enlace de perfil (…/profiles/… o …/id/nombre)
-Friend code: {code}	Código de amigo: {code}
 Friend invite	Solicitud de amistad
 Friend list	Lista de amigos
 Friend request	Solicitud de amistad
@@ -944,7 +927,6 @@ Game processes not found.	No se encontraron procesos del juego.
 Game profiles	Perfiles de juego
 Game release	Lanzamiento del juego
 Game started without Steam: {}	Juego iniciado sin Steam: {}
-Game support: the developer's website or Steam Support	Soporte del juego: el sitio web del desarrollador o el Soporte de Steam
 Game tags from the Steam store	Etiquetas del juego de la tienda de Steam
 Game updates	Actualizaciones de juegos
 Game version	Versión del juego
@@ -1089,7 +1071,6 @@ In a separate window	En una ventana aparte
 In collections	En colecciones
 In game	En el juego
 In game: {g}	En el juego: {g}
-In game: {}	En el juego: {}
 In library	En la biblioteca
 In progress	En curso
 In the Steam cloud	En la nube de Steam
@@ -1106,12 +1087,9 @@ Includes {} Steam Achievements	Incluye {} logros de Steam
 India	India
 Indonesia	Indonesia
 Indonesian	Indonesio
-Information	Información
 Informational	Informativo
 Install	Instalar
-Install "{name}"?	¿Instalar "{name}"?
 Install Game	Instalar juego
-Install game	Instalar juego
 Install new games to	Instalar los juegos nuevos en
 Install this game first.	Instala primero este juego.
 Installation	Instalación
@@ -1236,7 +1214,6 @@ Level {}	Nivel {}
 Library	Biblioteca
 Library as a table	Biblioteca como tabla
 Library as covers	Biblioteca como portadas
-Library folder added: {}	Carpeta de biblioteca añadida: {}
 Library folder not found	Carpeta de biblioteca no encontrada
 Library folders	Carpetas de biblioteca
 Library page	Página de la biblioteca
@@ -1266,7 +1243,6 @@ Loading the library...	Cargando la biblioteca...
 Loading the list...	Cargando la lista...
 Loading your effects...	Cargando tus efectos...
 Loading your emoticons and stickers...	Cargando tus emoticonos y pegatinas...
-Loading...	Cargando...
 Local area network	Red local
 Local multiplayer & party	Multijugador local y fiestas
 Locked	Bloqueado
@@ -1338,7 +1314,6 @@ Memory (Task Manager)	Memoria (Administrador de tareas)
 Memory now	Memoria ahora
 Message	Mensaje
 Message (optional)	Mensaje (opcional)
-Message, Enter - send	Mensaje, Enter: enviar
 Messages did not load: {e}	No se cargaron los mensajes: {e}
 Messages, friends in game, wishlist sales, downloaded games.	Mensajes, amigos jugando, rebajas de la lista de deseados, juegos descargados.
 Mexico	México
@@ -1350,7 +1325,6 @@ Mobile authenticator	Autenticador móvil
 Mod page	Página del mod
 Model	Modelo
 Moderator message	Mensaje del moderador
-Mods and items of the game	Mods y objetos del juego
 Mods enabled: {} of {}	Mods activados: {} de {}
 Moldova	Moldavia
 Mongolia	Mongolia
@@ -1636,7 +1610,6 @@ Open the Steam mobile app and scan the code.	Abre la app móvil de Steam y escan
 Open the backups folder	Abrir la carpeta de copias de seguridad
 Open the booster pack	Abrir el sobre de cromos
 Open the folder in Explorer	Abrir la carpeta en el Explorador
-Open the game folder in Explorer	Abrir la carpeta del juego en el Explorador
 Open the game's store page	Abrir la página del juego en la tienda
 Open the pack...	Abrir el sobre...
 Open the page of an item and press "Add to watchlist": it will be here and on the market in Steam itself.	Abre la página de un artículo y pulsa "Seguir": estará aquí y en el mercado del propio Steam.
@@ -1730,7 +1703,6 @@ Playtime history from earlier Vaporust versions found	Se encontró historial de 
 Playtime request	Petición de tiempo de juego
 Plugins	Complementos
 Plugins are small Rhai scripts: friend alerts, picking an unplayed game, wishlist sales and so on. The format is the same as in SteamInRust. A plugin runs in a sandbox: no access to files or programs, only the permissions you see below.	Los complementos son pequeños scripts de Rhai: avisos de amigos, elegir un juego sin jugar, rebajas de la lista de deseados, etc. El formato es el mismo que en SteamInRust. Un complemento funciona en un entorno aislado: sin acceso a archivos ni programas, solo con los permisos que ves abajo.
-Point to a folder with already downloaded game files (for example copied from another PC)	Indica una carpeta con los archivos del juego ya descargados (por ejemplo, copiados desde otro PC)
 Points Shop	Tienda de puntos
 Points Shop items available	Artículos en la tienda de puntos
 Points are earned for purchases on Steam: 100 for every dollar. They do not expire.	Los puntos se ganan con compras en Steam: 100 por cada dólar. No caducan.
@@ -1843,7 +1815,6 @@ Real name	Nombre real
 Really remove? The game files are not deleted	¿Seguro que quieres quitarlo? Los archivos del juego no se eliminan
 Recent	Recientes
 Recent Games	Juegos recientes
-Recent activity	Actividad reciente
 Recent announcements	Anuncios recientes
 Recent events & announcements	Eventos y anuncios recientes
 Recent first	Los recientes primero
@@ -2014,7 +1985,6 @@ Search purchases	Buscar en las compras
 Search settings	Buscar en los ajustes
 Search the Workshop	Buscar en el Workshop
 Search the conversation (Ctrl+F)	Buscar en la conversación (Ctrl+F)
-Search the conversation, Esc - close	Buscar en la conversación, Esc: cerrar
 Search the list	Buscar en la lista
 Search: {q}	Búsqueda: {q}
 Search: {}	Búsqueda: {}
@@ -2043,7 +2013,6 @@ Selling and trades, version pinning and rollback, comments, ratings, awards, gro
 Selling is unavailable: Steam did not send the price rules for your currency. Refresh the wallet ("My listings" tab) or sell on the Steam website.	La venta no está disponible: Steam no envió las reglas de precios de tu moneda. Actualiza el monedero (pestaña "Mis anuncios") o vende en el sitio web de Steam.
 Selling on the market	Venta en el mercado
 Send	Enviar
-Send (Enter)	Enviar (Enter)
 Send Message	Enviar mensaje
 Send a Trade Offer...	Enviar oferta de intercambio...
 Send an image (or drag a file into the window, or Ctrl+V; right click - the latest screenshot)	Enviar una imagen (o arrastra un archivo a la ventana, o Ctrl+V; clic derecho: la última captura)
@@ -2463,7 +2432,6 @@ The game is downloading now: press "Pause" or "Cancel" in "Downloads" first.	El 
 The game is in two libraries at once - because of this Steam may update it endlessly. Delete the extra copy (the steamapps\\common\\<game> folder and the appmanifest_<number>.acf file) while Steam is closed.	El juego está en dos bibliotecas a la vez: por eso Steam puede actualizarlo sin fin. Elimina la copia sobrante (la carpeta steamapps\\common\\<juego> y el archivo appmanifest_<número>.acf) con Steam cerrado.
 The game is not finished, and an open Steam may download it itself: close Steam first.	El juego no está terminado y un Steam abierto podría descargarlo por sí mismo: cierra primero Steam.
 The game is not installed.	El juego no está instalado.
-The game is not installed. Vaporust downloads it to the library:	El juego no está instalado. Vaporust lo descarga en la biblioteca:
 The game is running, waiting for it to exit...	El juego está en marcha, esperando a que se cierre...
 The game is running, waiting for it to exit... (steamwebhelper frozen, processes: {})	El juego está en marcha, esperando a que se cierre... (steamwebhelper congelado, procesos: {})
 The game is updated.	El juego está actualizado.
@@ -2936,13 +2904,10 @@ Your groups	Tus grupos
 Your items	Tus artículos
 Your nickname for the friend: only you see it (in Steam and in Vaporust). Empty - remove.	Tu apodo para el amigo: solo tú lo ves (en Steam y en Vaporust). Vacío: quitar.
 Your offer	Tu oferta
-Your own cover, background, logo and icon for the game	Tu propia portada, fondo, logotipo e icono para el juego
 Your own free IsThereAnyDeal key: game pages then show the Steam price history. The key stays on this PC and is sent only to isthereanydeal.com.	Tu propia clave gratuita de IsThereAnyDeal: las páginas de los juegos mostrarán el historial de precios de Steam. La clave se queda en este PC y solo se envía a isthereanydeal.com.
-Your own note for the game (only you see it)	Tu propia nota para el juego (solo tú la ves)
 Your own translation: a <code>.tsv file in this folder (sample: lang/template.tsv on GitHub). It shows in the list after a restart.	Tu propia traducción: un archivo <code>.tsv en esta carpeta (ejemplo: lang/template.tsv en GitHub). Aparece en la lista tras reiniciar.
 Your points: {}	Tus puntos: {}
 Your review	Tu reseña
-Your screenshots of this game: on the PC and in the Steam cloud	Tus capturas de este juego: en el PC y en la nube de Steam
 Your shopping cart (items: {n})	Tu carrito (artículos: {n})
 Your turn in a game	Tu turno en un juego
 Your turn in an asynchronous game	Tu turno en un juego por turnos
@@ -3086,7 +3051,6 @@ language changed.	idioma cambiado.
 last time {}	la última vez {}
 launch	iniciar
 launched	iniciado
-launches	inicios
 libraryfolders.vdf is damaged	libraryfolders.vdf está dañado
 limited account	cuenta limitada
 loading tags: {loaded} of {}	cargando etiquetas: {loaded} de {}
@@ -3178,9 +3142,7 @@ queued	en cola
 rare	raro
 recently played	jugado recientemente
 recommends	recomienda
-release	lanzamiento
 released {}	lanzado {}
-releases	lanzamientos
 request already sent	solicitud ya enviada
 request sent	solicitud enviada
 required	obligatorio
@@ -3253,8 +3215,6 @@ there is no {DLL_NAME} next to vaporust.exe	no hay {DLL_NAME} junto a vaporust.e
 this folder is already in the library list	esta carpeta ya está en la lista de bibliotecas
 this folder is also used by another game ({other}), it cannot be deleted entirely	esta carpeta también la usa otro juego ({other}), no se puede eliminar entera
 this profile	este perfil
-throw	lanzar
-throws	lanzamientos
 to	hasta
 today	hoy
 tokio, image, windows-rs and others - the full list is in the README	tokio, image, windows-rs y otros: la lista completa está en el README
@@ -3387,3 +3347,76 @@ yours	tuyo
 {}/s	{}/s
 {}: could not unpin: {e}	{}: no se pudo liberar: {e}
 {}: version unpinned.	{}: versión liberada.
+Add Friend	Añadir a amigos
+All screenshots: {}	Todas las capturas: {}
+Clear the list	Vaciar la lista
+Copied.	Copiado.
+Copy Page URL	Copiar la dirección del perfil
+Copy the friend code	Copiar el código de amigo
+Currently Offline	Desconectado
+Currently Online	En línea
+Edit Profile	Editar perfil
+Featured Games	Juegos destacados
+Franchise	Franquicia
+Game information	Información del juego
+Message...	Mensaje...
+Recent Activity	Actividad reciente
+Search the conversation	Buscar en la conversación
+Send (Enter), new line - Shift+Enter	Enviar (Enter), nueva línea - Mayús+Enter
+Start a group chat with this friend	Crear un chat de grupo con este amigo
+The emoticons and stickers you have sent will appear here.	Aquí aparecerán los emoticonos y las pegatinas que hayas enviado.
+View All Recently Played	Ver todos los jugados recientemente
+View less	Ver menos
+View more info	Ver más información
+View profile	Ver perfil
+You have blocked this user	Has bloqueado a este usuario
+balloons	globos
+confetti	confeti
+festive confetti	confeti festivo
+festive fireworks	fuegos artificiales festivos
+fireworks	fuegos artificiales
+golden confetti	confeti dorado
+launch some festive fireworks!	lanzas fuegos artificiales festivos
+launch some fireworks!	lanzas fuegos artificiales
+launches some festive fireworks!	lanza fuegos artificiales festivos
+launches some fireworks!	lanza fuegos artificiales
+release some balloons!	sueltas unos globos
+release some sky lanterns!	sueltas farolillos voladores
+releases some balloons!	suelta unos globos
+releases some sky lanterns!	suelta farolillos voladores
+sky lanterns	farolillos voladores
+snowball	bola de nieve
+start a snowfall!	haces que nieve
+starts a snowfall!	hace que nieve
+throw a snowball!	lanzas una bola de nieve
+throw some confetti!	lanzas confeti
+throw some festive confetti!	lanzas confeti festivo
+throw some golden confetti!	lanzas confeti dorado
+throws a snowball!	lanza una bola de nieve
+throws some confetti!	lanza confeti
+throws some festive confetti!	lanza confeti festivo
+throws some golden confetti!	lanza confeti dorado
+A SteamLibrary folder appears on the chosen drive, and games can be installed there.	En el disco elegido aparece una carpeta SteamLibrary, y allí se podrán instalar juegos.
+Add a drive or folder...	Añadir un disco o una carpeta...
+Asking Steam...	Preguntando a Steam...
+Choose another folder...	Elegir otra carpeta...
+Choose folder...	Elegir carpeta...
+Could not load the agreement.	No se pudo cargar el acuerdo.
+Create desktop shortcut	Crear un acceso directo en el escritorio
+Create start menu shortcut	Crear un acceso directo en el menú Inicio
+Every drive of this PC already has a place for Steam games. You can choose a separate folder, or make a new one in the window that opens.	Todos los discos de este PC ya tienen un sitio para los juegos de Steam. Puedes elegir otra carpeta o crear una nueva en la ventana que se abre.
+Folder for games	Carpeta para juegos
+Install to:	Instalar en:
+License agreement	Acuerdo de licencia
+Local drive	Disco local
+Manage storage	Administrar almacenamiento
+New folder for games	Nueva carpeta para juegos
+Removable drive	Disco extraíble
+The chosen drive has not enough space or is not connected. Choose another one.	El disco elegido no tiene espacio suficiente o no está conectado. Elige otro.
+To install "{}", you have to accept the agreement.	Para instalar "{}" hay que aceptar el acuerdo.
+agreement	acuerdo
+drive not connected	disco no conectado
+library folder	carpeta de la biblioteca
+not enough space: {}	poco espacio: {}
+the folder did not appear in the library list	la carpeta no apareció en la lista de bibliotecas
+{} free of {}	{} libres de {}

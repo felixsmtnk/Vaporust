@@ -47,7 +47,7 @@ mod workshop;
 
 pub use account::GuardDetails;
 pub use achievements::GameAchievement;
-pub use appinfo::{AppInfo, Branch, Depot, LaunchOptionInfo};
+pub use appinfo::{AppInfo, Branch, Depot, Eula, LaunchOptionInfo};
 pub use cdn::set_download_limit_now;
 pub use chat::{ChatItems, HistoryMessage, RawChatEvent, RawChatKind, SentChatMessage};
 pub use client::SteamGuardReq;

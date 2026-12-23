@@ -72,8 +72,26 @@ pub fn scan_local(steam_dir: &Path) -> Vec<LocalShot> {
     let Ok(apps) = std::fs::read_dir(&remote) else { return out };
     for app in apps.flatten() {
         let Some(appid) = app.file_name().to_str().and_then(|s| s.parse::<u64>().ok()) else { continue };
-        let dir = app.path().join("screenshots");
-        let Ok(files) = std::fs::read_dir(&dir) else { continue };
+        scan_folder(&app.path(), appid, &mut out);
+    }
+    out.sort_by(|a, b| b.time.cmp(&a.time));
+    out
+}
+
+/// Screenshots of one game on this PC, newest first.
+pub fn scan_game(steam_dir: &Path, appid: u32) -> Vec<LocalShot> {
+    let mut out = Vec::new();
+    if let Some(u) = user_dir(steam_dir) {
+        scan_folder(&u.join("760").join("remote").join(appid.to_string()), appid.into(), &mut out);
+    }
+    out.extend(scan_downloads().into_iter().filter(|s| s.appid == u64::from(appid)));
+    out.sort_by(|a, b| b.time.cmp(&a.time));
+    out
+}
+
+fn scan_folder(app: &Path, appid: u64, out: &mut Vec<LocalShot>) {
+    let dir = app.join("screenshots");
+    if let Ok(files) = std::fs::read_dir(&dir) {
         for f in files.flatten() {
             let path = f.path();
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
@@ -91,8 +109,6 @@ pub fn scan_local(steam_dir: &Path) -> Vec<LocalShot> {
             out.push(LocalShot { appid, path, thumb, time, game: None });
         }
     }
-    out.sort_by(|a, b| b.time.cmp(&a.time));
-    out
 }
 
 /// Thumbnails of downloaded screenshots (in the Vaporust data folder, not in "Pictures").
@@ -132,7 +148,7 @@ pub fn scan_downloads() -> Vec<LocalShot> {
     out
 }
 
-fn file_uri(p: &Path) -> String {
+pub(crate) fn file_uri(p: &Path) -> String {
     format!("file://{}", p.display())
 }
 

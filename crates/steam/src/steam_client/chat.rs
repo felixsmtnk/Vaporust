@@ -126,6 +126,15 @@ impl SteamClient {
         Ok((messages.filter(new).collect(), more))
     }
 
+    /// "... is typing" for the friend.
+    pub async fn send_typing(&self, friend: u64) -> Result<()> {
+        let mut request = CFriendMessages_SendMessage_Request::new();
+        request.set_steamid(friend);
+        request.set_chat_entry_type(2);
+        self.require_connection()?.service_method(request).await?;
+        Ok(())
+    }
+
     pub async fn send_chat_message(&self, friend: u64, message: String) -> Result<SentChatMessage> {
         let mut request = CFriendMessages_SendMessage_Request::new();
         request.set_steamid(friend);

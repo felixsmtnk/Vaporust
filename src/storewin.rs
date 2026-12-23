@@ -409,7 +409,7 @@ impl LauncherApp {
             self.start(id, &ctx);
         }
         if let Some((id, name)) = acts.install {
-            self.enqueue(id, name, net);
+            self.ask_install(id, name);
         }
     }
 }
@@ -679,6 +679,8 @@ pub enum UiReq {
     Shared(u64, Option<crate::route::Shared>),
     /// A person's profile.
     Person(u64),
+    /// A new group chat with this friend in it.
+    GroupWith(u64),
     /// A news item to read.
     News(crate::newsfeed::FeedItem),
     /// The news section of a game hub.

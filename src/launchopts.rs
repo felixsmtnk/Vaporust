@@ -19,6 +19,11 @@ pub fn set_account(steam_id: u64) {
     ACCOUNT.store(steam_id, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The account signed in to Vaporust; 0 - none.
+pub fn account() -> u64 {
+    ACCOUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The current user's localconfig.vdf. With several Steam accounts on the PC - the folder of the
 /// account signed in to Vaporust (userdata/<account number>); otherwise (no login, no such folder)
 /// the most recently modified one (Steam rewrites it every time the logged-in account exits).
@@ -162,6 +167,33 @@ pub fn write(localconfig: &Path, appid: u32, value: &str) -> Result<(), String> 
     write_key(localconfig, &app_path(&appid.to_string()), "LaunchOptions", value.trim())
 }
 
+/// The licence agreements of a game accepted in Steam: their ids and versions.
+pub fn accepted_eulas(localconfig: &Path, appid: u32) -> std::collections::BTreeMap<String, u64> {
+    let Ok(text) = load(localconfig) else { return Default::default() };
+    let id = appid.to_string();
+    let mut path: Vec<String> = Vec::new();
+    let mut last = String::new();
+    let mut out = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        match line.trim() {
+            "{" => path.push(std::mem::take(&mut last)),
+            "}" => {
+                path.pop();
+            }
+            t => match crate::local::kv_pub(t) {
+                Some((k, v)) if k.contains("eula") && path.len() == 6 && path[5] == id && path.iter().zip(APPS_PATH).all(|(a, b)| a.eq_ignore_ascii_case(b)) => {
+                    if let Ok(v) = v.parse() {
+                        out.insert(k, v);
+                    }
+                }
+                Some(_) => {}
+                None => last = t.trim_matches('"').to_string(),
+            },
+        }
+    }
+    out
+}
+
 /// The block of a game.
 pub fn app_path(appid: &str) -> Vec<&str> {
     APPS_PATH.iter().copied().chain([appid]).collect()
@@ -233,6 +265,20 @@ mod tests {
         let p = std::env::temp_dir().join(format!("vaporust_test_{name}_{}.vdf", std::process::id()));
         fs::write(&p, SAMPLE).unwrap();
         p
+    }
+
+    #[test]
+    fn agreements() {
+        let p = tmp_file("eula");
+        assert!(accepted_eulas(&p, 70).is_empty());
+        write_key(&p, &app_path("70"), "70_eula_0", "3").unwrap();
+        // A game Steam has not seen yet: its block is made.
+        write_key(&p, &app_path("48000"), "48000_eula_1", "0").unwrap();
+        assert_eq!(accepted_eulas(&p, 70).get("70_eula_0"), Some(&3));
+        assert_eq!(accepted_eulas(&p, 48000).get("48000_eula_1"), Some(&0));
+        assert!(accepted_eulas(&p, 80).is_empty());
+        assert_eq!(read(&p, 70).unwrap(), "-gl");
+        fs::remove_file(&p).unwrap();
     }
 
     #[test]

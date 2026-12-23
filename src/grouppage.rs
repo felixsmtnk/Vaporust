@@ -384,12 +384,12 @@ impl LauncherApp {
 
     /// Avatar, "STEAM GROUP", the name with the tag, the motto, join or leave.
     fn group_head(&mut self, ui: &mut egui::Ui, net: &NetState, g: &GroupInfo, url: &str, act: &mut Option<Act>) {
-        // Am I a member: from the group list of my profile.
+        // Am I a member: Steam names only the first groups of a profile, the rest come as numbers.
         let member = net
             .my_id
             .and_then(|me| net.profile_extra.get(&me))
             .and_then(|x| x.as_ref().ok())
-            .map(|x| x.groups.iter().any(|m| base(&m.url).eq_ignore_ascii_case(url)));
+            .map(|x| (g.id64 != 0 && x.group_ids.contains(&g.id64)) || x.groups.iter().any(|m| base(&m.url).eq_ignore_ascii_case(url)));
         ui.add_space(12.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;

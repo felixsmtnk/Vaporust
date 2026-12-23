@@ -61,7 +61,7 @@ impl LauncherApp {
             .iter()
             .find(|g| g.appid == appid)
             .and_then(|g| g.dir.parent()?.parent()?.parent().map(|p| p.to_path_buf()))
-            .or_else(|| self.libraries.get(self.lib_idx).cloned());
+            .or_else(|| self.library_for(appid));
         let Some(library) = library else {
             self.install_note = tr!("Не найдена папка библиотеки Steam.", "Steam library folder not found.").into();
             return false;
@@ -125,6 +125,13 @@ impl LauncherApp {
         if changed {
             self.rescan();
         }
+    }
+
+    /// Where a new game goes: the library chosen for it, otherwise the usual one. A library that is gone
+    /// (a drive taken out) does not count.
+    pub(crate) fn library_for(&self, appid: u32) -> Option<std::path::PathBuf> {
+        let chosen = self.settings.install_to.get(&appid).and_then(|to| self.libraries.iter().find(|l| l.to_string_lossy() == to.as_str()));
+        chosen.or(self.libraries.get(self.lib_idx)).cloned()
     }
 
     /// Put a game into the install queue (or start right away if nothing is downloading).
@@ -200,6 +207,8 @@ impl LauncherApp {
                 self.resume_tries = 0;
                 // The language choice was for this install only.
                 self.settings.install_lang.remove(&cur.appid);
+                self.settings.install_to.remove(&cur.appid);
+                let links = self.settings.install_links.remove(&cur.appid);
                 // The record is dropped only when the move succeeded: otherwise the game stays known
                 // (shown as unfinished, can be continued or deleted).
                 if let Some(real) = self.settings.staged.get(&cur.appid).cloned() {
@@ -216,6 +225,11 @@ impl LauncherApp {
                             popup::push(popup::Kind::Info, tr!("Загрузка", "Download"), trf!("«{}» скачана, но не перенесена в библиотеку: {e}", "\"{}\" is downloaded but not moved to the library: {e}", cur.name));
                         }
                     }
+                }
+                // Now that the game is on the disk: the shortcut takes its icon.
+                if let Some(links) = links {
+                    self.rescan();
+                    self.make_shortcuts(cur.appid, &cur.name, links, false);
                 }
             }
             _ => {}

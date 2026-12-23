@@ -112,13 +112,19 @@ fn sample(net: &NetState) {
 }
 
 /// Section header, as in Steam: a title with a gray count, a line, and something at its end.
-fn section(ui: &mut egui::Ui, title: &str, count: usize, add: impl FnOnce(&mut egui::Ui)) {
+/// `link` - a small action beside the title; returns whether it was clicked.
+fn section(ui: &mut egui::Ui, title: &str, count: usize, link: Option<&str>, add: impl FnOnce(&mut egui::Ui)) -> bool {
+    let mut clicked = false;
     ui.add_space(14.0);
     ui.horizontal(|ui| {
         ui.set_min_height(30.0);
         ui.add_space(16.0);
         ui.label(egui::RichText::new(title).font(theme::semibold(17.0)).color(egui::Color32::WHITE));
         ui.label(egui::RichText::new(format!("({count})")).font(theme::semibold(14.0)).color(theme::WEAK));
+        if let Some(text) = link {
+            ui.add_space(6.0);
+            clicked = theme::text_link(ui, text).clicked();
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(16.0);
             add(ui);
@@ -129,6 +135,7 @@ fn section(ui: &mut egui::Ui, title: &str, count: usize, add: impl FnOnce(&mut e
         });
     });
     ui.add_space(4.0);
+    clicked
 }
 
 /// Progress bar of the page: thin, on a gray track.
@@ -465,7 +472,7 @@ impl LauncherApp {
         let library = cur
             .as_ref()
             .and_then(|c| self.games.iter().find(|g| g.appid == c.appid).and_then(|g| g.dir.parent()?.parent()?.parent().map(|p| p.to_path_buf())))
-            .or_else(|| self.libraries.get(self.lib_idx).cloned());
+            .or_else(|| self.library_for(cur.as_ref().map_or(0, |c| c.appid)));
         let free = library.as_deref().and_then(local::free_space);
         let top_id = cur.as_ref().map(|c| c.appid);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -505,7 +512,7 @@ impl LauncherApp {
 
             // Up next: the queue (without the game that stands on top).
             let next: Vec<(usize, &settings::QueueItem)> = queue.iter().enumerate().filter(|(_, q)| Some(q.appid) != top_id).collect();
-            section(ui, tr!("Далее", "Up Next"), next.len(), |ui| {
+            section(ui, tr!("Далее", "Up Next"), next.len(), None, |ui| {
                 if !queue.is_empty() {
                     let (label, hint) = if queue_paused {
                         (tr!("Продолжить очередь", "Resume queue"), tr!("Снова качать игры из очереди по порядку.", "Download the queued games in order again."))
@@ -557,7 +564,7 @@ impl LauncherApp {
             let partials: Vec<&local::Game> =
                 self.games.iter().filter(|g| !g.ready && Some(g.appid) != top_id && !queue.iter().any(|q| q.appid == g.appid)).collect();
             if !partials.is_empty() {
-                section(ui, tr!("Не докачаны", "Not finished"), partials.len(), |_| {});
+                section(ui, tr!("Не докачаны", "Not finished"), partials.len(), None, |_| {});
                 for g in partials {
                     row(
                         ui,
@@ -593,11 +600,10 @@ impl LauncherApp {
             // Completed during this session.
             let done = DONE.lock().unwrap().1.clone();
             if !done.is_empty() {
-                section(ui, tr!("Завершено", "Completed"), done.len(), |ui| {
-                    if ui.add(egui::Button::new(tr!("Очистить", "Clear All")).min_size(egui::vec2(DONE_W, 28.0))).clicked() {
-                        acts.push(Act::ClearDone);
-                    }
-                });
+                // "Clear" stands by the title, far from the "Play" buttons at the right.
+                if section(ui, tr!("Завершено", "Completed"), done.len(), Some(tr!("Очистить список", "Clear the list")), |_| {}) {
+                    acts.push(Act::ClearDone);
+                }
                 let installed: std::collections::HashSet<u32> = self.games.iter().filter(|g| g.ready).map(|g| g.appid).collect();
                 let today = chrono::Local::now().date_naive();
                 for d in &done {
@@ -771,8 +777,6 @@ pub fn partial_size(g: &local::Game) -> u64 {
     c[i].1
 }
 
-/// Width of the last button of a row in "Completed" and of "Clear all" above it.
-const DONE_W: f32 = 128.0;
 
 /// A line of the page.
 struct Row<'a> {

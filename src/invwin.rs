@@ -309,11 +309,8 @@ impl LauncherApp {
         drop(st);
         let mut s = shared.lock().unwrap();
         for c in cmds {
-            match &c {
-                InvCmd::Items { appid, ctx } => {
-                    s.loading.insert((*appid, *ctx));
-                }
-                _ => {}
+            if let InvCmd::Items { appid, ctx } = &c {
+                s.loading.insert((*appid, *ctx));
             }
             let _ = self.tx.send(Cmd::Inv(c));
         }

@@ -185,10 +185,10 @@ mod tests {
 
     #[test]
     fn profile_xml_and_comments() {
-        // Steam gives details (name, URL) only for the first groups, the rest - as bare ids.
-        let xml = page("profile.xml");
-        let groups = crate::profile_extra::parse_groups(&xml);
-        assert!(groups.len() >= 3 && groups.len() == xml.matches("<groupName>").count(), "groups: {}", groups.len());
+        // All groups are in the XML by number, the page names the first three.
+        assert!(crate::profile_extra::parse_group_ids(&page("profile.xml")).len() > 3);
+        let groups = crate::profile_extra::parse_groups(&page("profile.html"));
+        assert_eq!(groups.len(), 3);
         assert!(groups.iter().all(|g| !g.name.is_empty() && g.url.starts_with("https://")));
         let j = json("profile_comments.json");
         let comments = crate::comments::parse_comments(j["comments_html"].as_str().unwrap());

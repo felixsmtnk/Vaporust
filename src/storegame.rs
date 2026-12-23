@@ -21,12 +21,8 @@ fn day(d: &str) -> String {
 fn end_day(unix: u64) -> String {
     use chrono::{Datelike, Local, TimeZone};
     let Some(t) = Local.timestamp_opt(unix as i64, 0).single() else { return String::new() };
-    let names = tr!(
-        "января февраля марта апреля мая июня июля августа сентября октября ноября декабря",
-        "January February March April May June July August September October November December"
-    );
-    let month = names.split(' ').nth(t.month0() as usize).unwrap_or("");
     let day = t.day();
+    let month = crate::month_of(t.month0() as usize);
     trf!("{day} {month}", "{day} {month}")
 }
 

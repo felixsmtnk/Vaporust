@@ -1602,9 +1602,9 @@ pub async fn fetch_chart(kind: u8, cc: &str) -> Result<Vec<(u32, String)>, Strin
         let mut out = Vec::new();
         for start in [0, 100, 200] {
             for (id, date) in topsellers_with_dates(cc, start).await? {
-                if date.is_some_and(|d| d >= since) && !out.iter().any(|(a, _)| *a == id) {
+                if let Some(date) = date.filter(|d| *d >= since && !out.iter().any(|(a, _)| *a == id)) {
                     use chrono::TimeZone;
-                    let when = chrono::Utc.timestamp_opt(date.unwrap(), 0).single().map(|t| t.format("%d.%m.%Y").to_string());
+                    let when = chrono::Utc.timestamp_opt(date, 0).single().map(|t| t.format("%d.%m.%Y").to_string());
                     out.push((id, trf!("вышла {}", "released {}", when.unwrap_or_default())));
                 }
             }

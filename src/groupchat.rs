@@ -16,6 +16,8 @@ pub struct GroupsUi {
     /// "Leave the group?" waiting for an answer: (group, name).
     pub leave: Option<(u64, String)>,
     pub draft: String,
+    /// The message sent last: it comes back into the field if Steam did not take it.
+    pub sent: Option<String>,
     pub polled: Option<Instant>,
     /// Whose names were already requested.
     pub asked_names: std::collections::HashSet<u64>,
@@ -48,7 +50,7 @@ impl LauncherApp {
         if self.groups_ui.asked_names.insert(id) {
             let _ = self.tx.send(Cmd::Social(crate::social::SocialCmd::Profile(id)));
         }
-        format!("{account}")
+        crate::social::unknown_name()
     }
 
     pub(crate) fn groups_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
@@ -199,21 +201,14 @@ impl LauncherApp {
         }
         let mut send = None;
         egui::TopBottomPanel::bottom("group_input").frame(egui::Frame::none().fill(crate::theme::TOP()).inner_margin(egui::Margin::same(8.0))).show_inside(ui, |ui| {
-            egui::Frame::none().fill(crate::theme::CARD()).rounding(3.0).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                let edit = ui.add(
-                    egui::TextEdit::singleline(&mut self.groups_ui.draft)
-                        .hint_text(tr!("Сообщение, Enter - отправить", "Message, Enter - send"))
-                        .frame(false)
-                        .desired_width(ui.available_width() - 90.0),
-                );
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (enter || ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::theme::accent_button(ui, tr!("Отправить", "Send"))).inner.clicked()) && !self.groups_ui.draft.trim().is_empty() {
-                    send = Some(self.groups_ui.draft.trim().to_string());
-                    edit.request_focus();
-                }
-                });
-            });
+            // A message that was not sent comes back into the field.
+            if net.group_error.is_some() && self.groups_ui.draft.is_empty() {
+                self.groups_ui.draft = self.groups_ui.sent.take().unwrap_or_default();
+            }
+            let w = ui.available_width();
+            if crate::chatwin::input_field(ui, &mut self.groups_ui.draft, w, false).1 {
+                send = Some(self.groups_ui.draft.trim().to_string());
+            }
             if let Some(e) = &net.group_error {
                 ui.colored_label(crate::theme::ERROR, e);
             }
@@ -222,7 +217,15 @@ impl LauncherApp {
         let names: Vec<String> = msgs.iter().map(|m| self.group_sender(m.sender, net)).collect();
         let targets: std::collections::HashMap<u32, String> =
             msgs.iter().filter_map(|m| m.event.as_ref()).map(|e| e.account).filter(|a| *a != 0).map(|a| (a, self.group_sender(a, net))).collect();
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        // Pictures of the senders: from the friend list or from their profiles.
+        let face = |id: u64| -> String {
+            let hash = net.roster.read().unwrap().get(&id).and_then(|f| f.avatar_hash.clone());
+            match hash {
+                Some(h) => format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"),
+                None => net.profiles.get(&id).and_then(|p| p.as_ref().ok()).and_then(|p| p.avatar_url.clone()).unwrap_or_default(),
+            }
+        };
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(crate::chatwin::BODY).inner_margin(egui::Margin::symmetric(10.0, 4.0))).show_inside(ui, |ui| {
             if !net.group_messages.contains_key(&(gid, cid)) {
                 crate::spin::spinner(ui);
             } else if msgs.is_empty() {
@@ -230,35 +233,64 @@ impl LauncherApp {
                 ui.vertical_centered(|ui| ui.weak(tr!("В этом канале пока нет сообщений. Напишите первым.", "No messages in this channel yet. Write first.")));
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+                let mut last_day = String::new();
+                let mut last: Option<(u32, u32)> = None;
                 for (m, name) in msgs.iter().zip(&names) {
                     if m.deleted {
                         continue;
                     }
+                    let day = crate::fmt_day_long(m.time as u64);
+                    if day != last_day {
+                        crate::chatwin::day_line(ui, &day);
+                        last_day = day;
+                        last = None;
+                    }
                     // A Steam line about the group ("joined the chat"), not a message of a person.
                     if let Some(line) = event_line(m, name, &targets) {
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(format!("{line}  {}", crate::fmt_day(m.time as u64))).size(12.0).color(crate::theme::DIM));
+                        last = None;
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(format!("{line}  {}", crate::fmt_time(m.time as u64))).size(12.0).color(crate::theme::DIM));
                         continue;
                     }
                     if m.text.is_empty() {
                         continue;
                     }
-                    // The same pieces as in a friend chat: images, stickers, spoilers, links.
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(name).size(13.5).color(crate::theme::ONLINE));
-                        ui.label(egui::RichText::new(crate::fmt_day(m.time as u64)).size(11.0).color(crate::theme::DIM));
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        for seg in crate::chatfmt::parse(&m.text) {
-                            crate::draw_seg(ui, seg, &mut self.groups_ui.anims, name);
+                    // The same look and pieces as in a friend chat: a block per sender, images, stickers, links.
+                    let first = last.is_none_or(|(who, t)| who != m.sender || m.time.saturating_sub(t) > 300);
+                    last = Some((m.sender, m.time));
+                    if first {
+                        ui.add_space(4.0);
+                    }
+                    ui.horizontal_top(|ui| {
+                        let (ar, _) = ui.allocate_exact_size(egui::vec2(32.0, if first { 32.0 } else { 1.0 }), egui::Sense::hover());
+                        if first {
+                            let id = crate::social::STEAMID64_BASE + u64::from(m.sender);
+                            crate::looks::person(ui, ar, id, &face(id));
                         }
+                        ui.vertical(|ui| {
+                            if first {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(crate::richtext::fix(ui, name)).font(crate::theme::semibold(13.0)).color(crate::theme::ONLINE));
+                                    ui.label(egui::RichText::new(crate::fmt_time(m.time as u64)).size(10.5).color(crate::theme::DIM));
+                                });
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                let segs = crate::chatfmt::parse(&m.text);
+                                let emote = crate::chatfmt::emote_size(&segs);
+                                for seg in segs {
+                                    crate::draw_seg(ui, seg, &mut self.groups_ui.anims, name, emote);
+                                }
+                            });
+                        });
                     });
                 }
             });
         });
         if let Some(t) = send {
             self.groups_ui.draft.clear();
+            self.groups_ui.sent = Some(t.clone());
+            self.net.lock().unwrap().group_error = None;
+            let t = crate::emoticons_to_bbcode(&t, net);
             self.groups_ui.polled = Some(Instant::now());
             let _ = self.tx.send(Cmd::GroupSend { group: gid, chat: cid, text: t });
         }
