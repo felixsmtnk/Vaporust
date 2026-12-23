@@ -5,7 +5,7 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
-## 🔧 Ready, comes in the next version
+## ✅ 0.12.0-alpha: every page as in Steam, community hub, profiles
 
 **A new look: every page, menu and button as in Steam, but compact**
 - Store: a front page with a carousel and shelves, the "Browse", "Recommendations" and "Categories" menus, a

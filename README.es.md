@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.11.0-alpha"><b>Descargar para Windows</b></a> ·
+  <a href="../../releases/tag/v0.12.0-alpha"><b>Descargar para Windows</b></a> ·
   <a href="#contraseña-y-seguridad">Contraseña y seguridad</a> ·
   <a href="#funciones">Funciones</a> ·
   <a href="#preguntas-frecuentes">Preguntas frecuentes</a> ·
@@ -127,7 +127,7 @@ El nombre viene de *vapor* + *Rust*.
 
 1. Necesitas **Windows 10 u 11** y **Steam** instalado, en el que hayas iniciado sesión al menos una
    vez con "Recordar contraseña" marcado.
-2. Descarga `Vaporust-0.11.0-alpha-windows-x64.zip` de la página del [último lanzamiento](../../releases/tag/v0.11.0-alpha)
+2. Descarga `Vaporust-0.12.0-alpha-windows-x64.zip` de la página del [último lanzamiento](../../releases/tag/v0.12.0-alpha)
    (para Windows de 32 bits, `windows-x86`).
 3. Descomprímelo en cualquier carpeta y ejecuta `vaporust.exe`. No hace falta instalarlo.
 4. Inicia sesión en tu cuenta de Steam: contraseña y código de Steam Guard, o un código QR desde la
