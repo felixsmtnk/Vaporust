@@ -123,7 +123,7 @@ where
     F: FnOnce(Arc<AtomicBool>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
 {
-    if let Some(busy) = st.lock().unwrap().install.as_ref().filter(|i| i.active()).map(|i| i.name.clone()) {
+    if let Some(busy) = st.locked().install.as_ref().filter(|i| i.active()).map(|i| i.name.clone()) {
         // One file operation at a time: said instead of silently dropping the request.
         crate::popup::push(
             crate::popup::Kind::Info,
@@ -176,10 +176,9 @@ pub(crate) fn load_props(client: &SteamClient, appid: u32, st: &Shared, ctx: &eg
         spawn_session(async move {
             let info = c.app_info(appid).await.map_err(es);
             let languages = info.as_ref().map(|i| i.languages()).map_err(Clone::clone);
-            // Steam does not show private (password) branches anyway until they are unlocked.
             let branches = info.as_ref().map_err(Clone::clone).map(|i| {
                 let mut all: Vec<_> =
-                    i.branches().into_iter().filter(|b| !b.private).map(|b| (b.name, Some(b.description).filter(|d| !d.is_empty()))).collect();
+                    i.branches().into_iter().filter(|b| !b.private || steam::steam_client::beta_is_open(appid, &b.name)).map(|b| (b.name, Some(b.description).filter(|d| !d.is_empty()))).collect();
                 if !all.iter().any(|b| b.0 == "public") {
                     all.push(("public".into(), None));
                 }

@@ -1,6 +1,7 @@
 //! "Recent players" (as in Steam: Friends -> Recent players): who you played with recently
 //! in online games. Source - the page steamcommunity.com/profiles/<me>/friends/coplay.
 
+use crate::util::Shared as _;
 use steam::steam_client::SteamClient;
 
 /// A game and the people you played it with.
@@ -101,7 +102,7 @@ impl crate::LauncherApp {
         ui.horizontal(|ui| {
             ui.weak(tr!("Люди, с которыми вы недавно играли в сетевых играх (не все игры сообщают об этом Steam).", "People you recently played online games with (not all games report this to Steam)."));
             if crate::theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
-                self.net.lock().unwrap().coplay = None;
+                self.net.locked().coplay = None;
                 let _ = self.tx.send(crate::net::Cmd::Coplay);
             }
         });
@@ -122,7 +123,7 @@ impl crate::LauncherApp {
             return;
         }
         let friends: std::collections::HashSet<u64> =
-            net.roster.read().unwrap().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).map(|f| f.steam_id).collect();
+            net.roster.reading().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).map(|f| f.steam_id).collect();
         let mut profile = None;
         let mut add = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {

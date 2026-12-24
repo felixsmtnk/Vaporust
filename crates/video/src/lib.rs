@@ -1,4 +1,4 @@
-//! Plays a trailer or a moving background: HLS (as Steam gives its trailers) or one MP4 file. Windows
+//! Plays a trailer, a live broadcast or a moving background: HLS (as Steam gives them) or one MP4 file. Windows
 //! itself decodes the pictures and the sound; the program gets the current picture as a texture and
 //! draws the buttons. Nothing is started and nothing is installed.
 //!
@@ -26,6 +26,8 @@ pub type Fetch = Arc<dyn Fn(&str, usize, &dyn Fn() -> bool) -> Result<Vec<u8>, S
 pub enum Source {
     /// A list of qualities or of pieces.
     Hls(String),
+    /// The same, but new pieces keep coming: playing starts near the end and stays there.
+    Live(String),
     Mp4(String),
 }
 
@@ -99,6 +101,14 @@ struct St {
     /// Times the pictures ran out in this quality.
     stalls: u32,
 
+    live: bool,
+    /// The lists of a live stream that are asked for again and again: of the pictures and of the sound.
+    lists: (String, Option<String>),
+    lists_at: Instant,
+    /// Lists in a row without a new piece; downloads in a row that failed.
+    same: u32,
+    errors: u32,
+
     /// Grows with every seek and change of quality: the decoders start again at `from`.
     epoch: u64,
     from: f64,
@@ -141,6 +151,11 @@ impl St {
             busy: HashSet::new(),
             failed: HashMap::new(),
             stalls: 0,
+            live: matches!(source, Source::Live(_)),
+            lists: Default::default(),
+            lists_at: now,
+            same: 0,
+            errors: 0,
             epoch: 0,
             from: 0.0,
             frames: VecDeque::new(),
@@ -245,6 +260,19 @@ impl Shared {
             }
             st = self.wait(st, 5_000);
         }
+    }
+    /// The number and the address of the piece of pictures after `last`. None - the end, or not needed
+    /// any more. In a live stream waits for the next one.
+    fn next_piece(&self, epoch: u64, last: Option<u64>, from: f64) -> Option<(u64, String)> {
+        self.until(|st| {
+            let plan = st.video.as_ref().filter(|_| st.epoch == epoch);
+            match plan.map(|p| (p.next(last, from), p.live)) {
+                Some((Some(p), _)) => Some(Some((p.seq, p.url.clone()))),
+                Some((None, true)) => None,
+                _ => Some(None),
+            }
+        })
+        .flatten()
     }
     /// The bytes of a piece for the pictures. None - not needed any more.
     fn data(&self, url: &str, epoch: u64) -> Option<Arc<Vec<u8>>> {
@@ -490,5 +518,38 @@ impl Drop for Player {
     fn drop(&mut self) {
         self.sh.lock().stop = true;
         self.sh.changed();
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// VAPORUST_STREAM=<address of a live list> cargo test live_stream_plays -- --ignored: 40 seconds of a
+    /// broadcast without a window; the pictures come at an even pace and the clock goes on.
+    #[test]
+    #[ignore]
+    fn live_stream_plays() {
+        let Ok(url) = std::env::var("VAPORUST_STREAM") else { return };
+        let fetch: Fetch = Arc::new(|url, _, _| {
+            let out = std::process::Command::new("curl").args(["-sf", "--compressed", "-m", "20", url]).output().map_err(|e| e.to_string())?;
+            if out.status.success() { Ok(out.stdout) } else { Err(format!("curl {}", out.status)) }
+        });
+        let ctx = egui::Context::default();
+        let o = Options { autoplay: true, sound: true, muted: true, volume: 0.0, looping: false, width: 1280 };
+        let mut p = Player::new(&ctx, fetch, Source::Live(url), &o);
+        let (mut pictures, mut last, started) = (0, 0.0, Instant::now());
+        while started.elapsed().as_secs() < 40 {
+            p.poll(&ctx);
+            if p.at != last && p.texture().is_some() {
+                pictures += 1;
+                last = p.at;
+            }
+            if pictures % 200 == 1 || started.elapsed().as_millis() % 5000 < 6 {
+                println!("{:5.1} s: {:?} at {:.1}, epoch {:?}, quality {:?}, error {:?}, silent {:?}", started.elapsed().as_secs_f32(), p.status(), p.position(), p.shown, p.quality(), p.error(), p.silent());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(p.error().is_none() && p.texture().is_some());
     }
 }

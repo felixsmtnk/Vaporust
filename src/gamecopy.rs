@@ -21,9 +21,7 @@ pub struct Copy {
     installdir: String,
 }
 
-fn plain_dir(d: &str) -> bool {
-    !d.is_empty() && !d.contains("..") && !d.contains(['\\', '/', ':'])
-}
+use steam::core::paths::is_safe_dir_name as plain_dir;
 
 /// The copy in this folder, if there is one.
 pub fn find(dir: &Path) -> Option<Copy> {

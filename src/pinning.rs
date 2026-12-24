@@ -7,6 +7,7 @@
 //! downloads nothing. This is repeated before every launch (in case an update came out).
 //! Unpinning restores the real versions, and Steam updates the game as usual.
 
+use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
 use crate::{local, LauncherApp};
 use eframe::egui;
@@ -39,7 +40,7 @@ impl LauncherApp {
         } else {
             tr!("Не удалось подготовить закрепленную версию.", "Could not prepare the pinned version.")
         };
-        *self.launch_status.lock().unwrap() = msg.into();
+        *self.launch_status.locked() = msg.into();
         false
     }
 
@@ -79,7 +80,7 @@ impl LauncherApp {
     /// Once per frame: PinRefresh results, pinning after a rollback, outdated masking.
     pub(crate) fn pin_tick(&mut self, ctx: &egui::Context, net: &mut NetState) {
         let (done, after) = {
-            let mut s = self.net.lock().unwrap();
+            let mut s = self.net.locked();
             (std::mem::take(&mut s.pin_done), s.pin_after.take())
         };
         for d in done {
@@ -92,7 +93,7 @@ impl LauncherApp {
                 }
                 Ok(()) => {}
                 Err(e) => {
-                    *self.launch_status.lock().unwrap() = if d.launch {
+                    *self.launch_status.locked() = if d.launch {
                         trf!("{e} Запуск отменен, чтобы Steam не обновил закрепленную игру.", "{e} Launch cancelled so that Steam does not update the pinned game.")
                     } else {
                         e
@@ -113,7 +114,7 @@ impl LauncherApp {
             // `net` is this frame's copy: the shared state is cleaned too, otherwise the next copy
             // (every 2 s) brought the pinned games back as "update needed".
             if !stale.is_empty() {
-                if let Some(shared) = self.net.lock().unwrap().updates.as_mut() {
+                if let Some(shared) = self.net.locked().updates.as_mut() {
                     shared.retain(|a| !self.settings.pinned.contains_key(a));
                 }
             }

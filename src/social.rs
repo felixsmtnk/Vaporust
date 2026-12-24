@@ -1,6 +1,7 @@
 //! Friends and community: profiles, friend requests, game invite,
 //! Steam Workshop.
 
+use crate::util::{Locked as _, Shared as _};
 use steam::steam_client::WorkshopItem;
 use steam::steam_client::SteamClient;
 use eframe::egui;
@@ -99,7 +100,7 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
     crate::net::spawn_session(async move {
         match cmd {
             SocialCmd::ResolveVanity(name) => {
-                st.lock().unwrap().vanity.remove(&name);
+                st.locked().vanity.remove(&name);
                 let res = resolve_vanity(&name).await;
                 if let Ok(id) = res {
                     let p = c.user_profile(id).await.map_err(err);
@@ -116,7 +117,7 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                 cur.profiles.insert(id, res);
             }
             SocialCmd::InviteLink { new } => {
-                let me = st.lock().unwrap().my_id.unwrap_or(0);
+                let me = st.locked().my_id.unwrap_or(0);
                 let res = crate::friendinvite::invite_link(&c, me, new).await;
                 let Some(mut cur) = crate::net::lock_current(&st) else { return };
                 cur.invite_link = Some(res);
@@ -180,27 +181,27 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                     Err(e) => trf!("Не получилось: {}", "Failed: {}", err(e)),
                 });
                 // Remove from the list right away without waiting for an update from Steam.
-                s.roster.write().unwrap().remove(&id);
+                s.roster.writing().remove(&id);
             }
             SocialCmd::WorkshopDetail(id) => {
-                let ws = st.lock().unwrap().workshop.clone();
+                let ws = st.locked().workshop.clone();
                 let res = c.workshop_item_page(id).await.map(Arc::new).map_err(err);
-                ws.lock().unwrap().details.insert(id, res);
+                ws.locked().details.insert(id, res);
             }
             SocialCmd::WorkshopSubscribed(appid) => {
-                let ws = st.lock().unwrap().workshop.clone();
+                let ws = st.locked().workshop.clone();
                 let ids = c.fetch_subscribed_items(appid).await;
                 let res = match ids {
                     Ok(ids) => {
-                        ws.lock().unwrap().sub_ids.insert(appid, ids.iter().copied().collect());
+                        ws.locked().sub_ids.insert(appid, ids.iter().copied().collect());
                         c.fetch_published_file_details(&ids).await.map_err(err)
                     }
                     Err(e) => Err(err(e)),
                 };
-                ws.lock().unwrap().subscribed.insert(appid, res);
+                ws.locked().subscribed.insert(appid, res);
             }
             SocialCmd::WorkshopSubscribeAll { appid, ids, on } => {
-                let ws = st.lock().unwrap().workshop.clone();
+                let ws = st.locked().workshop.clone();
                 let total = ids.len();
                 let mut failed = 0;
                 let mut last = String::new();
@@ -211,7 +212,7 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                     let r = if on { c.subscribe_published_file(id, appid).await } else { c.unsubscribe_published_file(id, appid).await };
                     match r {
                         Ok(()) => {
-                            let mut w = ws.lock().unwrap();
+                            let mut w = ws.locked();
                             let subs = w.sub_ids.entry(appid).or_default();
                             if on {
                                 subs.insert(id);
@@ -227,16 +228,16 @@ pub fn handle(client: &SteamClient, cmd: SocialCmd, st: &crate::net::Shared, ctx
                     ctx.request_repaint();
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 }
-                ws.lock().unwrap().error = (failed > 0).then(|| trf!("Подписки изменены не все: не вышло {failed} из {total}. {last}", "Not all subscriptions were changed: {failed} of {total} failed. {last}"));
+                ws.locked().error = (failed > 0).then(|| trf!("Подписки изменены не все: не вышло {failed} из {total}. {last}", "Not all subscriptions were changed: {failed} of {total} failed. {last}"));
             }
             SocialCmd::WorkshopSubscribe { appid, id, on } => {
-                let ws = st.lock().unwrap().workshop.clone();
+                let ws = st.locked().workshop.clone();
                 let res = if on {
                     c.subscribe_published_file(id, appid).await
                 } else {
                     c.unsubscribe_published_file(id, appid).await
                 };
-                let mut w = ws.lock().unwrap();
+                let mut w = ws.locked();
                 match res {
                     Ok(()) => {
                         w.error = None;

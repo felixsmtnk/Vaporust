@@ -1,6 +1,7 @@
 //! Installing a game as in Steam: the "Install" window (shortcuts, the drives with their free space), adding
 //! a drive or a folder for games, and the licence agreement of the game.
 
+use crate::util::Locked as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -388,7 +389,7 @@ impl LauncherApp {
             let height = (ui.ctx().screen_rect().height() - 260.0).clamp(140.0, 420.0);
             match net.eula_texts.get(&key) {
                 None => {
-                    if net.store.lock().unwrap().first_ask(&format!("eula {} {lang}", e.url)) {
+                    if net.store.locked().first_ask(format!("eula {} {lang}", e.url)) {
                         let _ = self.tx.send(Cmd::EulaText { url: e.url.clone(), lang: lang.to_string() });
                     }
                     ui.add_space(height / 2.0);

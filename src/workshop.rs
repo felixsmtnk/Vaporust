@@ -1,6 +1,7 @@
 //! Steam Workshop data: lists of a game's mods and collections with every filter of the site, the
 //! categories with their counts, the list of all workshops. The pages are in workshopui.rs.
 
+use crate::util::Locked as _;
 use crate::util::{between, num};
 use crate::webapi;
 use steam::steam_client::{WorkshopItem, WorkshopItemKind};
@@ -28,6 +29,7 @@ pub const TOP: u32 = 0;
 pub const NEW: u32 = 1;
 pub const TREND: u32 = 3;
 pub const SUBSCRIBED: u32 = 9;
+pub const PLAYTIME: u32 = 14;
 const BY_TEXT: u32 = 12;
 pub const UPDATED: u32 = 21;
 
@@ -74,11 +76,26 @@ pub struct Shop {
     pub name: String,
     pub items: u64,
     pub picture: String,
+    /// Preview of one of its items.
+    pub item: String,
     pub new: bool,
+}
+
+/// The head of a Workshop: what its developers wrote and drew.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Banner {
+    pub title: String,
+    pub text: String,
+    pub picture: String,
+    /// "Learn More".
+    pub link: String,
+    /// The game counts the time played with items.
+    pub playtime: bool,
 }
 
 #[derive(Default)]
 pub struct Data {
+    pub banners: HashMap<u32, Option<Arc<Banner>>>,
     pub lists: HashMap<Key, Option<Result<Arc<Page>, String>>>,
     pub groups: HashMap<u32, Option<Arc<Groups>>>,
     pub shops: HashMap<(String, u32), Option<Result<(Vec<Shop>, u32), String>>>,
@@ -205,6 +222,9 @@ fn parse_groups(html: &str) -> Groups {
         let end = rest.find('>').map_or(rest.len(), |e| e + 1);
         if rest[..end].contains("role=\"button\"") {
             button = true;
+        } else if rest.starts_with("</div") {
+            // A button without a text (the gear next to the search) says nothing about the next one.
+            button = false;
         }
         rest = &rest[end..];
     }
@@ -232,6 +252,48 @@ fn parse_groups(html: &str) -> Groups {
     out
 }
 
+/// The page carries its data as a string with JSON inside, so quotes are escaped once or more.
+fn parse_banner(html: &str, app: u32) -> Banner {
+    let Some(i) = html.find("workshop_header") else { return Banner::default() };
+    let part = html[i..].chars().take(6000).collect::<String>().replace('\\', "\u{1}");
+    let plain = part.replace("\u{1}\"", "\"");
+    let get = |k: &str| {
+        let v = plain.split_once(&format!("{k}\":\""))?.1;
+        // An escaped quote inside the text is left with its mark.
+        let mut out = String::new();
+        let mut it = v.chars().peekable();
+        while let Some(c) = it.next() {
+            match c {
+                '"' => return Some(out),
+                '\u{1}' => {
+                    while it.peek() == Some(&'\u{1}') {
+                        it.next();
+                    }
+                    match it.next()? {
+                        'n' => out.push(' '),
+                        'u' => {
+                            let h: String = it.by_ref().take(4).collect();
+                            out.extend(u32::from_str_radix(&h, 16).ok().and_then(char::from_u32));
+                        }
+                        c => out.push(c),
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+        None
+    };
+    let hash = plain.split_once(":\"").and_then(|x| x.1.split_once('"')).map_or("", |x| x.0);
+    let ok = hash.len() > 20 && hash.chars().all(|c| c.is_ascii_alphanumeric());
+    Banner {
+        title: get("workshop_title").unwrap_or_default(),
+        text: get("workshop_desc").unwrap_or_default(),
+        picture: if ok { format!("https://shared.fastly.steamstatic.com/community_assets/images/apps/{app}/{hash}.jpg") } else { String::new() },
+        link: get("instructionsURL").filter(|l| l.starts_with("https://") || l.starts_with("http://")).unwrap_or_default(),
+        playtime: plain.contains("feature_playtime_tracking\":true"),
+    }
+}
+
 fn parse_shops(html: &str) -> (Vec<Shop>, u32) {
     let list = html
         .split("class=\"app\" onClick=\"top.location.href='https://steamcommunity.com/app/")
@@ -242,6 +304,7 @@ fn parse_shops(html: &str) -> (Vec<Shop>, u32) {
                 name: between(b, " alt=\"", "\"").map(crate::util::html_unescape).unwrap_or_default(),
                 items: between(b, "class=\"appNumItems\">", "<").map_or(0, |t| t.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)),
                 picture: between(b, "class=\"appLogo\" src=\"", "\"").unwrap_or("").replace("&amp;", "&"),
+                item: between(b, "background: url('", "'").unwrap_or("").replace("&amp;", "&").replace("&&", "&"),
                 new: b.contains("class=\"appNew\""),
             })
         })
@@ -254,7 +317,7 @@ fn parse_shops(html: &str) -> (Vec<Shop>, u32) {
 pub const SHOPS_PAGE: u32 = 8;
 
 pub async fn handle(c: SteamClient, cmd: WsCmd, st: Arc<crate::net::SharedNet>, ctx: egui::Context) {
-    let data = st.lock().unwrap().ws.clone();
+    let data = st.locked().ws.clone();
     let page = |url: String| {
         let c = &c;
         async move { webapi::web_session(c).await?.get_text(&url).await.map_err(|e| format!("{e:#}")) }
@@ -262,15 +325,27 @@ pub async fn handle(c: SteamClient, cmd: WsCmd, st: Arc<crate::net::SharedNet>, 
     match cmd {
         WsCmd::List(k) => {
             let r = load(&c, &k).await.map(Arc::new);
-            data.lock().unwrap().lists.insert(k, Some(r));
+            data.locked().lists.insert(k, Some(r));
         }
         WsCmd::Groups(app) => {
-            let r = page(format!("https://steamcommunity.com/app/{app}/workshop/?l=english")).await.map(|h| parse_groups(&h)).unwrap_or_default();
-            data.lock().unwrap().groups.insert(app, Some(Arc::new(r)));
+            let h = page(format!("https://steamcommunity.com/app/{app}/workshop/?l=english")).await.unwrap_or_default();
+            let (groups, mut banner) = (parse_groups(&h), parse_banner(&h, app));
+            // The text of the banner in the language of the program, if the developers wrote one.
+            if crate::lang::steam() != "english" && !banner.title.is_empty() {
+                if let Ok(h) = page(format!("https://steamcommunity.com/app/{app}/workshop/?l={}", crate::lang::steam())).await {
+                    let own = parse_banner(&h, app);
+                    if !own.title.is_empty() {
+                        banner = own;
+                    }
+                }
+            }
+            let mut d = data.locked();
+            d.groups.insert(app, Some(Arc::new(groups)));
+            d.banners.insert(app, Some(Arc::new(banner)));
         }
         WsCmd::Shops(sort, n) => {
             let r = page(format!("https://steamcommunity.com/workshop/?l=english&browsesort={sort}&browsefilter={sort}&p={n}")).await.map(|h| parse_shops(&h));
-            data.lock().unwrap().shops.insert((sort, n), Some(r));
+            data.locked().shops.insert((sort, n), Some(r));
         }
     }
     ctx.request_repaint();
@@ -282,13 +357,22 @@ mod tests {
 
     #[test]
     fn categories() {
-        let html = r#"<a>Your Items</a><div class="x">Game &amp; Modes</div><div><div tabindex="0" role="button"><span>Co-op</span><span>(<!-- -->13,696<!-- -->)</span></div>
+        let html = r#"<a>Your Items</a><div tabindex="0" role="button"><svg></svg></div><div class="x">Game &amp; Modes</div><div><div tabindex="0" role="button"><span>Co-op</span><span>(<!-- -->13,696<!-- -->)</span></div>
             <div role="button"><svg><rect></rect></svg><span>Versus</span><span>(<!-- -->4 775<!-- -->)</span></div></div>
             <div>Survivors</div><div><div role="button"><span>Bill</span><span>(5)</span></div></div>
             <div>Required DLC</div><div><div role="button"><span>Some game</span><span>(5)</span></div></div>"#;
         let want: Groups = vec![("Game & Modes".into(), vec![("Co-op".into(), 13696), ("Versus".into(), 4775)]), ("Survivors".into(), vec![("Bill".into(), 5)])];
         assert_eq!(parse_groups(html), want);
         assert!(parse_groups("(5)<div role=\"button\">").is_empty());
+    }
+
+    #[test]
+    fn banner() {
+        let page = r#"{\"workshopConfig\":{\"workshop_header\":\"ce32e5bb088b585c6505ba01f16ccfb9c416ac2f\",\"workshop_title\":\"Your \\\"own\\\" game\",\"workshop_desc\":\"New maps\\n& more\",\"instructionsURL\":\"https://a.b/c\",\"feature_playtime_tracking\":false}"#;
+        let b = parse_banner(page, 550);
+        assert_eq!((b.title.as_str(), b.text.as_str(), b.link.as_str(), b.playtime), ("Your \"own\" game", "New maps & more", "https://a.b/c", false));
+        assert!(b.picture.ends_with("/apps/550/ce32e5bb088b585c6505ba01f16ccfb9c416ac2f.jpg"));
+        assert_eq!(parse_banner("workshop_header", 1), Banner::default());
     }
 
     #[test]

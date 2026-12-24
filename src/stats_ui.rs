@@ -3,6 +3,7 @@
 //! each game's total time with the previous one and attributes the difference to today.
 //! File: <Vaporust data folder>\playtime_<SteamID>.json - each account has its own history.
 
+use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
 use eframe::egui;
@@ -453,7 +454,7 @@ impl LauncherApp {
             ui.add_space(12.0);
         });
         if let Some(id) = open {
-            crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::Library(id));
+            crate::storewin::UI_REQ.locked().push(crate::storewin::UiReq::Library(id));
         }
     }
 }

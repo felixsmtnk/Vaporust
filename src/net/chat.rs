@@ -1,5 +1,6 @@
 //! Chat and friends: the friends watcher, chat history, sending images.
 
+use crate::util::Shared as _;
 use super::*;
 
 pub(crate) fn merge_history(history: Vec<ChatLine>, current: Vec<ChatLine>) -> Vec<ChatLine> {
@@ -99,11 +100,11 @@ pub(crate) fn prepare_image(path: &std::path::Path) -> Result<(Vec<u8>, &'static
 /// is lost, everybody stays "offline".
 pub(crate) async fn fill_roster(client: &SteamClient, roster: &Arc<RwLock<Roster>>) -> Result<(), String> {
     // Groups are in the same list; they have no summary.
-    let ids: Vec<u64> = roster.read().unwrap().keys().copied().filter(|id| (id >> 52) & 0xF == 1).collect();
+    let ids: Vec<u64> = roster.reading().keys().copied().filter(|id| (id >> 52) & 0xF == 1).collect();
     for part in ids.chunks(100) {
         let list = part.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
         let v = crate::webapi::get(client, "ISteamUserOAuth/GetUserSummaries/v2", &[("steamids", list)]).await?;
-        apply_summaries(&mut roster.write().unwrap(), &v);
+        apply_summaries(&mut roster.writing(), &v);
     }
     Ok(())
 }
@@ -115,6 +116,7 @@ pub(crate) fn apply_summaries(roster: &mut Roster, v: &serde_json::Value) {
         let Some(f) = text("steamid").and_then(|s| s.parse().ok()).and_then(|id: u64| roster.get_mut(&id)) else { continue };
         f.persona_name = text("personaname").or(f.persona_name.take());
         f.avatar_hash = text("avatarhash").filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())).or(f.avatar_hash.take());
+        f.last_seen = p["lastlogoff"].as_u64().map_or(f.last_seen, |t| t as u32);
         if let Some(s) = p["personastate"].as_u64() {
             f.persona_state = Some(s as u32);
         }
@@ -220,7 +222,7 @@ pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st
                 RawChatKind::Message => (false, m.message), // with BBCode: parsed by chatfmt
                 // Own message sent from another device (for example from Steam on a phone).
                 RawChatKind::Echo => (true, m.message),
-                RawChatKind::GameInvite => (false, tr!("[приглашение в игру]", "[game invite]").to_string()),
+                RawChatKind::GameInvite => (false, if m.message.contains("invite") { m.message } else { tr!("[приглашение в игру]", "[game invite]").to_string() }),
                 RawChatKind::Typing => {
                     upd(&st, &ctx, |s| {
                         Arc::make_mut(&mut s.chats).entry(friend).or_default().typing_at = Some(Instant::now());
@@ -278,7 +280,7 @@ pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st
 
 /// Last message of a conversation (with BBCode; for the notification).
 pub(crate) fn conv_text(st: &Shared, friend: u64) -> String {
-    let s = st.lock().unwrap();
+    let s = st.locked();
     s.chats
         .get(&friend)
         .and_then(|c| c.lines.last())

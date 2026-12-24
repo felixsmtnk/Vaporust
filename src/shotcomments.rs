@@ -35,7 +35,7 @@ pub struct ShotComments {
 
 impl LauncherApp {
     pub(crate) fn open_shot_comments(&mut self, owner: u64, id: u64, title: String, preview: String) {
-        self.net.lock().unwrap().shot_msg = None;
+        self.net.locked().shot_msg = None;
         self.shot_comments = Some(ShotComments { owner, id, title, preview, comments: Default::default() });
     }
 

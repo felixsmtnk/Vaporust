@@ -4,6 +4,7 @@
 //!
 //! Button icons are drawn with lines, not font characters (the font may lack them).
 
+use crate::util::Locked as _;
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -207,7 +208,9 @@ pub fn heal_client_size(ctx: &egui::Context) {
         return;
     }
     let hwnd = hwnd as HWND;
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut rc: RECT = unsafe { std::mem::zeroed() };
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     if unsafe { IsIconic(hwnd) } != 0 || unsafe { GetClientRect(hwnd, &mut rc) } == 0 {
         return;
     }
@@ -218,7 +221,7 @@ pub fn heal_client_size(ctx: &egui::Context) {
     let ppp = ctx.pixels_per_point();
     let screen = ctx.input(|i| i.screen_rect());
     let (ew, eh) = (screen.width() * ppp, screen.height() * ppp);
-    let mut st = STATE.lock().unwrap();
+    let mut st = STATE.locked();
     if (cw - ew).abs() <= 2.0 && (ch - eh).abs() <= 2.0 {
         st.0 = None;
         return;
@@ -235,12 +238,15 @@ pub fn heal_client_size(ctx: &egui::Context) {
     }
     st.1 = Some(now);
     st.0 = None;
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut wr: RECT = unsafe { std::mem::zeroed() };
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     if unsafe { GetWindowRect(hwnd, &mut wr) } == 0 {
         return;
     }
     let (w, h) = (wr.right - wr.left, wr.bottom - wr.top);
     let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     unsafe {
         SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, w + 1, h, flags);
         SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, w, h, flags);
@@ -274,15 +280,18 @@ pub fn caption_forced() -> Option<String> {
         return None;
     }
     let hwnd = hwnd as HWND;
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     if unsafe { IsIconic(hwnd) } != 0 || unsafe { IsZoomed(hwnd) } != 0 {
         return None;
     }
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let (mut wr, mut cr): (RECT, RECT) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     if unsafe { GetWindowRect(hwnd, &mut wr) } == 0 || unsafe { GetClientRect(hwnd, &mut cr) } == 0 {
         return None;
     }
     let extra = (wr.bottom - wr.top) - (cr.bottom - cr.top);
-    let mut st = STATE.lock().unwrap();
+    let mut st = STATE.locked();
     if extra <= 20 {
         st.0 = None;
         return None;
@@ -292,6 +301,7 @@ pub fn caption_forced() -> Option<String> {
     if !st.1 {
         st.1 = true;
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        // SAFETY: our own window handle; for one that is gone the call only fails.
         unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, flags) };
         return None;
     }
@@ -392,12 +402,16 @@ pub fn diag_once(ctx: &egui::Context) {
     }
     DONE.store(true, Ordering::Relaxed);
     let hwnd = hwnd as HWND;
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let (mut wr, mut cr): (RECT, RECT) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     unsafe {
         GetWindowRect(hwnd, &mut wr);
         GetClientRect(hwnd, &mut cr);
     }
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     let ex = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
     let screen = ctx.input(|i| i.screen_rect());
     crate::errlog::write(
@@ -415,6 +429,7 @@ pub fn diag_once(ctx: &egui::Context) {
             screen.width(),
             screen.height(),
             ctx.pixels_per_point(),
+            // SAFETY: our own window handle; for one that is gone the call only fails.
             unsafe { IsZoomed(hwnd) } != 0
         ),
     );

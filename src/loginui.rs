@@ -171,7 +171,7 @@ impl LauncherApp {
             // and then a timeout error over the no-login mode.
             let _ = self.tx.send(Cmd::CancelQr);
             self.settings.local_mode = true;
-            let mut s = self.net.lock().unwrap();
+            let mut s = self.net.locked();
             s.need_login = false;
             s.qr_url = None;
             s.message.clear();

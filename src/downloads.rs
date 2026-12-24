@@ -2,6 +2,7 @@
 //! on top the current game with its picture, a speed graph and the progress, below "Up next" (the queue),
 //! "Not finished" and "Completed" (what was downloaded or failed during this session).
 
+use crate::util::Locked as _;
 use crate::net::{self, NetState};
 use crate::covers::{Cover, Covers};
 use crate::{local, schedule, settings, theme, LauncherApp, View};
@@ -62,7 +63,7 @@ fn sample(net: &NetState) {
     let Some(i) = net.install.as_ref() else { return };
     let id = op_id(i);
     if i.result.is_none() {
-        let mut g = GRAPH.lock().unwrap();
+        let mut g = GRAPH.locked();
         let now = std::time::Instant::now();
         let secs = g.last.map(|(t, _)| now.duration_since(t).as_secs_f32());
         if secs.is_none_or(|s| s >= 1.0) {
@@ -82,7 +83,7 @@ fn sample(net: &NetState) {
         }
         return;
     }
-    let mut done = DONE.lock().unwrap();
+    let mut done = DONE.locked();
     if done.0 == id {
         return;
     }
@@ -226,7 +227,7 @@ fn head(ui: &mut egui::Ui, covers: Option<&Covers>, cur: Option<&Current>, butto
     let (x0, x1) = (r.right() - 16.0 - w, r.right() - 16.0);
     graph(&p, egui::Rect::from_min_max(egui::pos2(r.left() + r.width() * 0.3, r.top() + 34.0), egui::pos2(x0 - 14.0, r.bottom())));
     let (peak, disk) = {
-        let g = GRAPH.lock().unwrap();
+        let g = GRAPH.locked();
         (g.peak, g.ticks.back().map_or(0.0, |t| t.disk))
     };
     let running = cur.is_some_and(|c| c.running);
@@ -308,7 +309,7 @@ fn faded(p: &egui::Painter, r: egui::Rect, t: &egui::TextureHandle) {
 /// the newest on the right.
 fn graph(p: &egui::Painter, r: egui::Rect) {
     const STEP: f32 = 5.0;
-    let g = GRAPH.lock().unwrap();
+    let g = GRAPH.locked();
     let n = g.ticks.len().min((r.width().max(0.0) / STEP) as usize);
     let shown: Vec<Tick> = g.ticks.iter().skip(g.ticks.len() - n).copied().collect();
     let max = shown.iter().fold(1.0_f32, |m, t| m.max(t.net).max(t.disk)) * 1.05;
@@ -598,7 +599,7 @@ impl LauncherApp {
             }
 
             // Completed during this session.
-            let done = DONE.lock().unwrap().1.clone();
+            let done = DONE.locked().1.clone();
             if !done.is_empty() {
                 // "Clear" stands by the title, far from the "Play" buttons at the right.
                 if section(ui, tr!("Завершено", "Completed"), done.len(), Some(tr!("Очистить список", "Clear the list")), |_| {}) {
@@ -707,9 +708,9 @@ impl LauncherApp {
                     }
                 }
                 Act::Play(appid) => self.start(appid, &ctx),
-                Act::Forget(appid) => DONE.lock().unwrap().1.retain(|d| d.appid != appid),
+                Act::Forget(appid) => DONE.locked().1.retain(|d| d.appid != appid),
                 Act::Settings => self.open_settings(crate::settingsui::Sect::Downloads),
-                Act::ClearDone => DONE.lock().unwrap().1.clear(),
+                Act::ClearDone => DONE.locked().1.clear(),
             }
         }
     }
@@ -754,7 +755,7 @@ fn menu_common(ui: &mut egui::Ui, appid: u32, name: &str, on_disk: bool, acts: &
 pub fn partial_size(g: &local::Game) -> u64 {
     // appid -> (size, when counted, counting now)
     static CACHE: Mutex<Vec<(u32, u64, Option<std::time::Instant>, bool)>> = Mutex::new(Vec::new());
-    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = CACHE.locked();
     let i = match c.iter().position(|e| e.0 == g.appid) {
         Some(i) => i,
         None => {
@@ -768,7 +769,7 @@ pub fn partial_size(g: &local::Game) -> u64 {
         let (appid, dir) = (g.appid, g.dir.clone());
         std::thread::spawn(move || {
             let size = local::dir_size(&dir);
-            let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            let mut c = CACHE.locked();
             if let Some(e) = c.iter_mut().find(|e| e.0 == appid) {
                 *e = (appid, size, Some(std::time::Instant::now()), false);
             }
@@ -874,7 +875,7 @@ fn row(ui: &mut egui::Ui, d: Row, acts: &mut Vec<Act>, button: impl FnOnce(&mut 
 
 /// For the section tour: a graph and a finished game, as if something had been downloaded.
 pub(crate) fn tour_fill(finished: Option<(u32, String)>) {
-    let mut g = GRAPH.lock().unwrap();
+    let mut g = GRAPH.locked();
     for i in 0..60 {
         let wave = ((i as f32 * 0.35).sin() * 0.25 + 0.75) * 5.0e7;
         g.ticks.push_back(if i < 8 { Tick { net: 0.0, disk: 0.0 } } else { Tick { net: wave, disk: wave * 1.1 } });
@@ -882,6 +883,6 @@ pub(crate) fn tour_fill(finished: Option<(u32, String)>) {
     g.peak = 5.0e7;
     drop(g);
     if let Some((appid, name)) = finished {
-        DONE.lock().unwrap().1.push(Done { appid, name, result: Ok(String::new()), install: true, size: 398 * 1024 * 1024, when: chrono::Local::now() });
+        DONE.locked().1.push(Done { appid, name, result: Ok(String::new()), install: true, size: 398 * 1024 * 1024, when: chrono::Local::now() });
     }
 }

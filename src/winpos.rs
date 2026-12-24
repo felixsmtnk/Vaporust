@@ -54,6 +54,7 @@ pub fn read(prev: Option<WinPos>) -> Option<WinPos> {
     if crate::winframe::FULL.load(std::sync::atomic::Ordering::Relaxed) {
         return prev;
     }
+    // SAFETY: our own window handle; for one that is gone the call only fails. The sizes are those of the structures given.
     unsafe {
         if IsIconic(hwnd as _) != 0 {
             return None;
@@ -92,6 +93,7 @@ pub fn apply(p: WinPos) -> bool {
     if hwnd == 0 {
         return false;
     }
+    // SAFETY: the size is that of the structure given, the monitor is checked.
     unsafe {
         let rect = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
         let mon = MonitorFromRect(&rect, MONITOR_DEFAULTTONULL);

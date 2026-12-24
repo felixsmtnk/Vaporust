@@ -4,6 +4,7 @@
 //! cancel). Steam asks to confirm selling and trades in the mobile app - Vaporust does not
 //! do that and does not bypass it.
 
+use crate::util::Locked as _;
 use crate::invent::SharedInv;
 use steam::steam_client::SteamClient;
 use eframe::egui;
@@ -44,7 +45,9 @@ pub struct Offer {
     pub incoming: bool,
     /// ETradeOfferState: 2 active, 9 awaiting mobile confirmation, 11 in escrow.
     pub state: u32,
-
+    pub name: String,
+    pub avatar: String,
+    pub time: u64,
 }
 
 #[derive(Default)]
@@ -61,6 +64,11 @@ pub struct TradeState {
     pub msg_at: Option<std::time::Instant>,
     pub busy: bool,
     pub offers: Option<Result<Vec<Offer>, String>>,
+    /// Those that ended.
+    pub old_offers: Option<Result<Vec<Offer>, String>>,
+    /// Trade history (false) and inventory history (true).
+    pub past: std::collections::HashMap<bool, Result<crate::invhist::Page, String>>,
+    pub past_busy: bool,
     /// Own market history: rows loaded so far and the total.
     pub my_history: Option<Result<(Vec<HistoryRow>, u32), String>>,
     /// Buying, gems, boosters, gifts, new trade offers (economy.rs).
@@ -77,6 +85,8 @@ pub enum MarketCmd {
     RemoveListing { id: String, name: String },
     CancelOrder { id: String, name: String },
     Offers,
+    OldOffers,
+    Past { inventory: bool, next: Option<String> },
     /// Own market history (sold, bought, listed, removed) from `start`, 50 at a time.
     MyHistory { start: u32 },
     /// 0 - accept, 1 - decline, 2 - cancel own.
@@ -211,7 +221,7 @@ pub fn parse_spread_page(body: &str) -> Result<(Spread, u32), String> {
     // [price, units, price, units, ...]
     let pairs = |k: &str| {
         let a: Vec<i64> = d[k].as_array().into_iter().flatten().map(num).collect();
-        a.chunks_exact(2).map(|c| (c[0], c[1].max(0) as u64)).collect()
+        a.as_chunks::<2>().0.iter().map(|c| (c[0], c[1].max(0) as u64)).collect()
     };
     Ok((
         Spread {
@@ -246,7 +256,7 @@ pub fn parse_spread(body: &str) -> Result<Spread, String> {
 }
 
 fn wallet(st: &SharedInv) -> (u32, String) {
-    match &st.lock().unwrap().wallet {
+    match &st.locked().wallet {
         Some(Ok(w)) if w.currency > 0 => (w.currency, w.country.clone()),
         _ => (1, "US".into()),
     }
@@ -255,7 +265,7 @@ fn wallet(st: &SharedInv) -> (u32, String) {
 /// Own listings and orders again after a change. A failure keeps what is shown.
 async fn reload_market(web: &steam::web::WebSession, st: &SharedInv) {
     if let Ok(m) = crate::market::my_market(web).await {
-        st.lock().unwrap().listings = Some(Ok(m));
+        st.locked().listings = Some(Ok(m));
     }
 }
 
@@ -281,11 +291,11 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
     };
     if let MarketCmd::Econ(crate::economy::EconCmd::OpenBooster { .. }) = &cmd {
         // Not the cards of the previous pack while this one opens.
-        st.lock().unwrap().trade.econ.opened = None;
+        st.locked().trade.econ.opened = None;
     }
     crate::net::spawn_session(async move {
         let set_msg = |m: String| {
-            let mut s = st.lock().unwrap();
+            let mut s = st.locked();
             s.trade.msg = Some(m);
             s.trade.msg_item = item.clone();
             s.trade.msg_at = Some(std::time::Instant::now());
@@ -306,7 +316,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                     Ok(b) => parse_history(&b),
                     Err(e) => Err(format!("{e:#}")),
                 };
-                st.lock().unwrap().trade.history.insert((appid, hash), r);
+                st.locked().trade.history.insert((appid, hash), r);
             }
             MarketCmd::Spread { appid, hash } => {
                 let key = (appid, hash.clone());
@@ -326,7 +336,7 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                     }),
                     Err(e) => Err(format!("{e:#}")),
                 };
-                st.lock().unwrap().trade.spread.insert(key, r);
+                st.locked().trade.spread.insert(key, r);
             }
             MarketCmd::Sell { appid, ctx: cx, assetid, amount, receive, name, .. } => {
                 let fields = [
@@ -357,9 +367,9 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                 };
                 set_msg(m);
                 // Reread the inventory of this context and own listings.
-                st.lock().unwrap().items.remove(&(appid, cx));
+                st.locked().items.remove(&(appid, cx));
                 if let Ok(items) = steam::steam_client::inventory_via_lang(&web, appid, cx, crate::lang::steam()).await {
-                    st.lock().unwrap().items.insert((appid, cx), Ok(items));
+                    st.locked().items.insert((appid, cx), Ok(items));
                 }
                 reload_market(&web, &st).await;
             }
@@ -401,36 +411,58 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                 ctx.request_repaint();
                 if let Some(app) = reload_app {
                     // The sections of that game that are loaded (and the Steam items, shown first).
-                    let mut open: Vec<(u32, u32)> = st.lock().unwrap().items.keys().filter(|k| k.0 == app).copied().collect();
+                    let mut open: Vec<(u32, u32)> = st.locked().items.keys().filter(|k| k.0 == app).copied().collect();
                     if app == 753 && !open.contains(&(753, 6)) {
                         open.push((753, 6));
                     }
                     for (app, cx) in open {
                         if let Ok(items) = steam::steam_client::inventory_via_lang(&web, app, cx, crate::lang::steam()).await {
-                            st.lock().unwrap().items.insert((app, cx), Ok(items));
+                            st.locked().items.insert((app, cx), Ok(items));
                         }
                     }
                 }
                 if reload_wallet {
                     if let Ok(w) = steam::steam_client::wallet_via(&web).await {
-                        st.lock().unwrap().wallet = Some(Ok(w));
+                        st.locked().wallet = Some(Ok(w));
                     }
                 }
                 if reload_offers {
-                    let fresh = load_offers(&c).await;
-                    st.lock().unwrap().trade.offers = Some(fresh);
+                    let fresh = load_offers(&c, false).await;
+                    st.locked().trade.offers = Some(fresh);
                 }
                 if reload_listings {
                     reload_market(&web, &st).await;
                 }
             }
             MarketCmd::Offers => {
-                let r = load_offers(&c).await;
-                st.lock().unwrap().trade.offers = Some(r);
+                let r = load_offers(&c, false).await;
+                st.locked().trade.offers = Some(r);
+            }
+            MarketCmd::OldOffers => {
+                let r = load_offers(&c, true).await;
+                st.locked().trade.old_offers = Some(r);
+            }
+            MarketCmd::Past { inventory, next } => {
+                st.locked().trade.past_busy = true;
+                let more = next.is_some();
+                let r = crate::invhist::load(&c, inventory, next).await;
+                let mut s = st.locked();
+                s.trade.past_busy = false;
+                let r = match (r, s.trade.past.remove(&inventory)) {
+                    (Ok(mut p), Some(Ok(mut old))) if more => {
+                        old.rows.append(&mut p.rows);
+                        old.next = p.next;
+                        Ok(old)
+                    }
+                    // A failed "Show more" keeps what is shown.
+                    (Err(_), Some(Ok(old))) if more => Ok(old),
+                    (r, _) => r,
+                };
+                s.trade.past.insert(inventory, r);
             }
             MarketCmd::MyHistory { start } => {
                 let r = crate::market::history(&web, start).await;
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 s.trade.my_history = Some(match (r, s.trade.my_history.take()) {
                     (Ok((more, total)), Some(Ok((mut old, _)))) if start > 0 => {
                         // "Show more" pressed twice asks for the same page twice.
@@ -478,24 +510,24 @@ pub fn handle(client: &SteamClient, cmd: MarketCmd, st: &SharedInv, ctx: &egui::
                         .map(|_| tr!("Предложение обмена отменено.", "Trade offer cancelled.").to_string()),
                 };
                 set_msg(r.unwrap_or_else(|e| trf!("Не получилось: {e}", "Failed: {e}")));
-                let fresh = load_offers(&c).await;
-                st.lock().unwrap().trade.offers = Some(fresh);
+                let fresh = load_offers(&c, false).await;
+                st.locked().trade.offers = Some(fresh);
             }
         }
-        st.lock().unwrap().trade.busy = false;
+        st.locked().trade.busy = false;
         ctx.request_repaint();
     });
 }
 
-/// Active trades (incoming and own) with item names and images.
-pub async fn load_offers(c: &SteamClient) -> Result<Vec<Offer>, String> {
+/// Trades (incoming and own) with item names and images: active, or those that ended.
+pub async fn load_offers(c: &SteamClient, old: bool) -> Result<Vec<Offer>, String> {
     let v = crate::webapi::get(
         c,
         "IEconService/GetTradeOffers/v1",
         &[
             ("get_received_offers", "1".into()),
             ("get_sent_offers", "1".into()),
-            ("active_only", "1".into()),
+            (if old { "historical_only" } else { "active_only" }, "1".into()),
             ("get_descriptions", "1".into()),
             ("language", crate::lang::steam().into()),
         ],
@@ -523,7 +555,7 @@ pub async fn load_offers(c: &SteamClient) -> Result<Vec<Offer>, String> {
     for (k, incoming) in [("trade_offers_received", true), ("trade_offers_sent", false)] {
         for o in v[k].as_array().into_iter().flatten() {
             let state = num(&o["trade_offer_state"]) as u32;
-            if !matches!(state, 2 | 9 | 11) {
+            if matches!(state, 2 | 9 | 11) == old {
                 continue;
             }
             out.push(Offer {
@@ -534,7 +566,24 @@ pub async fn load_offers(c: &SteamClient) -> Result<Vec<Offer>, String> {
                 get: items(&o["items_to_receive"]),
                 incoming,
                 state,
+                time: num(&o["time_updated"]).max(num(&o["time_created"])) as u64,
+                ..Default::default()
             });
+        }
+    }
+    // Names and avatars of the other side.
+    let mut ids: Vec<u64> = out.iter().map(|o: &Offer| o.partner).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for part in ids.chunks(100) {
+        let list = part.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        let Ok(v) = crate::webapi::get(c, "ISteamUserOAuth/GetUserSummaries/v2", &[("steamids", list)]).await else { break };
+        for p in v["players"].as_array().or(v["response"]["players"].as_array()).into_iter().flatten() {
+            let id = p["steamid"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0u64);
+            for o in out.iter_mut().filter(|o| o.partner == id) {
+                o.name = p["personaname"].as_str().unwrap_or("").to_string();
+                o.avatar = p["avatarmedium"].as_str().unwrap_or("").to_string();
+            }
         }
     }
     Ok(out)
@@ -619,7 +668,7 @@ mod tests {
                 .await
                 .unwrap();
             println!("orders ({code}): {:?}", parse_spread_page(&page));
-            match load_offers(&c).await {
+            match load_offers(&c, false).await {
                 Ok(o) => println!("active trades: {}", o.len()),
                 Err(e) => println!("trades: error {e}"),
             }

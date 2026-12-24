@@ -316,14 +316,17 @@ impl ForumUi {
 
     fn side(&mut self, ui: &mut egui::Ui, answer: Option<&Result<Arc<Forum>, String>>, new: &mut Option<(String, String)>) {
         let w = ui.available_width();
-        let e = theme::search_field(ui, &mut self.typed, tr!("Поиск по обсуждениям", "Search discussions"), w.min(420.0));
-        if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) || (self.typed.is_empty() && !self.key.query.is_empty() && e.changed()) {
-            self.key = Key { query: self.typed.trim().to_string(), page: 1, ..self.key.clone() };
+        // Steam has no search inside the discussions of one mod.
+        if !self.key.url.contains("/filedetails/") {
+            let e = theme::search_field(ui, &mut self.typed, tr!("Поиск по обсуждениям", "Search discussions"), w.min(420.0));
+            if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) || (self.typed.is_empty() && !self.key.query.is_empty() && e.changed()) {
+                self.key = Key { query: self.typed.trim().to_string(), page: 1, ..self.key.clone() };
+            }
         }
         ui.add_space(6.0);
         if let Some(Ok(f)) = answer.filter(|_| self.key.query.is_empty() && !self.key.url.ends_with(POSTS)) {
             if f.can_post && !f.post_url.is_empty() {
-                if crate::exp::button(ui, tr!("Новая тема...", "Start a new discussion...")).clicked() {
+                if crate::exp::button(ui, tr!("Начать обсуждение", "Start a New Discussion")).clicked() {
                     *new = Some((self.key.url.clone(), f.name.clone()));
                 }
             } else {
@@ -332,15 +335,27 @@ impl ForumUi {
             ui.add_space(8.0);
         }
         if self.subs.len() > 1 {
-            theme::caps_title(ui, tr!("Разделы", "Sub forums"), None);
-            ui.spacing_mut().item_spacing.y = 1.0;
-            for s in self.subs.clone() {
-                if forum_row(ui, &s, self.key.query.is_empty() && s.here).clicked() {
-                    self.key = Key { url: s.url, page: 1, ..Default::default() };
-                    self.typed.clear();
+            crate::pagekit::dark(ui, |ui| {
+                crate::pagekit::side_title(ui, tr!("Разделы", "Sub forums"));
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for s in self.subs.clone() {
+                    if crate::pagekit::side_row(ui, self.key.query.is_empty() && s.here, &s.name, &crate::store::group_digits(s.topics)).clicked() {
+                        self.key = Key { url: s.url, page: 1, ..Default::default() };
+                        self.typed.clear();
+                    }
                 }
-            }
+            });
+            ui.add_space(8.0);
         }
+        crate::pagekit::dark(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if theme::text_link(ui, tr!("Правила обсуждений", "Discussions Rules and Guidelines")).clicked() {
+                crate::storewin::ask(crate::storewin::UiReq::Link("https://help.steampowered.com/faqs/view/6862-8119-C23E-EA7B".into()));
+            }
+            if theme::text_link(ui, tr!("Мои сообщения на форумах", "Post History")).clicked() {
+                self.key = Key { url: format!("https://steamcommunity.com/my{POSTS}"), page: 1, ..Default::default() };
+            }
+        });
     }
 }
 
@@ -387,20 +402,23 @@ impl LauncherApp {
         self.close_extras(crate::View::Forums);
         self.view = crate::View::Forums;
         self.forums_ui.open = url.map(ForumUi::open);
-        self.net.lock().unwrap().comm_topic = None;
+        self.net.locked().comm_topic = None;
     }
 
     /// A forum with its topic list or the open topic. Used by the page of discussions and by a hub.
     pub(crate) fn forum_view(&mut self, ui: &mut egui::Ui, net: &NetState, f: &mut ForumUi) {
         if net.comm_topic.is_some() {
             let mut draft = std::mem::take(&mut self.community_ui.draft);
-            egui::ScrollArea::vertical().id_salt("topic").auto_shrink([false, false]).show(ui, |ui| theme::centered(ui, 1000.0, |ui| self.topic_page(ui, net, &mut draft)));
+            egui::ScrollArea::vertical().id_salt("topic").auto_shrink([false, false]).show(ui, |ui| {
+                let name = f.subs.iter().find(|s| s.here).map_or(tr!("Обсуждения", "Discussions").to_string(), |s| s.name.clone());
+                theme::centered(ui, 1160.0, |ui| self.topic_page(ui, net, &name, f, &mut draft))
+            });
             self.community_ui.draft = draft;
             return;
         }
         let (mut cmds, mut new, mut topic) = (Vec::new(), None, None);
         egui::ScrollArea::vertical().id_salt(("forum", &f.key.url, &f.key.query, f.key.page)).auto_shrink([false, false]).show(ui, |ui| {
-            theme::centered(ui, 1100.0, |ui| {
+            theme::centered(ui, 1160.0, |ui| {
                 if let Some(m) = &net.comm_msg {
                     ui.weak(m);
                 }
@@ -421,7 +439,7 @@ impl LauncherApp {
     pub(crate) fn forums_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         if let Some(mut f) = self.forums_ui.open.take() {
             // A topic has its own way back, to the list.
-            let back = net.comm_topic.is_none() && theme::page_head(ui, Some(tr!("< Обсуждения", "< Discussions")), tr!("Форум Steam", "Steam forum"), |_| {});
+            let back = net.comm_topic.is_none() && theme::page_head(ui, Some(tr!("< Обсуждения", "< Discussions")), if f.key.url.contains("/filedetails/") { tr!("Обсуждения мода", "Item discussions") } else { tr!("Форум Steam", "Steam forum") }, |_| {});
             self.forum_view(ui, net, &mut f);
             if !back && self.forums_ui.open.is_none() {
                 self.forums_ui.open = Some(f);
@@ -429,12 +447,12 @@ impl LauncherApp {
             return;
         }
         if net.forums.is_none() && !net.forums_busy && net.account.is_some() {
-            self.net.lock().unwrap().forums_busy = true;
+            self.net.locked().forums_busy = true;
             let _ = self.tx.send(Cmd::Forums);
         }
         let mut open = None;
         egui::ScrollArea::vertical().id_salt("forums").auto_shrink([false, false]).show(ui, |ui| {
-            theme::centered(ui, 1100.0, |ui| {
+            theme::centered(ui, 1160.0, |ui| {
                 theme::page_head(ui, None, tr!("Обсуждения", "Discussions"), |_| {});
                 ui.horizontal(|ui| {
                     let e = theme::search_field(ui, &mut self.forums_ui.typed, tr!("Поиск по всем форумам", "Search all discussions"), 320.0);
@@ -443,7 +461,7 @@ impl LauncherApp {
                         open = Some(ForumUi { key: Key { url: HOME.into(), query: q.clone(), newest: false, page: 1 }, typed: q, subs: Vec::new() });
                     }
                     if theme::text_link(ui, tr!("Правила", "Rules and guidelines")).clicked() {
-                        crate::util::open_url(ui.ctx(), "https://help.steampowered.com/faqs/view/6862-8119-C23E-EA7B");
+                        crate::route::open("https://help.steampowered.com/faqs/view/6862-8119-C23E-EA7B");
                     }
                 });
                 ui.label(egui::RichText::new(tr!("Прежде чем задать вопрос, поищите: возможно, на него уже ответили.", "Searching is key! Before you post a question, check whether your topic has already been covered.")).size(12.0).color(theme::WEAK));
@@ -466,7 +484,7 @@ impl LauncherApp {
                     Some(Err(e)) => {
                         ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
                         if ui.button(tr!("Повторить", "Try again")).clicked() {
-                            self.net.lock().unwrap().forums = None;
+                            self.net.locked().forums = None;
                         }
                         return;
                     }

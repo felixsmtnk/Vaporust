@@ -8,10 +8,12 @@
 //!   4 MB GIFs at once blew memory up by a hundred megabytes) and downscales so that the larger
 //!   side is at most max_side(); once egui has made a texture from the image, our own
 //!   copy is dropped.
+//!
 //! Animated GIFs (URL "...gif#frame") and SVG go to the egui_extras loaders.
 //!
 //! The image cache is cleared when switching sections and when over the limit (budget_tick).
 
+use crate::util::Locked as _;
 use eframe::egui;
 use egui::load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, ImageLoadResult, ImageLoader, ImagePoll, LoadError, SizeHint};
 use egui::mutex::Mutex;
@@ -71,7 +73,7 @@ fn max_from(uri: &str) -> Option<u32> {
 }
 
 /// A GIF by its address, also with a query after it ("a.gif?t=1").
-fn is_gif(url: &str) -> bool {
+pub fn is_gif(url: &str) -> bool {
     url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase().ends_with(".gif")
 }
 
@@ -266,7 +268,7 @@ impl SmallLoader {
                     // Most recently requested first (visible now).
                     let job = jobs.lock().pop_back();
                     let Some(job) = job else {
-                        if rx.lock().unwrap().recv().is_err() {
+                        if rx.locked().recv().is_err() {
                             return;
                         }
                         continue;
@@ -468,6 +470,7 @@ pub fn budget_tick(ctx: &egui::Context) {
 /// Give back to the system the memory Vaporust is not using now (window in the tray, a game is running):
 /// pages leave the working set and come back by themselves when needed.
 pub fn trim_working_set() {
+    // SAFETY: the handle of this very process is always valid.
     unsafe {
         windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet(
             windows_sys::Win32::System::Threading::GetCurrentProcess(),

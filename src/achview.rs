@@ -1,10 +1,11 @@
 //! The achievements page of a game.
 
+use crate::util::Shared as _;
 use crate::*;
 
 impl LauncherApp {
     pub(crate) fn open_achievements(&mut self, appid: u32, name: String) {
-        if !self.net.lock().unwrap().achievements.contains_key(&appid) {
+        if !self.net.locked().achievements.contains_key(&appid) {
             let _ = self.tx.send(Cmd::Achievements(appid));
         }
         self.close_extras(View::Achievements);
@@ -69,7 +70,7 @@ impl LauncherApp {
                                     ui.selectable_value(&mut st.filter, i as u8, *s);
                                 }
                             });
-                        let roster = net.roster.read().unwrap();
+                        let roster = net.roster.reading();
                         let mut friends: Vec<(u64, String)> = roster
                             .values()
                             .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)

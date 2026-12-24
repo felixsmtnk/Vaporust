@@ -67,6 +67,7 @@ fn map_file(path: &std::path::Path) -> Option<&'static [u8]> {
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, GetFileSize, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL};
     use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: the path ends with a zero; the view stays mapped until the program ends, so the slice lives as long as it says, and its size is that of the file.
     unsafe {
         let file = CreateFileW(wide.as_ptr(), GENERIC_READ, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut());
         if file == INVALID_HANDLE_VALUE {

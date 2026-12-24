@@ -1,6 +1,7 @@
 //! Steam Web API methods with the login token (access_token) - the way the Steam client itself
 //! and the site call them: notifications, badges, Steam Points, family. The token lives about a day, we cache it for an hour.
 
+use crate::util::Locked as _;
 use steam::steam_client::SteamClient;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ static TOKEN: Mutex<Option<(u64, String, Instant)>> = Mutex::new(None);
 
 /// Forget the token (logout, new login).
 pub fn clear_token() {
-    *TOKEN.lock().unwrap() = None;
+    *TOKEN.locked() = None;
 }
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -23,12 +24,12 @@ async fn token(client: &SteamClient) -> Result<String, String> {
     // The site refused the login since then (revoked, expired): a new token, at most once a minute
     // (some pages answer 403 for their own reasons).
     if steam::web::take_rejected() {
-        let mut t = TOKEN.lock().unwrap();
+        let mut t = TOKEN.locked();
         if t.as_ref().is_some_and(|(.., at)| at.elapsed() > Duration::from_secs(60)) {
             *t = None;
         }
     }
-    if let Some((id, t, at)) = TOKEN.lock().unwrap().clone() {
+    if let Some((id, t, at)) = TOKEN.locked().clone() {
         if id == me && at.elapsed() < Duration::from_secs(3600) {
             return Ok(t);
         }
@@ -41,7 +42,7 @@ async fn token(client: &SteamClient) -> Result<String, String> {
             client.web_access_token().await.map_err(err)?
         }
     };
-    *TOKEN.lock().unwrap() = Some((me, t.clone(), Instant::now()));
+    *TOKEN.locked() = Some((me, t.clone(), Instant::now()));
     Ok(t)
 }
 
@@ -60,7 +61,7 @@ pub async fn get(client: &SteamClient, method: &str, params: &[(&str, String)]) 
     let resp = http.get(url).send().await.map_err(|e| err(e.without_url()))?;
     let status = resp.status().as_u16();
     if status == 401 || status == 403 {
-        *TOKEN.lock().unwrap() = None;
+        *TOKEN.locked() = None;
         crate::errlog::write("steam api", &trf!("{method}: вход не принят ({status})", "{method}: login not accepted ({status})"));
         return Err(tr!("Steam не принял вход (войдите заново).", "Steam did not accept the login (log in again).").into());
     }
@@ -93,7 +94,7 @@ pub async fn post(client: &SteamClient, method: &str, params: &[(&str, String)])
     let status = resp.status().as_u16();
     if status == 401 || status == 403 {
         // The token was revoked: forget it so the next request gets a new one (as get() does).
-        *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *TOKEN.locked() = None;
         crate::errlog::write("steam api", &trf!("{method}: вход не принят ({status})", "{method}: login not accepted ({status})"));
         return Err(tr!("Steam не принял вход (войдите заново).", "Steam did not accept the login (log in again).").into());
     }

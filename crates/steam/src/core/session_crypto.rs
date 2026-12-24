@@ -6,11 +6,15 @@ use argon2::Argon2;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-/// Tells the encrypted form from an open one. The names here are from the first versions and must not
-/// change, or logins saved by them are lost.
-const FORMAT: &str = "aurelia-session-v1";
+/// Tells the encrypted form from an open one.
+const FORMAT: &str = "vaporust-session-v2";
+/// Written up to 0.13: the key went through Argon2, which is for passwords people think up and takes 19 MB
+/// for each start; ours is 32 random bytes. Still read, and written anew in the present form at the next
+/// login. The names here must not change, or logins saved by them are lost.
+const OLD_FORMAT: &str = "aurelia-session-v1";
 const KEY_NAME: (&str, &str) = ("aurelia", "session-key");
 
 /// The file. Everything but the format is in hex.
@@ -26,13 +30,24 @@ pub struct EncryptedSession {
 }
 
 impl EncryptedSession {
+    /// Written by 0.13 or older.
+    pub fn is_old(&self) -> bool {
+        self.format == OLD_FORMAT
+    }
+
     /// None: the text is something else.
     pub fn from_json(raw: &str) -> Option<Self> {
-        serde_json::from_str(raw).ok().filter(|e: &Self| e.format == FORMAT)
+        serde_json::from_str(raw).ok().filter(|e: &Self| e.format == FORMAT || e.format == OLD_FORMAT)
     }
 }
 
-fn cipher(key: &str, salt: &[u8]) -> Result<ChaCha20Poly1305> {
+fn cipher(key: &str, salt: &[u8]) -> ChaCha20Poly1305 {
+    // The parts have fixed places: the name and the salt never run into the key.
+    let hash = Zeroizing::new(<[u8; 32]>::from(Sha256::new().chain_update(FORMAT).chain_update(salt).chain_update(key).finalize()));
+    ChaCha20Poly1305::new(&Key::from(*hash))
+}
+
+fn old_cipher(key: &str, salt: &[u8]) -> Result<ChaCha20Poly1305> {
     let mut out = Zeroizing::new([0; 32]);
     Argon2::default().hash_password_into(key.as_bytes(), salt, &mut *out).map_err(|e| anyhow!("no key for the saved login: {e}"))?;
     Ok(ChaCha20Poly1305::new(&Key::from(*out)))
@@ -40,7 +55,7 @@ fn cipher(key: &str, salt: &[u8]) -> Result<ChaCha20Poly1305> {
 
 pub fn encrypt(data: &[u8], key: &str) -> Result<EncryptedSession> {
     let (salt, nonce): ([u8; 16], [u8; 12]) = (rand::random(), rand::random());
-    let hidden = cipher(key, &salt)?.encrypt(&Nonce::from(nonce), data).map_err(|_| anyhow!("the login could not be encrypted"))?;
+    let hidden = cipher(key, &salt).encrypt(&Nonce::from(nonce), data).map_err(|_| anyhow!("the login could not be encrypted"))?;
     Ok(EncryptedSession {
         format: FORMAT.into(),
         keyring: true,
@@ -53,7 +68,9 @@ pub fn encrypt(data: &[u8], key: &str) -> Result<EncryptedSession> {
 pub fn decrypt(file: &EncryptedSession, key: &str) -> Result<Zeroizing<Vec<u8>>> {
     let bytes = |field: &str| hex::decode(field).context("the saved login is damaged");
     let nonce = Nonce::try_from(bytes(&file.nonce)?.as_slice()).map_err(|_| anyhow!("the saved login is damaged"))?;
-    let open = cipher(key, &bytes(&file.salt)?)?.decrypt(&nonce, bytes(&file.ciphertext)?.as_slice());
+    let salt = bytes(&file.salt)?;
+    let cipher = if file.format == OLD_FORMAT { old_cipher(key, &salt)? } else { cipher(key, &salt) };
+    let open = cipher.decrypt(&nonce, bytes(&file.ciphertext)?.as_slice());
     open.map(Zeroizing::new).map_err(|_| anyhow!("the saved login does not fit the key in Windows - sign in again"))
 }
 
@@ -104,6 +121,10 @@ mod tests {
         let raw = r#"{"format":"aurelia-session-v1","display_name":"x","salt":"63daf2b3a8d1e0f16272a0d017c3c76e","nonce":"46e05c6237d29e48971f8b28",
             "ciphertext":"dfa916e84a7eac822ea6eee8388f947662282f052dabee3f3c106d8843e0ce63c742bf7b0bde8962ba9974f532f797b85d91"}"#;
         let file = EncryptedSession::from_json(raw).unwrap();
+        assert!(decrypt(&file, "other").is_err());
+        // A file of the present form under the old name does not open: the two never mix.
+        let mixed = EncryptedSession { format: OLD_FORMAT.into(), ..encrypt(b"x", "fixture-pass").unwrap() };
+        assert!(decrypt(&mixed, "fixture-pass").is_err());
         assert_eq!(decrypt(&file, "fixture-pass").unwrap().as_slice(), b"{\"refresh_token\":\"fixture-secret\"}");
     }
 }

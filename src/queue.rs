@@ -1,5 +1,6 @@
 //! The download queue: starting an installation, the queue, finishing, unfinished downloads.
 
+use crate::util::Locked as _;
 use crate::*;
 
 impl LauncherApp {
@@ -18,8 +19,12 @@ impl LauncherApp {
 
     /// false - not started (the reason is in install_note).
     pub(crate) fn install(&mut self, appid: u32, name: String) -> bool {
+        // The section tour only looks: its clicks must not start, download or remove anything.
+        if crate::tour::hidden() {
+            return false;
+        }
         self.install_note.clear();
-        self.install_before = self.net.lock().unwrap().install.as_ref().map(|i| i.abort.clone());
+        self.install_before = self.net.locked().install.as_ref().map(|i| i.abort.clone());
         let steam_open = local::steam_running();
         // Started in the temporary library (while Steam was open) - continue there.
         if let Some(real) = self.settings.staged.get(&appid).cloned() {
@@ -136,6 +141,10 @@ impl LauncherApp {
 
     /// Put a game into the install queue (or start right away if nothing is downloading).
     pub(crate) fn enqueue(&mut self, appid: u32, name: String, net: &NetState) {
+        // The section tour only looks: its clicks must not start, download or remove anything.
+        if crate::tour::hidden() {
+            return;
+        }
         if let Some(q) = self.settings.downloads.iter_mut().find(|q| q.appid == appid) {
             q.paused = false; // already queued and paused - "Resume" unpauses it
             return;
@@ -281,7 +290,7 @@ impl LauncherApp {
     /// "Already downloaded...": pick the game folder in steamapps\common and add it to Steam.
     pub(crate) fn import_game(&mut self, appid: u32, name: String) {
         if self.steam_running() {
-            *self.launch_status.lock().unwrap() = tr!("Закройте Steam, чтобы добавить игру (меню «Vaporust» - «Закрыть Steam»).", "Close Steam to add the game (\"Vaporust\" menu - \"Close Steam\").").into();
+            *self.launch_status.locked() = tr!("Закройте Steam, чтобы добавить игру (меню «Vaporust» - «Закрыть Steam»).", "Close Steam to add the game (\"Vaporust\" menu - \"Close Steam\").").into();
             return;
         }
         let Some(dir) = rfd::FileDialog::new()
@@ -303,7 +312,7 @@ impl LauncherApp {
                 let _ = self.tx.send(Cmd::Import { appid, name, library });
             }
             None => {
-                *self.launch_status.lock().unwrap() = tr!("Папка игры должна лежать в библиотеке Steam: …\\steamapps\\common\\<папка игры>. \
+                *self.launch_status.locked() = tr!("Папка игры должна лежать в библиотеке Steam: …\\steamapps\\common\\<папка игры>. \
                      Перенесите ее туда и попробуйте снова.", "The game folder must be in a Steam library: …\\steamapps\\common\\<game folder>. Move it there and try again.")
                     .into();
             }

@@ -3,12 +3,13 @@
 //! gifts, opened cards) and "New trade offer". Everything that spends something asks first with the
 //! exact amounts and is experimental (exp.rs).
 
+use crate::util::Locked as _;
 use crate::economy::{Asset, BoosterChoice, BoosterGame, EconCmd};
 use crate::trade::MarketCmd;
 use eframe::egui;
 
 fn req(c: EconCmd) {
-    crate::tradeui::MARKET_REQ.lock().unwrap().push(MarketCmd::Econ(c));
+    crate::tradeui::MARKET_REQ.locked().push(MarketCmd::Econ(c));
 }
 
 #[derive(Clone)]
@@ -391,6 +392,7 @@ pub fn windows(ctx: &egui::Context, mk: &mut crate::tradeui::MarketUi, st: &crat
 
 /// The "Gems and gifts" tab: pending gifts, booster pack creator.
 pub fn extras_tab(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &crate::invent::InvState) {
+    use crate::{pagekit, theme};
     let e = &mut mk.econ;
     if !e.gifts_asked {
         e.gifts_asked = true;
@@ -400,105 +402,152 @@ pub fn extras_tab(ui: &mut egui::Ui, mk: &mut crate::tradeui::MarketUi, st: &cra
         e.boosters_asked = true;
         req(EconCmd::Boosters);
     }
-    egui::CentralPanel::default().show_inside(ui, |ui| {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    let white = egui::Color32::WHITE;
+    let head = |ui: &mut egui::Ui, t: &str, note: &str| {
+        ui.label(egui::RichText::new(t).size(18.0).color(white));
+        ui.label(egui::RichText::new(note).size(12.5).color(theme::TEXT2));
+        ui.add_space(8.0);
+    };
+    egui::ScrollArea::vertical().id_salt("inv_extras").auto_shrink([false, false]).show(ui, |ui| {
+        theme::centered(ui, 1060.0, |ui| {
             if let Some(msg) = &st.trade.msg {
-                ui.label(egui::RichText::new(msg).color(crate::theme::WARN));
+                ui.label(egui::RichText::new(msg).color(theme::WARN));
+                ui.add_space(6.0);
             }
-            crate::theme::caps_title(ui, tr!("Подарки в ожидании", "Pending gifts"), None);
-            match &st.trade.econ.gifts {
-                None => {
-                    crate::spin::spinner(ui);
+            pagekit::slate(ui, |ui| {
+                head(ui, tr!("Подарки", "Gifts"), tr!("Игры и предметы, которые вам прислали друзья.", "Games and items your friends have sent you."));
+                match &st.trade.econ.gifts {
+                    None => {
+                        crate::spin::spinner(ui);
+                    }
+                    Some(Err(err)) => {
+                        ui.weak(err);
+                    }
+                    Some(Ok(g)) if g.is_empty() => {
+                        ui.label(egui::RichText::new(tr!("Подарков, ждущих ответа, нет.", "No gifts are waiting for an answer.")).color(theme::TEXT));
+                    }
+                    Some(Ok(g)) => {
+                        for x in g {
+                            gift_row(ui, x, &mut e.gift);
+                        }
+                    }
                 }
-                Some(Err(err)) => {
-                    ui.weak(err);
-                }
-                Some(Ok(g)) if g.is_empty() => {
-                    ui.weak(tr!("Подарков, ждущих ответа, нет.", "No gifts are waiting for an answer."));
-                }
-                Some(Ok(g)) => {
-                    for x in g {
-                        ui.horizontal(|ui| {
-                            if !x.image.is_empty() {
-                                ui.add(egui::Image::new(x.image.as_str()).fit_to_exact_size(egui::vec2(92.0, 43.0)));
-                            }
-                            ui.vertical(|ui| {
-                                ui.strong(if x.name.is_empty() { tr!("Подарок", "Gift") } else { &x.name });
-                                if !x.sender_name.is_empty() {
-                                    ui.weak(trf!("От: {}", "From: {}", x.sender_name));
-                                }
-                                if !x.message.is_empty() {
-                                    ui.label(format!("«{}»", x.message));
-                                }
-                                ui.horizontal(|ui| {
-                                    let name = if x.name.is_empty() { tr!("Подарок", "Gift").to_string() } else { x.name.clone() };
-                                    if x.can_add_to_library && crate::exp::small_button(ui, tr!("В библиотеку", "Add to library")).clicked() {
-                                        e.gift = Some((x.id, true, true, x.sender, name.clone()));
-                                    }
-                                    if x.can_keep_in_inventory && crate::exp::small_button(ui, tr!("Оставить в инвентаре", "Keep in inventory")).clicked() {
-                                        e.gift = Some((x.id, true, false, x.sender, name.clone()));
-                                    }
-                                    if crate::exp::small_button(ui, tr!("Отклонить", "Decline")).clicked() {
-                                        e.gift = Some((x.id, false, false, x.sender, name));
-                                    }
-                                });
-                            });
+            });
+            ui.add_space(12.0);
+            pagekit::slate(ui, |ui| {
+                head(ui, tr!("Создание наборов карточек", "Booster Pack Creator"), tr!("Самоцветы получаются из ненужных предметов сообщества. За них Steam делает наборы карточек: один в сутки для каждой игры.", "Recycling Community Items gives you Gems that can be used to make new booster packs: one per game, per day."));
+                let b = match &st.trade.econ.boosters {
+                    None => {
+                        crate::spin::spinner(ui);
+                        return;
+                    }
+                    Some(Err(err)) => {
+                        ui.weak(err);
+                        return;
+                    }
+                    Some(Ok(b)) => b,
+                };
+                pagekit::dark(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(crate::store::group_digits(b.gems)).size(20.0).color(white));
+                        ui.label(egui::RichText::new(tr!("самоцветов", "Gems")).size(13.0).color(theme::TEXT));
+                        if b.untradable_gems > 0 {
+                            ui.label(egui::RichText::new(trf!("(для обмена {}, без обмена {})", "(tradable {}, untradable {})", b.tradable_gems, b.untradable_gems)).size(12.0).color(theme::WEAK));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            theme::search_field(ui, &mut e.booster_filter, tr!("Поиск игры", "Find a game"), 220.0);
                         });
-                        ui.add_space(4.0);
-                    }
+                    });
+                });
+                ui.add_space(8.0);
+                if b.games.is_empty() {
+                    ui.weak(tr!("Нет игр, для которых можно создать набор.", "No games to make a pack for."));
                 }
-            }
-            ui.add_space(10.0);
-            crate::theme::caps_title(ui, tr!("Создание наборов карточек", "Booster pack creator"), None);
-            match &st.trade.econ.boosters {
-                None => {
-                    crate::spin::spinner(ui);
-                }
-                Some(Err(err)) => {
-                    ui.weak(err);
-                }
-                Some(Ok(b)) => {
-                    ui.label(trf!(
-                        "Самоцветов: {} (для обмена {}, без обмена {})",
-                        "Gems: {} (tradable {}, untradable {})",
-                        b.gems,
-                        b.tradable_gems,
-                        b.untradable_gems
-                    ));
-                    if b.games.is_empty() {
-                        ui.weak(tr!("Нет игр, для которых можно создать набор.", "No games to make a pack for."));
-                    }
-                    crate::theme::search_field(ui, &mut e.booster_filter, tr!("Поиск игры", "Find a game"), 240.0);
-                    let q = e.booster_filter.to_lowercase();
-                    egui::Grid::new("boosters").num_columns(3).striped(true).show(ui, |ui| {
-                        for g in b.games.iter().filter(|g| q.is_empty() || g.name.to_lowercase().contains(&q)).take(300) {
-                            ui.label(&g.name);
-                            ui.label(trf!("{} самоцв.", "{} gems", g.gems));
-                            match b.choice(g) {
-                                BoosterChoice::Make(p) => {
-                                    if crate::exp::small_button(ui, tr!("Создать...", "Make...")).clicked() {
-                                        e.make = Some((g.clone(), p));
-                                    }
-                                }
-                                BoosterChoice::Unavailable => {
-                                    ui.weak(if g.available_at.is_empty() { tr!("уже создан сегодня", "already made today").to_string() } else { trf!("можно с {}", "from {}", g.available_at) });
-                                }
-                                BoosterChoice::NotEnoughGems => {
-                                    ui.weak(tr!("мало самоцветов", "not enough gems"));
-                                }
-                                BoosterChoice::UseSteam => {
-                                    if ui.small_button(tr!("на сайте Steam", "on the Steam website")).clicked() {
-                                        crate::util::open_url(ui.ctx(), format!("https://steamcommunity.com/tradingcards/boostercreator/#{}", g.appid));
-                                    }
-                                }
-                            }
-                            ui.end_row();
+                let q = e.booster_filter.to_lowercase();
+                let list: Vec<_> = b.games.iter().filter(|g| q.is_empty() || g.name.to_lowercase().contains(&q)).take(300).collect();
+                let gap = 8.0;
+                let cols = ((ui.available_width() + gap) / (290.0 + gap)).floor().max(1.0) as usize;
+                let w = (ui.available_width() + gap) / cols as f32 - gap;
+                for row in list.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for g in row {
+                            booster_card(ui, b, g, w, &mut e.make);
                         }
                     });
                 }
-            }
+            });
+            ui.add_space(16.0);
         });
     });
+}
+
+/// A gift: picture, name, who sent it, the answers.
+fn gift_row(ui: &mut egui::Ui, x: &crate::economy::Gift, ask: &mut Option<(u64, bool, bool, u64, String)>) {
+    use crate::theme;
+    let name = if x.name.is_empty() { tr!("Подарок", "Gift").to_string() } else { x.name.clone() };
+    crate::pagekit::dark(ui, |ui| {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(184.0, 69.0), egui::Sense::hover());
+            theme::game_pic(ui, r, &x.image, &name);
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(crate::richtext::fix(ui, &name)).font(theme::semibold(15.0)).color(egui::Color32::WHITE));
+                if !x.sender_name.is_empty() {
+                    ui.label(egui::RichText::new(trf!("От: {}", "From: {}", crate::richtext::fix(ui, &x.sender_name))).size(12.0).color(theme::LINK));
+                }
+                if !x.message.is_empty() {
+                    ui.label(egui::RichText::new(format!("\"{}\"", crate::richtext::fix(ui, &x.message))).size(12.5).color(theme::TEXT));
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if x.can_add_to_library && crate::exp::button(ui, tr!("В библиотеку", "Add to library")).clicked() {
+                        *ask = Some((x.id, true, true, x.sender, name.clone()));
+                    }
+                    if x.can_keep_in_inventory && crate::exp::button(ui, tr!("Оставить в инвентаре", "Keep in inventory")).clicked() {
+                        *ask = Some((x.id, true, false, x.sender, name.clone()));
+                    }
+                    if crate::exp::button(ui, tr!("Отклонить", "Decline")).clicked() {
+                        *ask = Some((x.id, false, false, x.sender, name.clone()));
+                    }
+                });
+            });
+        });
+    });
+    ui.add_space(6.0);
+}
+
+/// A pack to make: its picture, the game, the price in gems.
+fn booster_card(ui: &mut egui::Ui, b: &crate::economy::Boosters, g: &crate::economy::BoosterGame, w: f32, make: &mut Option<(crate::economy::BoosterGame, u8)>) {
+    use crate::theme::{self, QuietImage};
+    let (r, _) = ui.allocate_exact_size(egui::vec2(w, 64.0), egui::Sense::hover());
+    if !ui.is_rect_visible(r) {
+        return;
+    }
+    ui.painter().rect_filled(r, 0.0, egui::Color32::from_black_alpha(90));
+    let pic = egui::Rect::from_min_size(r.min + egui::vec2(6.0, 6.0), egui::vec2(52.0, 52.0));
+    egui::Image::new(format!("https://community.fastly.steamstatic.com/economy/boosterpack/{}?l=english&single=1&v=2&size=75x", g.appid)).paint_quiet(ui, pic);
+    let x = pic.right() + 8.0;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(egui::pos2(x, r.bottom() - 30.0), r.max - egui::vec2(6.0, 4.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    match b.choice(g) {
+        BoosterChoice::Make(p) => {
+            if crate::exp::small_button(&mut child, tr!("Создать...", "Make...")).clicked() {
+                *make = Some((g.clone(), p));
+            }
+        }
+        BoosterChoice::Unavailable => {
+            child.label(egui::RichText::new(if g.available_at.is_empty() { tr!("уже создан сегодня", "already made today").to_string() } else { trf!("можно с {}", "from {}", g.available_at) }).size(11.5).color(theme::WEAK));
+        }
+        BoosterChoice::NotEnoughGems => {
+            child.label(egui::RichText::new(tr!("мало самоцветов", "not enough gems")).size(11.5).color(theme::WEAK));
+        }
+        BoosterChoice::UseSteam => {
+            if child.small_button(tr!("на сайте Steam", "on the Steam website")).clicked() {
+                crate::util::open_url(ui.ctx(), format!("https://steamcommunity.com/tradingcards/boostercreator/#{}", g.appid));
+            }
+        }
+    }
+    let n = theme::fit_line(ui, &g.name, theme::semibold(13.0), egui::Color32::WHITE, r.right() - x - 8.0);
+    ui.painter().galley(egui::pos2(x, r.top() + 8.0), n, egui::Color32::WHITE);
+    ui.painter().text(egui::pos2(x, r.bottom() - 17.0), egui::Align2::LEFT_CENTER, trf!("{} самоцв.", "{} gems", g.gems), egui::FontId::proportional(12.0), theme::TEXT2);
 }
 
 /// Partner sections to choose from (game, inventory section).

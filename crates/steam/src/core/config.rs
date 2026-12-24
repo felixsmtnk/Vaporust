@@ -95,7 +95,39 @@ fn session_file() -> Result<PathBuf> {
 /// The saved login; an empty one when there is none.
 pub async fn load_session() -> Result<SessionState> {
     let path = session_file()?;
-    tokio::task::spawn_blocking(move || read_session(&path, || session_crypto::key(false))).await?
+    tokio::task::spawn_blocking(move || {
+        let session = read_session(&path, || session_crypto::key(false))?;
+        renew_format(&path, &session);
+        Ok(session)
+    })
+    .await?
+}
+
+/// A login saved by 0.13 or older is written anew in the present form, so that Argon2 runs once and not at
+/// every start. A failure changes nothing: the old file still opens. Not from tests and section tours: they
+/// look at the login of a program that may be an older one.
+fn renew_format(path: &Path, session: &SessionState) {
+    if cfg!(test) || std::env::var_os("VAPORUST_NOSAVE").is_some() || std::env::var_os("VAPORUST_TOUR").is_some() || running_tests() {
+        return;
+    }
+    let old = std::fs::read_to_string(path).ok().and_then(|raw| EncryptedSession::from_json(&raw)).is_some_and(|f| f.is_old());
+    if !old {
+        return;
+    }
+    if let Err(e) = write_present_form(path, session) {
+        tracing::warn!("the saved login keeps its old form: {e:#}");
+    }
+}
+
+fn write_present_form(path: &Path, session: &SessionState) -> Result<()> {
+    let data = zeroize::Zeroizing::new(serde_json::to_vec(session)?);
+    let file = session_crypto::encrypt(&data, &session_crypto::key(false)?)?;
+    write_atomic(path, &serde_json::to_vec_pretty(&file)?)
+}
+
+/// The tests of the program itself are built as "vaporust-<hash>.exe" by cargo.
+fn running_tests() -> bool {
+    std::env::current_exe().ok().and_then(|e| e.file_stem().map(|n| n.to_string_lossy().into_owned())).is_some_and(|n| n.len() > 24 && n.starts_with("vaporust-") && n[9..].chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 fn read_session(path: &Path, key: impl FnOnce() -> Result<zeroize::Zeroizing<String>>) -> Result<SessionState> {
@@ -105,7 +137,7 @@ fn read_session(path: &Path, key: impl FnOnce() -> Result<zeroize::Zeroizing<Str
         Err(e) => return Err(e).context("the saved login cannot be read"),
     };
     match EncryptedSession::from_json(&raw) {
-        Some(file) => serde_json::from_slice(&session_crypto::decrypt(&file, &*key()?)?),
+        Some(file) => serde_json::from_slice(&session_crypto::decrypt(&file, &key()?)?),
         // The first versions could write it openly; the next save encrypts it.
         None => serde_json::from_str(&raw),
     }
@@ -163,6 +195,28 @@ pub fn guard_data_path() -> Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::core::secret::Secret;
+
+    /// The login of this PC on a copy: read in the old form, written in the present one, the same when read again.
+    /// Nothing of it is printed: `cargo test real_login_renews -- --ignored`.
+    #[test]
+    #[ignore = "reads the saved login of this PC"]
+    fn real_login_renews() {
+        let copy = std::env::temp_dir().join(format!("vaporust_login_copy_{}.json", std::process::id()));
+        std::fs::copy(session_file().unwrap(), &copy).unwrap();
+        let read = || {
+            let raw = std::fs::read_to_string(&copy).unwrap();
+            let old = EncryptedSession::from_json(&raw).map(|f| f.is_old());
+            (old, serde_json::to_value(read_session(&copy, || session_crypto::key(false)).unwrap()).unwrap())
+        };
+        let before = read();
+        let session: SessionState = serde_json::from_value(before.1.clone()).unwrap();
+        write_present_form(&copy, &session).unwrap();
+        let after = read();
+        std::fs::remove_file(&copy).unwrap();
+        println!("old form before: {:?}, after: {:?}, keys: {}", before.0, after.0, before.1.as_object().map_or(0, |o| o.len()));
+        assert!(before.1 == after.1, "the login changed");
+        assert_eq!(after.0, Some(false));
+    }
 
     #[test]
     fn unknown_settings_stay() {

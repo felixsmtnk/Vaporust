@@ -1,5 +1,6 @@
 //! Smaller Steam actions (reviews, awards, cart, curators, group chats, Workshop votes).
 
+use crate::util::Shared as _;
 use super::*;
 
 /// Reread the latest conversation messages (after sending an image).
@@ -11,14 +12,14 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
         Err(e) => trf!("Не получилось: {e}", "Failed: {e}"),
     };
     let (store, inv) = {
-        let s = st.lock().unwrap();
+        let s = st.locked();
         (s.store.clone(), s.inv.clone())
     };
-    let mut country = store.lock().unwrap().country.clone();
+    let mut country = store.locked().country.clone();
     // The cart is paid from the account, so its prices are in the wallet's region, whatever region
     // was chosen for the store pages.
     if matches!(cmd, Cmd::CartLoad | Cmd::CartAdd { .. } | Cmd::CartAddAll(_) | Cmd::CartRemove(_) | Cmd::CartFor { .. }) {
-        let known = inv.lock().unwrap().wallet.as_ref().and_then(|w| w.as_ref().ok()).map(|w| w.country.to_uppercase());
+        let known = inv.locked().wallet.as_ref().and_then(|w| w.as_ref().ok()).map(|w| w.country.to_uppercase());
         let wallet = match known.filter(|c| !c.is_empty()) {
             Some(c) => c,
             None => crate::store::wallet_country(client).await,
@@ -67,7 +68,7 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             let r = crate::profileedit::set_nickname(client, friend, &nick).await;
             upd(st, ctx, |s| {
                 if r.is_ok() {
-                    if let Some(f) = s.roster.write().unwrap().get_mut(&friend) {
+                    if let Some(f) = s.roster.writing().get_mut(&friend) {
                         f.nickname = if nick.trim().is_empty() { None } else { Some(nick.trim().to_string()) };
                     }
                 }
@@ -185,8 +186,8 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
         }
         Cmd::Curators(appid) => {
             let r = a::curators_for_app(appid).await;
-            let store = st.lock().unwrap().store.clone();
-            store.lock().unwrap().curators.insert(appid, r);
+            let store = st.locked().store.clone();
+            store.locked().curators.insert(appid, r);
             ctx.request_repaint();
         }
         Cmd::FamilyInvite { family, steamid, role } => {
@@ -217,14 +218,34 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
                 });
             });
         }
+        Cmd::ShowcasesLoad => {
+            let r = crate::showcases::load(client).await;
+            upd(st, ctx, |s| s.showcases = Some(r));
+        }
+        Cmd::ShowcasesSave(f) => {
+            let r = crate::showcases::save(client, &f).await;
+            let fresh = crate::showcases::load(client).await;
+            upd(st, ctx, |s| {
+                s.profile_edit_ok = r.is_ok();
+                s.profile_edit_msg = Some(msg(r, tr!("Витрины сохранены.", "Showcases saved.")));
+                s.showcases = Some(fresh);
+            });
+        }
         Cmd::LookLoad => {
             let r = crate::profilelook::load(client).await;
             upd(st, ctx, |s| s.profile_look = Some(r));
         }
         Cmd::LookSet(what) => {
-            let r = crate::profilelook::set(client, &what).await;
+            let mut r = Ok(());
+            for w in &what {
+                r = crate::profilelook::set(client, w).await;
+                if r.is_err() {
+                    break;
+                }
+            }
             let fresh = crate::profilelook::load(client).await;
             upd(st, ctx, |s| {
+                s.profile_edit_ok = r.is_ok();
                 s.profile_edit_msg = Some(msg(r, tr!("Оформление профиля изменено.", "The look of the profile is changed.")));
                 s.profile_look = Some(fresh);
             });

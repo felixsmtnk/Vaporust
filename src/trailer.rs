@@ -4,6 +4,7 @@
 //!
 //! One trailer plays at a time: on the page, over the whole window ("theater") or on the full screen.
 
+use crate::util::Locked as _;
 use crate::theme;
 use eframe::egui::{self, Color32};
 use std::cell::RefCell;
@@ -23,7 +24,7 @@ struct Prefs {
 static PREFS: Mutex<Prefs> = Mutex::new(Prefs { in_app: true, autoplay: true, muted: true, volume: 0.7 });
 
 fn prefs() -> Prefs {
-    *PREFS.lock().unwrap()
+    *PREFS.locked()
 }
 
 /// The longest time between the clicks of a double one, in seconds. Shorter than in Windows: a pause and a
@@ -56,16 +57,18 @@ struct Live {
     clicked: f64,
     /// The window was told to cover the monitor.
     covers: bool,
+    /// A live broadcast (no line to move along, no end) and its page on the site.
+    stream: Option<String>,
 }
 
 thread_local! {
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
 }
 
-fn start(ctx: &egui::Context, url: &str, title: &str, mode: Mode, muted: bool, width: u32) {
+fn start(ctx: &egui::Context, url: &str, title: &str, mode: Mode, muted: bool, width: u32, stream: Option<&str>) {
     let opts = video::Options { autoplay: true, sound: true, muted, volume: prefs().volume, looping: false, width };
     let live = Live {
-        player: video::Player::new(ctx, fetch(), source(url), &opts),
+        player: video::Player::new(ctx, fetch(), if stream.is_some() { video::Source::Live(url.to_string()) } else { source(url) }, &opts),
         url: url.to_string(),
         title: title.to_string(),
         mode,
@@ -76,6 +79,7 @@ fn start(ctx: &egui::Context, url: &str, title: &str, mode: Mode, muted: bool, w
         hidden: false,
         clicked: f64::NEG_INFINITY,
         covers: false,
+        stream: stream.map(str::to_string),
     };
     // Dropping the previous player stops its download, decoders and sound.
     LIVE.with(|l| *l.borrow_mut() = Some(live));
@@ -85,7 +89,7 @@ fn start(ctx: &egui::Context, url: &str, title: &str, mode: Mode, muted: bool, w
 /// Play over the whole window (the "Trailer" item of a library page), or in the browser.
 pub fn open(ctx: &egui::Context, url: &str, title: &str) {
     if prefs().in_app && playable(url) {
-        start(ctx, url, title, Mode::Theater, false, 1280);
+        start(ctx, url, title, Mode::Theater, false, 1280, None);
     } else {
         crate::util::open_url(ctx, url);
     }
@@ -109,6 +113,26 @@ fn source(url: &str) -> video::Source {
 /// Videos are downloaded as all pictures: through the proxy of the settings, from public addresses only.
 pub(crate) fn fetch() -> video::Fetch {
     std::sync::Arc::new(|url, max, needed| crate::http::get(url, max, needed).map(|r| r.0))
+}
+
+/// A live broadcast on its page. True - it stopped (the page says what to do).
+pub fn stream(ui: &mut egui::Ui, r: egui::Rect, url: &str, page: &str, title: &str) -> bool {
+    if !LIVE.with(|l| l.borrow().as_ref().is_some_and(|l| l.url == url)) {
+        // Opened by the user to watch: with the sound, whatever was chosen for trailers.
+        let quiet = std::env::var_os("VAPORUST_TOUR").is_some();
+        start(ui.ctx(), url, title, Mode::Page, quiet, 1280, Some(page));
+    }
+    let Some(mut live) = LIVE.with(|l| l.borrow_mut().take()) else { return false };
+    live.seen = ui.ctx().cumulative_pass_nr();
+    if live.mode == Mode::Page {
+        live.player.poll(ui.ctx());
+        surface(ui, r, &mut live, None);
+    } else {
+        ui.painter().rect_filled(r, 0.0, Color32::BLACK);
+    }
+    let over = live.player.status() == video::Status::Failed;
+    LIVE.with(|l| *l.borrow_mut() = Some(live));
+    over
 }
 
 /// The picture of a trailer in full size: the shop gives the address of a small one.
@@ -160,7 +184,7 @@ pub fn show(ui: &mut egui::Ui, r: egui::Rect, url: &str, poster: &str, title: &s
         if auto || (can && resp.clicked()) {
             let px = (r.width() * ui.ctx().pixels_per_point()) as u32;
             // As in Steam: a trailer that starts by itself is silent until the sound is turned on once.
-            start(ui.ctx(), url, title, Mode::Page, p.muted, px.max(480));
+            start(ui.ctx(), url, title, Mode::Page, p.muted, px.max(480), None);
         } else if resp.clicked() {
             crate::util::open_url(ui.ctx(), url);
         }
@@ -190,14 +214,14 @@ pub fn show(ui: &mut egui::Ui, r: egui::Rect, url: &str, poster: &str, title: &s
 /// Settings in and out, the theater and the full screen (every frame of the main window).
 pub fn tick(ctx: &egui::Context, s: &mut crate::settings::Settings) {
     static LAST: Mutex<Option<Prefs>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST.locked();
     let now = prefs();
     if last.is_some_and(|l| l != now) {
         // Changed on the player itself.
         (s.trailer_autoplay, s.trailer_muted, s.trailer_volume) = (now.autoplay, now.muted, now.volume);
     }
     let set = Prefs { in_app: s.trailer_in_app, autoplay: s.trailer_autoplay, muted: s.trailer_muted, volume: s.trailer_volume };
-    *PREFS.lock().unwrap() = set;
+    *PREFS.locked() = set;
     *last = Some(set);
     drop(last);
 
@@ -264,7 +288,7 @@ fn autoplay_box(ui: &mut egui::Ui, r: egui::Rect) {
     let p = ui.painter();
     p.rect_filled(b, 3.0, Color32::from_black_alpha(if q.hovered() { 215 } else { 170 }));
     let c = egui::Rect::from_center_size(egui::pos2(b.left() + 14.0, b.center().y), egui::vec2(14.0, 14.0));
-    let mut set = PREFS.lock().unwrap();
+    let mut set = PREFS.locked();
     p.rect_filled(c, 2.0, if set.autoplay { theme::ACCENT() } else { Color32::from_white_alpha(40) });
     if set.autoplay {
         theme::icon_check(p, c.shrink(3.0), Color32::WHITE);
@@ -313,6 +337,9 @@ fn surface(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, poster: Option<&str>)
             w.logged = true;
             crate::errlog::write(tr!("трейлер", "trailer"), &why);
         }
+    }
+    if status == video::Status::Failed && w.stream.is_some() {
+        return;
     }
     if status == video::Status::Failed {
         if let Some(u) = poster {
@@ -363,7 +390,7 @@ fn surface(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, poster: Option<&str>)
         }
     };
     if bar {
-        if w.mode == Mode::Page {
+        if w.mode == Mode::Page && w.stream.is_none() {
             autoplay_box(ui, r);
         }
         controls(ui, r, w, playing, gear, &toggle);
@@ -389,8 +416,10 @@ fn surface(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, poster: Option<&str>)
 fn controls(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, playing: bool, gear: egui::Id, toggle: &dyn Fn(&mut Live)) {
     let shade = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 76.0), r.max);
     theme::vgradient_rect(ui.painter(), shade, Color32::TRANSPARENT, Color32::from_black_alpha(205));
+    let stream = w.stream.is_some();
     let (dur, pos) = (w.player.duration(), w.drag.unwrap_or_else(|| w.player.position()));
     // The line of the video: played, loaded, the rest; a click or a drag moves along it.
+    if !stream {
     let line = egui::Rect::from_min_size(egui::pos2(r.left() + 10.0, r.bottom() - 44.0), egui::vec2(r.width() - 20.0, 8.0));
     let q = ui.interact(line.expand2(egui::vec2(0.0, 5.0)), ui.id().with("trailer_line"), egui::Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
     let part = |t: f64| line.with_max_x(line.left() + line.width() * if dur > 0.0 { (t / dur).clamp(0.0, 1.0) as f32 } else { 0.0 });
@@ -409,6 +438,7 @@ fn controls(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, playing: bool, gear:
             }
             w.drag = None;
         }
+    }
     }
     let y = r.bottom() - 18.0;
     let hit = |ui: &mut egui::Ui, x: f32, name: &'static str, tip: &str| {
@@ -430,7 +460,7 @@ fn controls(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, playing: bool, gear:
         icon_speaker(ui.painter(), b, c, !muted);
         if q.clicked() {
             w.player.set_muted(!muted);
-            PREFS.lock().unwrap().muted = !muted;
+            PREFS.locked().muted = !muted;
         }
         x += 20.0;
         let v = egui::Rect::from_min_size(egui::pos2(x, y - 2.0), egui::vec2(54.0, 4.0));
@@ -442,12 +472,17 @@ fn controls(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, playing: bool, gear:
             let level = ((p.x - v.left()) / v.width()).clamp(0.0, 1.0);
             w.player.set_volume(level);
             w.player.set_muted(level == 0.0);
-            let mut set = PREFS.lock().unwrap();
+            let mut set = PREFS.locked();
             (set.volume, set.muted) = (level.max(0.05), level == 0.0);
         }
         x += 66.0;
     }
+    if stream {
+        ui.painter().circle_filled(egui::pos2(x + 4.0, y), 4.0, if playing { Color32::from_rgb(230, 60, 60) } else { theme::DIM });
+        ui.painter().text(egui::pos2(x + 13.0, y), egui::Align2::LEFT_CENTER, tr!("В ЭФИРЕ", "LIVE"), theme::semibold(12.0), Color32::WHITE);
+    } else {
     ui.painter().text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, format!("{} / {}", clock(pos), clock(dur)), egui::FontId::proportional(12.5), Color32::WHITE);
+    }
     let mut x = r.right() - 24.0;
     let full = w.mode == Mode::Full;
     let (b, q, c) = hit(ui, x, "full", if full { tr!("Выйти из полноэкранного режима", "Exit full screen") } else { tr!("Полноэкранный режим", "Full screen") });
@@ -485,7 +520,7 @@ fn controls(ui: &mut egui::Ui, r: egui::Rect, w: &mut Live, playing: bool, gear:
                 }
             }
             if ui.selectable_label(false, tr!("В браузере", "In the browser")).clicked() {
-                crate::util::open_url(ui.ctx(), &w.url);
+                crate::util::open_url(ui.ctx(), w.stream.as_ref().unwrap_or(&w.url));
             }
         });
     }

@@ -3,6 +3,7 @@
 //! Runs in a separate thread with its own Windows message loop: this way it responds to
 //! clicks while the main window is hidden in the tray. The window is shown and hidden directly via WinAPI.
 
+use crate::util::Locked as _;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 
@@ -21,7 +22,7 @@ enum TrayCmd {
 /// The last played games at the top of the tray menu (a click starts the game).
 pub fn set_recent(games: Vec<(u32, String)>) {
     static LAST: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST.locked();
     if *last != games && SENDER.get().is_some() {
         *last = games.clone();
         send(TrayCmd::Recent(games));
@@ -73,7 +74,7 @@ pub fn set_download(d: Option<(String, f32)>) {
     static LAST: Mutex<Option<(String, i32)>> = Mutex::new(None);
     let key = d.as_ref().map(|(n, f)| (n.clone(), (f * 100.0) as i32));
     {
-        let mut last = LAST.lock().unwrap();
+        let mut last = LAST.locked();
         if *last == key {
             return;
         }
@@ -106,8 +107,9 @@ pub fn hot_key() {
 
 fn send(cmd: TrayCmd) {
     let Some(tx) = SENDER.get() else { return };
-    let _ = tx.lock().unwrap().send(cmd);
+    let _ = tx.locked().send(cmd);
     #[cfg(windows)]
+    // SAFETY: takes only numbers; a thread that is gone gives an error.
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
         // Wake the tray thread's message loop.
@@ -145,6 +147,7 @@ pub fn hide_main() {
     if hwnd == 0 || crate::notify::in_tray() {
         return;
     }
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     unsafe {
         // A minimized window reports (-32000, -32000): its normal place is taken from the placement.
         if IsIconic(hwnd as _) != 0 {
@@ -152,12 +155,12 @@ pub fn hide_main() {
             wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
             if GetWindowPlacement(hwnd as _, &mut wp) != 0 {
                 let r = wp.rcNormalPosition;
-                *SAVED_POS.lock().unwrap_or_else(|e| e.into_inner()) = Some((r.left, r.top));
+                *SAVED_POS.locked() = Some((r.left, r.top));
             }
         } else {
             let mut r: RECT = std::mem::zeroed();
             if GetWindowRect(hwnd as _, &mut r) != 0 {
-                *SAVED_POS.lock().unwrap_or_else(|e| e.into_inner()) = Some((r.left, r.top));
+                *SAVED_POS.locked() = Some((r.left, r.top));
             }
         }
         // The window style changes only on a hidden window, so: hide -> change -> show off-screen.
@@ -182,13 +185,14 @@ pub fn show_main() {
     if hwnd == 0 {
         return;
     }
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     unsafe {
         if crate::notify::in_tray() {
             ShowWindow(hwnd as _, SW_HIDE);
             let ex = GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE);
             let app = if HAD_APPWINDOW.load(std::sync::atomic::Ordering::Relaxed) { WS_EX_APPWINDOW as LongPtr } else { 0 };
             SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, (ex & !(WS_EX_TOOLWINDOW as LongPtr)) | app);
-            if let Some((mut x, mut y)) = SAVED_POS.lock().unwrap().take() {
+            if let Some((mut x, mut y)) = SAVED_POS.locked().take() {
                 // The monitor may have been unplugged meanwhile: then to the corner of the main one.
                 use windows_sys::Win32::Foundation::POINT;
                 use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
@@ -237,6 +241,7 @@ pub fn start() {
         let mut is_unread = false;
         let mut download: Option<(String, f32)> = None;
 
+        // SAFETY: a valid place for the message, the queue is that of this thread.
         unsafe {
             // Create the thread's message queue before anyone starts writing to it.
             let mut msg: MSG = std::mem::zeroed();
@@ -280,6 +285,7 @@ pub fn start() {
                 let hwnd = crate::notify::main_hwnd();
                 show_main();
                 if hwnd != 0 {
+                    // SAFETY: our own window handle; for one that is gone the call only fails.
                     unsafe { PostMessageW(hwnd as _, WM_CLOSE, 0, 0) };
                 }
             }
@@ -296,6 +302,7 @@ pub fn start() {
             }
         }));
 
+        // SAFETY: a valid place for the message, the queue is that of this thread.
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {

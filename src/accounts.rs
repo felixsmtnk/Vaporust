@@ -463,18 +463,34 @@ impl LauncherApp {
                 ui.add_space(4.0);
                 for e in &a.list {
                     let current = e.dir == a.active;
-                    ui.horizontal(|ui| {
-                        let title = match (e.name.is_empty(), e.login.is_empty()) {
-                            (false, false) => format!("{} ({})", e.name, e.login),
-                            (true, false) => e.login.clone(),
-                            _ if e.dir.is_empty() => tr!("Основной аккаунт", "Main account").to_string(),
-                            _ => tr!("Новый аккаунт (вход еще не выполнен)", "New account (not logged in yet)").to_string(),
-                        };
-                        let text = egui::RichText::new(crate::richtext::fix(ui, &title));
-                        ui.label(if current { text.strong().color(crate::theme::PLAY_TEXT) } else { text });
-                        if current {
-                            ui.weak(tr!("сейчас", "current"));
-                        } else {
+                    // A row as in Steam's "Who's playing?": the first letter, the name over the login, the buttons.
+                    let title = match (e.name.is_empty(), e.login.is_empty()) {
+                        (false, _) => e.name.clone(),
+                        (true, false) => e.login.clone(),
+                        _ if e.dir.is_empty() => tr!("Основной аккаунт", "Main account").to_string(),
+                        _ => tr!("Новый аккаунт", "New account").to_string(),
+                    };
+                    let under = if current {
+                        tr!("Сейчас в сети с этого аккаунта", "Signed in now").to_string()
+                    } else if e.login.is_empty() {
+                        tr!("вход еще не выполнен", "not logged in yet").to_string()
+                    } else {
+                        e.login.clone()
+                    };
+                    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::hover());
+                    ui.painter().rect_filled(row, 3.0, crate::theme::CARD());
+                    let pic = egui::Rect::from_min_size(row.min + egui::vec2(7.0, 7.0), egui::vec2(32.0, 32.0));
+                    let edge = if current { crate::theme::ONLINE } else { crate::theme::OFFLINE };
+                    ui.painter().rect_filled(pic, 2.0, crate::theme::BUTTON());
+                    ui.painter().rect_filled(egui::Rect::from_min_size(pic.right_top() + egui::vec2(1.0, 0.0), egui::vec2(2.0, 32.0)), 0.0, edge);
+                    let letter = title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                    ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, letter, crate::theme::semibold(16.0), egui::Color32::WHITE);
+                    let name = crate::richtext::fix(ui, &title);
+                    ui.painter().text(egui::pos2(pic.right() + 12.0, row.center().y - 8.0), egui::Align2::LEFT_CENTER, name, crate::theme::semibold(14.0), if current { crate::theme::ONLINE } else { egui::Color32::WHITE });
+                    ui.painter().text(egui::pos2(pic.right() + 12.0, row.center().y + 9.0), egui::Align2::LEFT_CENTER, under, egui::FontId::proportional(12.0), crate::theme::WEAK);
+                    let mut right = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(egui::vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                    right.scope(|ui| {
+                        if !current {
                             if ui.button(tr!("Переключиться", "Switch")).clicked() {
                                 switch = Some(e.dir.clone());
                             }
@@ -519,10 +535,11 @@ impl LauncherApp {
                         }
                     }
                 }
-                ui.add_space(4.0);
-                if ui.button(tr!("Закрыть", "Close")).clicked() {
-                    open = false;
-                }
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if ui.button(tr!("Закрыть", "Close")).clicked() {
+                        open = false;
+                    }
+                });
             });
         if !open {
             self.accounts_open = false;

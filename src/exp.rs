@@ -4,6 +4,7 @@
 //! "Settings -> Experimental" or by the question asked on the first click. The network thread
 //! refuses to run them without the switch.
 
+use crate::util::Locked as _;
 use crate::net::Cmd;
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,7 +39,7 @@ pub fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egu
 
 /// Asks to turn the features on for an action that is not one of our buttons (a menu item).
 pub fn ask(name: &str) {
-    *ASK.lock().unwrap() = Some(name.to_string());
+    *ASK.locked() = Some(name.to_string());
 }
 
 /// A click on a button of an experimental action drawn in its own way: true - do it; with the
@@ -57,7 +58,7 @@ fn gate(ui: &mut egui::Ui, text: egui::WidgetText, small: bool) -> egui::Respons
     let mut r = ui.add(if small { b.small() } else { b });
     if !on() {
         if r.clicked() {
-            *ASK.lock().unwrap() = Some(name);
+            *ASK.locked() = Some(name);
             ui.close_menu();
             r.clicked = false;
             r.fake_primary_click = false;
@@ -67,9 +68,14 @@ fn gate(ui: &mut egui::Ui, text: egui::WidgetText, small: bool) -> egui::Respons
     r
 }
 
+/// Section tour: show the question.
+pub fn tour_ask(name: Option<String>) {
+    *ASK.locked() = name;
+}
+
 /// The question after a click on an experimental action. True - turn the features on.
 pub fn ask_window(ctx: &egui::Context) -> bool {
-    let Some(name) = ASK.lock().unwrap().clone() else { return false };
+    let Some(name) = ASK.locked().clone() else { return false };
     let mut yes = false;
     let mut close = crate::theme::esc(ctx);
     crate::theme::dialog(ctx, "exp_ask", tr!("Экспериментальная функция", "Experimental feature"), 430.0, |ui| {
@@ -88,7 +94,7 @@ pub fn ask_window(ctx: &egui::Context) -> bool {
         });
     });
     if close {
-        *ASK.lock().unwrap() = None;
+        *ASK.locked() = None;
     }
     yes
 }
@@ -98,7 +104,7 @@ pub fn note(ui: &mut egui::Ui, what: &str) {
     ui.horizontal_wrapped(|ui| {
         ui.weak(trf!("{what} - экспериментальная функция, сейчас выключена.", "{what} is an experimental feature and is turned off now."));
         if ui.button(tr!("Включить...", "Turn on...")).clicked() {
-            *ASK.lock().unwrap() = Some(what.to_string());
+            *ASK.locked() = Some(what.to_string());
         }
     });
 }
@@ -116,6 +122,7 @@ pub fn guarded(cmd: &Cmd) -> bool {
         Cmd::GroupMembership { .. }
             | Cmd::ThreadPost { .. }
             | Cmd::PostStatus(..)
+            | Cmd::EventVote(..)
             | Cmd::ThreadDelete { .. }
             | Cmd::ShotVote { .. }
             | Cmd::CommReply { .. }
@@ -129,6 +136,7 @@ pub fn guarded(cmd: &Cmd) -> bool {
             | Cmd::FamilyCancel { .. }
             | Cmd::FamilyCreate(_)
             | Cmd::LookSet(_)
+            | Cmd::ShowcasesSave(_)
             | Cmd::WsVote { .. }
             | Cmd::WsFavorite { .. }
             | Cmd::Downgrade { .. }

@@ -9,6 +9,7 @@ use crate::nav::{drop_item, hover_panel, Go};
 #[path = "storegame.rs"]
 mod game;
 pub(super) use game::game_page;
+pub(crate) use game::feature_icon;
 
 /// What the user asked for on a store page; carried out by LauncherApp after the page is drawn.
 #[derive(Default)]
@@ -361,7 +362,7 @@ impl LauncherApp {
     pub(crate) fn store_band(&mut self, ui: &mut egui::Ui, net: &NetState) {
         self.cart_count_tick(net);
         let shared = net.store.clone();
-        let st = shared.lock().unwrap();
+        let st = shared.locked();
         let in_store = self.view == crate::View::Store || self.store_detached;
         let view = self.view;
         let owned: HashSet<u32> = net.owned.iter().map(|g| g.app_id).collect();
@@ -667,6 +668,7 @@ pub(crate) fn home(ui: &mut egui::Ui, w: &mut StoreWin, st: &store::StoreState, 
             if shelf(ui, tr!("Особые предложения", "Special offers"), &st.deals, 2, true, st, m, acts) {
                 acts.tab = Some((Tab::Deals, None));
             }
+            under_price(ui, st, m, acts);
             // Paid games given away right now.
             let gifts: Vec<u32> = st.free_now.iter().map(|s| s.appid).filter(|id| !m.owned.contains(id)).collect();
             if !gifts.is_empty() {
@@ -688,6 +690,29 @@ pub(crate) fn home(ui: &mut egui::Ui, w: &mut StoreWin, st: &store::StoreState, 
             ui.add_space(20.0);
         });
     });
+}
+
+/// "Under ...": cheap games that sell best; the price comes from the steps of Steam's own slider, so it is
+/// round in every currency.
+fn under_price(ui: &mut egui::Ui, st: &store::StoreState, m: &Mine, acts: &mut Acts) {
+    // Asked for when the page is scrolled near it.
+    if st.filters.is_none() {
+        if ui.cursor().top() < ui.clip_rect().bottom() + 300.0 && st.first_ask("search filters") {
+            acts.cmds.push(Cmd::Store(StoreCmd::Filters));
+        }
+        return;
+    }
+    let steps = st.filters.iter().flatten().flat_map(|f| &f.prices).filter(|p| p.0.parse::<f64>().is_ok_and(|v| v > 0.0));
+    let Some((value, label)) = steps.take(3).last() else { return };
+    let query = format!("maxprice={value}&filter=topsellers&category1=998&os=win");
+    let page = Page::List(label.clone(), query.clone());
+    if !st.browse.contains_key(&query) && st.first_ask(format!("browse {query}")) {
+        acts.cmds.push(Cmd::Store(StoreCmd::Browse { query: query.clone(), start: 0 }));
+    }
+    let ids: Ids = st.browse.get(&query).filter(|b| !b.ids.is_empty()).map(|b| Ok(b.ids.iter().copied().filter(|x| !m.owned.contains(x)).collect()));
+    if ids.is_some() && shelf(ui, label, &ids, 1, true, st, m, acts) {
+        acts.page = Some(page);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

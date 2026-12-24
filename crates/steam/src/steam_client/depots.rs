@@ -68,9 +68,9 @@ impl Depots {
                         bail!("depot {id} of app {app} leads nowhere");
                     }
                     seen.push(owner);
-                    if !asked.contains_key(&owner) {
+                    if let std::collections::hash_map::Entry::Vacant(e) = asked.entry(owner) {
                         let theirs = owners.depots_of(owner).await.with_context(|| format!("no information on app {owner}, which shares depot {id}"))?;
-                        asked.insert(owner, theirs);
+                        e.insert(theirs);
                     }
                     let theirs = asked[&owner].iter().find(|d| d.id == id).with_context(|| format!("app {owner} does not share depot {id}"))?;
                     link = theirs.from_app;

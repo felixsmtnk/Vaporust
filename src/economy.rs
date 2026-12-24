@@ -7,6 +7,7 @@
 //! dialog, and only with the experimental switch on (exp::guarded). Nothing retries on its own,
 //! except asking again while Steam waits for an approval in the Steam Mobile app (as Steam's page does).
 
+use crate::util::Locked as _;
 use steam::web::WebSession;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -429,7 +430,7 @@ async fn submit_purchase(web: &WebSession, url: &str, referer: &str, form: Form,
             Step::Done => return Ok(v),
             Step::Failed(e) => return Err(e),
             Step::Confirm(id) => {
-                st.lock().unwrap().trade.econ.waiting_phone = true;
+                st.locked().trade.econ.waiting_phone = true;
                 ctx.request_repaint();
                 confirmation = Some(id);
                 if started.elapsed() > PHONE_WAIT {
@@ -478,9 +479,15 @@ pub fn parse_boosters(body: &str) -> Option<Boosters> {
     let mut amounts = [0u64; 3];
     for slot in amounts.iter_mut() {
         rest = rest.strip_prefix(',')?.trim_start();
+        // Written as `parseFloat( "60" )`.
+        let call = rest.strip_prefix("parseFloat(");
+        rest = call.unwrap_or(rest).trim_start();
         let mut s = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
         let v = s.next()?.ok()?;
         rest = rest[s.byte_offset()..].trim_start();
+        if call.is_some() {
+            rest = rest.strip_prefix(')')?.trim_start();
+        }
         *slot = v.as_f64().or_else(|| v.as_str()?.replace(',', "").parse().ok())?.max(0.0) as u64;
     }
     let mut games: Vec<BoosterGame> = list
@@ -662,7 +669,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
     match cmd {
         EconCmd::BillingInfo => {
             let r = crate::market::query(web, "QueryUserBillingInfo", &[]).await.and_then(|v| parse_purchase_info(&v));
-            st.lock().unwrap().trade.econ.info = Some(r);
+            st.locked().trade.econ.info = Some(r);
             None
         }
         EconCmd::Listing { appid, hash, name } => {
@@ -671,7 +678,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                 Ok((_, b)) => parse_cheapest_listing(&b, appid, &hash, &name).ok_or_else(|| tr!("Сейчас этот предмет никто не продает.", "Nobody is selling this item right now.").to_string()),
                 Err(e) => Err(format!("{e:#}")),
             };
-            st.lock().unwrap().trade.econ.listings.insert((appid, hash), r);
+            st.locked().trade.econ.listings.insert((appid, hash), r);
             None
         }
         EconCmd::BuyListing { listing, info } => {
@@ -680,7 +687,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
             }
             let url = format!("{COMMUNITY}/market/buylisting/{}", listing.listing_id);
             let r = submit_purchase(web, &url, &listing_url(listing.appid, &listing.hash), buy_listing_form(&session, &listing, &info), false, st, ctx).await;
-            let mut s = st.lock().unwrap();
+            let mut s = st.locked();
             s.trade.econ.waiting_phone = false;
             s.trade.econ.listings.clear();
             // The balance changed: the next purchase asks for it again.
@@ -697,7 +704,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
             };
             let r = submit_purchase(web, &url, &listing_url(appid, &hash), form, true, st, ctx).await;
             {
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 s.trade.econ.waiting_phone = false;
                 s.trade.econ.info = None;
             }
@@ -721,7 +728,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                 }
                 Err(e) => Err(format!("{e:#}")),
             };
-            st.lock().unwrap().trade.econ.goo.insert(asset, r);
+            st.locked().trade.econ.goo.insert(asset, r);
             None
         }
         EconCmd::Grind { game, ctx, asset, expected, name } => {
@@ -729,7 +736,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                 Ok((ok, v)) => parse_grind(ok, &v, expected),
                 Err(_) => Err(unknown_result()),
             };
-            st.lock().unwrap().trade.econ.goo.remove(&asset);
+            st.locked().trade.econ.goo.remove(&asset);
             Some(match r {
                 Ok(n) => trf!("«{name}» превращен в самоцветы: +{n}.", "\"{name}\" turned into gems: +{n}."),
                 Err(e) => trf!("Не получилось: {e}", "Failed: {e}"),
@@ -740,7 +747,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                 Ok(b) => parse_boosters(&b).ok_or_else(|| tr!("Не удалось прочитать страницу наборов карточек Steam.", "Could not read Steam's booster pack page.").to_string()),
                 Err(e) => Err(format!("{e:#}")),
             };
-            st.lock().unwrap().trade.econ.boosters = Some(r);
+            st.locked().trade.econ.boosters = Some(r);
             None
         }
         EconCmd::MakeBooster { appid, series, preference, name } => {
@@ -749,7 +756,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                 Ok((ok, v)) => parse_made_booster(ok, &v),
                 Err(_) => Err(unknown_result()),
             };
-            let mut s = st.lock().unwrap();
+            let mut s = st.locked();
             Some(match r {
                 Ok((gems, tradable, untradable)) => {
                     if let Some(Ok(b)) = &mut s.trade.econ.boosters {
@@ -773,12 +780,12 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                 Ok(c) => trf!("Набор открыт: {} карточки.", "Pack opened: {} cards.", c.len()),
                 Err(e) => trf!("Набор не открыт: {e}", "The pack was not opened: {e}"),
             };
-            st.lock().unwrap().trade.econ.opened = Some(r);
+            st.locked().trade.econ.opened = Some(r);
             Some(msg)
         }
         EconCmd::Gifts => {
             let r = web.get_text(&inv_url).await.map(|b| parse_gifts(&b)).map_err(|e| format!("{e:#}"));
-            st.lock().unwrap().trade.econ.gifts = Some(r);
+            st.locked().trade.econ.gifts = Some(r);
             None
         }
         EconCmd::AnswerGift { id, accept, to_library, sender } => {
@@ -797,7 +804,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                 }
                 _ => Err(unknown_result()),
             };
-            let mut s = st.lock().unwrap();
+            let mut s = st.locked();
             if r.is_ok() {
                 if let Some(Ok(g)) = &mut s.trade.econ.gifts {
                     g.retain(|x| x.id != id);
@@ -818,7 +825,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                     t
                 }
             });
-            st.lock().unwrap().trade.econ.partner_inv.insert((partner, appid, ctx), r);
+            st.locked().trade.econ.partner_inv.insert((partner, appid, ctx), r);
             None
         }
         EconCmd::SendOffer { partner, token, give, get, message: text } => {
@@ -850,7 +857,7 @@ pub async fn run(web: &WebSession, cmd: EconCmd, st: &crate::invent::SharedInv, 
                 Ok((_, false)) => tr!("Предложение обмена отправлено.", "Trade offer sent.").to_string(),
                 Err(e) => trf!("Предложение не отправлено: {e}", "The offer was not sent: {e}"),
             };
-            st.lock().unwrap().trade.econ.offer_sent = Some(r.map(|x| x.0));
+            st.locked().trade.econ.offer_sent = Some(r.map(|x| x.0));
             Some(msg)
         }
     }
@@ -906,6 +913,8 @@ mod tests {
         let b = parse_boosters(page).unwrap();
         assert_eq!((b.gems, b.tradable_gems, b.untradable_gems), (1000, 900, 100));
         assert_eq!(b.games[0].name, "Half-Life");
+        let now = parse_boosters(r#"CBoosterCreatorPage.Init( [{"appid":220,"name":"Half-Life 2","series":1,"price":"750"}], parseFloat( "60" ), parseFloat( "50" ), parseFloat( "10" ), 1 );"#).unwrap();
+        assert_eq!((now.gems, now.tradable_gems, now.untradable_gems), (60, 50, 10));
         assert_eq!(b.choice(&b.games[0]), BoosterChoice::Unavailable);
         assert_eq!(b.choice(&b.games[1]), BoosterChoice::Make(1));
         assert_eq!(parse_grind(true, &json!({"success":1,"goo_value_received ":"40"}), 30), Ok(40));

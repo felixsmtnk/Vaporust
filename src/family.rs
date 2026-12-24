@@ -2,6 +2,7 @@
 //! what was played in the family, invites (sent ones can be cancelled). Removing members and
 //! other family settings stay on the Steam site. Web API IFamilyGroupsService.
 
+use crate::util::Shared as _;
 use crate::net::{Cmd, NetState};
 use crate::{webapi, LauncherApp};
 use steam::steam_client::SteamClient;
@@ -134,7 +135,7 @@ impl LauncherApp {
         if Some(id) == net.my_id {
             return tr!("Вы", "You").into();
         }
-        if let Some(n) = net.roster.read().unwrap().get(&id).and_then(|f| f.persona_name.clone()) {
+        if let Some(n) = net.roster.reading().get(&id).and_then(|f| f.persona_name.clone()) {
             return n;
         }
         if let Some(Ok(p)) = net.profiles.get(&id) {
@@ -231,8 +232,7 @@ impl LauncherApp {
                     let name = self.member_name(m.steamid, net);
                     let avatar = net
                         .roster
-                        .read()
-                        .unwrap()
+                        .reading()
                         .get(&m.steamid)
                         .and_then(|f| f.avatar_hash.clone())
                         .map(|h| format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"))
@@ -353,7 +353,7 @@ fn invite_block(
     inv: &mut (u64, u32, bool),
 ) {
     let name_of = |id: u64| {
-        net.roster.read().unwrap().get(&id).and_then(|f| f.persona_name.clone()).unwrap_or_else(crate::social::unknown_name)
+        net.roster.reading().get(&id).and_then(|f| f.persona_name.clone()).unwrap_or_else(crate::social::unknown_name)
     };
     if !fam.pending.is_empty() {
         ui.add_space(4.0);
@@ -373,8 +373,7 @@ fn invite_block(
     ui.add_space(4.0);
     let mut friends: Vec<(u64, String)> = net
         .roster
-        .read()
-        .unwrap()
+        .reading()
         .values()
         .filter(|f| (f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1) && !fam.members.iter().any(|m| m.steamid == f.steam_id))
         .map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_else(crate::social::unknown_name)))

@@ -42,6 +42,7 @@ pub fn hand_over_run() -> bool {
 fn run_event(signal: bool) {
     use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
     let name: Vec<u16> = format!("Local\\Vaporust-run-{}", instance_tag()).encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the name ends with a zero; the handle is checked and stays open until the program ends.
     unsafe {
         // Resets itself; never closed: used until the process exits.
         let h = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
@@ -99,7 +100,9 @@ fn another_instance() -> bool {
     use windows_sys::Win32::System::Threading::CreateMutexW;
     let name: Vec<u16> = format!("Local\\Vaporust-running-{}", instance_tag()).encode_utf16().chain(Some(0)).collect();
     // The mutex lives until the process exits: we do not close it.
+    // SAFETY: the name ends with a zero.
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    // SAFETY: only reads the error of the call above.
     !h.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS
 }
 
@@ -163,7 +166,7 @@ impl LauncherApp {
         crate::theme::win(trf!("Заметка: {name}", "Note: {name}"), 440.0)
             .show(ctx, |ui| {
                 ui.weak(tr!("Видна только вам: например, где вы остановились или настройки. Хранится открытым текстом в файле настроек - не пишите сюда пароли.", "Only you see it: for example where you stopped or settings. Kept as plain text in the settings file - do not put passwords here."));
-                ui.add(egui::TextEdit::multiline(&mut text).desired_rows(4).desired_width(360.0));
+                ui.add(egui::TextEdit::multiline(&mut text).desired_rows(6).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
                 crate::theme::dialog_buttons(ui, |ui| {
                     if crate::theme::accent_button(ui, tr!("Сохранить", "Save")).clicked() {
                         if text.trim().is_empty() {
@@ -193,10 +196,11 @@ impl LauncherApp {
         crate::theme::win(trf!("Свои картинки: {name}", "Custom artwork: {name}"), 440.0)
             .show(ctx, |ui| {
                 changed = art_grid(ui, &mut self.settings.custom_art, appid);
-                ui.add_space(6.0);
-                if ui.button(tr!("Готово", "Done")).clicked() {
-                    keep = false;
-                }
+                crate::theme::dialog_buttons(ui, |ui| {
+                    if crate::theme::accent_button(ui, tr!("Готово", "Done")).clicked() {
+                        keep = false;
+                    }
+                });
             });
         if changed {
             crate::covers::sync_custom(&self.settings.custom_art);

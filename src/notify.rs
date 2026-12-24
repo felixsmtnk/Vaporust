@@ -36,6 +36,7 @@ pub fn in_tray() -> bool {
 pub fn app_focused() -> bool {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    // SAFETY: the window is checked; the place for the answer is ours.
     unsafe {
         let fg = GetForegroundWindow();
         if fg.is_null() {
@@ -97,6 +98,7 @@ pub fn new_message(friend: u64, name: Option<String>, text: String, accent: Opti
         return;
     }
     let hwnd = MAIN_HWND.load(Ordering::Relaxed);
+    // SAFETY: our own window; the size is that of the structure given.
     unsafe {
         if hwnd != 0 && !IN_TRAY.load(Ordering::Relaxed) {
             // Flash the taskbar button until the window is opened.

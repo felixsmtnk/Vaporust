@@ -4,6 +4,7 @@
 use crate::comments::{CommentsUi, Key};
 use crate::net::{Cmd, NetState};
 use crate::richtext::Item;
+use crate::pagekit;
 use crate::theme::{self, QuietImage};
 use crate::util::between;
 use steam::steam_client::SteamClient;
@@ -21,18 +22,13 @@ pub struct Guide {
 }
 
 /// What the list shows: search text, order, category, page from 0.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
     pub text: String,
+    /// Empty - the home page with the categories.
     pub order: &'static str,
-    pub tag: String,
+    pub tags: Vec<String>,
     pub page: u32,
-}
-
-impl Default for Query {
-    fn default() -> Self {
-        Query { text: String::new(), order: "trend", tag: String::new(), page: 0 }
-    }
 }
 
 const PER_PAGE: u32 = 30;
@@ -47,6 +43,17 @@ pub struct GuideList {
     pub list: Vec<Guide>,
     /// Categories of the filter: Steam's value and its name.
     pub tags: Vec<(String, String)>,
+    /// Popular categories of the home page.
+    pub cats: Vec<Cat>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cat {
+    pub tag: String,
+    pub name: String,
+    /// "2633 Guides".
+    pub count: String,
+    pub icon: String,
 }
 
 fn text(s: &str) -> String {
@@ -91,17 +98,34 @@ pub fn parse_list(html: &str) -> GuideList {
             tags.push((value, name));
         }
     }
-    GuideList { total, list, tags }
+    let cats = html
+        .split("class=\"guide_home_category_selection\"")
+        .skip(1)
+        .filter_map(|b| {
+            let href = crate::util::html_unescape(between(b, "href=\"", "\"")?);
+            let q = url::Url::parse(&href).ok()?;
+            Some(Cat {
+                tag: q.query_pairs().find(|p| p.0 == "requiredtags[]")?.1.into_owned(),
+                name: between(b, "guide_home_category_name\">", "</div>").map(text)?,
+                count: between(b, "guide_home_category_count\">", "</div>").map(text).unwrap_or_default(),
+                icon: between(b, "guide_category_icon\" src=\"", "\"").unwrap_or("").to_string(),
+            })
+        })
+        .collect();
+    GuideList { total, list, tags, cats }
 }
 
 pub async fn load_list(client: &SteamClient, appid: u32, q: &Query) -> Result<GuideList, String> {
     let web = crate::webapi::web_session(client).await?;
-    let mut url = format!("https://steamcommunity.com/app/{appid}/guides/?browsefilter={}&p={}&numperpage={PER_PAGE}&l={}", q.order, q.page + 1, crate::lang::steam());
+    let mut url = format!("https://steamcommunity.com/app/{appid}/guides/?l={}", crate::lang::steam());
+    if !q.order.is_empty() {
+        url.push_str(&format!("&browsefilter={}&p={}&numperpage={PER_PAGE}", q.order, q.page + 1));
+    }
     if !q.text.is_empty() {
         url.push_str(&format!("&searchText={}", crate::util::urlencode(&q.text)));
     }
-    if !q.tag.is_empty() {
-        url.push_str(&format!("&requiredtags%5B%5D={}", crate::util::urlencode(&q.tag)));
+    for t in &q.tags {
+        url.push_str(&format!("&requiredtags%5B%5D={}", crate::util::urlencode(t)));
     }
     let html = web.get_text(&url).await.map_err(|e| format!("{e:#}"))?;
     Ok(parse_list(&html))
@@ -227,8 +251,13 @@ pub struct GuidesUi {
     /// The text in the search field (asked for on Enter).
     text: String,
     asked: Option<(u32, Query)>,
-    /// Section to scroll to.
+    /// Section to scroll to, and the one on the screen.
     jump: Option<usize>,
+    here: usize,
+    /// Categories of the filter: they stay while a list loads.
+    tags: (u32, Vec<(String, String)>),
+    closed: bool,
+    all_cats: bool,
     comments: CommentsUi,
 }
 
@@ -238,38 +267,38 @@ fn stars(ui: &mut egui::Ui, n: u8) {
     crate::workshopui::stars(ui.painter(), r.left_center() + egui::vec2(6.0, 0.0), n as f32 / 5.0);
 }
 
+/// A guide in the list: picture, title, stars at the right, author, the beginning of its text.
 fn card(ui: &mut egui::Ui, g: &Guide) -> bool {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 108.0), egui::Sense::click());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 82.0), egui::Sense::click());
     if !ui.is_rect_visible(r) {
         return false;
     }
-    ui.painter().rect_filled(r, 2.0, if resp.hovered() { theme::BUTTON() } else { theme::CARD() });
-    let pic = egui::Rect::from_min_size(r.min + egui::vec2(9.0, 9.0), egui::vec2(90.0, 90.0));
-    ui.painter().rect_filled(pic, 2.0, theme::TRACK);
+    let k = if resp.hovered() { -0.6 } else { 0.0 };
+    theme::vgradient_rect(ui.painter(), r, pagekit::slate_color(k), pagekit::slate_color(1.0 + k));
+    let pic = egui::Rect::from_min_size(r.min + egui::vec2(8.0, 8.0), egui::vec2(66.0, 66.0));
+    ui.painter().rect_filled(pic, 0.0, theme::TRACK);
     if !g.preview.is_empty() {
-        egui::Image::new(g.preview.as_str()).rounding(2.0).paint_quiet(ui, pic);
+        egui::Image::new(g.preview.as_str()).paint_quiet(ui, pic);
     }
-    let inner = egui::Rect::from_min_max(egui::pos2(pic.right() + 12.0, r.top() + 9.0), r.max - egui::vec2(12.0, 8.0));
-    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
-    ui.set_clip_rect(inner.intersect(ui.clip_rect()));
-    ui.spacing_mut().item_spacing.y = 3.0;
-    let mut t = crate::richtext::fix(&ui, &g.title);
+    let x = pic.right() + 10.0;
+    let mut end = r.right() - 10.0;
+    crate::workshopui::stars(ui.painter(), egui::pos2(end - 58.0, r.top() + 16.0), g.stars.unwrap_or(0) as f32 / 5.0);
+    end -= 74.0;
     // Some titles consist of invisible characters only.
+    let mut t = crate::richtext::fix(ui, &g.title);
     if t.trim().is_empty() {
         t = tr!("(без названия)", "(untitled)").into();
     }
-    ui.add(egui::Label::new(egui::RichText::new(t).font(theme::semibold(15.0)).color(Color32::WHITE)).truncate().selectable(false));
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        if let Some(n) = g.stars {
-            stars(ui, n);
-        }
-        let by = crate::richtext::fix(ui, &g.author);
-        ui.add(egui::Label::new(egui::RichText::new(trf!("от {by}", "by {by}")).size(12.0).color(theme::LINK)).truncate().selectable(false));
-    });
-    let mut job = egui::text::LayoutJob::simple(crate::richtext::fix(&ui, &g.desc), egui::FontId::proportional(12.5), theme::WEAK, inner.width());
-    job.wrap.max_rows = 3;
-    ui.add(egui::Label::new(job).selectable(false));
+    let p = |ui: &egui::Ui, y: f32, t: &str, f: egui::FontId, c: Color32, w: f32| {
+        let g = theme::fit_line(ui, t, f, c, w);
+        ui.painter().galley(egui::pos2(x, y), g, c);
+    };
+    p(ui, r.top() + 7.0, &t, theme::semibold(14.5), Color32::WHITE, end - x);
+    p(ui, r.top() + 27.0, &trf!("от {}", "by {}", g.author), egui::FontId::proportional(12.0), theme::LINK, end - x);
+    let mut job = egui::text::LayoutJob::simple(crate::richtext::fix(ui, &g.desc), egui::FontId::proportional(12.0), theme::TEXT2, r.right() - x - 12.0);
+    job.wrap.max_rows = 2;
+    let d = ui.fonts(|f| f.layout_job(job));
+    ui.painter().galley(egui::pos2(x, r.top() + 44.0), d, theme::TEXT2);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -294,107 +323,268 @@ impl GuidesUi {
             _ => None,
         };
         // Categories stay while the next page loads.
-        let tags = match &net.comm_guides {
-            Some((a, _, Ok(l))) if *a == appid => l.tags.clone(),
-            _ => Vec::new(),
-        };
-        ui.horizontal_wrapped(|ui| {
-            let e = theme::search_field(ui, &mut self.text, tr!("Поиск руководств", "Search guides"), 240.0);
-            if e.lost_focus() && self.text.trim() != self.query.text {
-                self.query.text = self.text.trim().to_string();
-                self.query.page = 0;
+        if let Some((a, _, Ok(l))) = &net.comm_guides {
+            if *a == appid && !l.tags.is_empty() {
+                self.tags = (appid, l.tags.clone());
             }
-            let before = (self.query.order, self.query.tag.clone());
-            egui::ComboBox::from_id_salt("guide_order").selected_text(orders().iter().find(|o| o.0 == self.query.order).map_or("", |o| o.1)).show_ui(ui, |ui| {
-                for (k, n) in orders() {
-                    ui.selectable_value(&mut self.query.order, k, n);
-                }
-            });
-            if !tags.is_empty() || !self.query.tag.is_empty() {
-                let all = tr!("Все категории", "All categories");
-                let name = tags.iter().find(|t| t.0 == self.query.tag).map_or(if self.query.tag.is_empty() { all } else { self.query.tag.as_str() }, |t| t.1.as_str()).to_string();
-                egui::ComboBox::from_id_salt("guide_tag").selected_text(name).width(180.0).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.query.tag, String::new(), all);
-                    for (v, n) in &tags {
-                        ui.selectable_value(&mut self.query.tag, v.clone(), n);
-                    }
+        }
+        if self.tags.0 != appid {
+            self.tags = (appid, Vec::new());
+        }
+        let before = self.query.clone();
+        egui::ScrollArea::vertical().id_salt(("guides", appid, self.query.page)).auto_shrink([false, false]).show(ui, |ui| {
+            theme::centered(ui, 1160.0, |ui| {
+                pagekit::dark(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(tr!("Создать свое...", "Create your own...")).on_hover_text(tr!("Редактор руководств есть только на сайте Steam", "The guide editor is only on the Steam website")).clicked() {
+                                crate::util::open_url(ui.ctx(), format!("https://steamcommunity.com/sharedfiles/editguide/?appid={appid}"));
+                            }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.add(egui::Label::new(egui::RichText::new(tr!("Руководства, написанные игроками. Напишите свое и поделитесь советами с сообществом.", "Browse and rate player created guides for this game. Or create your own and share your tips with the community.")).size(13.0).color(theme::TEXT)).truncate());
+                            });
+                        });
+                    });
                 });
-            }
-            if before != (self.query.order, self.query.tag.clone()) {
-                self.query.page = 0;
-            }
-            if let Some(Ok(l)) = r {
-                ui.label(egui::RichText::new(trf!("Найдено: {}", "Found: {}", crate::store::group_digits(l.total.max(l.list.len() as u32).into()))).size(12.0).color(theme::WEAK));
-            }
+                ui.add_space(10.0);
+                let all = ui.available_width();
+                if all > 700.0 {
+                    let side = 240.0;
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(all - side - 14.0);
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            self.list(ui, r, net, cmds);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(side);
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            self.choose(ui, net.my_id);
+                        });
+                    });
+                } else {
+                    self.choose(ui, net.my_id);
+                    ui.add_space(8.0);
+                    self.list(ui, r, net, cmds);
+                }
+                ui.add_space(16.0);
+            });
         });
+        if (&before.text, before.order, &before.tags) != (&self.query.text, self.query.order, &self.query.tags) {
+            self.query.page = 0;
+        }
+    }
+
+    fn list(&mut self, ui: &mut egui::Ui, r: Option<&Result<std::sync::Arc<GuideList>, String>>, net: &NetState, cmds: &mut Vec<Cmd>) {
         if let Some(m) = &net.comm_msg {
             ui.weak(m);
         }
-        ui.add_space(6.0);
+        // The chosen tags as green plates: a click takes one away.
+        if !self.query.tags.is_empty() || !self.query.text.is_empty() {
+            let mut off = None;
+            ui.horizontal_wrapped(|ui| {
+                for t in &self.query.tags {
+                    let name = self.tags.1.iter().find(|x| x.0 == *t).map_or(t.as_str(), |x| x.1.as_str());
+                    if ui.add(egui::Button::new(egui::RichText::new(format!("{name}  x")).size(12.0).color(Color32::WHITE)).fill(Color32::from_rgb(74, 107, 28))).clicked() {
+                        off = Some(t.clone());
+                    }
+                }
+                if !self.query.text.is_empty() && ui.add(egui::Button::new(egui::RichText::new(format!("\"{}\"  x", self.query.text)).size(12.0).color(Color32::WHITE)).fill(Color32::from_rgb(74, 107, 28))).clicked() {
+                    self.query.text.clear();
+                    self.text.clear();
+                }
+            });
+            if let Some(o) = off {
+                self.query.tags.retain(|t| *t != o);
+            }
+            ui.add_space(6.0);
+        }
         let l = match r {
             None => {
                 crate::spin::spinner(ui);
                 return;
             }
-            Some(Err(e)) => {
-                ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
-                return;
-            }
+            Some(Err(e)) => return theme::empty(ui, theme::icon_note, tr!("Не удалось загрузить", "Could not load"), e),
             Some(Ok(l)) => l,
         };
+        if !l.cats.is_empty() && self.query.page == 0 {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(trf!("Популярные категории ({})", "Popular Categories ({})", l.cats.len())).size(15.0).color(Color32::WHITE));
+                if l.cats.len() > 6 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::text_link(ui, if self.all_cats { tr!("Свернуть", "Show less") } else { tr!("Показать все", "View all") }).clicked() {
+                            self.all_cats = !self.all_cats;
+                        }
+                    });
+                }
+            });
+            ui.add_space(4.0);
+            let gap = 6.0;
+            let cols = ((ui.available_width() + gap) / (190.0 + gap)).floor().clamp(1.0, 4.0) as usize;
+            let w = (ui.available_width() + gap) / cols as f32 - gap;
+            for row in l.cats[..if self.all_cats { l.cats.len() } else { l.cats.len().min(2 * cols) }].chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for c in row {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 46.0), egui::Sense::click());
+                        let k = if resp.hovered() { 1.0 } else { 0.8 };
+                        theme::vgradient_rect(ui.painter(), r, Color32::from_rgb(46, 106, 146).gamma_multiply(k), Color32::from_rgb(32, 74, 106).gamma_multiply(k));
+                        let pic = egui::Rect::from_min_size(r.min + egui::vec2(5.0, 5.0), egui::vec2(36.0, 36.0));
+                        if !c.icon.is_empty() {
+                            egui::Image::new(c.icon.as_str()).paint_quiet(ui, pic);
+                        }
+                        let g = theme::fit_line(ui, &c.name, theme::semibold(13.0), Color32::WHITE, r.right() - pic.right() - 14.0);
+                        ui.painter().galley(egui::pos2(pic.right() + 8.0, r.top() + 5.0), g, Color32::WHITE);
+                        ui.painter().text(egui::pos2(pic.right() + 8.0, r.top() + 31.0), egui::Align2::LEFT_CENTER, &c.count, egui::FontId::proportional(11.5), Color32::from_rgb(140, 190, 220));
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            self.query = Query { order: "trend", tags: vec![c.tag.clone()], ..Default::default() };
+                        }
+                    }
+                });
+            }
+            ui.add_space(12.0);
+        }
+        ui.horizontal(|ui| {
+            let title = if self.query.order.is_empty() { tr!("Популярные руководства", "Popular Steam Guides") } else { orders().iter().find(|o| o.0 == self.query.order).map_or("", |o| o.1) };
+            ui.label(egui::RichText::new(title).size(15.0).color(Color32::WHITE));
+            if l.total > 0 {
+                let first = self.query.page * PER_PAGE;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| small(ui, &trf!("{}-{} из {}", "Showing {}-{} of {}", first + 1, first + l.list.len() as u32, crate::store::group_digits(l.total.into()))));
+            }
+        });
+        ui.add_space(4.0);
         if l.list.is_empty() {
             theme::empty(ui, theme::icon_note, tr!("Руководств не найдено", "No guides found"), tr!("Другие слова или другая категория.", "Try other words or another category."));
             return;
         }
-        egui::ScrollArea::vertical().id_salt(("guides", appid, self.query.page)).auto_shrink([false, false]).show(ui, |ui| {
-            theme::centered(ui, 1000.0, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                for g in &l.list {
-                    if card(ui, g) {
-                        self.jump = None;
-                        cmds.push(Cmd::CommGuide(g.id));
-                    }
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for g in &l.list {
+            if card(ui, g) {
+                self.jump = None;
+                cmds.push(Cmd::CommGuide(g.id));
+            }
+        }
+        ui.add_space(6.0);
+        if self.query.order.is_empty() {
+            if ui.button(tr!("Показать все руководства", "View all guides")).clicked() {
+                self.query.order = "trend";
+            }
+        } else if let Some(n) = theme::pager(ui, egui::Align::Center, self.query.page, l.total.div_ceil(PER_PAGE)) {
+            self.query.page = n;
+        }
+    }
+
+    /// The right column: search, categories, languages, the order.
+    fn choose(&mut self, ui: &mut egui::Ui, me: Option<u64>) {
+        let e = theme::search_field(ui, &mut self.text, tr!("Поиск руководств", "Search guides"), ui.available_width());
+        if e.lost_focus() && self.text.trim() != self.query.text {
+            self.query.text = self.text.trim().to_string();
+            if self.query.order.is_empty() {
+                self.query.order = "trend";
+            }
+        }
+        ui.add_space(8.0);
+        pagekit::dark(ui, |ui| {
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click());
+            ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, tr!("ФИЛЬТР ПО КАТЕГОРИЯМ", "FILTER BY CATEGORY"), egui::FontId::proportional(12.0), if resp.hovered() { Color32::WHITE } else { theme::TEXT2 });
+            theme::icon_caret(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.right() - 6.0, r.center().y), egui::vec2(9.0, 9.0)), theme::TEXT2);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.closed = !self.closed;
+            }
+            if self.closed {
+                return;
+            }
+            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for (v, n) in self.tags.1.clone() {
+                let on = self.query.tags.contains(&v);
+                if check_row(ui, on, &n) {
+                    self.toggle(v);
                 }
-                ui.add_space(4.0);
-                if let Some(n) = theme::pager(ui, egui::Align::Center, self.query.page, l.total.div_ceil(PER_PAGE)) {
-                    self.query.page = n;
+            }
+            ui.add_space(6.0);
+            pagekit::side_title(ui, tr!("Язык", "Languages"));
+            let mut lang = self.query.tags.iter().find(|t| languages().iter().any(|l| l.0 == **t)).cloned().unwrap_or_default();
+            let was = lang.clone();
+            theme::wrap_for(ui, 150.0);
+            egui::ComboBox::from_id_salt("guide_lang").width(ui.available_width() - 4.0).selected_text(languages().iter().find(|l| l.0 == lang).map_or(tr!("любой", "any"), |l| l.1)).show_ui(ui, |ui| {
+                ui.selectable_value(&mut lang, String::new(), tr!("любой", "any"));
+                for (v, n) in languages() {
+                    ui.selectable_value(&mut lang, v.to_string(), n);
                 }
-                ui.add_space(12.0);
             });
+            if was != lang {
+                self.query.tags.retain(|t| *t != was);
+                if !lang.is_empty() {
+                    self.toggle(lang);
+                }
+            }
+        });
+        ui.add_space(8.0);
+        pagekit::dark(ui, |ui| {
+            pagekit::side_title(ui, tr!("Показать", "Browse by"));
+            ui.spacing_mut().item_spacing.y = 1.0;
+            let home = self.query.order.is_empty();
+            if pagekit::side_row(ui, home, tr!("Главная", "Home"), "").clicked() {
+                self.query = Query::default();
+                self.text.clear();
+            }
+            for (o, n) in orders() {
+                if pagekit::side_row(ui, self.query.order == o, n, "").clicked() {
+                    self.query.order = o;
+                }
+            }
+            ui.add_space(8.0);
+            pagekit::side_title(ui, tr!("Ваши руководства", "Your guides"));
+            if pagekit::side_row(ui, false, tr!("Написанные вами", "Guides you've made"), "").clicked() {
+                crate::storewin::ask(crate::storewin::UiReq::PersonPage(me.unwrap_or(0), Some(crate::person::Tab::Guides)));
+            }
         });
     }
 
+    fn toggle(&mut self, v: String) {
+        if self.query.tags.contains(&v) {
+            self.query.tags.retain(|t| *t != v);
+        } else {
+            self.query.tags.push(v);
+        }
+        if self.query.order.is_empty() {
+            self.query.order = "trend";
+        }
+    }
+
     fn guide(&mut self, ui: &mut egui::Ui, g: &Result<std::sync::Arc<GuideView>, String>, net: &NetState, cmds: &mut Vec<Cmd>) {
-        ui.horizontal(|ui| {
-            if theme::text_link(ui, tr!("< К руководствам", "< Back to guides")).clicked() {
-                cmds.push(Cmd::CommGuideClose);
-            }
-            if let Ok(g) = g {
-                ui.add_space(10.0);
-                if theme::text_link(ui, tr!("На сайте", "On the website")).clicked() {
-                    crate::util::open_url(ui.ctx(), format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", g.id));
-                }
-            }
-        });
-        ui.add_space(6.0);
         let g = match g {
             Err(e) => {
-                theme::empty(ui, theme::icon_note, tr!("Руководство не открылось", "The guide did not open"), e);
+                theme::centered(ui, 1160.0, |ui| {
+                    if pagekit::crumbs(ui, &[tr!("Руководства", "Guides"), ""]).is_some() {
+                        cmds.push(Cmd::CommGuideClose);
+                    }
+                    theme::empty(ui, theme::icon_note, tr!("Руководство не открылось", "The guide did not open"), e);
+                });
                 return;
             }
             Ok(g) => g.clone(),
         };
         egui::ScrollArea::vertical().id_salt(("guide", g.id)).auto_shrink([false, false]).show(ui, |ui| {
-            theme::centered(ui, 1060.0, |ui| {
+            theme::centered(ui, 1160.0, |ui| {
+                if pagekit::crumbs(ui, &[tr!("Руководства", "Guides"), &g.title]).is_some() {
+                    cmds.push(Cmd::CommGuideClose);
+                }
                 guide_head(ui, &g);
                 ui.add_space(12.0);
                 if ui.available_width() < 720.0 {
-                    self.index(ui, &g);
+                    self.index(ui, &g, f32::INFINITY);
                     self.body(ui, &g, net, cmds);
                     ui.add_space(12.0);
                     side(ui, &g);
                 } else {
                     let right = 250.0;
+                    let top = ui.cursor().top();
+                    let x = ui.cursor().left() + ui.available_width() - right;
+                    let clip = ui.clip_rect();
+                    let mut low = top;
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 20.0;
                         let w = ui.available_width() - right - 20.0;
@@ -404,10 +594,20 @@ impl GuidesUi {
                         });
                         ui.vertical(|ui| {
                             ui.set_width(right);
-                            self.index(ui, &g);
                             side(ui, &g);
+                            low = ui.cursor().top();
                         });
                     });
+                    // The index goes under the column, then sticks to the top of the window.
+                    if g.sections.len() > 1 {
+                        let y = low.max(clip.top() + 8.0);
+                        let room = clip.bottom() - y - 8.0;
+                        if room > 60.0 {
+                            let r = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(right, room));
+                            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                            self.index(&mut ui, &g, room - 60.0);
+                        }
+                    }
                 }
                 ui.add_space(20.0);
             });
@@ -415,18 +615,20 @@ impl GuidesUi {
     }
 
     fn body(&mut self, ui: &mut egui::Ui, g: &GuideView, net: &NetState, cmds: &mut Vec<Cmd>) {
+        self.here = 0;
         for (i, (name, items)) in g.sections.iter().enumerate() {
             if self.jump == Some(i) {
                 self.jump = None;
                 ui.scroll_to_cursor(Some(egui::Align::Min));
             }
-            theme::block(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, name)).font(theme::semibold(18.0)).color(theme::LIGHT_BLUE)).wrap());
-                ui.add_space(6.0);
-                crate::richtext::show(ui, items);
-            });
-            ui.add_space(10.0);
+            if ui.cursor().top() < ui.clip_rect().top() + 90.0 {
+                self.here = i;
+            }
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, name)).size(20.0).color(theme::LINK)).wrap());
+            ui.add_space(6.0);
+            crate::richtext::show(ui, items);
+            ui.add_space(18.0);
         }
         if g.owner != 0 {
             ui.label(egui::RichText::new(tr!("Комментарии", "Comments")).font(theme::semibold(16.0)).color(Color32::WHITE));
@@ -435,46 +637,68 @@ impl GuidesUi {
         }
     }
 
-    /// The contents; a click scrolls to the section.
-    fn index(&mut self, ui: &mut egui::Ui, g: &GuideView) {
-        if g.sections.len() > 1 {
-            theme::block(ui, |ui| {
-                ui.set_width(ui.available_width());
-                small(ui, tr!("СОДЕРЖАНИЕ", "GUIDE INDEX"));
-                ui.add_space(4.0);
+    /// The contents: the section on the screen is marked, a click scrolls to one.
+    fn index(&mut self, ui: &mut egui::Ui, g: &GuideView, most: f32) {
+        if g.sections.len() < 2 {
+            return;
+        }
+        pagekit::dark(ui, |ui| {
+            pagekit::side_title(ui, tr!("Содержание", "Guide index"));
+            egui::ScrollArea::vertical().id_salt("guide_index").max_height(most).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
                 for (i, (name, _)) in g.sections.iter().enumerate() {
-                    let t = crate::richtext::fix(ui, name);
-                    let r = ui.add(egui::Label::new(egui::RichText::new(t).size(13.0).color(theme::TEXT2)).truncate().selectable(false).sense(egui::Sense::click()));
-                    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    if pagekit::side_row(ui, i == self.here, name, "").clicked() {
                         self.jump = Some(i);
                         ui.ctx().request_repaint();
                     }
                 }
             });
-            ui.add_space(10.0);
-        }
+        });
+        ui.add_space(10.0);
     }
+}
+
+/// A line with a check box; true - pressed.
+pub fn check_row(ui: &mut egui::Ui, on: bool, name: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), egui::Sense::click());
+    let b = egui::Rect::from_min_size(egui::pos2(r.left(), r.center().y - 6.5), egui::vec2(13.0, 13.0));
+    ui.painter().rect(b, 1.0, Color32::from_black_alpha(120), egui::Stroke::new(1.0_f32, theme::DIM));
+    if on {
+        theme::icon_check(ui.painter(), b.shrink(1.5), Color32::WHITE);
+    }
+    let c = if on || resp.hovered() { Color32::WHITE } else { theme::TEXT2 };
+    let g = theme::fit_line(ui, name, egui::FontId::proportional(12.5), c, r.width() - 22.0);
+    ui.painter().galley(egui::pos2(r.left() + 20.0, r.center().y - g.size().y / 2.0), g, c);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Languages of the guides: Steam's tag and the own name of the language.
+fn languages() -> [(&'static str, &'static str); 28] {
+    [
+        ("English", "English"), ("Russian", "Русский"), ("Ukrainian", "Українська"), ("Spanish", "Español"), ("latam", "Español (LatAm)"), ("German", "Deutsch"), ("French", "Français"), ("Italian", "Italiano"), ("Polish", "Polski"),
+        ("Portuguese", "Português"), ("brazilian", "Português (BR)"), ("Czech", "Čeština"), ("Danish", "Dansk"), ("Dutch", "Nederlands"), ("Finnish", "Suomi"), ("Greek", "Ελληνικά"), ("Hungarian", "Magyar"), ("Norwegian", "Norsk"),
+        ("Romanian", "Română"), ("Swedish", "Svenska"), ("Turkish", "Türkçe"), ("Bulgarian", "Български"), ("vietnamese", "Tiếng Việt"), ("Thai", "Thai"), ("Japanese", "日本語"), ("Korean", "한국어"), ("schinese", "简体中文"), ("tchinese", "繁體中文"),
+    ]
 }
 
 /// The right column: the authors, categories, dates and numbers.
 fn side(ui: &mut egui::Ui, g: &GuideView) {
     if !g.creators.is_empty() {
-        theme::block(ui, |ui| {
-            ui.set_width(ui.available_width());
-            small(ui, tr!("АВТОР", "CREATED BY"));
-            ui.add_space(4.0);
+        pagekit::dark(ui, |ui| {
+            pagekit::side_title(ui, tr!("Автор", "Created by"));
             for c in &g.creators {
                 creator_row(ui, c.id, &c.name, &c.avatar, &c.status);
             }
         });
         ui.add_space(10.0);
     }
-    theme::block(ui, |ui| {
-        ui.set_width(ui.available_width());
+    pagekit::dark(ui, |ui| {
         for (k, v) in g.tags.iter().chain(&g.dates) {
-            small(ui, k);
-            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, v)).size(12.5).color(theme::TEXT)).wrap());
-            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                small(ui, &format!("{}:", k.trim_end_matches(':')));
+                ui.label(egui::RichText::new(crate::richtext::fix(ui, v)).size(12.5).color(theme::TEXT));
+            });
+            ui.add_space(3.0);
         }
         for (n, what) in &g.numbers {
             ui.horizontal_wrapped(|ui| {
@@ -483,6 +707,7 @@ fn side(ui: &mut egui::Ui, g: &GuideView) {
             });
         }
     });
+    ui.add_space(10.0);
 }
 
 /// The avatar, the name and the status of an author; a click opens the profile.
@@ -508,8 +733,7 @@ pub fn creator_row(ui: &mut egui::Ui, id: u64, name: &str, avatar: &str, status:
 }
 
 fn guide_head(ui: &mut egui::Ui, g: &GuideView) {
-    theme::block(ui, |ui| {
-        ui.set_width(ui.available_width());
+    pagekit::slate(ui, |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             if !g.preview.is_empty() {
@@ -567,6 +791,8 @@ mod tests {
         assert_eq!((g.id, g.title.as_str(), g.author.as_str(), g.stars, g.preview.as_str()), (77, "A & B", "Me", Some(4), "https://i/a?x=1&y=2"));
         assert_eq!(l.list[1].stars, None);
         assert!(parse_list("<html>").list.is_empty());
+        let c = parse_list(r#"<a class="guide_home_category_selection" href="https://steamcommunity.com/app/550/guides/?browsefilter=trend&requiredtags[]=Co-op&requiredtags[]=english"><img class="guide_category_icon" src="https://i/x.png"><div class="guide_home_category_name">Co&amp;op</div> <div class="guide_home_category_count">2633 Guides</div></a>"#).cats;
+        assert_eq!(c, [Cat { tag: "Co-op".into(), name: "Co&op".into(), count: "2633 Guides".into(), icon: "https://i/x.png".into() }]);
     }
 
     /// Live test (read only): the list with a category and the first guide of it.
@@ -577,11 +803,11 @@ mod tests {
         rt.block_on(async {
             let mut c = SteamClient::new();
             c.restore_session().await.unwrap();
-            let q = Query { order: "toprated", tag: "Co-op".into(), page: 1, ..Default::default() };
+            let q = Query { order: "toprated", tags: vec!["Co-op".into()], page: 1, ..Default::default() };
             let l = load_list(&c, 550, &q).await.unwrap();
             println!("guides {}, on the page {}, categories {}", l.total, l.list.len(), l.tags.len());
             assert!(l.total > 100 && l.list.len() == PER_PAGE as usize && l.tags.len() > 5);
-            let s = load_list(&c, 550, &Query { text: "achievement".into(), ..Default::default() }).await.unwrap();
+            let s = load_list(&c, 550, &Query { text: "achievement".into(), order: "trend", ..Default::default() }).await.unwrap();
             println!("search: {}", s.total);
             let g = load_guide(&c, l.list[0].id).await.unwrap();
             println!("sections {}, stars {:?}, {}, authors {}, tags {}, dates {}, numbers {}, owner {}", g.sections.len(), g.stars, g.ratings, g.creators.len(), g.tags.len(), g.dates.len(), g.numbers.len(), g.owner != 0);

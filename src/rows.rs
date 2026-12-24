@@ -1,5 +1,6 @@
 //! The library rows: owned, family, installed and non-Steam games merged into one list, filtered and sorted.
 
+use crate::util::Locked as _;
 use crate::*;
 
 impl LauncherApp {
@@ -113,14 +114,14 @@ impl LauncherApp {
         (self.row_map_key(), &self.filter, self.only_installed, &self.collection, &self.genre, self.settings.show_family).hash(&mut h);
         (self.settings.sort as u8, &self.want).hash(&mut h);
         if self.facts_used() {
-            net.store.lock().unwrap().facts.len().hash(&mut h);
+            net.store.locked().facts.len().hash(&mut h);
         }
         net.collections.as_ref().map(|c| c.iter().map(|x| (x.id.clone(), x.apps.len())).collect::<Vec<_>>()).hash(&mut h);
         net.updates.as_ref().map(|u| u.len()).hash(&mut h);
         // Smart collections: their rules are part of the key; with a genre the loaded store tags too.
         format!("{:?}", self.settings.smart).hash(&mut h);
         if self.genre.is_some() || self.tags_needed(net) {
-            net.store.lock().unwrap().apps.len().hash(&mut h);
+            net.store.locked().apps.len().hash(&mut h);
         }
         let key = h.finish();
         {
@@ -163,7 +164,7 @@ impl LauncherApp {
             (_, Some(c)) => match &c.filter {
                 // A Steam dynamic collection: by its filters (store tags as loaded so far).
                 Some(f) => {
-                    let tags: Option<Vec<u32>> = net.store.lock().unwrap().apps.get(&r.appid).map(|a| a.tags.iter().map(|t| t.id).collect());
+                    let tags: Option<Vec<u32>> = net.store.locked().apps.get(&r.appid).map(|a| a.tags.iter().map(|t| t.id).collect());
                     let facts = crate::dynfilter::Facts {
                         appid: r.appid,
                         name: &r.name,
@@ -221,7 +222,7 @@ impl LauncherApp {
             rows.retain(|r| top_tags(net, r.appid).is_some_and(|t| t.contains(g)));
         }
         if self.want.any() {
-            let st = net.store.lock().unwrap();
+            let st = net.store.locked();
             rows.retain(|r| self.want.fits(r.playtime_min.unwrap_or(0) > 0 || r.last_played > 0, st.facts.get(&r.appid)));
         }
         // Names in lower case once per row (not two new strings on every comparison).
@@ -237,7 +238,7 @@ impl LauncherApp {
                 b.playtime_min.unwrap_or(0).cmp(&a.playtime_min.unwrap_or(0)).then(by_name(a, b))
             }),
             settings::Sort::Release | settings::Sort::Score => {
-                let st = net.store.lock().unwrap();
+                let st = net.store.locked();
                 let score = self.settings.sort == settings::Sort::Score;
                 let v = |r: &Row| st.facts.get(&r.appid).map_or(0, |f| if score { f.score as u64 } else { f.released });
                 rows.sort_by(|a, b| v(b).cmp(&v(a)).then(by_name(a, b)));
@@ -279,12 +280,12 @@ impl LauncherApp {
 
 /// A game's genres: its first 8 store tags (the most prominent ones on the Steam page), if loaded.
 fn top_tags(net: &NetState, appid: u32) -> Option<Vec<String>> {
-    net.store.lock().unwrap().apps.get(&appid).map(|a| a.tags.iter().take(8).filter_map(|t| t.name.clone()).collect())
+    net.store.locked().apps.get(&appid).map(|a| a.tags.iter().take(8).filter_map(|t| t.name.clone()).collect())
 }
 
 /// Library home shelves, as in Steam: the user adds, changes, removes and moves them.
 /// Kinds: "recent", "next", "most", "installed", "updates", "family" and "coll:<collection id>".
-pub(crate) const SHELF_KINDS: [&str; 6] = ["recent", "next", "most", "installed", "updates", "family"];
+pub(crate) const SHELF_KINDS: [&str; 7] = ["recent", "next", "most", "friends", "installed", "updates", "family"];
 
 impl LauncherApp {
     /// All shelf kinds that can be chosen now, with their titles (collections included).
@@ -333,6 +334,12 @@ impl LauncherApp {
                 r.sort_by_key(name);
             }
             "family" => r.sort_by_key(name),
+            // The games friends are in now, then those they played in the last two weeks.
+            "friends" => {
+                let n = friends_in(net);
+                r.retain(|r| n.contains_key(&r.appid));
+                r.sort_by_key(|r| (std::cmp::Reverse(n[&r.appid]), name(r)));
+            }
             // A collection: recently played first, as Steam sorts a collection shelf by default.
             _ => r.sort_by(|a, b| b.last_played.cmp(&a.last_played).then_with(|| name(a).cmp(&name(b)))),
         }
@@ -341,12 +348,27 @@ impl LauncherApp {
     }
 }
 
+/// How many friends are in each game now and how many played it in the last two weeks.
+pub(crate) fn friends_in(net: &NetState) -> HashMap<u32, (u32, u32)> {
+    let mut n: HashMap<u32, (u32, u32)> = HashMap::new();
+    for f in net.roster.reading().values().filter(|f| f.relationship == 3 && Some(f.steam_id) != net.my_id) {
+        if let Some(app) = f.game_app_id.filter(|a| *a != 0) {
+            n.entry(app).or_default().0 += 1;
+        }
+    }
+    for g in net.activity.iter().flatten().flatten().flat_map(|f| &f.games) {
+        n.entry(g.appid).or_default().1 += 1;
+    }
+    n
+}
+
 /// A shelf's title.
 pub(crate) fn shelf_title(kind: &str, app: &LauncherApp, net: &NetState) -> String {
     match kind {
         "recent" => tr!("Недавние игры", "Recent Games").into(),
         "next" => tr!("Во что сыграть дальше", "Play Next").into(),
         "most" => tr!("Больше всего часов", "Most Played").into(),
+        "friends" => tr!("Играют друзья", "Friends Playing").into(),
         "installed" => tr!("Установленные", "Installed").into(),
         "updates" => tr!("Есть обновление", "Update Available").into(),
         "family" => tr!("Семейная библиотека", "Family Library").into(),

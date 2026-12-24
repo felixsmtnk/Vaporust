@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.13.1-alpha"><b>Download for Windows</b></a> ·
+  <a href="../../releases/tag/v0.14.0-alpha"><b>Download for Windows</b></a> ·
   <a href="#features">Features</a> ·
   <a href="#password-and-security">Security</a> ·
   <a href="#faq">FAQ</a> ·
@@ -96,7 +96,7 @@ Steam unnoticed, only for the time you play.
 ## Installation
 
 1. You need **Windows 10 or 11** and **Steam**, where you have logged in at least once with "Remember password".
-2. Download `Vaporust-0.13.1-alpha-windows-x64.zip` from the [release page](../../releases/tag/v0.13.1-alpha)
+2. Download `Vaporust-0.14.0-alpha-windows-x64.zip` from the [release page](../../releases/tag/v0.14.0-alpha)
    (`windows-x86` for 32-bit Windows).
 3. Unpack it into any folder and run `vaporust.exe`.
 4. Log in with a QR code from the Steam app or with a password. Or press "Without login": installed games are shown and
@@ -124,7 +124,7 @@ automated tests run on every build ([TESTING.md](TESTING.md)).
 
 - **Little tested:** buying, selling and trading, version rollback, sending saves to the cloud, public actions in the
   community. Most of it is off until you turn on "Settings -> Experimental".
-- **Not there:** private betas with a password, voice chat, Steam Input setup, Remote Play, broadcasts. These stay
+- **Not there:** voice chat, Steam Input setup, Remote Play, your own broadcasts. These stay
   in Steam itself; the plans are in the [roadmap](ROADMAP.md).
 - **Found a bug?** "Settings -> About -> Copy diagnostics" and open an [issue](../../issues). There is no login or key in it.
 

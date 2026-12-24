@@ -273,7 +273,7 @@ impl LauncherApp {
         let url = base(&url).to_string();
         self.group_ui = GroupUi { url: Some(url.clone()), pages: [1, 1], ..Default::default() };
         self.view = crate::View::Group;
-        let mut s = self.net.lock().unwrap();
+        let mut s = self.net.locked();
         s.comm_topic = None;
         s.comm_msg = None;
         s.group_topics = None;
@@ -317,7 +317,7 @@ impl LauncherApp {
                     theme::tab_value(ui, t, Tab::Comments, tr!("Комментарии", "Comments"));
                 });
                 if before != self.group_ui.tab && net.comm_topic.is_some() {
-                    self.net.lock().unwrap().comm_topic = None;
+                    self.net.locked().comm_topic = None;
                 }
                 ui.add_space(10.0);
                 let key = Key::group(g.id64);
@@ -524,7 +524,7 @@ impl LauncherApp {
     fn group_topics(&mut self, ui: &mut egui::Ui, net: &NetState, url: &str, act: &mut Option<Act>) {
         if net.comm_topic.is_some() {
             let mut draft = std::mem::take(&mut self.group_ui.draft);
-            self.topic_page(ui, net, &mut draft);
+            self.topic_page(ui, net, tr!("Обсуждения", "Discussions"), &Default::default(), &mut draft);
             self.group_ui.draft = draft;
             return;
         }

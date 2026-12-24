@@ -1,7 +1,9 @@
 //! Tests of the network part: live ones go to Steam with the saved login (#[ignore]), the rest work offline.
 
+use crate::util::Shared as _;
 #[cfg(test)]
 pub(crate) mod live {
+    use crate::util::{Shared as _};
     use std::future::Future;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, RwLock};
@@ -22,7 +24,7 @@ pub(crate) mod live {
     pub async fn friends(c: &SteamClient) -> Vec<Friend> {
         let roster: Arc<RwLock<Roster>> = Default::default();
         let _ = tokio::time::timeout(Duration::from_secs(5), c.run_friends_watcher(roster.clone())).await;
-        let roster = roster.read().unwrap();
+        let roster = roster.reading();
         roster.values().filter(|f| f.is_friend()).cloned().collect()
     }
 
@@ -48,7 +50,7 @@ pub(crate) mod live {
             let roster: Arc<RwLock<Roster>> = Default::default();
             let _ = tokio::time::timeout(Duration::from_secs(3), c.run_friends_watcher(roster.clone())).await;
             crate::net::fill_roster(&c, &roster).await.unwrap();
-            let to = roster.read().unwrap().values().filter(|f| f.is_friend()).find(|f| f.persona_name.as_deref().map(str::trim) == Some(name.trim())).expect("no such friend").steam_id;
+            let to = roster.reading().values().filter(|f| f.is_friend()).find(|f| f.persona_name.as_deref().map(str::trim) == Some(name.trim())).expect("no such friend").steam_id;
             let mut ok = told("typing", c.send_typing(to).await, |_| String::new());
             let items = c.chat_items().await.unwrap();
             let mut texts = vec![format!("Vaporust: проверка чата\nвторая строка {}", items.emoticons.first().map(|e| format!("ː{e}ː")).unwrap_or_default())];
@@ -342,7 +344,7 @@ pub(crate) mod live {
             tokio::spawn(async move { c2.run_friends_watcher(r2).await });
             tokio::time::sleep(Duration::from_millis(1500)).await;
             crate::net::fill_roster(&c, &roster).await.unwrap();
-            let all = roster.read().unwrap();
+            let all = roster.reading();
             let named = all.values().filter(|f| f.is_friend() && f.persona_name.is_some()).count();
             println!("friends {}, named {named}", all.values().filter(|f| f.is_friend()).count());
             assert!(named > 0 && named == all.values().filter(|f| f.is_friend()).count());
@@ -395,6 +397,7 @@ mod family_busy {
 
 #[cfg(test)]
 mod session_tests {
+    use crate::util::{Locked as _};
     use crate::net::*;
 
     /// Both tests change the shared login number - one at a time.
@@ -404,7 +407,7 @@ mod session_tests {
     /// tasks of the current login and normal code write as before.
     #[test]
     fn stale_task_writes_are_dropped() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = SERIAL.locked();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let st: Shared = Arc::new(SharedNet::default());
         let ctx = egui::Context::default();
@@ -419,20 +422,20 @@ mod session_tests {
             SESSION_GEN.fetch_add(1, Ordering::Relaxed);
             let _ = tx.send(());
             old.await.unwrap();
-            assert!(st.lock().unwrap().message.is_empty(), "an answer from the previous login is dropped");
+            assert!(st.locked().message.is_empty(), "an answer from the previous login is dropped");
             let (st3, ctx3) = (st.clone(), ctx.clone());
             spawn_session(async move { upd(&st3, &ctx3, |s| s.message = "new".into()) }).await.unwrap();
-            assert_eq!(st.lock().unwrap().message, "new");
+            assert_eq!(st.locked().message, "new");
         });
         upd(&st, &ctx, |s| s.message = "outside tasks".into());
-        assert_eq!(st.lock().unwrap().message, "outside tasks");
+        assert_eq!(st.locked().message, "outside tasks");
     }
 
     /// QA-03: a subtask started from a login task also counts as that login's task - even if
     /// it started after the account switch.
     #[test]
     fn child_tasks_inherit_session() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = SERIAL.locked();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let st: Shared = Arc::new(SharedNet::default());
         let ctx = egui::Context::default();
@@ -447,7 +450,7 @@ mod session_tests {
             SESSION_GEN.fetch_add(1, Ordering::Relaxed);
             let _ = tx.send(());
             parent.await.unwrap();
-            assert!(st.lock().unwrap().message.is_empty(), "a subtask of the previous login wrote nothing");
+            assert!(st.locked().message.is_empty(), "a subtask of the previous login wrote nothing");
         });
     }
 }

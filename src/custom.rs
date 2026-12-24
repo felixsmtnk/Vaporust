@@ -2,6 +2,7 @@
 //! Steam. The game is stored in Vaporust settings (Steam files are not touched), shown in
 //! the library and launched directly, without Steam.
 
+use crate::util::Locked as _;
 use crate::{LauncherApp, Row};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -50,7 +51,7 @@ pub static EXES: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Ve
 
 /// Path to the exe of a non-Steam game.
 pub fn exe_of(id: u32) -> Option<String> {
-    EXES.lock().unwrap().iter().find(|(i, _)| *i == id).map(|(_, e)| e.clone())
+    EXES.locked().iter().find(|(i, _)| *i == id).map(|(_, e)| e.clone())
 }
 
 /// Program icon from its exe (as in Explorer): RGBA and the square's side.
@@ -67,15 +68,20 @@ pub fn exe_icon(path: &str) -> Option<(usize, Vec<u8>)> {
 
     let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
     let mut large: HICON = null_mut();
+    // SAFETY: the path ends with a zero and there is room for the one icon asked for.
     let n = unsafe { ExtractIconExW(wide.as_ptr(), 0, &mut large, null_mut(), 1) };
     if n == 0 || large.is_null() {
         return None;
     }
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut info: ICONINFO = unsafe { zeroed() };
+    // SAFETY: `large` is the icon just made; the bitmaps it gives are freed in `cleanup`.
     if unsafe { GetIconInfo(large, &mut info) } == 0 {
+        // SAFETY: made above and not used after this.
         unsafe { DestroyIcon(large) };
         return None;
     }
+    // SAFETY: both bitmaps and the icon are ours and are freed once: every way out calls this one time.
     let cleanup = |info: &ICONINFO| unsafe {
         if !info.hbmColor.is_null() {
             DeleteObject(info.hbmColor);
@@ -89,7 +95,9 @@ pub fn exe_icon(path: &str) -> Option<(usize, Vec<u8>)> {
         cleanup(&info);
         return None;
     }
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut bm: BITMAP = unsafe { zeroed() };
+    // SAFETY: the size is that of the structure given.
     unsafe { GetObjectW(info.hbmColor, size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut _) };
     let (w, h) = (bm.bmWidth, bm.bmHeight);
     if w <= 0 || h <= 0 || w > 256 || w != h {
@@ -97,6 +105,7 @@ pub fn exe_icon(path: &str) -> Option<(usize, Vec<u8>)> {
         return None;
     }
     let read = |bmp| -> Vec<u8> {
+        // SAFETY: a plain C structure: all zeros is a valid value of it.
         let mut bi: BITMAPINFO = unsafe { zeroed() };
         bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
         bi.bmiHeader.biWidth = w;
@@ -105,6 +114,7 @@ pub fn exe_icon(path: &str) -> Option<(usize, Vec<u8>)> {
         bi.bmiHeader.biBitCount = 32;
         bi.bmiHeader.biCompression = BI_RGB;
         let mut buf = vec![0u8; (w * h * 4) as usize];
+        // SAFETY: `buf` holds w * h points of 4 bytes, just what the header asks for.
         unsafe {
             let dc = CreateCompatibleDC(null_mut());
             GetDIBits(dc, bmp, 0, h as u32, buf.as_mut_ptr() as *mut _, &mut bi, DIB_RGB_COLORS);
@@ -147,7 +157,7 @@ impl LauncherApp {
     /// Library rows for non-Steam games.
     pub(crate) fn custom_rows(&self) -> Vec<Row> {
         {
-            let mut exes = EXES.lock().unwrap();
+            let mut exes = EXES.locked();
             exes.clear();
             exes.extend(self.settings.custom_games.iter().map(|g| (g.id, g.exe.clone())));
         }
@@ -184,7 +194,7 @@ impl LauncherApp {
             Ok(mut child) => {
                 g.last_played = chrono::Utc::now().timestamp() as u64;
                 let name = g.name.clone();
-                *self.launch_status.lock().unwrap() = trf!("Запущена «{name}».", "\"{name}\" started.");
+                *self.launch_status.locked() = trf!("Запущена «{name}».", "\"{name}\" started.");
                 let (status, launching) = (self.launch_status.clone(), self.launching.clone());
                 launching.store(true, Ordering::Relaxed);
                 // Playtime: wait for the process to exit in its own thread.
@@ -195,20 +205,20 @@ impl LauncherApp {
                         // While the game runs, "Close game" is available at the bottom and on its page.
                         // It closes only this process tree (the folder may be the Desktop or System32).
                         let _running = crate::local::RunningGuard::set(appid, &name, &dir);
-                        *crate::local::RUNNING_ROOT.lock().unwrap() = Some((appid, pid));
+                        *crate::local::RUNNING_ROOT.locked() = Some((appid, pid));
                         let _ = child.wait();
-                        *crate::local::RUNNING_ROOT.lock().unwrap() = None;
+                        *crate::local::RUNNING_ROOT.locked() = None;
                     }
                     let min = (started.elapsed().as_secs() / 60) as u32;
                     if min > 0 {
-                        PLAYED.lock().unwrap().push((appid, min));
+                        PLAYED.locked().push((appid, min));
                     }
-                    *status.lock().unwrap() = trf!("«{name}» закрыта.", "\"{name}\" closed.");
+                    *status.locked() = trf!("«{name}» закрыта.", "\"{name}\" closed.");
                     launching.store(false, Ordering::Relaxed);
                 });
             }
             Err(e) => {
-                *self.launch_status.lock().unwrap() = trf!("Не удалось запустить «{}»: {e}", "Could not start \"{}\": {e}", g.name);
+                *self.launch_status.locked() = trf!("Не удалось запустить «{}»: {e}", "Could not start \"{}\": {e}", g.name);
             }
         }
     }
@@ -256,7 +266,7 @@ impl LauncherApp {
                 }
             }
         }
-        for (id, min) in std::mem::take(&mut *PLAYED.lock().unwrap()) {
+        for (id, min) in std::mem::take(&mut *PLAYED.locked()) {
             if let Some(g) = self.settings.custom_games.iter_mut().find(|g| g.id == id) {
                 g.minutes += min;
             }
@@ -300,7 +310,7 @@ impl LauncherApp {
                 ui.add_space(6.0);
                 let ok = !e.name.trim().is_empty() && std::path::Path::new(e.exe.trim()).exists();
                 crate::theme::dialog_buttons(ui, |ui| {
-                    if ui.add_enabled(ok, egui::Button::new(if e.id.is_some() { tr!("Сохранить", "Save") } else { tr!("Добавить", "Add") })).clicked() {
+                    if ui.add_enabled(ok, crate::theme::main_button(if e.id.is_some() { tr!("Сохранить", "Save") } else { tr!("Добавить", "Add") })).clicked() {
                         let (name, exe, args) = (e.name.trim().to_string(), e.exe.trim().to_string(), e.args.trim().to_string());
                         match e.id.and_then(|id| self.settings.custom_games.iter_mut().find(|g| g.id == id)) {
                             Some(g) => {
@@ -447,13 +457,13 @@ fn same_path(a: &str, b: &str) -> bool {
 /// itself hangs for seconds, and the library list is rebuilt often.
 fn exe_exists(exe: &str) -> bool {
     static SEEN: std::sync::Mutex<Vec<(String, bool, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
-    if let Some(e) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|e| e.0 == exe) {
+    if let Some(e) = SEEN.locked().iter().find(|e| e.0 == exe) {
         if e.2.elapsed() < std::time::Duration::from_secs(60) {
             return e.1;
         }
     }
     let ok = std::path::Path::new(exe).exists();
-    let mut s = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = SEEN.locked();
     s.retain(|e| e.0 != exe);
     s.push((exe.to_string(), ok, std::time::Instant::now()));
     ok

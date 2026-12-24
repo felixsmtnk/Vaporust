@@ -3,7 +3,9 @@
 use super::*;
 use std::sync::{Mutex, RwLock};
 use steam_vent::ReceivableMessage;
-use steam_vent_proto::steammessages_clientserver::CMsgClientClanState;
+use super::rpc::{Numbered, OfGame};
+use steam_vent_proto::steammessages_clientserver::{CMsgClientClanState, CMsgClientInviteToGame};
+use steam_vent_proto::steammessages_clientserver_mms::CMsgClientMMSInviteToLobby;
 use steam_vent_proto::steammessages_clientserver_friends::{
     CMsgClientAddFriend, CMsgClientAddFriendResponse, CMsgClientChangeStatus, CMsgClientFriendsList,
     CMsgClientPersonaState, CMsgClientPlayerNicknameList, CMsgClientRemoveFriend, CMsgClientRequestFriendData,
@@ -50,6 +52,8 @@ pub struct Friend {
     /// What the game says about the friend: the map, the score.
     pub rich_status: Option<String>,
     pub join: Option<JoinInfo>,
+    /// When the friend was last online, unix time (0 - not known).
+    pub last_seen: u32,
 }
 
 /// Where a friend plays, for "Join game".
@@ -321,6 +325,31 @@ impl SteamClient {
             84 => bail!("too many requests: try later"),
             other => bail!("Steam refused the request (code {other})"),
         }
+    }
+
+    /// Ask what this account itself plays now: the answer comes to the roster under its own number.
+    pub async fn ask_own_game(&self) -> Result<()> {
+        let me = u64::from(self.require_connection()?.steam_id());
+        self.ask_status(&[me]).await.map(|_| ())
+    }
+
+    /// Invite a friend into the game this account plays: into its lobby, or by the words with which the
+    /// game joins ("connect"). Steam writes the invitation into the chat of both.
+    pub async fn invite_to_game(&self, friend: u64, app: u32, lobby: u64, connect: &str) -> Result<()> {
+        let connection = self.require_connection()?;
+        if lobby != 0 {
+            let mut invite = CMsgClientMMSInviteToLobby::new();
+            invite.set_steam_id_lobby(lobby);
+            invite.set_steam_id_user_invited(friend);
+            connection.send(OfGame(app, Numbered::<_, 6621>(invite))).await?;
+        } else {
+            let mut invite = CMsgClientInviteToGame::new();
+            invite.set_steam_id_src(u64::from(connection.steam_id()));
+            invite.set_steam_id_dest(friend);
+            invite.set_connect_string(connect.to_string());
+            connection.send(OfGame(app, Numbered::<_, 7005>(invite))).await?;
+        }
+        Ok(())
     }
 
     /// Remove a friend, or turn down a request. Steam does not answer this.

@@ -105,7 +105,6 @@ fn register(exe: &std::path::Path, dir: &std::path::Path) -> Result<(), String> 
 /// %APPDATA%\Vaporust stay, and so does anything else found in the folder.
 #[cfg(windows)]
 pub fn uninstall() {
-    use std::os::windows::process::CommandExt;
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
     if let Some(p) = crate::util::start_menu().map(|a| a.join("Vaporust.lnk")) {
@@ -114,20 +113,30 @@ pub fn uninstall() {
     if crate::autostart::enabled() {
         let _ = crate::autostart::set(false);
     }
-    // The files are removed by cmd: the exe cannot delete itself while it runs. Tried for a minute,
-    // in case Vaporust is still closing. rmdir without /S only takes an empty folder.
     if let Some(dir) = install_dir().filter(|d| d.is_dir()) {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = crate::http::command(crate::util::system_exe("cmd.exe"))
-            .raw_arg(format!(
-                "/D /C for /L %i in (1,1,30) do (ping -n 3 127.0.0.1 >nul & del /F /Q vaporust.exe vaporust.exe.* {dll} {dll}.* 2>nul & if not exist vaporust.exe (cd .. & rmdir \"{name}\" & exit))",
-                dll = crate::steamdll::DLL_NAME,
-                name = dir.file_name().unwrap_or_default().to_string_lossy(),
-            ))
-            .current_dir(&dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        // The current folder of a program cannot be removed.
+        let temp = std::env::temp_dir();
+        let _ = std::env::set_current_dir(&temp);
+        remove_files(&dir, &temp);
     }
+}
+
+/// Removes our own files from the folder, and the folder if nothing else is in it. A running exe cannot be
+/// deleted but can be moved: it goes to the folder of temporary files, which Windows cleans by itself.
+#[cfg(windows)]
+fn remove_files(dir: &std::path::Path, temp: &std::path::Path) {
+    let ours = ["vaporust.exe", crate::steamdll::DLL_NAME];
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().to_ascii_lowercase();
+        // The files themselves and what an update leaves next to them ("vaporust.exe.old").
+        if !ours.iter().any(|o| name.strip_prefix(&o.to_ascii_lowercase()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))) {
+            continue;
+        }
+        if std::fs::remove_file(f.path()).is_err() {
+            let _ = std::fs::rename(f.path(), temp.join(format!("vaporust-removed-{}-{name}", std::process::id())));
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
 }
 
 #[cfg(not(windows))]
@@ -137,3 +146,35 @@ pub fn install() -> Result<PathBuf, String> {
 
 #[cfg(not(windows))]
 pub fn uninstall() {}
+
+#[cfg(all(test, windows))]
+mod tests {
+    /// The name with "%" once went into a command line, where Windows would have replaced it.
+    #[test]
+    fn only_our_files_are_removed() {
+        let root = std::env::temp_dir().join(format!("vaporust_uninstall_{}", std::process::id()));
+        let (dir, temp) = (root.join("a %TEMP% & b"), root.join("temp"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
+        for f in ["Vaporust.exe", "vaporust.exe.old", "vaporust.exercise.txt", "notes.txt", crate::steamdll::DLL_NAME] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        super::remove_files(&dir, &temp);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["notes.txt", "vaporust.exercise.txt"]);
+        for f in left {
+            std::fs::remove_file(dir.join(f)).unwrap();
+        }
+        // A program that still runs: its file is moved away and the folder is gone.
+        let exe = dir.join("vaporust.exe");
+        std::fs::copy(crate::util::system_exe("ping.exe"), &exe).unwrap();
+        let mut run = crate::http::command(&exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        super::remove_files(&dir, &temp);
+        let gone = !dir.exists();
+        let _ = run.kill();
+        let _ = run.wait();
+        assert!(gone);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

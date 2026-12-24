@@ -3,6 +3,7 @@
 //! control at the right edge. The search field above the list looks through every section.
 //! Everything is saved automatically (eframe persistence).
 
+use crate::util::Locked as _;
 use crate::net::{self, Cmd, NetState};
 use crate::theme::QuietImage;
 use crate::theme::{self, segment};
@@ -250,13 +251,13 @@ impl LauncherApp {
         crate::tray::refresh();
         self.page_loaded = None;
         self.genre_asked = false;
-        let mut n = self.net.lock().unwrap();
+        let mut n = self.net.locked();
         n.achievements = Default::default();
         n.friend_achievements = Default::default();
         n.message.clear();
         let store = n.store.clone();
         drop(n);
-        store.lock().unwrap().forget_texts();
+        store.locked().forget_texts();
         if let Some(w) = self.store_win.as_mut() {
             w.forget_asked();
         }
@@ -428,14 +429,14 @@ impl LauncherApp {
             if !net.profiles.contains_key(&me) {
                 let _ = self.tx.send(Cmd::Social(crate::social::SocialCmd::Profile(me)));
             }
-            let has_wallet = net.inv.lock().unwrap().wallet.as_ref().is_some_and(|w| w.is_ok());
+            let has_wallet = net.inv.locked().wallet.as_ref().is_some_and(|w| w.is_ok());
             if !has_wallet {
                 let _ = self.tx.send(Cmd::Inv(crate::invent::InvCmd::Wallet));
             }
         }
         let profile = net.profiles.get(&me).and_then(|p| p.as_ref().ok());
         let demo = crate::demo::on();
-        let wallet = net.inv.lock().unwrap().wallet.clone();
+        let wallet = net.inv.locked().wallet.clone();
         // The card of the account: picture, name, login, wallet, and what is done most.
         let name = profile.and_then(|p| p.persona_name.clone()).unwrap_or_else(|| login.clone());
         let (mut out, mut change, mut open) = (false, false, false);
@@ -524,7 +525,7 @@ impl LauncherApp {
             if ui.add_enabled(!net.busy, egui::Button::new(tr!("Обновить", "Refresh"))).on_hover_text(tr!("Заново загрузить из Steam список купленных игр и время в игре (например, после покупки).", "Reload the list of owned games and playtime from Steam (for example after a purchase).")).clicked() {
                 let _ = self.tx.send(Cmd::RefreshLibrary);
                 self.account_asked = false;
-                net.inv.lock().unwrap().wallet = None;
+                net.inv.locked().wallet = None;
             }
         });
 
@@ -540,7 +541,6 @@ impl LauncherApp {
                     (tr!("Способы оплаты, почта и телефон", "Payment methods, email and phone"), "https://store.steampowered.com/account/"),
                     (tr!("Подписки", "Subscriptions"), "https://store.steampowered.com/account/subscriptions"),
                     (tr!("Cookie", "Cookies"), "https://store.steampowered.com/account/cookiepreferences/"),
-                    (tr!("Итоги года", "Steam Replay"), "https://store.steampowered.com/replay"),
                     (tr!("Лаборатория Steam", "Steam Labs"), "https://store.steampowered.com/labs/"),
                     (tr!("Устройства Steam", "Steam Hardware"), "https://store.steampowered.com/hardware"),
                     (tr!("Данные аккаунта", "Account data"), "https://help.steampowered.com/accountdata"),
@@ -929,7 +929,7 @@ impl LauncherApp {
 
     fn set_store(&mut self, ui: &mut egui::Ui, net: &NetState) {
         item(ui, tr!("Регион цен", "Price region"), tr!("Цены в магазине показываются для этого региона. По умолчанию - регион вашего кошелька Steam. Выбор запоминается отдельно для каждого аккаунта.", "Store prices are shown for this region. By default - the region of your Steam wallet. The choice is remembered for each account separately."), |ui| {
-                    let current = net.store.lock().unwrap().country.clone();
+                    let current = net.store.locked().country.clone();
                     let mut picked = None;
                     let name = crate::store::COUNTRIES().iter().find(|(c, _)| *c == current).map_or_else(|| current.clone(), |(_, n)| n.to_string());
                     let by_hand = net.my_id.is_some_and(|id| self.settings.store_countries.contains_key(&id));
@@ -978,7 +978,7 @@ impl LauncherApp {
         });
         sub(ui, tr!("Торговая площадка", "Community Market"));
         // Quick sell on the market: how much cheaper than the lowest listing.
-        let (cur, step) = match &net.inv.lock().unwrap().wallet {
+        let (cur, step) = match &net.inv.locked().wallet {
             Some(Ok(w)) => (w.currency, w.fee_rules.map(|r| r.currency_increment).unwrap_or(1)),
             _ => (1, 1),
         };
@@ -1109,7 +1109,7 @@ impl LauncherApp {
                         .clicked()
                     {
                         if let Some(steam) = self.steam.clone() {
-                            *self.launch_status.lock().unwrap() = match local::clear_download_cache(&steam.dir) {
+                            *self.launch_status.locked() = match local::clear_download_cache(&steam.dir) {
                                 Ok(freed) => trf!("Кэш загрузок Steam очищен, освобождено {}.", "Steam download cache cleared, {} freed.", net::fmt_bytes(freed)),
                                 Err(e) => trf!("Не удалось очистить кэш загрузок: {e}", "Could not clear the download cache: {e}"),
                             };
@@ -1213,7 +1213,7 @@ impl LauncherApp {
             });
         }
         // What freezing really gave in the last game on this PC, not a promise.
-        if let Some(r) = *local::LAST_FREEZE.lock().unwrap() {
+        if let Some(r) = *local::LAST_FREEZE.locked() {
             let mb = |b: u64| b as f64 / 1048576.0;
             item(ui, tr!("В последней игре", "In the last game"), &trf!(
                             "браузер Steam занимал {:.0} МБ, замороженный - {:.0} МБ ({}, процессов: {})",
@@ -1332,7 +1332,7 @@ impl LauncherApp {
             }
         });
         if let Some(steam) = &self.steam {
-            let mem = *STEAM_MEM.lock().unwrap();
+            let mem = *STEAM_MEM.locked();
             let text = match mem {
                 None => tr!("Сложить память Vaporust и всех процессов Steam", "Add up the memory of Vaporust and all Steam processes").to_string(),
                 Some(m) => {
@@ -1356,7 +1356,7 @@ impl LauncherApp {
             };
             item(ui, tr!("Вместе со Steam", "Together with Steam"), &text, |ui| {
                 if ui.button(tr!("Замерить", "Measure")).clicked() {
-                    *STEAM_MEM.lock().unwrap() = Some(crate::local::steam_memory(&steam.dir));
+                    *STEAM_MEM.locked() = Some(crate::local::steam_memory(&steam.dir));
                 }
             });
         }
@@ -1419,7 +1419,7 @@ impl LauncherApp {
                 crate::util::open_url(ui.ctx(), GITHUB);
             }
         });
-        let checking = matches!(*self.upd.lock().unwrap(), crate::updater::State::Checking);
+        let checking = matches!(*self.upd.locked(), crate::updater::State::Checking);
         item(ui, tr!("Проверять обновления при запуске", "Check for updates at startup"), tr!("Новые версии берутся со страницы Releases на GitHub; установка - одной кнопкой с перезапуском. Если новая версия дважды не запустится, Vaporust сам вернет прошлую.", "New versions come from the Releases page on GitHub; installing is one button with a restart. If a new version fails to start twice, Vaporust puts the previous one back by itself."), |ui| {
             if checking {
                 crate::spin::spinner(ui);
@@ -1690,6 +1690,7 @@ impl LauncherApp {
         self.page_loaded = None;
         self.news_ui = Default::default();
         self.badges_ui = Default::default();
+        self.add_friend = Default::default();
         self.points_ui = Default::default();
         self.family_ui = Default::default();
         self.group_ui = Default::default();
@@ -1717,14 +1718,9 @@ impl LauncherApp {
         self.install_ui = Default::default();
         self.friends_page = Default::default();
         self.notifs_seen.clear();
-        *self.chat.lock().unwrap() = None;
+        *self.chat.locked() = None;
         crate::nav::reset_wallet_asked();
     }
-}
-
-/// A small grey explanation outside the settings layout (other pages).
-pub fn small_note(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(12.5).color(crate::theme::WEAK));
 }
 
 /// "Mozilla/5.0 (Windows NT 10.0; ...) Chrome/144..." -> "Chrome, Windows"; other names stay as they are.

@@ -101,6 +101,7 @@ fn mci(cmd: &str) -> Result<String, String> {
     use windows_sys::Win32::Media::Multimedia::mciSendStringW;
     let w: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
     let mut buf = [0u16; 256];
+    // SAFETY: the command ends with a zero, the length is that of `buf`.
     let r = unsafe { mciSendStringW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, std::ptr::null_mut()) };
     if r != 0 {
         return Err(trf!("ошибка MCI {r}", "MCI error {r}"));

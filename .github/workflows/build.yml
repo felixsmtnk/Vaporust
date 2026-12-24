@@ -16,6 +16,30 @@ permissions:
   contents: read
 
 jobs:
+  # Known holes and licences of the libraries, and common mistakes in our own code.
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.0"
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: checks
+      - name: Holes and licences of the libraries
+        shell: pwsh
+        run: |
+          cargo install --locked cargo-deny
+          cargo deny check
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo deny --manifest-path crates/steamclient/Cargo.toml --config deny.toml check
+      - name: Clippy
+        run: cargo clippy --release --locked --workspace -- -D warnings
+
   build:
     strategy:
       fail-fast: false
@@ -133,7 +157,7 @@ jobs:
 
   release:
     # A draft release with both archives - only for v* tags.
-    needs: build
+    needs: [checks, build]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write # draft release

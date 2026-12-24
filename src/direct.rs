@@ -5,6 +5,7 @@
 //! the game also starts without internet. Achievements, cloud and playtime do not work
 //! without Steam - the "Properties" window warns about this.
 
+use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
 use crate::{launchopts, LauncherApp};
 use serde::{Deserialize, Serialize};
@@ -253,12 +254,12 @@ impl LauncherApp {
             return;
         }
         if net.account.is_some() {
-            *self.launch_status.lock().unwrap() = tr!("Готовлю запуск без Steam...", "Preparing to launch without Steam...").into();
+            *self.launch_status.locked() = tr!("Готовлю запуск без Steam...", "Preparing to launch without Steam...").into();
             let _ = self.tx.send(Cmd::DirectSpec(appid));
         } else if let Some(spec) = self.settings.direct_specs.get(&appid).cloned() {
             self.direct_run(appid, spec);
         } else {
-            *self.launch_status.lock().unwrap() =
+            *self.launch_status.locked() =
                 tr!("Для первого запуска без Steam нужен вход в аккаунт (узнать, какой файл запускать).", "The first launch without Steam needs an account login (to find out which file to run).").into();
         }
     }
@@ -268,7 +269,7 @@ impl LauncherApp {
         let Some(game) = self.games.iter().find(|g| g.appid == appid).cloned() else { return };
         let exe = join(&game.dir, &spec.exe);
         if !exe.exists() {
-            *self.launch_status.lock().unwrap() = trf!("Не найден файл игры: {}", "Game file not found: {}", exe.display());
+            *self.launch_status.locked() = trf!("Не найден файл игры: {}", "Game file not found: {}", exe.display());
             return;
         }
         let cwd = if spec.workdir.is_empty() {
@@ -289,7 +290,7 @@ impl LauncherApp {
         cmd.env("SteamAppId", appid.to_string()).env("SteamGameId", appid.to_string());
         // Experimental: Vaporust's own steamclient (account, achievements, stats, playtime) for this launch.
         let own = (crate::exp::on() && self.settings.own_steamclient).then(|| {
-            let n = self.net.lock().unwrap();
+            let n = self.net.locked();
             (n.my_id, n.account.clone().unwrap_or_default())
         });
         let script = self.settings.scripts.get(&appid).cloned().unwrap_or_default();
@@ -300,12 +301,12 @@ impl LauncherApp {
         // In a separate thread: the pre-launch command may take a long time.
         std::thread::spawn(move || {
             if !script.before.trim().is_empty() {
-                *status.lock().unwrap() = tr!("Выполняю команду перед запуском...", "Running the pre-launch command...").into();
+                *status.locked() = tr!("Выполняю команду перед запуском...", "Running the pre-launch command...").into();
             }
             let warn = crate::scripts::run_before(&script, appid, &game.name, &game.dir, &cancel);
             if cancel.load(Ordering::Relaxed) {
                 // Cancelled while the command ran: the game is not started.
-                *status.lock().unwrap() = tr!("Запуск отменен.", "Launch cancelled.").into();
+                *status.locked() = tr!("Запуск отменен.", "Launch cancelled.").into();
                 launching.store(false, Ordering::Relaxed);
                 return;
             }
@@ -319,7 +320,7 @@ impl LauncherApp {
             match cmd.spawn() {
                 Ok(mut child) => {
                     let started = trf!("Игра запущена без Steam: {}", "Game started without Steam: {}", game.name);
-                    *status.lock().unwrap() = match note {
+                    *status.locked() = match note {
                         Some(n) => format!("{started}. {n}"),
                         None => started,
                     };
@@ -346,19 +347,19 @@ impl LauncherApp {
                                     drop(dll);
                                 });
                             }
-                            *status.lock().unwrap() = tr!("Лаунчер больше не следит за игрой.", "The launcher no longer follows the game.").into();
+                            *status.locked() = tr!("Лаунчер больше не следит за игрой.", "The launcher no longer follows the game.").into();
                             launching.store(false, Ordering::Relaxed);
                             rescan.store(true, Ordering::Relaxed);
                             return;
                         }
                     }
                     let after = crate::scripts::run_after(&script, appid, &game.name, &game.dir);
-                    *status.lock().unwrap() = match warn.or(after) {
+                    *status.locked() = match warn.or(after) {
                         Some(w) => trf!("Готово. {w}", "Done. {w}"),
                         None => tr!("Готово.", "Done.").into(),
                     };
                 }
-                Err(e) => *status.lock().unwrap() = trf!("Не удалось запустить игру: {e}", "Could not start the game: {e}"),
+                Err(e) => *status.locked() = trf!("Не удалось запустить игру: {e}", "Could not start the game: {e}"),
             }
             launching.store(false, Ordering::Relaxed);
             rescan.store(true, Ordering::Relaxed);
@@ -367,7 +368,7 @@ impl LauncherApp {
 
     /// Once per frame: the launch table arrived - remember it and launch.
     pub(crate) fn direct_tick(&mut self) {
-        let done = self.net.lock().unwrap().direct_spec.take();
+        let done = self.net.locked().direct_spec.take();
         let Some((appid, res)) = done else { return };
         let spec = match res.ok().and_then(|c| chosen(&c, self.settings.direct_choice.get(&appid))) {
             Some(s) => {
@@ -380,7 +381,7 @@ impl LauncherApp {
         match spec {
             Some(s) => self.direct_run(appid, s),
             None => {
-                *self.launch_status.lock().unwrap() =
+                *self.launch_status.locked() =
                     tr!("Steam не сообщил, какой файл запускать у этой игры. Запустите ее через Steam.", "Steam did not say which file to run for this game. Start it through Steam.").into()
             }
         }

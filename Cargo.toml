@@ -1,6 +1,6 @@
 [package]
 name = "vaporust"
-version = "0.13.1-alpha"
+version = "0.14.0-alpha"
 edition = "2021"
 description = "A lightweight Steam client and launcher for Windows (Rust + egui)"
 license = "GPL-3.0-or-later"
@@ -54,6 +54,27 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Storage_FileSystem", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_Media_Audio", "Win32_UI_Shell", "Win32_Storage_Xps", "Win32_System_Memory", "Win32_Security", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_Media_Multimedia", "Win32_System_Com", "Win32_UI_Input_XboxController"] }
+
+[workspace.lints.clippy]
+# Every unsafe block says why it is sound.
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+todo = "warn"
+# Matters of taste here: a tuple in one place needs no name of its own.
+type_complexity = "allow"
+too_many_arguments = "allow"
+large_enum_variant = "allow"
+unnecessary_sort_by = "allow"
+field_reassign_with_default = "allow"
+chunks_exact_to_as_chunks = "allow"
+needless_range_loop = "allow"
+
+[lints]
+workspace = true
+
+[package.metadata.cargo-machete]
+# Used by crates/steamclient/src/protocol.rs, which src/steamdll.rs includes.
+ignored = ["base64"]
 
 [build-dependencies]
 # Exe icon and version info (a Windows resource generated in build.rs).

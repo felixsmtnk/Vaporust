@@ -3,6 +3,7 @@
 //! one by one and saves a screenshot of each (<folder>\NN_name.png), then writes "done.txt".
 //! It buys, sends and changes nothing: it only switches tabs.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::net::NetState;
 use crate::{LauncherApp, View};
 use eframe::egui;
@@ -29,13 +30,13 @@ static MOUSE: std::sync::Mutex<std::collections::VecDeque<Vec<egui::Event>>> = s
 
 /// The mouse of the tour instead of the real one (see raw_input_hook in main.rs).
 pub fn inject(raw: &mut egui::RawInput) {
-    if let Some(events) = MOUSE.lock().unwrap().pop_front() {
+    if let Some(events) = MOUSE.locked().pop_front() {
         raw.events.extend(events);
     }
 }
 
 fn mouse_to(x: f32, y: f32) {
-    MOUSE.lock().unwrap().push_back(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+    MOUSE.locked().push_back(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
 }
 
 /// The place and the button (None - only the mouse over it).
@@ -83,6 +84,7 @@ pub fn keep_hidden() {
         return;
     }
     const X: i32 = -9000;
+    // SAFETY: our own window handle; for one that is gone the call only fails.
     unsafe {
         let want = (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as i64;
         let now = GetWindowLongPtrW(h as _, GWL_EXSTYLE) as i64;
@@ -144,6 +146,13 @@ const STEPS: &[(&str, f64)] = &[
     ("friends_groups", 6.0),
     ("friends_followed", 7.0),
     ("hub_live", 7.0),
+    ("broadcast", 16.0),
+    ("tab_shots", 7.0),
+    ("tab_art", 7.0),
+    ("tab_live", 7.0),
+    ("tab_videos", 7.0),
+    ("tab_news", 7.0),
+    ("tab_reviews", 7.0),
     ("review_page", 6.0),
     ("achievements", 6.0),
     ("props_betas", 5.0),
@@ -160,7 +169,11 @@ const STEPS: &[(&str, f64)] = &[
     ("workshop_collections", 8.0),
     ("workshops", 6.0),
     ("workshop_browse", 5.0),
-    ("inventory", 8.0),
+    ("inventory", 9.0),
+    ("inventory_offers", 6.0),
+    ("inventory_gems", 6.0),
+    ("inventory_trades", 6.0),
+    ("inventory_history", 6.0),
     ("market", 6.0),
     ("market_item", 6.0),
     ("market_home", 9.0),
@@ -174,11 +187,21 @@ const STEPS: &[(&str, f64)] = &[
     ("screenshots", 6.0),
     ("storage", 6.0),
     ("badges", 8.0),
+    ("badges_cards", 8.0),
+    ("badges_cards_other", 8.0),
+    ("friends_page", 5.0),
+    ("friends_add", 3.0),
+    ("friends_manage", 3.0),
     ("points", 8.0),
     ("family", 8.0),
     ("stats_achievements", 6.0),
     ("profile_look", 7.0),
-    ("profile_look_theme", 5.0),
+    ("profile_edit_avatar", 3.0),
+    ("profile_look_theme", 3.0),
+    ("profile_look_mini", 3.0),
+    ("profile_look_game", 3.0),
+    ("profile_look_badge", 5.0),
+    ("profile_showcases", 5.0),
     ("stats", 4.0),
     ("servers", 9.0),
     ("history", 8.0),
@@ -188,6 +211,28 @@ const STEPS: &[(&str, f64)] = &[
     ("help_doc", 5.0),
     ("help_system", 5.0),
     ("backup", 3.0),
+    // Every small window over the library.
+    ("win_accounts", 1.5),
+    ("win_key", 1.5),
+    ("win_wallet", 1.5),
+    ("win_custom", 1.5),
+    ("win_link", 1.5),
+    ("win_exp", 1.5),
+    ("win_quit", 1.5),
+    ("win_group", 1.5),
+    ("win_award", 6.0),
+    ("win_review", 6.0),
+    ("win_topic", 1.5),
+    ("win_note", 1.5),
+    ("win_nick", 1.5),
+    ("win_remove", 1.5),
+    ("win_block", 1.5),
+    ("win_games", 6.0),
+    ("win_art", 1.5),
+    ("win_leave", 1.5),
+    ("win_smart", 1.5),
+    ("win_uninstall", 1.5),
+    ("win_fnote", 1.5),
     ("community", 8.0),
     // Pages of the person VAPORUST_TOUR_PERSON (a SteamID), their profile first.
     ("person", 8.0),
@@ -196,6 +241,7 @@ const STEPS: &[(&str, f64)] = &[
     ("person_friends", 5.0),
     ("person_groups", 5.0),
     ("person_reviews", 5.0),
+    ("person_screenshots", 7.0),
     ("person_artwork", 5.0),
     ("person_videos", 5.0),
     ("person_workshop", 5.0),
@@ -208,6 +254,8 @@ const STEPS: &[(&str, f64)] = &[
     ("forums", 5.0),
     ("forum", 5.0),
     ("forum_search", 5.0),
+    ("shelves", 9.0),
+    ("link", 7.0),
     ("group", 9.0),
     ("group_news", 3.0),
     ("group_topics", 6.0),
@@ -235,6 +283,19 @@ const STEPS: &[(&str, f64)] = &[
     ("theme_classic", 3.0),
     ("plugin_backlog", 4.0),
     ("plugin_widget-gallery", 4.0),
+    ("support", 7.0),
+    ("support_game", 5.0),
+    ("support_issue", 5.0),
+    ("support_article", 5.0),
+    ("support_requests", 5.0),
+    // The header and the pages without a connection or a login; the last steps, the session is left as it is.
+    ("state_nonet", 2.0),
+    ("state_offline", 2.0),
+    ("state_wait", 2.0),
+    ("state_local", 2.0),
+    ("state_login", 2.0),
+    ("state_wizard", 2.0),
+    ("state_end", 1.0),
     ("bigpicture", 4.0),
     ("bigpicture_plugin", 4.0),
 ];
@@ -244,6 +305,22 @@ fn tour_down() -> u32 {
 }
 
 impl LauncherApp {
+    /// The small windows of the previous step do not stay over the next pages.
+    fn tour_close_windows(&mut self) {
+        self.accounts_open = false;
+        self.key_input = None;
+        self.wallet_input = None;
+        self.custom_edit = None;
+        self.quit_ask = false;
+        self.dialogs = Default::default();
+        self.social_ui = Default::default();
+        (self.note_edit, self.art_edit, self.uninstall_ask) = (None, None, None);
+        self.groups_ui.leave = None;
+        self.smart_edit.open = false;
+        crate::chatwin::tour_link(None);
+        crate::exp::tour_ask(None);
+    }
+
     pub(crate) fn tour_tick(&mut self, ctx: &egui::Context, net: &NetState) {
         let Some(t) = self.tour.as_mut() else { return };
         // Screenshots do not need tooltips from a mouse that happens to be over the window.
@@ -287,7 +364,7 @@ impl LauncherApp {
         if !ctx.embed_viewports() && (hidden() || std::env::var_os("VAPORUST_TOUR_EMBED").is_some()) {
             ctx.set_embed_viewports(true);
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(if MOUSE.lock().unwrap().is_empty() { 300 } else { 20 }));
+        ctx.request_repaint_after(std::time::Duration::from_millis(if MOUSE.locked().is_empty() { 300 } else { 20 }));
         if t.waiting.is_some() && now - t.asked_at > 10.0 {
             t.asked_at = now;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
@@ -315,7 +392,7 @@ impl LauncherApp {
         }
         if let Some(group) = t.clicks.pop() {
             let key = |pressed| vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() }];
-            let mut q = MOUSE.lock().unwrap();
+            let mut q = MOUSE.locked();
             // Not before the first one: the page may be a dialog, and Esc closes it.
             if t.clicks.len() + 1 < clicks(ctx.screen_rect().size()).len() {
                 q.extend([key(true), key(false)]);
@@ -339,7 +416,7 @@ impl LauncherApp {
             let c = ctx.screen_rect().center();
             mouse_to(c.x, c.y);
             let delta = egui::vec2(0.0, -ctx.screen_rect().height() * 0.75);
-            MOUSE.lock().unwrap().push_back(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Default::default() }]);
+            MOUSE.locked().push_back(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Default::default() }]);
             t.shown = Some(format!("{}_down{}", t.down.1, tour_down() - t.down.0));
             t.next_at = now + 2.5;
             return;
@@ -367,13 +444,16 @@ impl LauncherApp {
 
     fn tour_apply(&mut self, ctx: &egui::Context, name: &str, net: &NetState) {
         use crate::storewin::Tab;
+        let wanted = std::env::var("VAPORUST_TOUR_APP").ok().and_then(|v| v.parse::<u32>().ok());
+        let owned = net.owned.iter().find(|g| Some(g.app_id) == wanted).map(|g| (g.app_id, g.name.clone()));
         let game = self
             .games
             .iter()
-            .find(|g| g.ready && Some(g.appid) == std::env::var("VAPORUST_TOUR_APP").ok().and_then(|v| v.parse().ok()))
+            .find(|g| g.ready && Some(g.appid) == wanted)
             .or_else(|| self.games.iter().find(|g| g.ready && g.appid == 550))
             .or_else(|| self.games.iter().find(|g| g.ready))
             .map(|g| (g.appid, g.name.clone()));
+        let game = owned.or(game);
         let store_tab = |app: &mut LauncherApp, tab: Tab| {
             app.open_store(None, false);
             if let Some(w) = app.store_win.as_mut() {
@@ -381,6 +461,7 @@ impl LauncherApp {
                 w.set_tab(tab);
             }
         };
+        self.tour_close_windows();
         match name {
             "library_groups" => {
                 // The whole library split by collections.
@@ -416,7 +497,7 @@ impl LauncherApp {
                 self.lib_page = game.as_ref().map(|g| g.0);
             }
             "workshop_item" => {
-                let id = net.ws.lock().unwrap().lists.iter().filter(|l| l.0.app == self.ws_ui.appid).find_map(|l| l.1.as_ref()?.as_ref().ok()?.items.first()).map(|i| i.id);
+                let id = net.ws.locked().lists.iter().filter(|l| l.0.app == self.ws_ui.appid).find_map(|l| l.1.as_ref()?.as_ref().ok()?.items.first()).map(|i| i.id);
                 if let Some(id) = id {
                     self.ws_ui.open(id);
                 }
@@ -429,7 +510,7 @@ impl LauncherApp {
             "overlay_friends" => crate::overlay::toggle(),
             "notifications" => {
                 self.view = View::Library;
-                self.settings.fav_friends = net.roster.read().unwrap().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).take(5).map(|f| f.steam_id).collect();
+                self.settings.fav_friends = net.roster.reading().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).take(5).map(|f| f.steam_id).collect();
                 self.show_friends = true;
                 crate::steamnotif::TOUR_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
             }
@@ -474,7 +555,7 @@ impl LauncherApp {
                 self.show_friends = true;
                 self.view = View::Library;
                 let pick = {
-                    let roster = net.roster.read().unwrap();
+                    let roster = net.roster.reading();
                     let mut friends: Vec<_> = roster.values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).collect();
                     friends.sort_by_key(|f| std::cmp::Reverse(net.chats.get(&f.steam_id).map_or(0, |c| c.lines.len())));
                     // VAPORUST_TOUR_CHAT=<name>: this friend, with another conversation in a second tab.
@@ -484,6 +565,26 @@ impl LauncherApp {
                     [first.or(one).or(friends.first()), one.filter(|_| first.is_some())].map(|f| f.map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_default())))
                 };
                 for (id, name) in pick.into_iter().flatten() {
+                    // VAPORUST_TOUR_INVITE=1: invitations that nobody sent, only on this screen.
+                    if std::env::var_os("VAPORUST_TOUR_INVITE").is_some() {
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        // Steam keeps telling the real status: hold ours while the picture is taken.
+                        let roster = net.roster.clone();
+                        std::thread::spawn(move || {
+                            for _ in 0..100 {
+                                if let Some(f) = roster.writing().get_mut(&id) {
+                                    f.game_app_id = Some(550);
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                            }
+                        });
+                        let mut n = self.net.locked();
+                        let lines = &mut std::sync::Arc::make_mut(&mut n.chats).entry(id).or_default().lines;
+                        for (i, (from_self, app)) in [(false, 550), (false, 620), (true, 550)].into_iter().enumerate() {
+                            let text = format!("[lobbyinvite appid=\"{app}\" lobbyid=\"1\"][/lobbyinvite]");
+                            lines.push(crate::net::ChatLine { from_self, text, time: now + i as u64, ordinal: 0, exact: true, reactions: Vec::new() });
+                        }
+                    }
                     self.open_chat(ctx, id, name, net);
                 }
             }
@@ -493,7 +594,7 @@ impl LauncherApp {
                 mine.sort_by(|a, b| a.1.cmp(&b.1));
                 const MB: u64 = 1024 * 1024;
                 if let Some((appid, name)) = game.clone().or_else(|| mine.first().cloned()) {
-                    self.net.lock().unwrap().install = Some(crate::net::Install {
+                    self.net.locked().install = Some(crate::net::Install {
                         appid,
                         name,
                         stage: String::new(),
@@ -550,7 +651,7 @@ impl LauncherApp {
             "cart" => self.open_cart(),
             // The window after "Add to Cart", for the first line of the real cart: nothing is added.
             "cart_added" => {
-                let mut net = self.net.lock().unwrap();
+                let mut net = self.net.locked();
                 net.cart_added = match &net.cart {
                     Some(Ok(c)) => c.lines.first().map(|l| l.line_id),
                     _ => None,
@@ -562,12 +663,25 @@ impl LauncherApp {
                 self.open_profile_edit();
                 self.edit_ui.tab = 3;
             }
-            "profile_look_theme" => self.edit_ui.tab = 7,
+            "profile_look_theme" => self.edit_ui.tab = 5,
+            "profile_edit_avatar" => self.edit_ui.tab = 1,
+            "profile_look_mini" => self.edit_ui.tab = 4,
+            "profile_look_game" => self.edit_ui.tab = 6,
+            "profile_look_badge" => self.edit_ui.tab = 7,
+            "profile_showcases" => self.edit_ui.tab = 8,
             "stats_achievements" => {
                 self.open_stats();
                 self.stats_ui.tab = 1;
             }
             "friends_coplay" => self.open_friends_page(3),
+            "friends_page" => self.open_friends_page(0),
+            "friends_add" => self.open_add_friend(),
+            "friends_manage" => {
+                self.open_friends_page(0);
+                self.friends_page.show_manage();
+            }
+            "badges_cards" => self.open_cards(net.my_id.unwrap_or(0), 550, false),
+            "badges_cards_other" => self.open_cards(std::env::var("VAPORUST_TOUR_PERSON").ok().and_then(|p| p.parse().ok()).unwrap_or(0), 440, false),
             "friends_groups" => {
                 self.open_friends_page(6);
                 let _ = self.tx.send(crate::net::Cmd::GroupSearch("valve".into(), 0));
@@ -578,9 +692,30 @@ impl LauncherApp {
                     crate::reviewpage::open(&url);
                 }
             }
+            "broadcast" => {
+                // The first one of the list: whoever broadcasts now.
+                let first = net.hub.cards.iter().find(|c| c.kind == crate::hub::Kind::Broadcast).map(|c| c.id);
+                if let Some(id) = first {
+                    self.open_broadcast(id, "");
+                }
+            }
             "hub_live" => {
                 self.open_hub();
                 self.hub_ui.sub = 13;
+            }
+            "tab_shots" | "tab_art" | "tab_live" | "tab_videos" | "tab_news" | "tab_reviews" => {
+                use crate::community::{FEED, NEWS};
+                if let Some((id, n)) = game.clone() {
+                    self.open_community(id, n);
+                }
+                self.community_ui.tab = match name {
+                    "tab_shots" => FEED + 2,
+                    "tab_art" => FEED + 4,
+                    "tab_live" => FEED + crate::hub::LIVE,
+                    "tab_videos" => FEED + 3,
+                    "tab_reviews" => FEED + 10,
+                    _ => NEWS,
+                };
             }
             "achievements" => {
                 if let Some((id, n)) = game.clone() {
@@ -608,10 +743,25 @@ impl LauncherApp {
             "store_discovery" => store_tab(self, Tab::Discovery),
             "store_wishlist" => store_tab(self, Tab::Wishlist),
             "store_page" => self.open_store(Some(std::env::var("VAPORUST_TOUR_APP").ok().and_then(|v| v.parse().ok()).unwrap_or(620)), false),
-            "inventory" => self.open_inventory(false),
+            "inventory" => {
+                self.open_inventory(false);
+                if let Some(w) = &mut self.inv_win {
+                    w.tour_page(0);
+                }
+            }
+            "inventory_offers" | "inventory_gems" | "inventory_trades" | "inventory_history" => {
+                if let Some(w) = &mut self.inv_win {
+                    w.tour_page(match name {
+                        "inventory_offers" => 1,
+                        "inventory_gems" => 2,
+                        "inventory_trades" => 3,
+                        _ => 4,
+                    });
+                }
+            }
             "inventory_sell" => {
                 // The first sellable item of the loaded inventory (nothing is sold - only the block is shown).
-                let inv = net.inv.lock().unwrap();
+                let inv = net.inv.locked();
                 let pick = inv.items.iter().find_map(|((app, ctx), r)| {
                     r.as_ref().ok()?.iter().find(|i| i.marketable).map(|i| (*app, *ctx, i.asset_id.clone()))
                 });
@@ -672,6 +822,40 @@ impl LauncherApp {
                 self.inv_win.as_mut().unwrap().mk.open(crate::tradeui::MarketItem { appid: 440, hash: "Mann Co. Supply Crate Key".into(), name: "Mann Co. Supply Crate Key".into(), icon: None, about: "Team Fortress 2".into() });
             }
             "hub" => self.open_hub(),
+            w if w.starts_with("win_") => {
+                self.view = View::Library;
+                self.lib_page = None;
+                self.tour_close_windows();
+                let friend = net.roster.reading().values().find(|f| f.relationship == 3 && f.persona_name.is_some()).map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_default()));
+                let (who, whose) = friend.unwrap_or((1, "Friend".into()));
+                let (app, title) = game.clone().unwrap_or((550, "Left 4 Dead 2".into()));
+                match &w[4..] {
+                    "accounts" => self.accounts_open = true,
+                    "key" => self.key_input = Some(String::new()),
+                    "wallet" => self.wallet_input = Some(String::new()),
+                    "custom" => self.custom_edit = Some(Default::default()),
+                    "link" => crate::chatwin::tour_link(Some("https://example.com/some/page".into())),
+                    "exp" => crate::exp::tour_ask(Some("Award".into())),
+                    "quit" => self.quit_ask = true,
+                    "group" => self.social_ui.group_create = Some((String::new(), Default::default())),
+                    "award" => self.social_ui.award = Some((3, who.to_string(), whose)),
+                    "review" => self.open_review(app, title),
+                    "topic" => self.open_topic("https://steamcommunity.com/app/550/discussions/".into(), title),
+                    "note" => self.note_edit = Some((app, title, "Hard to forget.".into())),
+                    "nick" => self.social_ui.nick_edit = Some((who, whose, String::new())),
+                    "fnote" => self.social_ui.note_edit = Some((who, whose, String::new())),
+                    "remove" => self.social_ui.confirm_remove = Some(who),
+                    "block" => self.social_ui.confirm_block = Some((who, true)),
+                    "games" => {
+                        let _ = self.tx.send(crate::net::Cmd::UserGames(who));
+                        self.social_ui.user_games = Some((who, whose));
+                    }
+                    "art" => self.art_edit = Some((app, title)),
+                    "leave" => self.groups_ui.leave = Some((1, "Group".into())),
+                    "smart" => self.smart_edit.open = true,
+                    _ => self.uninstall_ask = Some((app, title, 0)),
+                }
+            }
             p if p == "person" || p.starts_with("person_") => {
                 if let Some(id) = std::env::var("VAPORUST_TOUR_PERSON").ok().and_then(|p| p.parse().ok()).or(net.my_id) {
                     match crate::person::Tab::from_section(p.trim_start_matches("person_").replace("artwork", "images").replace("workshop", "myworkshopfiles").as_str()) {
@@ -688,6 +872,18 @@ impl LauncherApp {
                 }
             }
             "forums" => self.open_forums(None),
+            "shelves" => {
+                self.settings.shelves = vec!["friends".into(), "most".into()];
+                self.close_extras(View::Library);
+                self.view = View::Library;
+                (self.lib_page, self.collections_page) = (None, false);
+            }
+            // VAPORUST_TOUR_LINK=<address>: the program's own page for it.
+            "link" => {
+                if let Some(u) = std::env::var("VAPORUST_TOUR_LINK").ok().filter(|u| crate::route::goto(u).is_some()) {
+                    self.open_link(ctx, &u);
+                }
+            }
             "forum" => self.open_forums(Some("https://steamcommunity.com/discussions/forum/1/")),
             "forum_search" => {
                 self.community_ui.tab = 0;
@@ -739,6 +935,34 @@ impl LauncherApp {
                 self.close_extras(View::Plugin);
                 self.view = View::Plugin;
             }
+            "support" => {
+                self.open_support(None);
+            }
+            "support_game" => self.open_support(Some("https://help.steampowered.com/wizard/HelpWithGame/?appid=550")),
+            "support_issue" => self.open_support(Some("https://help.steampowered.com/wizard/HelpWithSteamIssue/?issueid=816")),
+            "support_article" => self.open_support(Some("https://help.steampowered.com/faqs/view/054C-3167-DD7F-49D4")),
+            "support_requests" => self.open_support(Some("https://help.steampowered.com/wizard/HelpRequests")),
+            s if s.starts_with("state_") => {
+                self.close_extras(View::Library);
+                self.view = View::Library;
+                self.lib_page = None;
+                self.settings.view = crate::settings::View::Grid;
+                self.settings.local_mode = s == "state_local";
+                self.settings.wizard_done = s != "state_wizard";
+                self.offline_retry = Some(std::time::Instant::now());
+                static LOGIN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+                let mut kept = LOGIN.locked();
+                let mut n = self.net.locked();
+                if kept.is_none() {
+                    *kept = n.account.take();
+                }
+                let online = s == "state_wizard" || s == "state_end";
+                n.account = if online { kept.clone() } else { None };
+                n.offline = s == "state_nonet" || s == "state_offline";
+                n.stay_offline = s == "state_offline";
+                n.need_login = s == "state_login";
+                n.busy = s == "state_wait";
+            }
             "bigpicture" | "bigpicture_plugin" => {
                 crate::theme::set_palette("steam", "");
                 crate::theme::apply(ctx);
@@ -749,4 +973,9 @@ impl LauncherApp {
         }
         let _ = net;
     }
+}
+
+/// The wizard is shown in a tour only on its own step.
+pub fn wizard_step() -> bool {
+    std::env::var("VAPORUST_TOUR_STEPS").is_ok_and(|v| v.split(',').any(|s| s.trim() == "state_wizard" || s.trim() == "state_*"))
 }

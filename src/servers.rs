@@ -1,6 +1,7 @@
 //! "View -> Game Servers": servers of a game on the Internet, favorites, history and where friends
 //! play. The list comes from Steam (IGameServersService), the ping and the players - from the servers.
 
+use crate::util::{Locked as _, Shared as _};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -119,7 +120,7 @@ impl Ui {
     fn query(&mut self, ctx: &egui::Context, list: &[Server]) {
         const WORKERS: usize = 16;
         let round = self.round.fetch_add(1, Ordering::Relaxed) + 1;
-        self.answers.lock().unwrap().clear();
+        self.answers.locked().clear();
         let todo: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(list.iter().rev().map(|s| s.addr.clone()).collect()));
         for _ in 0..WORKERS.min(list.len()) {
             let (todo, answers, now, ctx) = (todo.clone(), self.answers.clone(), self.round.clone(), ctx.clone());
@@ -127,10 +128,10 @@ impl Ui {
                 if now.load(Ordering::Relaxed) != round {
                     return;
                 }
-                let Some(addr) = todo.lock().unwrap().pop() else { return };
+                let Some(addr) = todo.locked().pop() else { return };
                 let r = crate::joingame::query(&addr).map_err(|_| ());
                 if now.load(Ordering::Relaxed) == round {
-                    answers.lock().unwrap().insert(addr, r);
+                    answers.locked().insert(addr, r);
                     ctx.request_repaint_after(std::time::Duration::from_millis(400));
                 }
             });
@@ -231,7 +232,7 @@ impl LauncherApp {
                 if changed || refresh {
                     self.servers_ui.asked = q.clone();
                     self.servers_ui.queried.clear();
-                    self.net.lock().unwrap().servers = None;
+                    self.net.locked().servers = None;
                     let _ = self.tx.send(Cmd::Servers(q));
                 }
                 match &net.servers {
@@ -243,7 +244,7 @@ impl LauncherApp {
             Tab::Favorites => (self.settings.fav_servers.clone(), None, false),
             Tab::History => (self.settings.server_history.clone(), None, false),
             Tab::Friends => {
-                let r = net.roster.read().unwrap();
+                let r = net.roster.reading();
                 let v = r
                     .values()
                     .filter_map(|f| {
@@ -260,7 +261,7 @@ impl LauncherApp {
             self.servers_ui.queried = key;
             self.servers_ui.query(&ctx, &list);
         }
-        let answers = self.servers_ui.answers.lock().unwrap().clone();
+        let answers = self.servers_ui.answers.locked().clone();
         for s in &mut list {
             if let Some(Ok(a)) = answers.get(&s.addr) {
                 if tab != Tab::Friends && !a.name.is_empty() {

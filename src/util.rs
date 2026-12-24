@@ -3,6 +3,37 @@
 
 use std::path::PathBuf;
 
+/// Locks that outlive a panic: a thread that failed while it held one must not take the window and every
+/// other thread with it. The data behind them is whole values, so what was there last is still good.
+pub trait Locked {
+    type Data;
+    fn locked(&self) -> std::sync::MutexGuard<'_, Self::Data>;
+}
+
+impl<T> Locked for std::sync::Mutex<T> {
+    type Data = T;
+    fn locked(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// The same for locks with many readers.
+pub trait Shared {
+    type Data;
+    fn reading(&self) -> std::sync::RwLockReadGuard<'_, Self::Data>;
+    fn writing(&self) -> std::sync::RwLockWriteGuard<'_, Self::Data>;
+}
+
+impl<T> Shared for std::sync::RwLock<T> {
+    type Data = T;
+    fn reading(&self) -> std::sync::RwLockReadGuard<'_, T> {
+        self.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn writing(&self) -> std::sync::RwLockWriteGuard<'_, T> {
+        self.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// A Windows "known folder" (Documents, Pictures...) where the user really has it:
 /// it may be moved to OneDrive or another disk, so "%USERPROFILE%\Documents" is not enough.
 #[cfg(windows)]

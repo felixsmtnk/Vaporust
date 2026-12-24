@@ -3,6 +3,7 @@
 //! of the source paths (vaporust_backup.txt), used to restore the copy in place.
 //! The program builds archives itself (the zip crate), no external programs.
 
+use crate::util::Locked as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -82,12 +83,12 @@ pub fn backup(game: &str, files: &[PathBuf]) -> Result<(PathBuf, usize), String>
 static LIST: std::sync::Mutex<Option<(String, std::time::Instant, Vec<(PathBuf, std::time::SystemTime, u64)>)>> = std::sync::Mutex::new(None);
 
 pub fn forget_list() {
-    *LIST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *LIST.locked() = None;
 }
 
 /// Backups of a game: (archive, modification time, size), newest first.
 pub fn list(game: &str) -> Vec<(PathBuf, std::time::SystemTime, u64)> {
-    if let Some((g, t, v)) = LIST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some((g, t, v)) = LIST.locked().as_ref() {
         if g == game && t.elapsed() < std::time::Duration::from_secs(3) {
             return v.clone();
         }
@@ -103,7 +104,7 @@ pub fn list(game: &str) -> Vec<(PathBuf, std::time::SystemTime, u64)> {
         })
         .collect();
     v.sort_by(|a, b| b.1.cmp(&a.1));
-    *LIST.lock().unwrap_or_else(|e| e.into_inner()) = Some((game.to_string(), std::time::Instant::now(), v.clone()));
+    *LIST.locked() = Some((game.to_string(), std::time::Instant::now(), v.clone()));
     v
 }
 

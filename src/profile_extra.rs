@@ -283,7 +283,7 @@ pub fn parse_showcases(html: &str) -> Vec<Showcase> {
                 // The box around the picture: its frame, its name.
                 let slot = before.rfind("class=\"showcase_slot").map_or("", |i| before[i..].split('>').next().unwrap_or(""));
                 let (color, back) = if kind == Kind::Items { (style_color(slot, "border-color:"), style_color(slot, "background-color:")) } else { (None, None) };
-                let near = &before[before.rfind("<img").map_or(0, |i| i)..];
+                let near = &before[before.rfind("<img").unwrap_or(0)..];
                 let tip = ["data-tooltip-html=\"", "data-tooltip-text=\""].iter().find_map(|k| near.rsplit_once(k)).map(|t| strip_tags(&decode(t.1.split('"').next().unwrap_or("")))).unwrap_or_default();
                 let size = asked_size(&src);
                 // Items may repeat (several equal ones on show), everything else is listed once.

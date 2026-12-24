@@ -2,6 +2,7 @@
 //! watchlist, recent sales), the search with filters, the watchlist, the page of an item (prices,
 //! tables of listings and orders, two charts, single listings).
 
+use crate::util::Locked as _;
 use crate::invent::{money, wallet_currency, InvState};
 use crate::market::{self, About, BrowseCmd, Facet, Find, Hit, Loaded};
 use crate::trade::{MarketCmd, Spread};
@@ -12,7 +13,7 @@ use egui::{Color32, FontId, RichText};
 use std::sync::Arc;
 
 pub(crate) fn req(c: BrowseCmd) {
-    MARKET_REQ.lock().unwrap().push(MarketCmd::Browse(c));
+    MARKET_REQ.locked().push(MarketCmd::Browse(c));
 }
 
 /// Items of Steam itself: cards, backgrounds, emoticons.
@@ -202,6 +203,33 @@ fn home(ui: &mut egui::Ui, mk: &mut MarketUi, st: &InvState) {
             ui.add_space(12.0);
         }
     }
+
+    // "Sell an item", the inventory, the history and the own listings, as on the Steam page.
+    ui.horizontal(|ui| {
+        if theme::buy_button(ui, tr!("Продать предмет", "Sell an item")).clicked() {
+            mk.go_tab = 1;
+        }
+        if ui.button(tr!("Мой инвентарь", "View My Inventory")).clicked() {
+            mk.go_tab = 1;
+        }
+        if ui.button(tr!("История площадки", "View My Market History")).clicked() {
+            mk.go_tab = 3;
+        }
+        if let Some(Ok(m)) = &st.listings {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let sum: i64 = m.lots.iter().map(|l| l.pay).sum();
+                let text = if m.lots.is_empty() {
+                    tr!("У вас нет лотов", "You have no active listings").to_string()
+                } else {
+                    trf!("Ваших лотов: {} на {}", "You have: {} active sell listings for {}", m.lots.len(), crate::invent::money(sum, m.lots[0].currency))
+                };
+                if theme::text_link(ui, &text).clicked() {
+                    mk.go_tab = 2;
+                }
+            });
+        }
+    });
+    ui.add_space(10.0);
 
     // How it works, in short.
     theme::block(ui, |ui| {
@@ -675,7 +703,7 @@ pub fn item_page(ui: &mut egui::Ui, mk: &mut MarketUi, st: &InvState) {
     let Some(it) = mk.item.clone() else { return };
     let key = (it.appid, it.hash.clone());
     if st.wallet.is_some() && mk.asked.insert(key.clone()) {
-        let mut q = MARKET_REQ.lock().unwrap();
+        let mut q = MARKET_REQ.locked();
         q.push(MarketCmd::Spread { appid: it.appid, hash: it.hash.clone() });
         q.push(MarketCmd::History { appid: it.appid, hash: it.hash.clone() });
     }
@@ -892,7 +920,7 @@ fn book(ui: &mut egui::Ui, w: f32, sp: &Spread, sell: bool, cur: u32) -> u8 {
             if let Some(next) = rows.get(ROWS) {
                 let rest: u64 = n.saturating_sub(rows.iter().take(ROWS).map(|r| r.1).sum());
                 let p = money(next.0, cur);
-                line(ui, &if sell { trf!("{p} и дороже", "{p} or more") } else { trf!("{p} и дешевле", "{p} or less") }, &crate::store::group_digits(rest), theme::TEXT, ROWS % 2 == 0);
+                line(ui, &if sell { trf!("{p} и дороже", "{p} or more") } else { trf!("{p} и дешевле", "{p} or less") }, &crate::store::group_digits(rest), theme::TEXT, ROWS.is_multiple_of(2));
             }
         });
     });

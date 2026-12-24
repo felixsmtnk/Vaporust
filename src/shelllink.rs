@@ -24,8 +24,10 @@ pub fn create(link: &Path, target: &Path, args: &str, icon: &Path) -> Result<(),
     /// An owned COM object, released when dropped.
     struct Com(*mut c_void);
     impl Com {
-        /// SAFETY: the object is alive while `self` is; `n` must be a slot of its interface.
+        /// # Safety
+        /// `n` must be a slot of the interface of this object.
         unsafe fn slot(&self, n: usize) -> usize {
+            // SAFETY: the object is alive while `self` is, and starts with the address of its table.
             unsafe { *(*(self.0 as *const *const usize)).add(n) }
         }
     }

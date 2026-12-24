@@ -11,6 +11,9 @@ use steam::steam_client::SteamClient;
 use eframe::egui::{self, Color32};
 use std::sync::Arc;
 
+/// Live broadcasts in [`HubUi::sub`].
+pub const LIVE: u8 = 13;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Kind {
     #[default]
@@ -55,6 +58,8 @@ pub struct Key {
     pub app: u32,
     pub sub: u8,
     pub order: &'static str,
+    /// Language of the reviews (Steam's code); empty - as Steam chooses.
+    pub lang: &'static str,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -210,6 +215,9 @@ pub async fn load(client: &SteamClient, key: &Key, next: &[(String, String)]) ->
         }
         q.push(("appHubSubSection".into(), key.sub.to_string()));
         q.push(("appid".into(), key.app.to_string()));
+        if !key.lang.is_empty() {
+            q.push(("filterLanguage".into(), key.lang.to_string()));
+        }
     }
     let q: Vec<String> = q.iter().map(|(k, v)| format!("{}={}", crate::util::urlencode(k), crate::util::urlencode(v))).collect();
     let web = webapi::web_session(client).await?;
@@ -271,14 +279,14 @@ fn parse_found(json: &str) -> Vec<Shortcut> {
     v.as_array().into_iter().flatten().filter_map(|a| Some((u32::try_from(crate::util::num(&a["appid"])).ok().filter(|i| *i > 0)?, s(&a["name"]), s(&a["icon"]), String::new()))).collect()
 }
 
-/// Sections of the feed: Steam's number and the name. `home` - the community home page.
-fn sections(home: bool) -> Vec<(u8, &'static str)> {
+/// Sections of the community home page: Steam's number and the name.
+fn sections() -> Vec<(u8, &'static str)> {
     vec![
-        (if home { 11 } else { 1 }, tr!("Все", "All")),
+        (11, tr!("Все", "All")),
         (2, tr!("Скриншоты", "Screenshots")),
         (4, tr!("Иллюстрации", "Artwork")),
         (3, tr!("Видео", "Videos")),
-        (if home { 6 } else { 5 }, tr!("Мастерская", "Workshop")),
+        (6, tr!("Мастерская", "Workshop")),
         (9, tr!("Руководства", "Guides")),
         (13, tr!("Трансляции", "Broadcasts")),
         (10, tr!("Обзоры", "Reviews")),
@@ -287,11 +295,6 @@ fn sections(home: bool) -> Vec<(u8, &'static str)> {
 
 fn orders() -> [(&'static str, &'static str); 3] {
     [("trend", tr!("Популярные", "Most popular")), ("mostrecent", tr!("Новые", "Most recent")), ("toprated", tr!("Лучшие", "Top rated"))]
-}
-
-/// Sections of a game's hub for the community page of the game.
-pub fn game_sections() -> Vec<(u8, &'static str)> {
-    sections(false).into_iter().filter(|s| !matches!(s.0, 5 | 9)).collect()
 }
 
 /// The order of the feed, on the right of a row.
@@ -305,8 +308,23 @@ pub fn order_box(ui: &mut egui::Ui, order: &mut &'static str) {
     });
 }
 
+/// The language of the reviews, next to the order.
+pub fn lang_box(ui: &mut egui::Ui, lang: &mut &'static str) {
+    theme::wrap_for(ui, 150.0);
+    let langs = crate::store::REVIEW_LANGS();
+    let any = tr!("Язык: обычный", "Language: default");
+    let name = langs.iter().find(|l| l.0 == *lang).map_or(any, |l| l.1);
+    egui::ComboBox::from_id_salt("hub_lang").selected_text(name).show_ui(ui, |ui| {
+        ui.selectable_value(lang, "", any);
+        for (k, n) in langs {
+            ui.selectable_value(lang, k, n);
+        }
+    });
+}
+
 /// State of the community home page.
 pub struct HubUi {
+    pub lang: &'static str,
     pub sub: u8,
     pub order: &'static str,
     pub query: String,
@@ -317,7 +335,7 @@ pub struct HubUi {
 
 impl Default for HubUi {
     fn default() -> Self {
-        HubUi { sub: 11, order: "trend", query: String::new(), asked: String::new(), home_asked: false }
+        HubUi { lang: "", sub: 11, order: "trend", query: String::new(), asked: String::new(), home_asked: false }
     }
 }
 
@@ -372,10 +390,15 @@ fn card(ui: &mut egui::Ui, c: &Card, home: bool) -> bool {
                     theme::icon_play(ui.painter(), b.shrink(13.0), Color32::WHITE);
                 }
                 // The kind over the picture, as in Steam.
-                let g = ui.painter().layout_no_wrap(c.label.clone(), egui::FontId::proportional(11.0), theme::TEXT);
-                let t = egui::Rect::from_min_size(r.min, g.size() + egui::vec2(12.0, 6.0));
-                ui.painter().rect_filled(t, 0.0, Color32::from_black_alpha(170));
-                ui.painter().galley(t.min + egui::vec2(6.0, 3.0), g, theme::TEXT);
+                if !c.label.is_empty() {
+                    let g = ui.painter().layout_no_wrap(c.label.clone(), egui::FontId::proportional(11.0), theme::TEXT);
+                    let t = egui::Rect::from_min_size(r.min, g.size() + egui::vec2(12.0, 6.0));
+                    ui.painter().rect_filled(t, 0.0, Color32::from_black_alpha(170));
+                    ui.painter().galley(t.min + egui::vec2(6.0, 3.0), g, theme::TEXT);
+                }
+                if resp.hovered() {
+                    ui.painter().rect_stroke(r.shrink(0.5), 0.0, egui::Stroke::new(1.0_f32, theme::LINK));
+                }
             }
             clicked |= resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
             ui.add_space(7.0);
@@ -414,7 +437,7 @@ fn card(ui: &mut egui::Ui, c: &Card, home: bool) -> bool {
             ui.add_space(8.0);
             padded(ui, &mut |ui| {
                 if !c.note.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(&c.note).size(11.0).color(theme::WEAK)).truncate());
+                    ui.add(egui::Label::new(egui::RichText::new(&c.note).size(11.0).color(theme::WEAK)).wrap());
                     ui.add_space(4.0);
                 }
                 let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover());
@@ -493,27 +516,75 @@ pub fn mosaic(ui: &mut egui::Ui, feed: &Feed) -> bool {
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("hub_card", i)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_width(cw);
         if card(&mut child, c, home) {
-            match c.kind {
-                Kind::Review => crate::reviewpage::open(&c.url),
-                Kind::Picture => {
-                    let pics: Vec<&Card> = feed.cards.iter().filter(|c| c.kind == Kind::Picture).collect();
-                    let at = pics.iter().position(|p| p.id == c.id).unwrap_or(0);
-                    crate::viewer::open(ui.ctx(), pics.iter().map(|p| (p.image.split('?').next().unwrap_or("").to_string(), p.title.clone())).collect(), at);
-                }
-                Kind::Video => {
-                    // The videos are on YouTube.
-                    if let Some(v) = between(&c.image, "/vi/", "/") {
-                        crate::util::open_url(ui.ctx(), format!("https://www.youtube.com/watch?v={}", crate::util::urlencode(v)));
-                    }
-                }
-                _ => ask(UiReq::Link(c.url.clone())),
-            }
+            open_card(ui, feed, c);
         }
         y[col] = child.min_rect().bottom() - origin.y + gap;
     }
     let h = y.iter().cloned().fold(0.0, f32::max);
     ui.allocate_rect(egui::Rect::from_min_size(origin, egui::vec2(w, h)), egui::Sense::hover());
     !feed.next.is_empty() && !feed.busy && feed.error.is_none() && ui.clip_rect().bottom() + 700.0 > origin.y + h
+}
+
+fn open_card(ui: &egui::Ui, feed: &Feed, c: &Card) {
+    match c.kind {
+        Kind::Review => crate::reviewpage::open(&c.url),
+        Kind::Picture => {
+            let pics: Vec<&Card> = feed.cards.iter().filter(|c| c.kind == Kind::Picture).collect();
+            let at = pics.iter().position(|p| p.id == c.id).unwrap_or(0);
+            crate::viewer::open(ui.ctx(), pics.iter().map(|p| (p.image.split('?').next().unwrap_or("").to_string(), p.title.clone())).collect(), at);
+        }
+        Kind::Video => {
+            // The videos are on YouTube.
+            if let Some(v) = between(&c.image, "/vi/", "/") {
+                crate::util::open_url(ui.ctx(), format!("https://www.youtube.com/watch?v={}", crate::util::urlencode(v)));
+            }
+        }
+        _ => ask(UiReq::Link(c.url.clone())),
+    }
+}
+
+/// "Community Content" of the library page: equal small tiles in a few rows, up to seven side by side.
+pub fn tiles(ui: &mut egui::Ui, feed: &Feed) {
+    let (gap, full) = (8.0, ui.available_width());
+    let cols = (((full + gap) / (140.0 + gap)).floor() as usize).clamp(2, 7);
+    let w = ((full + gap) / cols as f32 - gap).floor();
+    let size = egui::vec2(w, (w * 0.82).round());
+    let n = (feed.cards.len() / cols).clamp(1, 3) * cols;
+    let list: Vec<&Card> = feed.cards.iter().take(n).collect();
+    for row in list.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for c in row {
+                let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+                if !ui.is_rect_visible(r) {
+                    continue;
+                }
+                let p = ui.painter_at(r);
+                p.rect_filled(r, 2.0, theme::CARD());
+                let text = if c.title.is_empty() { &c.text } else { &c.title };
+                if c.image.is_empty() {
+                    let mut j = egui::text::LayoutJob::simple(crate::richtext::fix(ui, if c.text.is_empty() { &c.title } else { &c.text }), egui::FontId::proportional(11.5), theme::TEXT2, w - 16.0);
+                    j.wrap.max_rows = ((size.y - 40.0) / 15.0).max(1.0) as usize;
+                    p.galley(r.min + egui::vec2(8.0, 10.0), p.layout_job(j), theme::TEXT2);
+                } else {
+                    crate::newsfeed::cover_image(ui, r, &c.image);
+                }
+                // The kind on a dark strip at the bottom, the whole name under the mouse.
+                let strip = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 22.0), r.max);
+                p.rect_filled(strip, 0.0, egui::Color32::from_black_alpha(170));
+                let g = theme::fit_line(ui, if text.trim().is_empty() || c.image.is_empty() { &c.label } else { text }, egui::FontId::proportional(11.5), theme::TEXT, w - 12.0);
+                p.galley(egui::pos2(strip.left() + 6.0, strip.center().y - g.size().y / 2.0), g, theme::TEXT);
+                if resp.hovered() {
+                    p.rect_stroke(r.shrink(1.0), 2.0, egui::Stroke::new(2.0_f32, theme::ACCENT()));
+                }
+                let tip = if c.author.is_empty() { c.label.clone() } else { format!("{} · {}", c.label, c.author) };
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
+                    open_card(ui, feed, c);
+                }
+            }
+        });
+        ui.add_space(gap - 4.0);
+    }
 }
 
 impl LauncherApp {
@@ -526,7 +597,7 @@ impl LauncherApp {
     pub(crate) fn hub_feed(&mut self, ui: &mut egui::Ui, net: &NetState, key: Key) {
         if net.hub.key != key && net.account.is_some() {
             // Asked once: the answer (or the mark of the request) comes with this key.
-            let mut s = self.net.lock().unwrap();
+            let mut s = self.net.locked();
             if s.hub.key != key {
                 s.hub = Arc::new(Feed { key: key.clone(), busy: true, ..Default::default() });
                 drop(s);
@@ -547,7 +618,7 @@ impl LauncherApp {
             return;
         }
         if mosaic(ui, f) {
-            let mut s = self.net.lock().unwrap();
+            let mut s = self.net.locked();
             if s.hub.key == key && !s.hub.busy {
                 Arc::make_mut(&mut s.hub).busy = true;
                 drop(s);
@@ -573,14 +644,17 @@ impl LauncherApp {
                 self.hub_shortcuts(ui, net, crate::community::FEED + 1);
                 ui.add_space(14.0);
                 ui.horizontal_wrapped(|ui| {
-                    for (n, name) in sections(true) {
+                    for (n, name) in sections() {
                         theme::tab_value(ui, &mut self.hub_ui.sub, n, name);
                     }
                     ui.add_space(8.0);
                     order_box(ui, &mut self.hub_ui.order);
+                    if self.hub_ui.sub == 10 {
+                        lang_box(ui, &mut self.hub_ui.lang);
+                    }
                 });
                 ui.add_space(8.0);
-                let key = Key { app: 0, sub: self.hub_ui.sub, order: self.hub_ui.order };
+                let key = Key { app: 0, sub: self.hub_ui.sub, order: self.hub_ui.order, lang: if self.hub_ui.sub == 10 { self.hub_ui.lang } else { "" } };
                 self.hub_feed(ui, net, key);
             });
         });
@@ -598,7 +672,7 @@ impl LauncherApp {
                 let _ = self.tx.send(Cmd::HubFind(q.clone()));
             }
             if !workshop && theme::text_link(ui, tr!("Найти людей", "Find people")).clicked() {
-                self.social_ui.add_open = true;
+                self.open_add_friend();
             }
         });
         ui.add_space(10.0);

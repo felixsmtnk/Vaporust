@@ -58,8 +58,10 @@ fn window_of(pid: u32) -> Option<RgbImage> {
 
     struct Best(u32, HWND, i32, i32);
     unsafe extern "system" fn each(window: HWND, best: LPARAM) -> i32 {
+        // SAFETY: `best` is the address given to EnumWindows below, which calls this only while it runs.
         let best = unsafe { &mut *(best as *mut Best) };
         let (mut pid, mut r) = (0, RECT { left: 0, top: 0, right: 0, bottom: 0 });
+        // SAFETY: the places for the answers are ours; a window that has closed gives 0.
         let theirs = unsafe { GetWindowThreadProcessId(window, &mut pid) != 0 && pid == best.0 && IsWindowVisible(window) != 0 && GetClientRect(window, &mut r) != 0 };
         if theirs && r.right as i64 * r.bottom as i64 > best.2 as i64 * best.3 as i64 {
             *best = Best(pid, window, r.right, r.bottom);
@@ -67,6 +69,7 @@ fn window_of(pid: u32) -> Option<RgbImage> {
         1
     }
     let mut best = Best(pid, std::ptr::null_mut(), 0, 0);
+    // SAFETY: `best` outlives the call, and nothing else touches it meanwhile.
     unsafe { EnumWindows(Some(each), &raw mut best as LPARAM) };
     let Best(_, window, w, h) = best;
     (w > 0 && h > 0).then(|| capture(window, w, h)).flatten()
@@ -80,6 +83,7 @@ fn capture(window: windows_sys::Win32::Foundation::HWND, w: i32, h: i32) -> Opti
     use windows_sys::Win32::UI::WindowsAndMessaging::PW_RENDERFULLCONTENT;
 
     let mut points = vec![0_u8; w as usize * h as usize * 4];
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
     info.bmiHeader = BITMAPINFOHEADER {
         biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -92,6 +96,7 @@ fn capture(window: windows_sys::Win32::Foundation::HWND, w: i32, h: i32) -> Opti
         ..info.bmiHeader
     };
     // Deleting nothing is allowed, so a failure in the middle needs no steps of its own.
+    // SAFETY: `points` holds w * h points of 4 bytes, as the header says; everything made here is freed here.
     let lines = unsafe {
         let screen = GetDC(std::ptr::null_mut());
         let memory = CreateCompatibleDC(screen);
@@ -106,10 +111,10 @@ fn capture(window: windows_sys::Win32::Foundation::HWND, w: i32, h: i32) -> Opti
         lines
     };
     // Exclusive full screen gives only black.
-    if lines != h || points.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]) {
+    if lines != h || points.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]) {
         return None;
     }
-    RgbImage::from_raw(w as u32, h as u32, points.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect())
+    RgbImage::from_raw(w as u32, h as u32, points.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect())
 }
 
 #[cfg(test)]

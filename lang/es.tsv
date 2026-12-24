@@ -15,19 +15,11 @@
  DOWNLOADED	 DESCARGADOS
  and {} more	 y {} más
  · bundle discount {}%	 · descuento por lote {}%
- · downloaded	 · descargado
- · friends	 · amigos
- · hidden	 · oculto
- · only me	 · solo yo
  · reviews: {}	 · reseñas: {}
  · until {}	 · hasta {}
- · {c} comm.	 · {c} coment.
  · {hidden} excluded based on your preferences	 · ocultos según tus preferencias: {hidden}
- · {v} votes	 · {v} votos
- · {v} votes, {c} comm.	 · {v} votos, {c} coment.
 "Download from cloud" - replace the files on the PC with the cloud ones (for example after reinstalling Windows or the game). "Upload to cloud" - the other way. "Sync" - new files in both directions.	"Descargar de la nube": reemplaza los archivos del PC por los de la nube (por ejemplo, tras reinstalar Windows o el juego). "Subir a la nube": al revés. "Sincronizar": archivos nuevos en ambas direcciones.
 "Follow" is on the store page of a game and in its community hub.	El botón "Seguir" está en la página del juego en la tienda y en su centro de la comunidad.
-"Private" on the profile hides almost everything: games, friends, comments.	"Privado" en el perfil oculta casi todo: juegos, amigos, comentarios.
 "{name}" closed.	"{name}" cerrado.
 "{name}" is downloading now. If you quit, the download stops and continues the next time Vaporust starts.	"{name}" se está descargando. Si sales, la descarga se detiene y continúa la próxima vez que se inicie Vaporust.
 "{name}" is in the Recycle Bin ({}).	"{name}" está en la Papelera de reciclaje ({}).
@@ -72,13 +64,9 @@
 < All games	< Todos los juegos
 < Back	< Atrás
 < Back to game	< Volver al juego
-< Back to guides	< Volver a las guías
 < Back to the game	< Volver al juego
-< Back to the list	< Volver a la lista
-< Back to topics	< Volver a los temas
 < Discussions	< Discusiones
 < Previous	< Anterior
-< Workshops	< Workshops
 <hidden>	<oculto>
 <key>	<clave>
 > Your shopping cart	> Tu carrito
@@ -86,7 +74,6 @@ A - Install	A: Instalar
 A - Play	A: Jugar
 A / Enter - play    Y / Tab - all games    B / Esc - exit	A / Enter: jugar    Y / Tab: todos los juegos    B / Esc: salir
 A / Enter - press    X / P - next page    B / Esc - back to the games	A / Enter - pulsar    X / P - página siguiente    B / Esc - volver a los juegos
-A JPG or PNG image up to 1 MB; Steam makes it a 184 x 184 square itself.	Una imagen JPG o PNG de hasta 1 MB; Steam la convierte en un cuadrado de 184 x 184.
 A Steam key has only Latin letters, digits and dashes.	Una clave de Steam solo tiene letras latinas, dígitos y guiones.
 A Steam sale started	Empezaron unas rebajas de Steam
 A code from a Steam gift card or receipt: the money goes to the account's wallet.	Un código de una tarjeta regalo o recibo de Steam: el dinero va a la cartera de la cuenta.
@@ -102,23 +89,19 @@ A friend came online	Un amigo se conectó
 A friend started a game	Un amigo empezó a jugar
 A game from the family library: it is launched only through Steam so that family sharing rules are followed.	Un juego de la biblioteca familiar: solo se inicia a través de Steam para respetar las reglas de préstamo familiar.
 A game or program not from Steam	Un juego o programa que no es de Steam
-A game problem	Un problema con un juego
 A game started without Steam gets your account, owned DLC, achievements and stats from Vaporust (saved to Steam), friends see you playing, playtime is counted. Only 64-bit games without anti-cheat and only while Steam is closed. Online play, lobbies and auth tickets do not work yet. Based on SteamInRust.	Un juego iniciado sin Steam recibe de Vaporust tu cuenta, los DLC que tienes, los logros y las estadísticas (se guardan en Steam), tus amigos te ven jugando y se cuenta el tiempo de juego. Solo juegos de 64 bits sin antitrampas y solo mientras Steam está cerrado. El juego en línea, los lobbies y los tickets de autenticación aún no funcionan. Basado en SteamInRust.
 A gift for: {name}	Un regalo para: {name}
 A listing {} cheaper than the cheapest one on the market: usually sells fast. The step is changed in "Settings -> Account".	Un anuncio {} más barato que el más barato del mercado: suele venderse rápido. El paso se cambia en "Ajustes -> Cuenta".
-A moving avatar instead of the usual picture.	Un avatar en movimiento en lugar de la imagen normal.
 A new folder for games, for example on another drive (like "Storage -> Add Drive" in Steam)	Una carpeta nueva para juegos, por ejemplo en otro disco (como "Almacenamiento -> Añadir unidad" en Steam)
 A new non-Steam game also appears in the real Steam (if Steam is open - after it closes).	Un juego nuevo que no es de Steam también aparece en el Steam real (si Steam está abierto, después de que se cierre).
 A paid game is given away	Se regala un juego de pago
 A piece of an earlier copy is in the way: {}. Delete that folder.	Estorba un resto de una copia anterior: {}. Borra esa carpeta.
 A piece of an earlier restore is in the way: {}. Delete that folder.	Estorba un resto de una restauración anterior: {}. Borra esa carpeta.
 A purchase of a digital product grants a license for the product on Steam. The cart is shared with the Steam website and client.	La compra de un producto digital otorga una licencia en Steam. El carrito es el mismo que en la web y el cliente de Steam.
-A request is written on the Steam Support site (opens in the browser): it asks its own questions for each problem. Help with a game - the "Support" button on the game page.	La solicitud se escribe en el sitio de Soporte de Steam (se abre en el navegador): hace sus propias preguntas para cada problema. Ayuda con un juego: el botón "Soporte" en la página del juego.
 A separate friends window, as in Steam, can be moved and kept on another monitor; on the right the list takes part of the main window. The chat opens in its own window or, if ticked below, in the friends window.	Una ventana de amigos aparte, como en Steam, se puede mover y dejar en otro monitor; a la derecha, la lista ocupa parte de la ventana principal. El chat se abre en su propia ventana o, si está marcado abajo, en la ventana de amigos.
 A separate speed during these hours	Otra velocidad durante estas horas
 A version number has digits only.	Un número de versión solo tiene dígitos.
 About	Acerca de
-About a game:	Sobre un juego:
 About a message - unless the chat with exactly this friend is open. Discounts are checked at login and every 6 hours, about each discount - once.	Sobre un mensaje, salvo que esté abierto el chat con ese mismo amigo. Los descuentos se comprueban al iniciar sesión y cada 6 horas, y se avisa de cada descuento una sola vez.
 About messages, friends' games and friends coming online	Sobre mensajes, juegos de amigos y amigos que se conectan
 About this game	Acerca de este juego
@@ -128,12 +111,8 @@ Accept	Aceptar
 Accept and keep it in the inventory?	¿Aceptar y guardarlo en el inventario?
 Accept invite	Aceptar invitación
 Accept the trade? The items move after confirmation in the mobile app.	¿Aceptar el intercambio? Los objetos se mueven tras confirmarlo en la app móvil.
-Accept...	Aceptar...
-Accepting or declining a trade is an experimental feature (Settings -> Account).	Aceptar o rechazar un intercambio es una función experimental (Ajustes -> Cuenta).
 Account	Cuenta
-Account and security	Cuenta y seguridad
 Account data	Datos de la cuenta
-Account details	Detalles de la cuenta
 Account not found: {e}	Cuenta no encontrada: {e}
 Accounts	Cuentas
 Achievement unlocked	Logro desbloqueado
@@ -162,7 +141,6 @@ Add all DLC to Cart ({})	Añadir todos los DLC al carro ({})
 Add desktop shortcut	Añadir acceso directo al escritorio
 Add folder...	Añadir carpeta...
 Add friend	Añadir amigo
-Add friend - Vaporust	Añadir amigo - Vaporust
 Add friend...	Añadir amigo...
 Add funds to the wallet	Añadir fondos a la cartera
 Add it to the library?	¿Añadirlo a la biblioteca?
@@ -197,7 +175,6 @@ All	Todo
 All\n({n})	Todos\n({n})
 All Games	Todos los juegos
 All badges and cards	Todas las insignias y cromos
-All categories	Todas las categorías
 All curators ({})	Todos los mentores ({})
 All friends	Todos los amigos
 All games	Todos los juegos
@@ -208,7 +185,6 @@ All news of the game	Todas las noticias del juego
 All reviews:	Todas las reseñas:
 All tags	Todas las etiquetas
 All time	De siempre
-All topics	Todos los temas
 All transactions	Todas las operaciones
 All units are the same, so there are no single listings: buy at the best price or place an order.	Todas las unidades son iguales, así que no hay anuncios sueltos: compra al mejor precio o deja un pedido.
 Almost there	Casi listo
@@ -225,13 +201,10 @@ An unofficial project, not affiliated with Valve. The program changes Steam file
 An update is available. Steam opens unnoticed, downloads it and closes.	Hay una actualización disponible. Steam se abre sin que se note, la descarga y se cierra.
 An update is available. Vaporust downloads it itself, Steam is not started.	Hay una actualización disponible. Vaporust la descarga él mismo, Steam no se inicia.
 Angola	Angola
-Animated avatar	Avatar animado
 Animated avatars	Avatares animados
-Animated avatars and frames are bought in the Points Shop.	Los avatares animados y los marcos se compran en la Tienda de puntos.
 Animated banners	Banners animados
 Animations	Animaciones
 Announcements	Anuncios
-Another account...	Otra cuenta...
 Another download is running - the game will be queued	Hay otra descarga en curso: el juego se pondrá en la cola
 Another download is running - update the game when it finishes.	Hay otra descarga en curso: actualiza el juego cuando termine.
 Another file operation is running: see "Downloads".	Hay otra operación con archivos en curso: mira "Descargas".
@@ -273,7 +246,6 @@ Automatic updates	Actualizaciones automáticas
 Autoplay videos	Reproducción automática
 Available	Disponible
 Avatar	Avatar
-Avatar frame	Marco de avatar
 Avatar frames	Marcos de avatar
 Avatar updated (friend lists show it with a delay).	Avatar actualizado (las listas de amigos lo muestran con retraso).
 Avatars, frames, stickers, GIFs, chat effects, loading icons	Avatares, marcos, stickers, GIF, efectos de chat, iconos de carga
@@ -303,7 +275,6 @@ Backup: {name}	Copia: {name}
 Backups	Copias de seguridad
 Badge crafted.	Insignia fabricada.
 Badges	Insignias
-Badges and cards	Insignias y cromos
 Bahrain	Baréin
 Balloons, snow, fireworks and others. If off, an effect starts only by a click in the conversation.	Globos, nieve, fuegos artificiales y otros. Desactivado, un efecto solo empieza con un clic en la conversación.
 Bangladesh	Bangladés
@@ -322,7 +293,6 @@ Blocked	Bloqueados
 Bold	Negrita
 Bolivia	Bolivia
 Booster pack "{name}" made, it is in the Steam inventory.	Sobre de cromos "{name}" creado, está en el inventario de Steam.
-Booster pack creator	Creador de sobres de cromos
 Bosnia & Herzegovina	Bosnia y Herzegovina
 Bottom-left	Abajo a la izquierda
 Bottom-right	Abajo a la derecha
@@ -332,7 +302,6 @@ Brazil	Brasil
 Bring it back - Settings, "Library" section	Recuperarlo: Ajustes, sección "Biblioteca"
 Broadcasts	Retransmisiones
 Browse	Explorar
-Browse all workshops	Todos los Workshops
 Browse by category	Explorar por categoría
 Browse local files	Ver archivos locales
 Browse the store	Explorar la tienda
@@ -367,7 +336,6 @@ By friend	Por amigo
 By schedule from {from} to {to}	Según el horario, de {from} a {to}
 COMPLETED: {day}	COMPLETADO: {day}
 CREATE A COLLECTION	CREAR UNA COLECCIÓN
-CREATED BY	CREADO POR
 CSV table	Tabla CSV
 Cambodia	Camboya
 Can be changed while Steam is closed.	Se puede cambiar con Steam cerrado.
@@ -379,16 +347,13 @@ Cancel reply	Cancelar respuesta
 Cancel request	Cancelar solicitud
 Cancel the buy order? The money goes back to the wallet.	¿Cancelar la orden de compra? El dinero vuelve al monedero.
 Cancel your offer?	¿Cancelar tu oferta?
-Cancel...	Cancelar...
 Card drops remaining: {drops}	Cromos por obtener: {drops}
 Card drops remaining: {}	Cromos por caer: {}
-Cards drop while the game runs through Steam (the normal "Play" in Vaporust). When launched without Steam they do not drop.	Los cromos caen mientras el juego se ejecuta a través de Steam (el "Jugar" normal de Vaporust). Al iniciarlo sin Steam no caen.
 Cards from the pack	Cromos del sobre
 Cart	Carrito
 Categories	Categorías
 Change Nickname...	Cambiar apodo...
 Change account...	Cambiar de cuenta...
-Change notes	Notas de cambios
 Change status. "Invisible": you see friends, they do not see you.	Cambia el estado. "Invisible": tú ves a tus amigos, ellos no te ven.
 Change the key	Cambiar la clave
 Change your online status	Cambiar tu estado en línea
@@ -406,14 +371,12 @@ Chat: {}	Chat: {}
 Cheapest listing	Anuncio más barato
 Cheapest listing: {} (the seller gets {}, fee {})	Anuncio más barato: {} (el vendedor recibe {}, comisión {})
 Check again	Comprobar de nuevo
-Check for updates	Buscar actualizaciones
 Check for updates at startup	Buscar actualizaciones al iniciar
 Check now	Comprobar ahora
 Checking buy orders...	Comprobando órdenes de compra...
 Checking the game protection...	Comprobando la protección del juego...
 Checking the game size...	Comprobando el tamaño del juego...
 Checking the pinned game version...	Comprobando la versión fijada del juego...
-Checking the price...	Comprobando el precio...
 Checking the wallet...	Comprobando el monedero...
 Checking whether you already reviewed this game...	Comprobando si ya reseñaste este juego...
 Child	Niños
@@ -425,14 +388,12 @@ Chinese (Traditional)	Chino (tradicional)
 Choose a friend	Elige un amigo
 Choose a game	Elige un juego
 Choose a game to see its categories here.	Elige un juego para ver aquí sus categorías.
-Choose an image and upload...	Elegir una imagen y subirla...
 Choose the folder of a copy...	Elegir la carpeta de la copia...
 Choose...	Elegir...
 Chosen listing: {} (the seller gets {}, fee {})	Anuncio elegido: {} (el vendedor recibe {}, comisión {})
 Circle	Círculo
 Clear	Limpiar
 Clear all	Quitar todo
-Clear filters	Quitar los filtros
 Clear selection	Quitar la selección
 Click to open it in the browser	Haz clic para abrirlo en el navegador
 Click to remove	Haz clic para quitar
@@ -472,7 +433,6 @@ Comment not deleted: {why}	Comentario no eliminado: {why}
 Comment not sent: {why}	Comentario no enviado: {why}
 Comment posted.	Comentario publicado.
 Comments	Comentarios
-Comments and rating	Comentarios y valoración
 Comments and replies	Comentarios y respuestas
 Comments are disabled for this review.	Los comentarios de esta reseña están cerrados.
 Comments are shown after signing in.	Los comentarios se ven tras iniciar sesión.
@@ -547,12 +507,9 @@ Could not get the price history: {e}	No se pudo obtener el historial de precios:
 Could not load	No se pudo cargar
 Could not load awards: {e}	No se pudieron cargar las recompensas: {e}
 Could not load group chats: {e}	No se pudieron cargar los chats de grupo: {e}
-Could not load items: {e}	No se pudieron cargar los objetos: {e}
 Could not load reviews: {e}	No se pudieron cargar las reseñas: {e}
 Could not load the cart: {e}	No se pudo cargar el carro: {e}
 Could not load the history: {e:#}	No se pudo cargar el historial: {e:#}
-Could not load the profile: {e}	No se pudo cargar el perfil: {e}
-Could not load trades: {e}	No se pudieron cargar los intercambios: {e}
 Could not load: {e:#}	No se pudo cargar: {e:#}
 Could not load: {e}	No se pudo cargar: {e}
 Could not log in: {e:#}	No se pudo iniciar sesión: {e:#}
@@ -607,7 +564,6 @@ Create a group chat	Crear un chat de grupo
 Create a group chat...	Crear un chat de grupo...
 Create the family	Crear la familia
 Create topic	Crear tema
-Create, discover, and download player-created content for your game.	Crea, descubre y descarga contenido hecho por jugadores para tus juegos.
 Create...	Crear...
 Created by followed authors	De autores que sigues
 Created by friends	De amigos
@@ -617,8 +573,6 @@ Cross-Platform Multiplayer	Multijugador entre plataformas
 Cuba	Cuba
 Curator follow not changed: {e}	No se cambió el seguimiento del mentor: {e}
 Curator reviews	Reseñas de mentores
-Current favorites	Favoritos actuales
-Current subscribers	Suscriptores actuales
 Current version	Versión actual
 Currently In-Game	Jugando ahora
 Custom URL	URL personalizada
@@ -641,27 +595,22 @@ DLC without a name (No. {})	DLC sin nombre (n.º {})
 Daily, midweek and weekend deals, free weekends, new releases and updates.	Ofertas del día, de mitad de semana y de fin de semana, fines de semana gratis, novedades y actualizaciones.
 Danish	Danés
 Dark blue	Azul oscuro
-Dark mode	Modo oscuro
 Data: IsThereAnyDeal	Datos: IsThereAnyDeal
 Dec	dic
 December	Diciembre
 Decline	Rechazar
 Decline the gift? The sender gets a refund.	¿Rechazar el regalo? Se le reembolsa al remitente.
 Decline the trade?	¿Rechazar el intercambio?
-Decline...	Rechazar...
 Default	Predeterminado
 Delete	Eliminar
 Delete "{}"? The games stay in the library.	¿Eliminar "{}"? Los juegos se quedan en la biblioteca.
 Delete collection...	Eliminar colección...
 Delete downloaded files...	Eliminar archivos descargados...
 Delete forever	Eliminar para siempre
-Delete from Steam...	Eliminar de Steam...
 Delete the Steam account	Eliminar la cuenta de Steam
 Delete the comment	Eliminar el comentario
 Delete the downloaded files	Eliminar los archivos descargados
-Delete the screenshot from Steam?	¿Eliminar la captura de Steam?
 Delete the smart collection	Eliminar la colección inteligente
-Delete to the Recycle Bin	Eliminar a la Papelera de reciclaje
 Deleted.	Borrado.
 Deleting works while Steam is closed.	La eliminación funciona mientras Steam está cerrado.
 Deleting...	Eliminando...
@@ -682,9 +631,7 @@ Discussions and guides	Discusiones y guías
 Disk space	Espacio en disco
 Dislike	No me gusta
 Display	Mostrar
-Do not disturb	No molestar
 Do not filter friends	No filtrar a los amigos
-Do not show	No mostrar
 Do not show news of this game	No mostrar noticias de este juego
 Do not start the next queued games (the current download continues).	No empezar los siguientes juegos de la cola (la descarga actual continúa).
 DoctorMcKay: how to send images and stickers to the chat	DoctorMcKay: cómo enviar imágenes y pegatinas al chat
@@ -714,7 +661,6 @@ Download the files of the selected version. Steam is not started (unless updates
 Download the game	Descargar el juego
 Download the queued games in order again.	Volver a descargar los juegos de la cola en orden.
 Download the selected version	Descargar la versión elegida
-Download to the computer	Descargar al ordenador
 Downloaded {n} of {}	Descargados {n} de {}
 Downloaded {}	Descargado {}
 Downloading	Descargando
@@ -732,14 +678,10 @@ Duplicate installs	Instalaciones duplicadas
 Dutch	Neerlandés
 Dynamic collection (by filter) - changes only in Steam	Colección dinámica (por filtro): solo cambia en Steam
 Early Access	Acceso anticipado
-Earned	Obtenidas
 Ecuador	Ecuador
 Edit	Editar
 Edit or remove...	Editar o quitar...
-Edit profile	Editar perfil
-Edit profile name and avatar...	Editar nombre y avatar...
 Edit review	Editar la reseña
-Edit the caption...	Editar el pie de foto...
 Effects	Efectos
 Egypt	Egipto
 El Salvador	El Salvador
@@ -765,7 +707,6 @@ Estonia	Estonia
 Ethiopia	Etiopía
 Every kind of notification has its own short tune. A click on a set plays it	Cada tipo de notificación tiene su melodía corta. Un clic en un conjunto la reproduce
 Everyone can see the topic.	Todos podrán ver el tema.
-Everyone who opens your profile sees the changes.	Todos los que abren tu perfil ven los cambios.
 Everything matches already: the saves on the PC and in the cloud are the same.	Ya coincide todo: las partidas del PC y de la nube son iguales.
 Exclude games with this tag	Excluir juegos con esta etiqueta
 Exclude this tag	Excluir esta etiqueta
@@ -795,12 +736,10 @@ Favorites	Favoritos
 Feature access request	Petición de acceso a una función
 Featured	Destacados
 Featured & Recommended	Destacados y recomendados
-Featured badge	Insignia destacada
 Features	Características
 Feb	feb
 February	Febrero
 Fewest listings	Menos anuncios
-File size	Tamaño
 Files downloaded: {}, uploaded: {}.	Archivos descargados: {}, subidos: {}.
 Files in the cloud: {}, total {}	Archivos en la nube: {}, total {}
 Files restored: {n}.	Archivos restaurados: {n}.
@@ -812,7 +751,6 @@ Find	Buscar
 Find a game	Buscar un juego
 Find a game's hub	Buscar el punto de encuentro de un juego
 Find a game's workshop	Buscar el Workshop de un juego
-Find a group	Buscar un grupo
 Find a tag	Buscar una etiqueta
 Find an item	Buscar un objeto
 Find people	Buscar personas
@@ -826,7 +764,6 @@ Folder with the files of "{name}" (inside steamapps\\common)	Carpeta con los arc
 Folder {} moved to the Recycle Bin.	Carpeta {} movida a la Papelera de reciclaje.
 Follow	Seguir
 Follow the creators	Seguir a los autores
-Followed games	Juegos seguidos
 Following	Siguiendo
 Following - unfollow	Siguiendo: dejar de seguir
 For a weak PC: the library, launching, downloads and settings stay, light mode turns on. Friends' messages still arrive as notifications. Settings are in the "Vaporust" menu.	Para un PC poco potente: quedan la biblioteca, el inicio, las descargas y los ajustes, y se activa el modo ligero. Los mensajes de amigos siguen llegando como notificaciones. Los ajustes están en el menú "Vaporust".
@@ -866,9 +803,7 @@ Frequent nudity or sexual content	Desnudez o contenido sexual frecuente
 Frequent violence or gore	Violencia o sangre frecuente
 Friend	Amigo
 Friend code	Código de amigo
-Friend code, SteamID64 or profile link (…/profiles/… or …/id/name)	Código de amigo, SteamID64 o enlace de perfil (…/profiles/… o …/id/nombre)
 Friend invite	Solicitud de amistad
-Friend list	Lista de amigos
 Friend request	Solicitud de amistad
 Friend requests	Solicitudes de amistad
 Friend requests ({})	Solicitudes de amistad ({})
@@ -883,7 +818,6 @@ Friends activity	Actividad de amigos
 Friends and chat over a game	Amigos y chat sobre el juego
 Friends get invitations; the chat appears in "Group chats".	Los amigos reciben invitaciones; el chat aparece en "Chats de grupo".
 Friends list	Lista de amigos
-Friends list ({online} online)	Lista de amigos ({online} en línea)
 Friends only	Solo amigos
 Friends who own this game: {}	Amigos con este juego: {}
 Friends who play	Amigos que lo juegan
@@ -904,7 +838,6 @@ Fully	Por completo
 Fully - the Steam browser is suspended, almost all its memory is freed. Softly - the browser keeps working at low priority and in Windows efficiency mode, its memory is moved out every 10 s: the Steam overlay opens, but less memory is freed (the way NoSteamWebHelper-Reloaded does it).	Por completo: el navegador de Steam se suspende y se libera casi toda su memoria. Suavemente: el navegador sigue funcionando con baja prioridad y en el modo de eficiencia de Windows, y su memoria se vacía cada 10 s: la superposición de Steam se abre, pero se libera menos memoria (como lo hace NoSteamWebHelper-Reloaded).
 Funny	Divertida
 GAME UPDATES	ACTUALIZACIONES DE JUEGOS
-GUIDE INDEX	ÍNDICE DE LA GUÍA
 Game	Juego
 Game Forums	Foros de juegos
 Game Servers	Servidores de juego
@@ -914,9 +847,7 @@ Game file	Archivo del juego
 Game file not found: {}	Archivo del juego no encontrado: {}
 Game files	Archivos del juego
 Game folder without an installation	Carpeta de juego sin instalación
-Game in the library	Juego en la biblioteca
 Game language	Idioma del juego
-Game list	Lista de juegos
 Game name	Nombre del juego
 Game news is shown after signing in.	Las noticias de juegos se muestran tras iniciar sesión.
 Game page	Página del juego
@@ -934,7 +865,6 @@ Game {appid}	Juego {appid}
 Game {id}: could not return the game file (maybe appmanifest_{id}.acf is already there).	Juego {id}: no se pudo devolver el archivo del juego (quizá appmanifest_{id}.acf ya está ahí).
 Game {id}: the game file is returned to Steam, it finishes the download itself.	Juego {id}: el archivo del juego se devolvió a Steam, él mismo termina la descarga.
 Game {}	Juego {}
-Game: {current}	Juego: {current}
 Games	Juegos
 Games Steam picked by your games and wishlist.	Juegos que Steam eligió según tus juegos y tu lista de deseados.
 Games added to the real Steam as non-Steam games also appear in Vaporust	Los juegos añadidos al Steam real como juegos que no son de Steam también aparecen en Vaporust
@@ -955,8 +885,6 @@ Games without my language	Juegos sin mi idioma
 Games: {uname}	Juegos: {uname}
 Games: {} · shared with you: {shared}	Juegos: {} · compartidos contigo: {shared}
 Gather friends in one chat: it has its own name and channels.	Reúne a tus amigos en un chat: tiene su propio nombre y canales.
-Gems and gifts	Gemas y regalos
-Gems: {} (tradable {}, untradable {})	Gemas: {} (intercambiables {}, no intercambiables {})
 General	General
 General mature content	Contenido adulto general
 Genre	Género
@@ -982,13 +910,11 @@ Gift declined, the sender gets a refund.	Regalo rechazado, se le reembolsa al re
 Gift to a friend	Regalar a un amigo
 Gift: {}	Regalo: {}
 Gifts	Regalos
-Gifts in the inventory	Regalos en el inventario
 GitHub answered {}	GitHub respondió {}
 GitHub page: describe what happened and attach the log	Página de GitHub: describe lo que pasó y adjunta el registro
 Give memory back to the system in the tray and during games	Devolver memoria al sistema en la bandeja y durante las partidas
 Glass	Cristal
 Go back to the previous version	Volver a la versión anterior
-Go offline	Desconectarse
 Go online	Conectarse
 Go to	Ir a
 Graphics card	Tarjeta gráfica
@@ -1013,7 +939,6 @@ Helps if downloads in Steam get stuck. Games and unfinished downloads are not to
 Hidden	Ocultos
 Hidden Steam flags	Parámetros ocultos de Steam
 Hidden achievement	Logro oculto
-Hidden games	Juegos ocultos
 Hidden news of games	Noticias de juegos ocultas
 Hide	Ocultar
 Hide free to play items	Ocultar juegos gratuitos
@@ -1051,7 +976,6 @@ Icon	Icono
 If Steam is closed and remembers the login of the same account, Steam switches to it too.	Si Steam está cerrado y recuerda el inicio de sesión de esa misma cuenta, Steam también cambia a ella.
 If Steam is open, it sees the game after a restart.	Si Steam está abierto, verá el juego al reiniciarse.
 If Vaporust was closed mid-download, it continues from the same place at the next start (unchecked - it is queued and paused). A download cut off by a lost connection continues when Steam is available again.	Si Vaporust se cerró a mitad de una descarga, esta continúa desde el mismo punto en el siguiente inicio (desmarcado: se pone en la cola y en pausa). Una descarga cortada por perder la conexión continúa cuando Steam vuelve a estar disponible.
-If it is not the network: sign in with login and password or a QR code	Si no es la red: inicia sesión con usuario y contraseña o con un código QR
 If off, a picture appears after a click on it.	Desactivado, la imagen aparece al hacer clic en ella.
 If the PC has several Steam library folders (for example on drives C: and D:), the same game may have been installed twice and take space. The button finds such copies; the extra one can be deleted. With a single library there are no duplicates.	Si el PC tiene varias carpetas de biblioteca de Steam (por ejemplo, en los discos C: y D:), puede que el mismo juego se haya instalado dos veces y ocupe espacio. El botón encuentra esas copias; la sobrante se puede eliminar. Con una sola biblioteca no hay duplicados.
 If you moved the game files manually: Steam and Vaporust will take the game\nfrom there. Files are not copied or deleted, only the installation record\nis moved. You can delete the old folder manually later.	Si moviste los archivos del juego a mano: Steam y Vaporust tomarán el juego\nde ahí. Los archivos no se copian ni se eliminan, solo se mueve el registro\nde la instalación. Después puedes eliminar la carpeta antigua a mano.
@@ -1070,11 +994,9 @@ In Game	En el juego
 In a separate window	En una ventana aparte
 In collections	En colecciones
 In game	En el juego
-In game: {g}	En el juego: {g}
 In library	En la biblioteca
 In progress	En curso
 In the Steam cloud	En la nube de Steam
-In the Steam cloud ({total})	En la nube de Steam ({total})
 In the browser	En el navegador
 In the last game	En la última partida
 In the main window	En la ventana principal
@@ -1096,9 +1018,7 @@ Installation	Instalación
 Installation cancelled. What was downloaded is kept, it can be resumed.	Instalación cancelada. Lo descargado se conserva y se puede reanudar.
 Installed	Instalados
 Installed files	Archivos instalados
-Installed games from Steam files, launched through Steam. The Steam password is not entered in Vaporust.	Juegos instalados desde los archivos de Steam, iniciados a través de Steam. La contraseña de Steam no se introduce en Vaporust.
 Installed games only, launched through Steam: no Steam password needed. You can log in later.	Solo juegos instalados, iniciados a través de Steam: no hace falta la contraseña de Steam. Puedes iniciar sesión más tarde.
-Installed games start without the network. Friends, the store and downloads wait until you go online.	Los juegos instalados arrancan sin red. Los amigos, la tienda y las descargas esperan a que te conectes.
 Installed games that need no update	Juegos instalados que no necesitan actualización
 Installed games with an update available	Juegos instalados con una actualización disponible
 Installed now: {}. The switch waits for a download through Steam.	Instalado ahora: {}. El cambio espera a una descarga a través de Steam.
@@ -1121,7 +1041,6 @@ Inventory - Vaporust	Inventario - Vaporust
 Invisible	Invisible
 Invitation cancelled.	Invitación cancelada.
 Invitation to a family	Invitación a una familia
-Invite friends:	Invitar a amigos:
 Invite link	Enlace de invitación
 Invite...	Invitar...
 Invite:	Invitar:
@@ -1140,12 +1059,10 @@ Italy	Italia
 Item	Artículo
 Items	Artículos
 Items ({})	Artículos ({})
-Items in the past week	Artículos de la última semana
 Items included	Artículos incluidos
 Items included in this bundle: {}	Artículos incluidos en este lote: {}
 Items of this game you add will show up here.	Los artículos de este juego que añadas aparecerán aquí.
 Items you've posted	Artículos que has publicado
-Items: {}	Objetos: {}
 Jamaica	Jamaica
 Jan	ene
 Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec	ene feb mar abr may jun jul ago sep oct nov dic
@@ -1176,7 +1093,6 @@ Korean	Coreano
 Kuwait	Kuwait
 Kyrgyzstan	Kirguistán
 LAST PLAYED	JUGADO POR ÚLTIMA VEZ
-LIBRARY	BIBLIOTECA
 Language	Idioma
 Language change cancelled.	Cambio de idioma cancelado.
 Language change: {name}	Cambio de idioma: {name}
@@ -1210,7 +1126,6 @@ Leftovers were not searched: some appmanifest file in this library could not be 
 Legal Information	Información legal
 Less background work and no animations - for old and weak PCs.	Menos trabajo en segundo plano y sin animaciones: para PC antiguos y poco potentes.
 Level	Nivel
-Level {}	Nivel {}
 Library	Biblioteca
 Library as a table	Biblioteca como tabla
 Library as covers	Biblioteca como portadas
@@ -1256,9 +1171,6 @@ Login encrypted	Inicio de sesión cifrado
 Login not saved	El inicio de sesión no se ha guardado
 Login: {}	Usuario: {}
 Logo	Logotipo
-Look	Aspecto
-Looking for profile "{name}"...	Buscando el perfil "{name}"...
-Lowest	Mínimo
 Lowest Steam price: {low:.2} {} ({})	Precio mínimo en Steam: {low:.2} {} ({})
 Lowest price	Precio más bajo
 Luxembourg	Luxemburgo
@@ -1276,7 +1188,6 @@ Major sales	Grandes rebajas
 Major update	Gran actualización
 Make a backup	Hacer una copia de seguridad
 Make a booster pack	Crear un sobre de cromos
-Make a new link	Crear un enlace nuevo
 Make for {} gems	Crear por {} gemas
 Make...	Crear...
 Malaysia	Malasia
@@ -1298,7 +1209,6 @@ Mark as private	Marcar como privado
 Mark these games as viewed (like "Next" in Steam) and pick new ones	Marcar estos juegos como vistos (como "Siguiente" en Steam) y elegir otros nuevos
 Market	Mercado
 Market FAQ	Preguntas sobre el mercado
-Market page	Página del mercado
 Marketable	Comercializable
 Massively multiplayer	Multijugador masivo
 Mature content	Contenido adulto
@@ -1306,7 +1216,6 @@ Mature content description	Descripción del contenido para adultos
 Maximize	Maximizar
 May	may
 Measure	Medir
-Median	Mediana
 Median sale prices	Precio medio de venta
 Members	Miembros
 Memory	Memoria
@@ -1318,7 +1227,6 @@ Messages did not load: {e}	No se cargaron los mensajes: {e}
 Messages, friends in game, wishlist sales, downloaded games.	Mensajes, amigos jugando, rebajas de la lista de deseados, juegos descargados.
 Mexico	México
 Midnight	Medianoche
-Mini profile	Miniperfil
 Mini profile backgrounds	Fondos de miniperfil
 Mixed	Variadas
 Mobile authenticator	Autenticador móvil
@@ -1350,7 +1258,6 @@ Most listings	Más anuncios
 Most played	Más jugado
 Most popular	Más populares
 Most recent	Más recientes
-Most required by other items	Los más requeridos por otros artículos
 Most subscribed	Más suscripciones
 Mostly Negative	Mayormente negativas
 Mostly Positive	Mayormente positivas
@@ -1371,7 +1278,6 @@ My listings	Mis anuncios
 My market history	Mi historial del mercado
 My profile	Mi perfil
 My requests	Mis solicitudes
-My wallet: {w}	Mi cartera: {w}
 My watchlist	Mi lista de seguimiento
 My wishlist	Mi lista de deseados
 Myanmar (Burma)	Myanmar (Birmania)
@@ -1382,7 +1288,6 @@ Name	Nombre
 Name or game	Nombre o juego
 Name, backwards	Nombre, al revés
 Name:	Nombre:
-Need help?	¿Necesitas ayuda?
 Needed for the list of all games, playtime, friends, the store and downloads.	Hace falta para la lista de todos los juegos, el tiempo de juego, los amigos, la tienda y las descargas.
 Negative	Negativas
 Nepal	Nepal
@@ -1394,7 +1299,6 @@ New	Nuevo
 New & Trending	Novedades populares
 New Steam notifications: {}	Notificaciones nuevas de Steam: {}
 New Zealand	Nueva Zelanda
-New account (not logged in yet)	Cuenta nueva (aún sin iniciar sesión)
 New collection	Colección nueva
 New comment	Comentario nuevo
 New from the cloud - here, new from the disk - to the cloud	Lo nuevo de la nube, aquí; lo nuevo del disco, a la nube
@@ -1430,7 +1334,6 @@ No access to the Steam website: {}	Sin acceso al sitio web de Steam: {}
 No achievements	Sin logros
 No achievements yet	Todavía no hay logros
 No active listings.	No hay anuncios activos.
-No active trades.	No hay intercambios activos.
 No announcements	No hay anuncios
 No badges	Sin insignias
 No card drops remaining	No quedan cromos por caer
@@ -1468,12 +1371,9 @@ No plugins. Press "Add the examples" or put a plugin folder into the plugins fol
 No posts	No hay mensajes
 No protection found: the game should run without Steam.	No se encontró protección: el juego debería funcionar sin Steam.
 No recorded activity	Sin actividad registrada
-No requests.	No hay solicitudes.
 No reviews with these conditions.	No hay reseñas con estas condiciones.
 No sales in this period.	No hubo ventas en este periodo.
 No saved points	No hay puntos guardados
-No screenshots	Sin capturas
-No screenshots on this PC	No hay capturas en este PC
 No sent requests	No hay solicitudes enviadas
 No servers	No hay servidores
 No soundtracks yet	Todavía no hay bandas sonoras
@@ -1484,7 +1384,6 @@ No topics	No hay temas
 No tradable items.	No hay objetos intercambiables.
 No version of language depot {d} on branch {branch}	No hay versión del depósito de idioma {d} en la rama {branch}
 No {} next to vaporust.exe.	No hay {} junto a vaporust.exe.
-Nobody	Nadie
 Nobody except you sees that you have this game, that you play it and for how long. Steam itself keeps it.	Nadie excepto tú ve que tienes este juego, que juegas ni cuánto tiempo. Lo guarda el propio Steam.
 Nobody found	No se encontró a nadie
 Nobody is selling this item right now.	Ahora mismo nadie vende este objeto.
@@ -1493,7 +1392,6 @@ Non-Steam game	Juego que no es de Steam
 Non-Steam games	Juegos que no son de Steam
 Non-Steam games added from Steam: {added}.	Juegos que no son de Steam añadidos desde Steam: {added}.
 None	Ninguno
-None of your friends played in the last two weeks (or they hide their game details).	Ninguno de tus amigos jugó en las últimas dos semanas (o ocultan los detalles de sus juegos).
 None yet.	Todavía no hay.
 Normal	Normales
 Normal Windows	Windows normal
@@ -1507,7 +1405,6 @@ Not cancelled: {e}	No cancelado: {e}
 Not changed: launch options, game language and beta, collections, non-Steam games in Steam. Steam must be closed.	No cambia: las opciones de inicio, el idioma y la beta del juego, las colecciones, los juegos que no son de Steam en Steam. Steam debe estar cerrado.
 Not enough disk space: {} needed, {} free.	No hay suficiente espacio en disco: se necesitan {}, libres {}.
 Not enough money in the wallet.	No hay suficiente dinero en el monedero.
-Not enough ratings	No hay suficientes valoraciones
 Not enough space: {} needed, {} free.	No hay espacio: se necesitan {}, libres {}.
 Not finished	Sin terminar
 Not full	Con plazas
@@ -1517,7 +1414,6 @@ Not logged in to Steam.	Sin sesión iniciada en Steam.
 Not logged in to the Steam website: {e}	Sin sesión iniciada en el sitio web de Steam: {e}
 Not many reviews yet.	Aún no hay muchas reseñas.
 Not marked: {e}	No marcado: {e}
-Not marketable	No comercializable
 Not moved: several games share its folder.	No se movió: varios juegos comparten su carpeta.
 Not moved: {e}	No movido: {e}
 Not owned	No lo tienes
@@ -1531,12 +1427,10 @@ Not sent: {e:#}	No enviado: {e:#}
 Not shown in the store and not used for recommendations.	No se muestra en la tienda ni se usa para recomendaciones.
 Not shown, but used for recommendations.	No se muestra, pero se usa para recomendaciones.
 Not started	Sin empezar
-Not tradable	No intercambiable
 Note...	Nota...
 Note: one or more of the items below have changed in price since you added them to your cart.	Nota: uno o más artículos han cambiado de precio desde que los añadiste al carrito.
 Note: {name}	Nota: {name}
 Notes	Notas
-Nothing	Nada
 Nothing found	No se encontró nada
 Nothing found.	No se encontró nada.
 Nothing has been discussed here yet.	Aquí aún no se ha hablado de nada.
@@ -1569,7 +1463,6 @@ Off	Desactivadas
 Offer made: confirm it in the Steam Mobile app.	Oferta hecha: confírmala en la app Steam Mobile.
 Offline	Desconectado
 Offline mode	Modo sin conexión
-Offline mode: games from the saved list, launched through Steam without network.\n{}	Modo sin conexión: juegos de la lista guardada, iniciados a través de Steam sin red.\n{}
 Older news	Noticia más antigua
 Oman	Omán
 On Steam since	En Steam desde
@@ -1578,7 +1471,6 @@ On Wishlist	En la lista de deseados
 On disk	En disco
 On the Steam website	En el sitio web de Steam
 On the website	En el sitio web
-On this PC ({})	En este PC ({})
 Once steamwebhelper is frozen (about 40 s after the game starts), Vaporust closes itself and takes no memory. But after the game nobody unfreezes Steam or closes it: Steam stays open with a frozen interface. Its window, overlay and tray icon may not respond. To put everything back, start Vaporust again: it unfreezes Steam, then "Vaporust" -> "Close Steam". Playtime, achievements and cloud saves are handled by steam.exe itself, but after the game check that the saves reached the cloud. Only the "Fully" mode; Vaporust does not close during a download. Friends, chat and notifications do not work until the next start.	Cuando steamwebhelper está congelado (unos 40 s después de iniciar el juego), Vaporust se cierra solo y no ocupa memoria. Pero después del juego nadie descongela Steam ni lo cierra: Steam se queda abierto con la interfaz congelada. Puede que su ventana, la superposición y el icono de la bandeja no respondan. Para dejarlo todo como estaba, vuelve a iniciar Vaporust: descongela Steam; luego "Vaporust" -> "Cerrar Steam". El tiempo de juego, los logros y las partidas en la nube los gestiona el propio steam.exe, pero después del juego comprueba que las partidas llegaron a la nube. Solo el modo "Por completo"; Vaporust no se cierra durante una descarga. Los amigos, el chat y las notificaciones no funcionan hasta el siguiente inicio.
 One line per friend: the name with the game or status beside it. Twice as many friends fit.	Una línea por amigo: el nombre con el juego o el estado al lado. Caben el doble de amigos.
 One week	Una semana
@@ -1597,11 +1489,9 @@ Open Vaporust	Abrir Vaporust
 Open a game in the store and press "Add to your wishlist": you will be notified about discounts.	Abre un juego en la tienda y pulsa "Añadir a deseados": te avisaremos de los descuentos.
 Open at startup	Abrir al iniciar
 Open folder	Abrir carpeta
-Open full size	Abrir a tamaño completo
 Open full size in the browser	Abrir a tamaño completo en el navegador
 Open game folder	Abrir la carpeta del juego
 Open in Steam	Abrir en Steam
-Open in the Windows viewer	Abrir en el visor de Windows
 Open in the browser	Abrir en el navegador
 Open link	Abrir enlace
 Open on the Steam website	Abrir en el sitio web de Steam
@@ -1657,8 +1547,6 @@ Pause: what was downloaded is kept	Pausar: lo descargado se conserva
 Paused	En pausa
 Payment is on the Steam website, it opens in the browser: Vaporust never enters payment details	El pago se hace en la web de Steam, que se abre en el navegador: Vaporust nunca introduce datos de pago
 Payment methods, email and phone	Métodos de pago, correo y teléfono
-Pending gifts	Regalos pendientes
-Pending invites	Invitaciones pendientes
 People find you by it in "Add a friend"	Con él te encuentran en "Añadir un amigo"
 People you recently played online games with (not all games report this to Steam).	Gente con la que jugaste en línea hace poco (no todos los juegos se lo comunican a Steam).
 Perfect games	Juegos perfectos
@@ -1672,7 +1560,6 @@ Picked for you	Elegido para ti
 Pictures	Imágenes
 Pin the current version	Fijar la versión actual
 Ping	Ping
-Pinned	Fijada
 Pinning keeps Steam from updating the game - for example so that mods or saves do not break after an update.	Fijar la versión impide que Steam actualice el juego, por ejemplo para que los mods o las partidas no se rompan tras una actualización.
 Place an order for {}	Crear una orden por {}
 Place in the list: {}	Puesto en la lista: {}
@@ -1728,7 +1615,6 @@ Positive	Positivas
 Post	Publicar
 Post Comment	Publicar comentario
 Post History	Historial de mensajes
-Post a status to your friends	Publica un estado para tus amigos
 Post status	Publicar estado
 Posted	Publicado
 Posted.	Publicado.
@@ -1740,7 +1626,6 @@ Preparing the download...	Preparando la descarga...
 Preparing to launch without Steam...	Preparando el inicio sin Steam...
 Preparing...	Preparando...
 Prepurchase	Reservas
-Press F12 in a game launched through Steam: the picture appears here. Ones uploaded before are on the "In the Steam cloud" tab.	Pulsa F12 en un juego iniciado con Steam: la imagen aparece aquí. Las subidas antes están en la pestaña "En la nube de Steam".
 Pressing "List" sends the listing to Steam. If Steam asks for confirmation, confirm the sale in the mobile app; otherwise the listing appears right away. The money goes to the Steam wallet.	Al pulsar "Vender" el anuncio se envía a Steam. Si Steam pide confirmación, confirma la venta en la app móvil; si no, el anuncio aparece al instante. El dinero va al monedero de Steam.
 Previous version	Versión anterior
 Price	Precio
@@ -1754,14 +1639,11 @@ Privacy Policy	Política de privacidad
 Privacy Settings	Ajustes de privacidad
 Privacy settings saved.	Ajustes de privacidad guardados.
 Private (only me)	Privado (solo yo)
-Private betas with a password can only be turned on in Steam itself for now (game Properties -> Betas).	Por ahora, las betas privadas con contraseña solo se pueden activar en el propio Steam (Propiedades del juego -> Betas).
 Processor	Procesador
 Profanity and slurs	Palabrotas e insultos
 Profile	Perfil
 Profile "{name}" not found.	Perfil "{name}" no encontrado.
-Profile background	Fondo del perfil
 Profile backgrounds	Fondos de perfil
-Profile comments	Comentarios del perfil
 Profile name	Nombre del perfil
 Profile saved.	Perfil guardado.
 Profiles and emoticons	Perfiles y emoticonos
@@ -1780,7 +1662,6 @@ Purchase History	Historial de compras
 Purchase request	Petición de compra
 Purchased: {}.	Comprado: {}.
 Purchases	Compras
-Purchases and refunds	Compras y reembolsos
 Put Steam back as it was	Dejar Steam como estaba
 Put the saves from this PC into a zip archive ({})	Guardar las partidas de este PC en un archivo zip ({})
 PvP	JcJ
@@ -1796,7 +1677,6 @@ Quick sale for {}	Venta rápida por {}
 Quick sale: cheaper than the cheapest listing by	Venta rápida: más barato que el anuncio más barato en
 Quit	Salir
 Quote	Citar
-REQUIRED ITEMS	ARTÍCULOS NECESARIOS
 Rarest first	Los más raros primero
 Rate down	No me gusta
 Rate it, like the "thumbs up" button in Steam	Valóralo, como el botón "pulgar arriba" de Steam
@@ -1820,12 +1700,9 @@ Recent events & announcements	Eventos y anuncios recientes
 Recent first	Los recientes primero
 Recent players	Jugadores recientes
 Recent reviews in all languages:	Reseñas recientes en todos los idiomas:
-Recently played	Jugados recientemente
-Recently played with	Jugaste recientemente con
 Recently posted	Publicadas recientemente
 Recently sold	Vendidos recientemente
 Recently unlocked	Desbloqueados recientemente
-Recently visited	Visitados recientemente
 Recommendations	Recomendaciones
 Recommendations for you	Recomendaciones para ti
 Recommended	Recomendado
@@ -1892,7 +1769,6 @@ Reply on the Steam website	Responder en el sitio web de Steam
 Reply to {who}:	Respuesta a {who}:
 Report (on the website)	Denunciar (en el sitio web)
 Report a bug	Informar de un error
-Report a problem...	Informar de un problema...
 Request a refund	Solicitar un reembolso
 Request not sent: {}	Solicitud no enviada: {}
 Request sent. If the group is private, wait for approval.	Solicitud enviada. Si el grupo es privado, espera la aprobación.
@@ -1900,7 +1776,6 @@ Request sent{}.	Solicitud enviada{}.
 Requested game was added	Se añadió el juego solicitado
 Requests to buy at {v} or more: {}	Pedidos de compra a {v} o más: {}
 Required by other items	Requeridos por otros artículos
-Reread the screenshot folder	Volver a leer la carpeta de capturas
 Rescan	Volver a escanear
 Reset	Restablecer
 Reset filters	Restablecer filtros
@@ -1937,7 +1812,6 @@ Russia	Rusia
 Russia (₽)	Rusia (₽)
 Russian	Ruso
 Rust and libraries	Rust y bibliotecas
-SETTINGS	AJUSTES
 SHOW	MOSTRAR
 SMART COLLECTION	COLECCIÓN INTELIGENTE
 SOUND	SONIDO
@@ -1967,7 +1841,6 @@ Screen (px)	Pantalla (px)
 Screenshot - Vaporust	Captura - Vaporust
 Screenshot caption	Pie de foto de la captura
 Screenshots	Capturas
-Screenshots: {name}	Capturas: {name}
 Scroll to top	Ir arriba
 Search	Buscar
 Search again	Buscar de nuevo
@@ -2017,16 +1890,13 @@ Send Message	Enviar mensaje
 Send a Trade Offer...	Enviar oferta de intercambio...
 Send an image (or drag a file into the window, or Ctrl+V; right click - the latest screenshot)	Enviar una imagen (o arrastra un archivo a la ventana, o Ctrl+V; clic derecho: la última captura)
 Send chat messages as you	Enviar mensajes de chat en tu nombre
-Send request	Enviar solicitud
 Send the latest screenshot	Enviar la última captura
-Send the link to someone: opening it makes them your friend right away. Works once, for 30 days.	Envía el enlace a alguien: al abrirlo, se hace tu amigo al instante. Funciona una vez, durante 30 días.
 Send...	Enviar...
 Send: you give {}, you get {}?	Enviar: das {}, recibes {}?
 Sending the image...	Enviando la imagen...
 Sending...	Enviando...
 Senegal	Senegal
 Sent invitations	Invitaciones enviadas
-Sent invites	Invitaciones enviadas
 Sent requests ({})	Solicitudes enviadas ({})
 Sent, refreshing...	Enviado, actualizando...
 Sep	sep
@@ -2056,7 +1926,6 @@ Show earlier messages	Mostrar mensajes anteriores
 Show family games in "All games"	Mostrar los juegos familiares en "Todos los juegos"
 Show here	Mostrar aquí
 Show in all languages	Mostrar en todos los idiomas
-Show in folder	Mostrar en la carpeta
 Show in the store	Mostrar en la tienda
 Show in the store and in the community	Mostrar en la tienda y en la comunidad
 Show less	Mostrar menos
@@ -2070,9 +1939,7 @@ Showing {}-{} of {}	Mostrando {}-{} de {}
 Shown by the Steam Overlay	Lo muestra la interfaz de Steam
 Shown: {} of {}	Mostrados: {} de {}
 Sign in	Iniciar sesión
-Sign in again	Volver a iniciar sesión
 Sign in to Steam	Iniciar sesión en Steam
-Sign in to see your requests.	Inicia sesión para ver tus solicitudes.
 Sign in with the Steam mobile app, no password.	Inicia sesión con la app móvil de Steam, sin contraseña.
 Sign in without a password: with the Steam mobile app	Iniciar sesión sin contraseña: con la app móvil de Steam
 Sign out	Cerrar sesión
@@ -2097,7 +1964,6 @@ Smart collection: games are picked by rules	Colección inteligente: los juegos s
 Softly	Suavemente
 Software	Software
 Sold	Vendido
-Sold in 24 hours	Vendidos en 24 horas
 Some files stayed in place (used by another program?).	Algunos archivos se quedaron en su sitio (¿los usa otro programa?).
 Some games have no Workshop at all.	Algunos juegos no tienen Workshop.
 Some items did not load: {e}	Algunos objetos no se cargaron: {e}
@@ -2122,8 +1988,6 @@ Speed	Velocidad
 Spoiler	Spoiler
 Square with steam	Cuadrado con vapor
 Sri Lanka	Sri Lanka
-Start a new discussion...	Nueva discusión...
-Start the game through Steam and join where the friend is	Iniciar el juego a través de Steam y unirse donde está el amigo
 Start with Windows (straight to the tray)	Iniciar con Windows (directamente a la bandeja)
 Start your installed games	Iniciar tus juegos instalados
 Starting Steam in reduced mode...	Iniciando Steam en modo reducido...
@@ -2149,7 +2013,6 @@ Steam Hardware	Hardware de Steam
 Steam Labs	Laboratorios de Steam
 Steam Level	Nivel de Steam
 Steam Overlay while in-game	Interfaz de Steam en los juegos
-Steam Replay	Resumen del año en Steam
 Steam Store - Vaporust	Tienda de Steam - Vaporust
 Steam Subscriber Agreement	Acuerdo de Suscriptor a Steam
 Steam Support	Soporte de Steam
@@ -2233,7 +2096,6 @@ Steam gave an unclear answer (session expired? log in again).	Steam dio una resp
 Steam gave an unclear answer.	Steam dio una respuesta confusa.
 Steam groups	Grupos de Steam
 Steam has a single library folder. Add another one in "Settings -> Library".	Steam tiene una sola carpeta de biblioteca. Añade otra en "Ajustes -> Biblioteca".
-Steam hold	Retención de Steam
 Steam is not running. Vaporust: {:.0} MB.	Steam no está en marcha. Vaporust: {:.0} MB.
 Steam is open	Steam está abierto
 Steam is open. Close it and try again.	Steam está abierto. Ciérralo e inténtalo de nuevo.
@@ -2308,14 +2170,11 @@ Store Page	Página de la tienda
 Store home	Inicio de la tienda
 Store news	Noticias de la tienda
 Store page	Página de la tienda
-Store preferences	Preferencias de la tienda
 Store prices are shown for this region. By default - the region of your Steam wallet. The choice is remembered for each account separately.	Los precios de la tienda se muestran para esta región. Por defecto, la región de tu cartera de Steam. La elección se recuerda por separado para cada cuenta.
 Strikethrough	Tachado
 Sub forums	Subforos
-Subscribe	Suscribirse
 Subscribe (Steam downloads the mod when the game starts)	Suscribirse (Steam descarga el mod al iniciar el juego)
 Subscribe to all ({})	Suscribirse a todos ({})
-Subscribe to the topic	Suscribirse al tema
 Subscribe to {} mods? Steam downloads them when the game starts.	¿Suscribirse a {} mods? Steam los descarga al iniciar el juego.
 Subscribed	Suscrito
 Subscribed items	Artículos suscritos
@@ -2334,7 +2193,6 @@ Sync	Sincronizar
 Syria	Siria
 System Information	Información del sistema
 System requirements	Requisitos del sistema
-TAGS	ETIQUETAS
 TODAY {time}	HOY {time}
 TOTAL	TOTAL
 TYPE	TIPO
@@ -2355,7 +2213,6 @@ Thai	Tailandés
 Thailand	Tailandia
 The Points Shop	La tienda de puntos
 The Steam cloud has no saves of this game.	La nube de Steam no tiene partidas de este juego.
-The Steam cloud has no uploaded screenshots. You can upload them in Steam itself (the screenshot manager).	La nube de Steam no tiene capturas subidas. Puedes subirlas en el propio Steam (el gestor de capturas).
 The Steam window over the game on Shift+Tab	La ventana de Steam sobre el juego con Shift+Tab
 The Steam window over the game on Shift+Tab. It can be turned off for one game in its properties.	La ventana de Steam sobre el juego con Shift+Tab. Se puede desactivar para un juego en sus propiedades.
 The Windows key storage is unavailable, and without it the login cannot be encrypted. You will have to log in again at the next start.	El almacén de claves de Windows no está disponible y sin él no se puede cifrar el inicio de sesión. Tendrás que volver a iniciar sesión la próxima vez.
@@ -2368,11 +2225,9 @@ The approval in the Steam Mobile app was declined or ran out of time.	La aprobac
 The apps section was not found in Steam settings. Start Steam once the usual way.	No se encontró la sección de aplicaciones en los ajustes de Steam. Inicia Steam una vez de la forma habitual.
 The archive has no file list - this is not a Vaporust backup.	El archivo comprimido no tiene lista de archivos: no es una copia de seguridad de Vaporust.
 The author wrote nothing about this update.	El autor no escribió nada sobre esta actualización.
-The background of the card friends see when they point at your name.	El fondo de la tarjeta que ven tus amigos al señalar tu nombre.
 The backup has no files.	La copia no tiene archivos.
 The backup is damaged, nothing restored: the archive has no {name} ({e}).	La copia está dañada, no se restauró nada: el archivo comprimido no tiene {name} ({e}).
 The backup is damaged, nothing restored: {e}.	La copia está dañada, no se restauró nada: {e}.
-The badge beside the level in the profile.	La insignia junto al nivel en el perfil.
 The base game is needed first: this is its DLC.	Primero hace falta el juego base: este es un DLC suyo.
 The best sellers right now in your region (by revenue, as on the Steam page).	Los más vendidos ahora mismo en tu región (por ingresos, como en la página de Steam).
 The best-selling games in your region that are on sale now.	Los juegos más vendidos en tu región que están en oferta ahora.
@@ -2386,7 +2241,6 @@ The close button hides to the tray	El botón de cerrar oculta en la bandeja
 The code has only Latin letters, digits and dashes.	El código solo tiene letras latinas, cifras y guiones.
 The code is scanned. Confirm the login in the Steam app.	El código está escaneado. Confirma el inicio de sesión en la app de Steam.
 The color of selected items, links and progress bars	El color de los elementos elegidos, enlaces y barras de progreso
-The colors of your profile page: everyone who opens it sees them.	Los colores de tu página de perfil: los ve todo el que la abre.
 The copy cannot be put into the game's own folder.	La copia no puede ir en la carpeta del propio juego.
 The copy is in use: {who} is playing	La copia está en uso: {who} está jugando
 The curator page did not open	La página del mentor no se abrió
@@ -2406,9 +2260,6 @@ The files of an installed game are copied to a folder or another drive, so it ne
 The files of these games will be deleted from the disk. The games stay on the account.	Se borrarán del disco los archivos de estos juegos. Los juegos siguen en la cuenta.
 The first launch without Steam needs an account login (to find out which file to run).	El primer inicio sin Steam necesita iniciar sesión en la cuenta (para saber qué archivo ejecutar).
 The follow was not changed: {e}	El seguimiento no cambió: {e}
-The frame around the avatar - seen in the profile, chat and friend lists.	El marco alrededor del avatar: se ve en el perfil, el chat y las listas de amigos.
-The friend code is in Steam: Friends, then "Add a Friend".	El código de amigo está en Steam: Amigos y luego "Añadir un amigo".
-The friend has no screenshots shown to you.	El amigo no tiene capturas visibles para ti.
 The friend has no unlocked achievements (did not play or hides game details).	El amigo no tiene logros desbloqueados (no jugó u oculta los detalles de sus juegos).
 The friend has {got} of {}	El amigo tiene {got} de {}
 The friends list is empty or hidden	La lista de amigos está vacía u oculta
@@ -2467,7 +2318,6 @@ The link did not work: {e}	El enlace no funcionó: {e}
 The link does not lead to a Steam site. Do not enter your Steam login and password there.	El enlace no lleva a un sitio de Steam. No escribas allí tu usuario y contraseña de Steam.
 The list is hidden	La lista está oculta
 The list of owned games loads when the connection is back. Installed games are visible without it.	La lista de juegos que tienes se carga cuando vuelve la conexión. Los juegos instalados se ven sin ella.
-The login is saved, no password needed	El inicio de sesión está guardado, no hace falta contraseña
 The look of the profile is changed.	Se cambió el aspecto del perfil.
 The market is busy. Try again in a minute.	El mercado está ocupado. Inténtalo de nuevo dentro de un minuto.
 The money is taken from the Steam wallet at once. Market purchases cannot be refunded.	El dinero se descuenta del monedero de Steam al instante. Las compras en el mercado no se pueden reembolsar.
@@ -2484,7 +2334,6 @@ The pack was not opened: {e}	El sobre no se abrió: {e}
 The page did not load	La página no se cargó
 The page for "{name}" may contain content that is not appropriate for all ages or for viewing at work.	La página de "{name}" puede tener contenido no apropiado para todas las edades o para verlo en el trabajo.
 The password goes only to Steam servers. Vaporust does not keep it: only a login key encrypted with a Windows key stays on disk.	La contraseña solo va a los servidores de Steam. Vaporust no la guarda: en el disco solo queda una clave de inicio de sesión cifrada con una clave de Windows.
-The picture behind your profile page.	La imagen detrás de tu página de perfil.
 The plugin is not found.	No se encontró el complemento.
 The plugin is off.	El complemento está desactivado.
 The plugin wants more than you allowed when turning it on. Check the list below, then turn the plugin off and on again.	El complemento necesita más de lo que permitiste al activarlo. Revisa la lista de abajo y luego desactívalo y vuelve a activarlo.
@@ -2500,7 +2349,6 @@ The requested game was added	Se añadió el juego solicitado
 The review appears on the game's store page and in your profile.	La reseña aparece en la página del juego en la tienda y en tu perfil.
 The review was removed or is hidden.	La reseña se eliminó o está oculta.
 The same as in Steam. Vaporust does not update games in the background itself: the "Update" button appears when an update is available.	Igual que en Steam. Vaporust no actualiza juegos en segundo plano por sí mismo: el botón "Actualizar" aparece cuando hay una actualización disponible.
-The screenshot disappears from the Steam cloud and your profile with its votes and comments. This cannot be undone. The file on this PC (if any) stays.	La captura desaparece de la nube de Steam y de tu perfil con sus votos y comentarios. No se puede deshacer. El archivo de este PC (si lo hay) se queda.
 The screenshot was deleted from Steam.	La captura se eliminó de Steam.
 The screenshot was not deleted: {e}	La captura no se eliminó: {e}
 The search, collection, genre or "Installed only" hide all games.	La búsqueda, la colección, el género o "Solo instalados" ocultan todos los juegos.
@@ -2512,7 +2360,6 @@ The sticker was not sent: your Steam account does not have it.	La pegatina no se
 The store does not suggest games with these tags (up to ten)	La tienda no sugiere juegos con estas etiquetas (hasta diez)
 The subscription was not changed: {e}	La suscripción no se cambió: {e}
 The text, the rating and who sees the review	El texto, la valoración y quién ve la reseña
-The topic did not load: {e}	El tema no se cargó: {e}
 The trailer plays right on the game page, Windows itself decodes the video. Turned off, it opens in the browser.	El tráiler se reproduce en la página del juego y Windows decodifica el vídeo. Desactivado, se abre en el navegador.
 The trailer starts by itself when a game page opens. In the light mode - only on a click.	El tráiler empieza solo al abrir la página del juego. En el modo ligero, solo con un clic.
 The update has not moved for 10 minutes. Steam is left open.	La actualización no avanza desde hace 10 minutos. Steam se queda abierto.
@@ -2597,7 +2444,6 @@ Topic created: {url}	Tema creado: {url}
 Topics: {}	Temas: {}
 Total	Total
 Total reviews in all languages:	Total de reseñas en todos los idiomas:
-Total: {total}	Total: {total}
 Total: {}	Total: {}
 Tradable	Intercambiable
 Trade URL (Steam -> Inventory -> Trade offers -> Who can send me trade offers) or a friend's SteamID:	URL de intercambio (Steam -> Inventario -> Ofertas de intercambio -> Quién puede enviarme ofertas de intercambio) o el SteamID de un amigo:
@@ -2608,10 +2454,8 @@ Trade offer	Oferta de intercambio
 Trade offer cancelled.	Oferta de intercambio cancelada.
 Trade offer sent.	Oferta de intercambio enviada.
 Trade offers	Ofertas de intercambio
-Trades	Intercambios
 Trading Cards	Cromos
 Trading cards and booster packs	Cromos y paquetes de refuerzo
-Trading, gifts, market	Intercambio, regalos, mercado
 Trailer	Tráiler
 Translations folder	Carpeta de traducciones
 Try again	Intentar de nuevo
@@ -2633,7 +2477,6 @@ Turn into gems...	Convertir en gemas...
 Turn into {n} gems	Convertir en {n} gemas
 Turn on	Activar
 Turn on...	Activar...
-Turns on the store, friends and chat, game downloads and updates without Steam	Activa la tienda, los amigos y el chat, la descarga y actualización de juegos sin Steam
 Type	Tipo
 Type a name and press Enter.	Escribe un nombre y pulsa Intro.
 Türkiye	Turquía
@@ -2660,7 +2503,6 @@ Uninstall...	Desinstalar...
 Uninstalling "{name}"...	Desinstalando "{name}"...
 Uninstalling: {name}	Desinstalando: {name}
 Uninstalling: {}	Desinstalando: {}
-Unique visitors	Visitantes únicos
 United Arab Emirates	Emiratos Árabes Unidos
 United Kingdom	Reino Unido
 United Kingdom (£)	Reino Unido (£)
@@ -2673,7 +2515,6 @@ Unpin	Liberar
 Unplayed	Sin jugar
 Unsubscribe	Cancelar suscripción
 Unsubscribe from all ({})	Cancelar todas las suscripciones ({})
-Unsubscribe from the topic	Cancelar la suscripción al tema
 Unsubscribe from {} mods? Steam deletes their files.	¿Cancelar la suscripción a {} mods? Steam borra sus archivos.
 Unsupported	No compatible
 Untitled	Sin título
@@ -2758,12 +2599,9 @@ View Profile	Ver perfil
 View Your Queue	Ver tu lista
 View all	Ver todo
 View all games...	Ver todos los juegos...
-View games library	Ver la biblioteca de juegos
 View my achievements	Ver mis logros
 View my cart ({})	Ver mi carrito ({})
-View my profile	Ver mi perfil
 View page	Ver página
-View server info	Ver información del servidor
 View your review	Ver tu reseña
 View your stats	Ver tus estadísticas
 Virtual reality	Realidad virtual
@@ -2793,7 +2631,6 @@ Week	Semana
 Welcome to Vaporust	Bienvenido a Vaporust
 What Steam covers with asterisks in chats and games. Kept in the account	Lo que Steam cubre con asteriscos en chats y juegos. Se guarda en la cuenta
 What curators say	Qué dicen los mentores
-What friends played in the last two weeks (those whose game details are visible to you).	A qué jugaron tus amigos en las últimas dos semanas (aquellos cuyos detalles de juegos puedes ver).
 What the family played	A qué jugó la familia
 What they played	A qué jugaron
 What to add to the cart:	Qué añadir al carro:
@@ -2837,7 +2674,6 @@ Without signing in, only games installed in Steam folders are visible. Sign in t
 Wood	Madera
 Workshop	Workshop
 Workshop mods of a removed game	Mods del Workshop de un juego eliminado
-Workshop: {name}	Workshop: {name}
 Workshop: {name} - Vaporust	Workshop: {name} - Vaporust
 Would you recommend this game to other players?	¿Recomendarías este juego a otros jugadores?
 Write a review	Escribir una reseña
@@ -2866,7 +2702,6 @@ You already own {have}: the Steam cart charges only for the missing items ("Comp
 You already own {have}; this bundle is only sold as a whole.	Ya tienes {have}; este lote solo se vende completo.
 You are not in a Steam Family	No estás en una familia de Steam
 You are not signed in to Steam	No has iniciado sesión en Steam
-You are offered a trade	Te ofrecen un intercambio
 You are subscribed to {} of {}.	Estás suscrito a {} de {}.
 You become friends right away	Os hacéis amigos al instante
 You can turn the question back on in Settings -> Store	Puedes volver a activar la pregunta en Ajustes -> Tienda
@@ -2894,16 +2729,11 @@ You will be notified when it is on sale	Te avisaremos cuando esté en oferta
 You will leave the group chat "{name}". You can come back only by a new invite.	Saldrás del chat de grupo "{name}". Solo podrás volver con una invitación nueva.
 You've unlocked {done} of {} ({:.0}%)	Has desbloqueado {done} de {} ({:.0}%)
 You've unlocked {}/{} ({:.0}%)	Has desbloqueado {}/{} ({:.0}%)
-Your Quick Invite link	Tu enlace de invitación rápida
 Your cart is empty	Tu carrito está vacío
 Your collections	Tus colecciones
 Your favorites	Tus favoritos
-Your friends	Tus amigos
-Your games	Tus juegos
-Your groups	Tus grupos
 Your items	Tus artículos
 Your nickname for the friend: only you see it (in Steam and in Vaporust). Empty - remove.	Tu apodo para el amigo: solo tú lo ves (en Steam y en Vaporust). Vacío: quitar.
-Your offer	Tu oferta
 Your own free IsThereAnyDeal key: game pages then show the Steam price history. The key stays on this PC and is sent only to isthereanydeal.com.	Tu propia clave gratuita de IsThereAnyDeal: las páginas de los juegos mostrarán el historial de precios de Steam. La clave se queda en este PC y solo se envía a isthereanydeal.com.
 Your own translation: a <code>.tsv file in this folder (sample: lang/template.tsv on GitHub). It shows in the list after a restart.	Tu propia traducción: un archivo <code>.tsv en esta carpeta (ejemplo: lang/template.tsv en GitHub). Aparece en la lista tras reiniciar.
 Your points: {}	Tus puntos: {}
@@ -2966,7 +2796,6 @@ by relevance	por relevancia
 by reviews	por reseñas
 by rules	por reglas
 by size on disk	por tamaño en disco
-by {by}	de {by}
 by {}	de {}
 card drops remaining: {}	cromos por obtener: {}
 cheapest first	los más baratos primero
@@ -2991,13 +2820,11 @@ could not write libraryfolder.vdf: {e}	no se pudo escribir libraryfolder.vdf: {e
 could not write libraryfolders.vdf: {e}	no se pudo escribir libraryfolders.vdf: {e}
 could not write the new version: {e}	no se pudo escribir la versión nueva: {e}
 crash	fallo
-current	actual
 daily deal	oferta del día
 do not disturb	no molestar
 does not recommend	no recomienda
 download	descargar
 downloading	descargando
-earned: {earned}	obtenidos: {earned}
 emilk: the interface library	emilk: la biblioteca de la interfaz
 emoticon	emoticono
 empty game list	lista de juegos vacía
@@ -3074,7 +2901,6 @@ nesting too deep	anidamiento demasiado profundo
 network	red
 never	nunca
 never launched	nunca iniciado
-new	nuevo
 new DLC	DLC nuevo
 newest first	los más recientes primero
 no	no
@@ -3091,7 +2917,6 @@ no installdir	sin installdir
 no limit now	sin límite ahora
 no list	sin lista
 no listings	sin anuncios
-no login	sin inicio de sesión
 no name	sin nombre
 no orders	sin órdenes
 no price history	sin historial de precios
@@ -3128,7 +2953,6 @@ owned	tuyo
 owns the game	tiene el juego
 page {}	página {}
 partial support	compatibilidad parcial
-partner's profile	perfil del otro usuario
 pattern {n}	patrón {n}
 perfect games	juegos perfectos
 play	jugar
@@ -3143,7 +2967,6 @@ rare	raro
 recently played	jugado recientemente
 recommends	recomienda
 released {}	lanzado {}
-request already sent	solicitud ya enviada
 request sent	solicitud enviada
 required	obligatorio
 restore Steam	restaurar Steam
@@ -3174,7 +2997,6 @@ sticker	pegatina
 store	tienda
 strange game folder name	nombre de carpeta de juego extraño
 string cut off	cadena cortada
-subscribed	suscrito
 tails	cruz
 that is you	eres tú
 the Steam browser took {:.0} MB, frozen - {:.0} MB ({}, processes: {})	el navegador de Steam ocupaba {:.0} MB, congelado: {:.0} MB ({}, procesos: {})
@@ -3202,7 +3024,6 @@ the item is not sold on the market	el objeto no se vende en el mercado
 the library is not in libraryfolders.vdf	la biblioteca no está en libraryfolders.vdf
 the list is closed by privacy settings or unavailable ({})	la lista está cerrada por los ajustes de privacidad o no disponible ({})
 the old history is gone	el historial antiguo ya no está
-the profile or screenshots are hidden by privacy settings	el perfil o las capturas están ocultos por los ajustes de privacidad
 the program in the archive is not Vaporust, the update was not installed	el programa del archivo comprimido no es Vaporust, la actualización no se instaló
 the real Steam is open	el Steam real está abierto
 the release has no archive checksum (.sha256) - download the new version from the release page manually	el lanzamiento no tiene suma de comprobación del archivo (.sha256): descarga la versión nueva a mano desde la página del lanzamiento
@@ -3236,8 +3057,6 @@ update	actualizar
 update available	actualización disponible
 updated {}	actualizado {}
 updated.	actualizado.
-waiting for confirmation in the mobile app	esperando confirmación en la app móvil
-waits for your answer (requests are in the friends panel)	espera tu respuesta (las solicitudes están en el panel de amigos)
 wear {}	desgaste {}
 weekend deal	oferta de fin de semana
 weter11: the project Aurelia grew from	weter11: el proyecto del que nació Aurelia
@@ -3280,7 +3099,6 @@ yours	tuyo
 {name}: click to add the same	{name}: haz clic para añadir la misma
 {name}: your reaction, click to remove	{name}: tu reacción, haz clic para quitarla
 {name}: yours {}, cloud {}	{name}: tuyo {}, nube {}
-{on} of {} online	{on} de {} en línea
 {owned} of {} owned	tienes {owned} de {}
 {own} on the account	{own} en la cuenta
 {p} or less	{p} o menos
@@ -3306,8 +3124,6 @@ yours	tuyo
 {} ({} orders)	{} ({} órdenes)
 {} - ready to play.	{}: listo para jugar.
 {} - send	{} - enviar
-{} XP to reach level {}	{} XP para llegar al nivel {}
-{} XP, badges: {}	{} XP, insignias: {}
 {} available	{} disponible
 {} comments	{} comentarios
 {} followers	{} seguidores
@@ -3319,8 +3135,6 @@ yours	tuyo
 {} h ago	hace {} h
 {} h {} min	{} h {} min
 {} has no game folder.	{} no tiene carpeta de juego.
-{} in 2 weeks, total {}	{} en 2 semanas, total {}
-{} in game	{} jugando
 {} in total, {owned} owned	{} en total, tienes {owned}
 {} is already in your Steam library	{} ya está en tu biblioteca de Steam
 {} is typing...	{} está escribiendo...
@@ -3335,7 +3149,6 @@ yours	tuyo
 {} pcs.	{} uds.
 {} playing now	{} jugando ahora
 {} ratings	{} valoraciones
-{} replies	{} respuestas
 {} selected. Press "Update now" (or Steam downloads it at the next "Play").	{} elegido. Pulsa "Actualizar ahora" (o Steam lo descargará en el siguiente "Jugar").
 {} stored	{} almacenado
 {} {month} at {}	{} de {month} a las {}
@@ -3420,3 +3233,435 @@ library folder	carpeta de la biblioteca
 not enough space: {}	poco espacio: {}
 the folder did not appear in the library list	la carpeta no apareció en la lista de bibliotecas
 {} free of {}	{} libres de {}
+(Do not display)	(no mostrar)
+(tradable {}, untradable {})	(intercambiables {}, no intercambiables {})
++ Show more	+ Mostrar más
++ Subscribe	+ Suscribirse
+- Show less	- Mostrar menos
+A - Z	Por nombre
+A Game Profile overrides any profile theme setting.	Un perfil de juego fija su propio tema: este no se aplica.
+About Vaporust	Acerca de Vaporust
+Accept Trade	Aceptar intercambio
+Account Details	Detalles de la cuenta
+Account Details: {login}	Detalles de la cuenta: {login}
+Activate a Product on Steam...	Activar un producto en Steam...
+Add a Friend	Añadir un amigo
+Add a Friend...	Añadir un amigo...
+Add a Non-Steam Game to My Library...	Añadir un juego que no es de Steam...
+Add as Friend	Añadir como amigo
+Add by a code or a link	Añadir por código o enlace
+Add friends	Añadir amigos
+All Media	Todo
+All badges	Todas las insignias
+All broadcasts	Todas las retransmisiones
+All games ({})	Todos los juegos ({})
+Always keep Steam Gifts private even if users can see my inventory	Mantener siempre privados los regalos de Steam
+Always keep my total playtime private even if users can see my game details	Mantener siempre privado mi tiempo total de juego
+Announcement	Anuncio
+Anyone can leave comments	Todos
+Author's Workshop	Workshop del autor
+Awaiting Mobile Confirmation	Pendiente de confirmación en el móvil
+Back to Your Profile	Volver a tu perfil
+Badges  »  {g}	Insignias  »  {g}
+Best rated in the past three months	Los mejor valorados de los últimos tres meses
+Big Picture Mode	Modo Big Picture
+Booster Pack Creator	Creador de sobres de cromos
+Broadcasts are watched while signed in.	Las retransmisiones se ven con la sesión iniciada.
+Browse All Workshops	Ver todos los Workshops
+Browse and rate player created guides for this game. Or create your own and share your tips with the community.	Guías creadas por jugadores. Escribe la tuya y comparte tus consejos con la comunidad.
+Browse by	Explorar por
+Browsing: {}	Explorando: {}
+Busy	Ocupado
+By this person	de esta persona
+By {}	De {}
+Can post comments on my profile	Quién puede comentar en mi perfil
+Cancel Trade Offer	Cancelar oferta
+Canceled By Second Factor	Cancelada por el segundo factor
+Caption	Descripción
+Cards drop for the time in a game launched through Steam (the normal "Play"). Get the others on the Market or from friends.	Los cromos caen por el tiempo en un juego iniciado con Steam (el "Jugar" normal). El resto se compran en el mercado o se cambian con amigos.
+Cards drop while the game runs through Steam	Los cromos caen mientras el juego se ejecuta con Steam
+Change Account...	Cambiar de cuenta...
+Change Notes	Notas de cambios
+Check Code	Comprobar código
+Check for Vaporust Updates	Buscar actualizaciones de Vaporust
+Choose a background to appear in your miniprofile hover.	El fondo de la tarjeta que ven tus amigos al pasar por tu nombre.
+Choose a background to show on your profile page.	La imagen de fondo de tu página de perfil.
+Choose a badge to feature at the top of your profile and miniprofile hover.	La insignia de la parte superior del perfil y del miniperfil.
+Choose a color theme for your profile page.	Los colores de tu página de perfil.
+Choose a game...	Elegir un juego...
+Choose a special Game Profile item that will set a theme, background, miniprofile hover, and avatar frame.	Un artículo especial: tema, fondo, miniperfil y marco a la vez.
+Choose and customize which showcases appear on your profile page. More slots come with Steam levels and from the Points Shop.	Elige qué expositores mostrar en tu perfil y en qué orden. Los niveles de Steam y la tienda de puntos dan más huecos.
+Choose your avatar image and frame.	La imagen de tu perfil y su marco.
+Chosen file: {}	Archivo elegido: {}
+Clear search	Limpiar búsqueda
+Collapse all	Contraer todo
+Connecting...	Conectando...
+Contains {kids} items	Contiene {kids} artículos
+Content	Contenido
+Copy links to the uploaded ones	Copiar los enlaces de las subidas
+Could not load items	No se pudieron cargar los artículos
+Could not load the profile	No se pudo cargar el perfil
+Could not load trades	No se pudieron cargar los intercambios
+Could not show the page	No se pudo mostrar la página
+Counter Offer Made	Contraoferta hecha
+Craft a badge	Crear una insignia
+Create your own...	Crear la tuya...
+Create, discover, and download content for your game	Crea, descubre y descarga contenido para tus juegos
+Created by	Creado por
+Current Favorites	Favoritos actuales
+Current Subscribers	Suscriptores actuales
+Dark Mode	Oscuro
+Date Posted	Fecha de publicación
+Decline Trade	Rechazar intercambio
+Default Theme	Tema predeterminado
+Delete screenshots?	¿Eliminar las capturas?
+Deselect All	Deseleccionar todo
+Disables all chat notifications	Sin notificaciones de chat
+Discussions Rules and Guidelines	Normas de las discusiones
+Do Not Disturb	No molestar
+Downloaded from the cloud	Descargada de la nube
+Edit Profile Name...	Editar nombre de perfil...
+Edit Profile Name/Avatar...	Editar nombre y avatar...
+Edit my Profile	Editar mi perfil
+Edit the caption	Editar la descripción
+End of Activity	Fin de la actividad
+Enter an access code to unlock a private beta.	Introduce un código de acceso para desbloquear una beta privada.
+Expand	Expandir
+Expand all	Expandir todo
+FILTER BY CATEGORY	FILTRAR POR CATEGORÍA
+Featured Badge	Insignia destacada
+File Size	Tamaño
+Filter	Filtrar
+Filter by game:	Filtrar por juego:
+Find Games to Play Together	Buscar juegos para jugar juntos
+Find a Group	Buscar un grupo
+Followed Games	Juegos seguidos
+For their:	A cambio de:
+For your:	Por tus:
+Friend Activity	Actividad de amigos
+Friend code, SteamID or profile link	Código de amigo, SteamID o enlace al perfil
+Friends In-Game	Amigos jugando
+Friends List	Lista de amigos
+Friends Playing	Amigos jugando
+Friends can send you trade offers which you can accept, decline, or counter.	Tus amigos pueden enviarte ofertas: puedes aceptarlas, rechazarlas o cambiarlas.
+Friends playing now:	Amigos jugando ahora:
+Friends see you as offline, messages do not arrive.	Tus amigos te ven desconectado y no llegan mensajes.
+Friends who have this card: {}	Amigos que tienen este cromo: {}
+Friends' Favorites	Favoritos de amigos
+From the Steam cloud and the profile for good, with votes and comments: {cloud}.	De la nube de Steam y del perfil para siempre, con votos y comentarios: {cloud}.
+From this PC to the Recycle Bin: {pc}.	De este PC a la Papelera: {pc}.
+Full Screen	Pantalla completa
+Game Profile	Perfil de juego
+Game details	Detalles de juegos
+Game {f}	Juego {f}
+Games and items your friends have sent you.	Juegos y artículos que te han enviado tus amigos.
+Games from the Steam files on this PC. The store, friends and downloads appear after signing in.	Juegos de los archivos de Steam de este PC. La tienda, los amigos y las descargas aparecen al iniciar sesión.
+Games from the saved list. Vaporust reconnects by itself when the network is back.\n{}	Juegos de la lista guardada. Vaporust se conectará solo cuando vuelva la red.\n{}
+Gems	gemas
+Gems and Gifts	Gemas y regalos
+Generate new link	Generar enlace nuevo
+Go Offline	Pasar a modo sin conexión
+Go Online	Conectarse
+Group Chats	Chats de grupo
+Guide index	Índice de la guía
+Guides you've made	Guías que has hecho
+Hidden Games	Juegos ocultos
+Hide Community Awards on my profile	Ocultar los premios de la comunidad en mi perfil
+Hide advanced filters...	Ocultar filtros avanzados...
+Hide chat	Ocultar chat
+Hide comments	Ocultar comentarios
+Image wall	Muro de imágenes
+Import Non-Steam Games from Steam	Importar de Steam los juegos ajenos
+In Progress	En progreso
+In the last two weeks friends did not play or hide their game details.	En las últimas dos semanas tus amigos no jugaron u ocultan sus juegos.
+In the past week	En la última semana
+In this game now	En este juego ahora
+Incoming Offer History	Historial de ofertas recibidas
+Incoming Offers	Ofertas recibidas
+Installed games start without a connection. Friends, the store and downloads wait until you go online.	Los juegos instalados arrancan sin conexión. Amigos, tienda y descargas esperan a que te conectes.
+Invalid	No válida
+Inventory History	Historial del inventario
+Inventory Privacy Settings	Privacidad del inventario
+Invitation sent.	Invitación enviada.
+Invite friends	Invitar a amigos
+Invite to "{title}"	Invitar a "{title}"
+Invites you to play	Te invita a jugar
+It did not work: {}	No funcionó: {}
+Item Inventory	Inventario
+Item Inventory  »  Gems and Gifts	Inventario  »  Gemas y regalos
+Item Inventory  »  Inventory History	Inventario  »  Historial del inventario
+Item Inventory  »  Trade History	Inventario  »  Historial de intercambios
+Item Inventory  »  Trade Offers	Inventario  »  Ofertas de intercambio
+Item discussions	Discusiones del artículo
+Items Now Unavailable For Trade	Artículos ya no disponibles
+Items marked as favorites by your friends	Artículos marcados como favoritos por tus amigos
+Join Game	Unirse a la partida
+LIVE	EN DIRECTO
+LOCKED:	CERRADO:
+Language: default	Idioma: predeterminado
+Languages	Idiomas
+Last Updated	Última actualización
+Last online {}	Última conexión: {}
+Launch Game	Iniciar juego
+Learn More	Más información
+Location	Ubicación
+Manage Friends List	Gestionar lista de amigos
+Manage my screenshots	Gestionar mis capturas
+Manage screenshots	Gestionar capturas
+Median price	Precio medio
+Mini Profile	Miniperfil
+Misc	Varios
+More discussions	Más discusiones
+Most Playtime	Más tiempo de juego
+Most Popular	Más populares
+Most Recent	Más recientes
+Most Required by Other Items	Los más requeridos por otros artículos
+Most Subscribed	Con más suscriptores
+Most popular items that other items require in order to function properly	Otros artículos los necesitan para funcionar
+Most subscribers of all time	Más suscriptores de todos los tiempos
+Most time played	Más tiempo jugado
+My Workshop	Mi Workshop
+My basic details:	Mis datos básicos:
+NEW	NUEVO
+Name (optional)	Nombre (opcional)
+Needs a connection	Requiere conexión
+Needs a signed-in account	Requiere iniciar sesión
+New account	Cuenta nueva
+New note	Nota nueva
+No Game Profiles	No hay perfiles de juego
+No frame	Sin marco
+No items match your search.	Ningún artículo coincide con la búsqueda.
+No past offers.	No hay ofertas anteriores.
+No requests	No hay solicitudes
+No screenshots yet	Aún no hay capturas
+No showcases yet	Aún no hay expositores
+Nobody played	Nadie ha jugado
+None of your own yet.	Aún no tienes ninguno.
+None selected	Nada seleccionado
+Not Marketable	No se puede vender
+Not Tradable	No intercambiable
+Not signed in	Sin iniciar sesión
+Oldest	Más antiguos
+Oldest first	Primero los más antiguos
+On this PC	En este PC
+On this PC only	Solo en este PC
+Only I can leave comments	Solo yo
+Only friends can leave comments	Solo amigos
+Only those who own the game can write in this chat.	Solo pueden escribir quienes tienen el juego.
+Open on the website	Abrir en el sitio web
+Opening the link makes the person your friend right away. It works once, for 30 days.	Al abrir el enlace, la persona pasa a ser tu amiga. Sirve una vez, durante 30 días.
+Or send a Quick Invite	O envía una invitación rápida
+Or try searching for your friend	O busca a tu amigo por el nombre
+Original Size	Tamaño original
+PINNED:	FIJADO:
+PLAY	JUGAR
+Pending Invites	Invitaciones pendientes
+Per-item	Por artículo
+Play without waiting for the update	Jugar sin esperar la actualización
+Playing	Jugando
+Popular Categories ({})	Categorías populares ({})
+Popular Steam Guides	Guías populares
+Post a status	Publicar un estado
+Post a status to your friends...	Publica un estado para tus amigos...
+Posts	Mensajes
+Press F12 in a game launched through Steam: the picture appears here.	Pulsa F12 en un juego iniciado con Steam: la imagen aparecerá aquí.
+Private betas	Betas privadas
+Profile Background	Fondo del perfil
+Profile preferences	Preferencias del perfil
+Public	Público
+Published recently	Publicados recientemente
+READ MORE	LEER MÁS
+Rarity	Rareza
+Rate an event	Valorar un evento
+Recently Played	Jugados recientemente
+Recently Played With	Jugadores recientes
+Recently Visited	Visitados recientemente
+Recently updated by their creators	Actualizados hace poco por sus autores
+Recordings & Screenshots	Grabaciones y capturas
+Recordings and Screenshots	Grabaciones y capturas
+Recycling Community Items gives you Gems that can be used to make new booster packs: one per game, per day.	Al reciclar artículos de la comunidad obtienes gemas para crear sobres de cromos: uno por juego y día.
+Remove Friend ({n})	Eliminar de amigos ({n})
+Remove friends?	¿Eliminar de amigos?
+Report a Problem...	Informar de un problema...
+Required items	Artículos necesarios
+Retry	Reintentar
+Save the profile	Guardar el perfil
+Screenshot	Captura
+Screenshots & workshop items:	Capturas y artículos del Workshop:
+Screenshots folder	Carpeta de capturas
+Search by game name	Buscar por juego
+Search for friends	Buscar amigos
+Search friends by name or game	Buscar amigos por nombre o juego
+Search issues, features, and games	Buscar temas, funciones y juegos
+Search the Market	Buscar en el mercado
+Search within listings	Buscar en los artículos
+See all, from games too	Ver todo, también de los juegos
+Select All	Seleccionar todo
+Select...	Seleccionar...
+Sell an item	Vender un artículo
+Sent Invites	Invitaciones enviadas
+Sent Offer History	Historial de ofertas enviadas
+Sent Offers	Ofertas enviadas
+Set your profile name and details. Providing additional information like your real name can help friends find you on the Steam Community. Your name and avatar are seen by everyone.	El nombre y los datos de tu perfil. Tu nombre real ayuda a que tus amigos te encuentren en la comunidad de Steam. Todos ven el nombre y el avatar.
+Sets of items put together by players	Colecciones de artículos reunidas por jugadores
+Show advanced filters...	Mostrar filtros avanzados...
+Show chat	Mostrar chat
+Show on disk	Mostrar en el disco
+Show:	Mostrar:
+Showcase Manager	Expositores
+Showcase style:	Estilo del expositor:
+Showcases open at Steam level 10.	Los expositores se abren en el nivel 10 de Steam.
+Showcases saved.	Expositores guardados.
+Sign Out of Account...	Cerrar sesión...
+Sign Out...	Cerrar sesión...
+Sign in first	Inicia sesión primero
+Sign in to another account...	Entrar con otra cuenta...
+Sign in with a password or a QR code...	Entrar con contraseña o código QR...
+Sign in: {title}	Entrar: {title}
+Signed in now	Conectado ahora con esta cuenta
+Some detailed information on {} is unavailable because it is a non-Steam game or mod. Vaporust still launches it and counts the time.	No hay datos detallados de {} porque es un juego ajeno a Steam o un mod. Vaporust lo inicia y cuenta el tiempo.
+Sort workshops	Ordenar
+Start a New Discussion	Iniciar una discusión
+Start browsing below to find player-created content for your games.	Contenido creado por jugadores para tus juegos.
+Starting at	Desde
+Steam Points Shop	Tienda de puntos de Steam
+Steam Support answers only the owner of an account.	El soporte de Steam solo responde al titular de la cuenta.
+Steam did not show the history.	Steam no mostró el historial.
+Steam downloads and updates it	Steam lo descarga y lo actualiza
+Steam gave no address of the broadcast.	Steam no dio la dirección de la retransmisión.
+Store Preferences	Preferencias de la tienda
+Subscribe to discussion	Seguir la discusión
+Subscribe to download	Suscríbete para descargar
+Tag with game	Sobre el juego...
+Tags	Etiquetas
+Tags: {}	Etiquetas: {}
+Taken: {day}	Tomada: {day}
+Taken: {day}  ·  {size}	Tomada: {day}  ·  {size}
+Tell it to a friend: the code finds you right away.	Dáselo a un amigo: con el código te encuentra al momento.
+The Steam cloud did not answer: {e}	La nube de Steam no respondió: {e}
+The broadcast did not open.	La retransmisión no se abrió.
+The broadcast has ended.	La retransmisión ha terminado.
+The broadcast has stopped.	La retransmisión se ha detenido.
+The broadcast is about to start...	La retransmisión está a punto de empezar...
+The broadcast is not available.	La retransmisión no está disponible.
+The broadcast lost its connection, waiting...	Se perdió la conexión con la retransmisión, esperando...
+The code is right. Unlocked: {names}. Press "Switch".	El código es correcto. Desbloqueado: {names}. Pulsa "Cambiar".
+The code opens no beta of this game.	El código no abre ninguna beta de este juego.
+The code was not checked: {e}	No se comprobó el código: {e}
+The computer of the broadcaster does not support broadcasting.	El equipo del emisor no admite retransmisiones.
+The guide editor is only on the Steam website	El editor de guías solo está en el sitio web de Steam
+The help search did not answer.	La búsqueda de ayuda no respondió.
+The items of this showcase stay as you chose them in Steam.	Los artículos de este expositor siguen como los elegiste en Steam.
+The link is copied.	Enlace copiado.
+The message was not sent (Steam's answer: {n}).	El mensaje no se envió (respuesta de Steam: {n}).
+The topic did not load	El tema no se cargó
+They come with special editions of games and from sales.	Vienen con ediciones especiales de juegos y en las rebajas.
+This account cannot watch this broadcast.	Esta cuenta no puede ver esta retransmisión.
+This category includes the list of all games on your Steam account, games you've wishlisted, your achievements and your playtime. This setting also controls whether you're seen as "in-game" and the title of the game you are playing.	La lista de juegos, los deseados, los logros y las horas. También decide si se ve que estás jugando y a qué.
+This controls who can see your list of friends on your Steam Community profile.	Quién ve la lista de amigos de tu perfil.
+This game has no cards, or the page is hidden.	Este juego no tiene cromos, o la página está oculta.
+This page exists only on Steam's site.	Esta página solo existe en el sitio de Steam.
+Too often: wait {} s.	Demasiado seguido: espera {} s.
+Topic Details	Detalles del tema
+Trade Accepted	Intercambio aceptado
+Trade Declined	Intercambio rechazado
+Trade History	Historial de intercambios
+Trade Offer Canceled	Oferta cancelada
+Trade Offer Expired	Oferta caducada
+Trade Offers	Ofertas de intercambio
+Trade Offers ({waiting})	Ofertas de intercambio ({waiting})
+Trade On Hold	Intercambio retenido
+Trading	Intercambio
+Trading FAQ	Preguntas sobre intercambios
+Unique Visitors	Visitantes únicos
+Update News	Novedades de versiones
+Upload a file from your device. Image should be square, at least 184px x 184px, up to 1 MB.	Sube una imagen de tu PC: cuadrada, de al menos 184 x 184 px y hasta 1 MB.
+Upload your avatar...	Subir tu avatar...
+Uploaded before	Subido antes
+VIEWING	VISTA
+VR required	Requiere RV
+VR supported	Compatible con RV
+View All	Ver todo
+View Friends List	Ver lista de amigos
+View Friends List ({online} Online)	Ver lista de amigos ({online} en línea)
+View Game Info	Ver información del juego
+View Games Library	Ver biblioteca de juegos
+View Inventory History	Ver historial del inventario
+View Market History	Ver historial del mercado
+View My Inventory	Ver mi inventario
+View My Market History	Ver mi historial del mercado
+View My Profile	Ver mi perfil
+View My Wallet	Ver mi cartera
+View My Wallet: {w}	Ver mi cartera: {w}
+View Server Info	Ver información del servidor
+View Their Inventory	Ver su inventario
+View Trade History	Ver historial de intercambios
+View all guides	Ver todas las guías
+View in Community Market	Ver en el mercado de la comunidad
+View only "{title}"	Ver solo "{title}"
+Visibility: Friends-only	Visibilidad: solo amigos
+Visibility: Private	Visibilidad: privada
+Visibility: Public	Visibilidad: pública
+Visibility: Unlisted	Visibilidad: no listada
+Visit Trade Forum	Ir al foro de intercambios
+Volume in the last 24 hours	Ventas en las últimas 24 horas
+Vote not sent: {e}	Voto no enviado: {e}
+WORKSHOP	WORKSHOP
+Waiting for permission to watch...	Esperando permiso para ver...
+Watch Game	Ver partida
+Welcome to the chat of the broadcast!	¡Bienvenido al chat de la retransmisión!
+Who can send me Trade Offers?	¿Quién puede enviarme ofertas de intercambio?
+XP {}	EXP {}
+You are muted in this chat.	Estás silenciado en este chat.
+You are offline	Estás sin conexión
+You are watching too many broadcasts already.	Ya estás viendo demasiadas retransmisiones.
+You have no active listings	No tienes artículos en venta
+You have no incoming trade offers at this time.	No tienes ofertas de intercambio recibidas.
+You have not sent any active trade offers.	No has enviado ofertas activas.
+You have not taken any screenshots yet.	Aún no has hecho capturas.
+You have: {} active sell listings for {}	Tienes: {} artículos en venta por {}
+You invited your friend to play {name}	Has invitado a tu amigo a jugar a {name}
+You offer:	Ofreces:
+You offered {name} a trade:	Ofreciste un intercambio a {name}:
+You will receive:	Recibirás:
+You've earned a slot for a showcase on your profile. Select one from the list.	Tienes un hueco libre: elige un expositor de la lista.
+Your Avatar Frames	Tus marcos de avatar
+Your Avatars	Tus avatares
+Your Friend Code	Tu código de amigo
+Your Friends	Tus amigos
+Your Games	Tus juegos
+Your Groups	Tus grupos
+Your community profile includes your profile summary, friends list, badges, Steam Level, showcases, comments, and group membership. It also includes the following elements you can control individually:	Tu resumen, amigos, insignias, nivel de Steam, expositores, comentarios y grupos. Lo siguiente se ajusta por separado:
+Your friend's profile name	Nombre de perfil de tu amigo
+Your guides	Tus guías
+Your inventory includes items you've received in games that use Steam Trading. It also includes any Steam Trading Cards you've collected and extra copies or Steam Gifts.	Artículos de juegos con intercambio, cromos, copias extra y regalos de Steam.
+Your inventory is empty	Tu inventario está vacío
+Your letters to Steam Support and the answers appear here.	Tus mensajes al soporte de Steam y las respuestas aparecen aquí.
+Your profile name and avatar are visible to anyone who visits your profile and are used to represent you in multiplayer games. The profile background image and miniprofile elements you choose may also be visible, even if your profile is private.	Todos los que visitan tu perfil ven el nombre y el avatar, que te representan en los juegos multijugador. El fondo y el miniperfil también pueden verse aunque el perfil sea privado.
+Your profile will be available at: {}	Tu perfil estará disponible en: {}
+Your screenshots and Workshop items have privacy settings per item. Visit an item's page to change its privacy settings.	La privacidad se ajusta en la página de cada artículo.
+foil	metálico
+game {app}	juego {app}
+invites you to a game	te invita a un juego
+no card drops remaining	no quedan cromos por caer
+not enough ratings	valoraciones insuficientes
+not logged in yet	sesión no iniciada todavía
+not signed in	sin iniciar sesión
+on Steam's site	en el sitio de Steam
+waits for your answer	espera tu respuesta
+watching	viendo
+{have} of {} cards collected	{have} de {} cromos reunidos
+{name} offered you a trade:	{name} te ofreció un intercambio:
+{online} of {all} online	{online} de {all} en línea
+{t} ({count})	{t} ({count})
+{who} invited you to play {name}	{who} te invitó a jugar a {name}
+{}\n{} in 2 weeks, total {}	{}\n{} en 2 semanas, total {}
+{} Change Notes (view)	{} notas de cambios (ver)
+{} In-Game	{} jugando
+{} XP to reach Level {}	{} EXP para el nivel {}
+{} badges available	{} insignias disponibles
+{} cards left to collect	Quedan {} cromos por reunir
+{} entries matching filters	{} resultados según los filtros
+{} in 2 weeks	{} en 2 semanas
+{} selected	{} seleccionados
+{} votes, {} comments	{} votos, {} comentarios

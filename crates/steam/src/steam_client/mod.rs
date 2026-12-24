@@ -36,6 +36,7 @@ mod job;
 mod licence_list;
 mod manage;
 mod owned;
+mod private_beta;
 mod profile;
 mod rpc;
 mod screenshots;
@@ -63,6 +64,7 @@ pub use inventory::{
 };
 pub use job::{Job, Phase};
 pub use owned::{FamilyApps, SharedApp};
+pub use private_beta::{OpenedBeta, beta_is_open, set_opened_betas};
 pub use profile::{ProfileItems, UserProfile};
 pub use screenshots::CloudScreenshot;
 pub use steam_files::Lease;

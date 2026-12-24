@@ -5,6 +5,7 @@
 //! interface's table of functions (ITaskbarList3: SetProgressValue is slot 9, SetProgressState 10).
 //! A thread of its own owns the object: COM calls do not block the window.
 
+use crate::util::Locked as _;
 use std::sync::mpsc;
 use std::sync::Mutex;
 
@@ -12,7 +13,7 @@ static TX: Mutex<Option<mpsc::Sender<Option<f32>>>> = Mutex::new(None);
 
 /// The progress (0..1) of the running download, None - no download (the bar disappears).
 pub fn set(progress: Option<f32>) {
-    let mut tx = TX.lock().unwrap();
+    let mut tx = TX.locked();
     if tx.is_none() {
         let (t, rx) = mpsc::channel::<Option<f32>>();
         std::thread::Builder::new().name("taskbar".into()).spawn(move || run(rx)).ok();
@@ -34,6 +35,7 @@ fn run(rx: mpsc::Receiver<Option<f32>>) {
     type HrInit = unsafe extern "system" fn(*mut std::ffi::c_void) -> i32;
     type SetValue = unsafe extern "system" fn(*mut std::ffi::c_void, isize, u64, u64) -> i32;
     type SetState = unsafe extern "system" fn(*mut std::ffi::c_void, isize, i32) -> i32;
+    // SAFETY: the slots are those of ITaskbarList3; the object is checked and released here, in the thread that made it.
     unsafe {
         // The taskbar object belongs to a single-threaded apartment: created and used in this thread.
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);

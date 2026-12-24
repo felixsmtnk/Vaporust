@@ -2,6 +2,7 @@
 //! showcases, recent activity with achievements, comments; status, counters and friends on the right.
 //! The sizes are those of the profile page of Steam in a window 1280 points wide.
 
+use crate::util::Shared as _;
 use crate::net::{Cmd, NetState};
 use crate::profile_extra::{Badge, Kind, PageInfo, Pic, ProfileExtra, Progress, Showcase};
 use crate::profile_themes::{Theme, THEMES};
@@ -79,24 +80,14 @@ fn panel(head: egui::Rect, body: egui::Rect, l: &Look) -> egui::Shape {
     ])
 }
 
-/// A small picture of a profile theme for choosing it.
-pub fn theme_sample(ui: &egui::Ui, r: egui::Rect, name: &str) {
+/// Two colours of a theme for its round sample: the top and the backing.
+pub fn theme_colors(name: &str) -> [Color32; 2] {
     let l = look(name);
-    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    p.rect_filled(r, 1.0, theme::BG());
-    let k = r.width() / PAGE;
-    p.rect_filled(r, 1.0, l.back);
-    let to = |x: f32| egui::vec2(x * k, x * k * r.height() / r.width());
-    p.add(corner(r.right_top(), egui::vec2(-to(500.0).x, to(500.0).y), l.top_right));
-    p.add(corner(r.left_top(), to(600.0), l.top_left));
-    let y = r.top() + r.height() * 0.42;
-    p.rect_filled(egui::Rect::from_min_size(r.min + egui::vec2(8.0, 8.0), egui::vec2(20.0, 20.0)), 1.0, l.button);
-    theme::gradient_rect(&p, egui::Rect::from_min_max(egui::pos2(r.left() + 8.0, y), egui::pos2(r.left() + r.width() * 0.64, y + 9.0)), l.head_left, l.head);
-    for k in 0..2 {
-        let t = y + 14.0 + k as f32 * 13.0;
-        p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() + 8.0, t), egui::pos2(r.left() + r.width() * 0.64, t + 9.0)), 0.0, SHADE);
-        p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() + r.width() * 0.7, t), egui::pos2(r.right() - 8.0, t + 4.0)), 0.0, l.button);
-    }
+    let solid = |c: Color32, k: f32| {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        theme::lerp_color(Color32::from_rgb(27, 30, 38), Color32::from_rgb(r, g, b), (a as f32 / 255.0).max(k))
+    };
+    [solid(l.top_right, 0.45), solid(l.back, 0.5)]
 }
 
 enum Act {
@@ -878,7 +869,7 @@ impl LauncherApp {
             }
             Some(Ok(p)) => p.clone(),
         };
-        let is_friend = net.roster.read().unwrap().get(&id).is_some_and(|f| f.relationship == 3);
+        let is_friend = net.roster.reading().get(&id).is_some_and(|f| f.relationship == 3);
         let is_me = net.my_id == Some(id);
         let mut act: Option<Act> = None;
         let extra = net.profile_extra.get(&id).and_then(|r| r.as_ref().ok()).cloned();
@@ -1140,7 +1131,7 @@ impl LauncherApp {
             }
             theme::menu_sep(ui);
             // Blocked: by Steam (1 - blocked, 5/6 - ignored) or in this session.
-            let rel = net.roster.read().unwrap().get(&id).map(|f| f.relationship).unwrap_or(0);
+            let rel = net.roster.reading().get(&id).map(|f| f.relationship).unwrap_or(0);
             let blocked = net.blocked.contains(&id) || matches!(rel, 1 | 5 | 6);
             if crate::exp::button(ui, if blocked { tr!("Разблокировать...", "Unblock...") } else { tr!("Заблокировать...", "Block...") }).clicked() {
                 *act = Some(Act::Block(!blocked));
@@ -1172,7 +1163,7 @@ impl LauncherApp {
                 let _ = self.tx.send(Cmd::Social(SocialCmd::AddFriend(id)));
             }
             Act::Award => {
-                self.net.lock().unwrap().action_msg = None;
+                self.net.locked().action_msg = None;
                 self.social_ui.award = Some((3, id.to_string(), tr!("этот профиль", "this profile").into()));
             }
             Act::Block(on) => self.social_ui.confirm_block = Some((id, on)),
@@ -1196,7 +1187,7 @@ impl LauncherApp {
                     self.social_ui.user_games = Some((id, name.to_string()));
                 }
                 "screenshots" if is_me => self.open_shots(None),
-                "screenshots" => self.open_friend_shots(id, name.to_string()),
+                "screenshots" => self.open_person(id, name.to_string(), crate::person::Tab::Screenshots),
                 s => match Tab::from_section(s) {
                     Some(t) => self.open_person(id, name.to_string(), t),
                     None => crate::storewin::ask(UiReq::Link(href)),

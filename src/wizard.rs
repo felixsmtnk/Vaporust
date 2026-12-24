@@ -122,7 +122,7 @@ impl LauncherApp {
     pub(crate) fn wizard_active(&self, net: &crate::net::NetState) -> bool {
         !self.settings.wizard_done
             && !crate::notify::in_tray()
-            && self.tour.is_none()
+            && (self.tour.is_none() || crate::tour::wizard_step())
             && (net.account.is_some() || self.settings.local_mode)
     }
 

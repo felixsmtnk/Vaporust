@@ -3,8 +3,10 @@
 //! disabling subscribed mods (in the "Workshop" tab of game properties).
 //! Steam itself downloads and updates the mods when the game launches.
 
+use crate::util::Locked as _;
 use crate::net::{self, Cmd};
 use crate::social::{SocialCmd, WorkshopState};
+use crate::pagekit;
 use crate::theme;
 use crate::workshop::{self, Data, Key, Kind, WsCmd};
 use steam::steam_client::WorkshopItem;
@@ -68,6 +70,18 @@ impl WsUi {
     fn step_back(&mut self) {
         self.item = self.back.pop();
         self.page = Default::default();
+    }
+
+    fn home(&mut self) {
+        self.list = None;
+        self.item = None;
+        self.back.clear();
+        self.typed.clear();
+    }
+
+    /// The list of everything with this tag.
+    pub fn by_tag(&mut self, tag: &str) {
+        self.show_list(Key { tags: vec![tag.to_string()], ..Key::new(self.appid, Kind::Items) });
     }
 
     fn show_list(&mut self, k: Key) {
@@ -198,7 +212,7 @@ fn menu(ui: &mut egui::Ui, w: &mut WsUi) -> bool {
 
 /// The left column: search and categories. In a list "+" and "-" include and exclude a tag, on the
 /// home page a click opens the list of the tag.
-fn filters(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, cmds: &mut Vec<Cmd>) {
+fn filters(ui: &mut egui::Ui, w: &mut WsUi, d: &Data) {
     let e = theme::search_field(ui, &mut w.typed, tr!("Поиск в Мастерской", "Search the Workshop"), ui.available_width());
     if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) || (e.changed() && w.typed.is_empty() && w.list.as_ref().is_some_and(|l| !l.text.is_empty())) {
         let k = w.list.clone().filter(|k| matches!(k.kind, Kind::Items | Kind::Collections)).unwrap_or(Key::new(w.appid, Kind::Items));
@@ -219,26 +233,14 @@ fn filters(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, cmds: &mut Vec<Cmd>) {
         if s != k.special {
             *k = Key { special: s, page: 1, ..k.clone() };
         }
-        if !k.tags.is_empty() || !k.not.is_empty() || k.special > 0 || !k.text.is_empty() {
-            ui.add_space(2.0);
-            if theme::text_link(ui, tr!("Сбросить отбор", "Clear filters")).clicked() {
-                *k = Key { sort: k.sort, days: k.days, ..Key::new(k.app, k.kind) };
-                w.typed.clear();
-            }
-        }
         ui.add_space(8.0);
     }
     let groups = match d.groups.get(&w.appid) {
-        None => {
-            d.groups.insert(w.appid, None);
-            cmds.push(Cmd::Ws(WsCmd::Groups(w.appid)));
-            return;
-        }
-        Some(None) => {
+        Some(Some(g)) => g.clone(),
+        _ => {
             crate::spin::spinner(ui);
             return;
         }
-        Some(Some(g)) => g.clone(),
     };
     for (title, tags) in groups.iter() {
         egui::CollapsingHeader::new(egui::RichText::new(crate::richtext::fix(ui, title)).size(12.5).color(theme::TEXT2)).id_salt(("ws_group", title)).default_open(true).show_unindented(ui, |ui| {
@@ -292,50 +294,85 @@ fn filters(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, cmds: &mut Vec<Cmd>) {
     }
 }
 
-/// A list with its order, period, pages.
-fn list_page(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, ws: &WorkshopState, cmds: &mut Vec<Cmd>) {
+fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Items => tr!("Моды", "Items"),
+        Kind::Collections => tr!("Коллекции", "Collections"),
+        other => own().iter().find(|o| o.0 == other).map_or("", |o| o.1),
+    }
+}
+
+/// "Browsing: Items", the number of entries, the chosen filters as plates (a click removes one), the order.
+fn list_head(ui: &mut egui::Ui, w: &mut WsUi, d: &Data) {
     let Some(mut k) = w.list.clone() else { return };
-    let r = list_of(d, &k, cmds);
-    let subs = ws.sub_ids.get(&w.appid).cloned().unwrap_or_default();
     let search = matches!(k.kind, Kind::Items | Kind::Collections);
-    ui.horizontal(|ui| {
-        let title = match k.kind {
-            Kind::Items => tr!("Моды", "Items"),
-            Kind::Collections => tr!("Коллекции", "Collections"),
-            other => own().iter().find(|o| o.0 == other).map_or("", |o| o.1),
-        };
-        ui.label(egui::RichText::new(title).font(theme::semibold(16.0)).color(egui::Color32::WHITE));
-        if let Some(Ok(p)) = &r {
-            ui.label(egui::RichText::new(crate::store::group_digits(p.total.into())).size(12.5).color(theme::WEAK));
+    ui.label(egui::RichText::new(trf!("Просмотр: {}", "Browsing: {}", kind_name(k.kind))).size(18.0).color(egui::Color32::WHITE));
+    ui.horizontal_wrapped(|ui| {
+        if let Some(Some(Ok(p))) = d.lists.get(&k) {
+            ui.label(egui::RichText::new(trf!("Найдено: {}", "{} entries matching filters", crate::store::group_digits(p.total.into()))).size(12.0).color(theme::TEXT2));
         }
         if !search {
             return;
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !k.text.is_empty() {
+        let chip = |ui: &mut egui::Ui, t: String, bad: bool| {
+            let fill = if bad { egui::Color32::from_rgb(110, 45, 40) } else { theme::SELECTED() };
+            ui.add(egui::Button::new(egui::RichText::new(format!("{t}  x")).size(12.0).color(egui::Color32::WHITE)).fill(fill)).on_hover_text(tr!("Убрать", "Remove")).clicked()
+        };
+        let mut off = None;
+        for (i, t) in k.tags.iter().enumerate() {
+            if chip(ui, crate::richtext::fix(ui, t), false) {
+                off = Some((true, i));
+            }
+        }
+        for (i, t) in k.not.iter().enumerate() {
+            if chip(ui, trf!("без: {}", "not: {}", crate::richtext::fix(ui, t)), true) {
+                off = Some((false, i));
+            }
+        }
+        match off {
+            Some((true, i)) => drop(k.tags.remove(i)),
+            Some((false, i)) => drop(k.not.remove(i)),
+            None => {}
+        }
+        if k.special > 0 && chip(ui, specials().iter().find(|s| s.0 == k.special).map_or("", |s| s.1).to_string(), false) {
+            k.special = 0;
+        }
+        if !k.text.is_empty() && chip(ui, format!("\"{}\"", k.text), false) {
+            k.text.clear();
+            w.typed.clear();
+        }
+        if (!k.tags.is_empty() || !k.not.is_empty() || k.special > 0 || !k.text.is_empty())
+            && theme::text_link(ui, tr!("Сбросить отбор", "Clear search")).clicked() {
+                k = Key { sort: k.sort, days: k.days, ..Key::new(k.app, k.kind) };
+                w.typed.clear();
+            }
+    });
+    if search {
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 24.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if k.text.is_empty() {
+                if k.sort == workshop::TREND {
+                    pagekit::link_menu(ui, &mut k.days, &periods());
+                }
+                pagekit::link_menu(ui, &mut k.sort, &sorts());
+            } else {
                 // Steam orders the results of a text search itself.
                 ui.label(egui::RichText::new(tr!("по совпадению", "by relevance")).size(12.0).color(theme::WEAK));
-                return;
-            }
-            let was = (k.sort, k.days);
-            if k.sort == workshop::TREND {
-                egui::ComboBox::from_id_salt("ws_days").width(130.0).selected_text(periods().iter().find(|s| s.0 == k.days).map_or("", |s| s.1)).show_ui(ui, |ui| {
-                    for (v, l) in periods() {
-                        ui.selectable_value(&mut k.days, v, l);
-                    }
-                });
-            }
-            egui::ComboBox::from_id_salt("ws_sort").width(160.0).selected_text(sorts().iter().find(|s| s.0 == k.sort).map_or("", |s| s.1)).show_ui(ui, |ui| {
-                for (v, l) in sorts() {
-                    ui.selectable_value(&mut k.sort, v, l);
-                }
-            });
-            if was != (k.sort, k.days) {
-                k.page = 1;
             }
         });
-    });
+    }
     ui.add_space(6.0);
+    if w.list.as_ref() != Some(&k) {
+        k.page = 1;
+        w.list = Some(k);
+    }
+}
+
+/// A list and its pages.
+fn list_page(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, ws: &WorkshopState, cmds: &mut Vec<Cmd>) {
+    let Some(k) = w.list.clone() else { return };
+    let r = list_of(d, &k, cmds);
+    let subs = ws.sub_ids.get(&w.appid).cloned().unwrap_or_default();
+    let search = matches!(k.kind, Kind::Items | Kind::Collections);
     match r {
         None => {
             crate::spin::spinner(ui);
@@ -357,58 +394,153 @@ fn list_page(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, ws: &WorkshopState, 
             );
         }
         Some(Ok(p)) => {
-            if let Some(id) = grid(ui, w.appid, &p.items, &subs, cmds) {
-                w.open(id);
-            }
+            rows(ui, w, &p.items, &subs, true, cmds);
             if let Some(n) = theme::pager(ui, egui::Align::Center, k.page - 1, p.total.div_ceil(workshop::PAGE)) {
-                k.page = n + 1;
+                w.list = Some(Key { page: n + 1, ..k });
             }
-            ui.add_space(12.0);
         }
     }
-    w.list = Some(k);
 }
 
-/// The home page: the best of the week, then a list by the chosen order, own items on top of it.
-fn home(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, ws: &WorkshopState, cmds: &mut Vec<Cmd>) {
-    let app = w.appid;
-    let subs = ws.sub_ids.get(&app).cloned().unwrap_or_default();
-    let mut go = None;
-    let mut shelf = |ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, title: &str, k: Key| {
-        let r = list_of(d, &k, cmds);
-        if matches!(&r, Some(Ok(p)) if p.items.is_empty()) || matches!(r, Some(Err(_))) {
-            return;
+/// The banner of a Workshop: its picture fades into the title and the text.
+fn banner(ui: &mut egui::Ui, d: &Data, app: u32) {
+    let Some(Some(b)) = d.banners.get(&app) else { return };
+    if b.title.is_empty() && b.picture.is_empty() {
+        return;
+    }
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 104.0), egui::Sense::hover());
+    let p = ui.painter_at(r);
+    theme::gradient_rect(&p, r, pagekit::slate_color(0.0), egui::Color32::from_black_alpha(150));
+    let mut x = r.left() + 16.0;
+    if !b.picture.is_empty() {
+        let w = (r.width() * 0.42).min(400.0);
+        let img = egui::Image::new(b.picture.as_str());
+        let pic = egui::Rect::from_min_size(r.min, egui::vec2(w, r.height()));
+        // The whole height of the picture: its left part is the one with the logo.
+        let own = img.load_and_calc_size(ui, egui::vec2(f32::INFINITY, r.height())).unwrap_or(pic.size());
+        let show = egui::Rect::from_min_size(r.min, egui::vec2(own.x.min(w).max(1.0), r.height()));
+        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2((show.width() / own.x.max(1.0)).min(1.0), 1.0));
+        theme::QuietImage::paint_quiet(&img.uv(uv), ui, show);
+        let clear = pagekit::slate_color(0.35);
+        theme::gradient_rect(&p, egui::Rect::from_min_max(egui::pos2(show.right() - 60.0, r.top()), show.max), clear.gamma_multiply(0.0), clear);
+        x = show.right() + 16.0;
+    }
+    let room = (r.right() - x - 16.0).max(40.0);
+    let g = theme::fit_line(ui, &b.title, theme::semibold(16.0), egui::Color32::WHITE, room);
+    p.galley(egui::pos2(x, r.top() + 14.0), g, egui::Color32::WHITE);
+    let mut job = egui::text::LayoutJob::simple(crate::richtext::fix(ui, &b.text), egui::FontId::proportional(12.5), theme::TEXT, room);
+    job.wrap.max_rows = 2;
+    p.galley(egui::pos2(x, r.top() + 37.0), ui.fonts(|f| f.layout_job(job)), theme::TEXT);
+    if !b.link.is_empty() {
+        let g = p.layout_no_wrap(tr!("Подробнее", "Learn More").to_string(), egui::FontId::proportional(12.5), egui::Color32::WHITE);
+        let at = egui::Rect::from_min_size(egui::pos2(x, r.bottom() - 26.0), g.size());
+        let resp = ui.interact(at.expand(3.0), ui.id().with("ws_more"), egui::Sense::click()).on_hover_text(&b.link).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let c = if resp.hovered() { egui::Color32::WHITE } else { theme::LINK };
+        p.galley_with_override_text_color(at.min, g, c);
+        p.hline(at.x_range(), at.bottom(), egui::Stroke::new(1.0_f32, c));
+        if resp.clicked() {
+            crate::route::open(b.link.clone());
         }
+    }
+}
+
+/// The groups of tags and the banner of a Workshop, asked for once.
+fn ask_groups(d: &mut Data, app: u32, cmds: &mut Vec<Cmd>) {
+    if let std::collections::hash_map::Entry::Vacant(e) = d.groups.entry(app) {
+        e.insert(None);
+        cmds.push(Cmd::Ws(WsCmd::Groups(app)));
+    }
+}
+
+/// A plate with a row of mods and arrows, as "Items in the past week". Nothing if the list is empty.
+fn shelf(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, subs: &HashSet<u64>, (title, note): (&str, &str), k: Key, cmds: &mut Vec<Cmd>) {
+    let r = list_of(d, &k, cmds);
+    if matches!(&r, Some(Ok(p)) if p.items.is_empty()) || matches!(r, Some(Err(_))) {
+        return;
+    }
+    let app = w.appid;
+    pagekit::dark(ui, |ui| {
+        let mut all = false;
         ui.horizontal(|ui| {
-            theme::caps_title(ui, title, None);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(egui::RichText::new(title).font(theme::semibold(15.0)).color(egui::Color32::WHITE));
+                ui.label(egui::RichText::new(note).size(11.5).color(theme::TEXT2));
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::text_link(ui, tr!("Показать все", "View all")).clicked() {
-                    go = Some(k.clone());
-                }
+                all = ui.button(tr!("Показать все", "View All")).clicked();
             });
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         match r {
             Some(Ok(p)) => {
-                let cols = grid_cols(ui.available_width()).0;
-                if let Some(id) = grid(ui, app, &p.items[..p.items.len().min(cols)], &subs, cmds) {
+                let edge = 24.0;
+                let row = ui.available_width() - edge * 2.0;
+                let cols = grid_cols(row).0;
+                let pages = p.items.len().div_ceil(cols);
+                let id = ui.id().with(("ws_shelf", &k));
+                let mut page = ui.data(|m| m.get_temp::<usize>(id)).unwrap_or(0).min(pages - 1);
+                let top = ui.cursor().min;
+                let from = page * cols;
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(top + egui::vec2(edge, 0.0), egui::vec2(row, f32::INFINITY))));
+                if let Some(id) = grid(&mut child, app, &p.items[from..(from + cols).min(p.items.len())], subs, cmds) {
                     w.open(id);
+                }
+                let used = child.min_rect();
+                ui.allocate_space(egui::vec2(row + edge * 2.0, (used.height() - 14.0).max(0.0)));
+                for (left, on) in [(true, page > 0), (false, page + 1 < pages)] {
+                    let x = if left { top.x } else { top.x + edge * 2.0 + row - 20.0 };
+                    let b = egui::Rect::from_min_size(egui::pos2(x, top.y + (used.height() - 74.0) / 2.0 - 30.0), egui::vec2(20.0, 60.0));
+                    let resp = ui.interact(b, id.with(left), egui::Sense::click());
+                    let c = if !on { theme::DIM.gamma_multiply(0.5) } else if resp.hovered() { egui::Color32::WHITE } else { theme::TEXT2 };
+                    let at = egui::Rect::from_center_size(b.center(), egui::vec2(15.0, 15.0));
+                    if left { theme::icon_back(ui.painter(), at, c) } else { theme::icon_forward(ui.painter(), at, c) }
+                    if on && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        page = if left { page - 1 } else { page + 1 };
+                        ui.data_mut(|m| m.insert_temp(id, page));
+                    }
                 }
             }
             _ => {
                 crate::spin::spinner(ui);
-                ui.add_space(120.0);
+                ui.add_space(170.0);
             }
         }
-    };
-    shelf(ui, w, d, tr!("Моды за последнюю неделю", "Items in the past week"), Key { days: 7, ..Key::new(app, Kind::Items) });
-    ui.horizontal_wrapped(|ui| {
-        for (s, name) in sorts().into_iter().filter(|s| s.0 != workshop::TOP) {
-            theme::tab_value(ui, &mut w.home_sort, s, name);
+        if all {
+            w.show_list(k);
         }
     });
-    ui.add_space(6.0);
+    ui.add_space(12.0);
+}
+
+/// The home page under the shelf of the week: a list by the chosen order and two more shelves.
+fn home(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, ws: &WorkshopState, cmds: &mut Vec<Cmd>) {
+    let app = w.appid;
+    let subs = ws.sub_ids.get(&app).cloned().unwrap_or_default();
     let k = Key { sort: w.home_sort, ..Key::new(app, Kind::Items) };
+    let note = match w.home_sort {
+        workshop::TREND => tr!("Лучшие по оценкам за три месяца", "Best rated in the past three months"),
+        workshop::SUBSCRIBED => tr!("Больше всего подписчиков за все время", "Most subscribers of all time"),
+        workshop::UPDATED => tr!("Авторы обновили их недавно", "Recently updated by their creators"),
+        workshop::PLAYTIME => tr!("Больше всего времени в игре", "Most time played"),
+        _ => tr!("Опубликованы недавно", "Published recently"),
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (s, name) in [
+            (workshop::TREND, tr!("Популярные", "Most Popular")),
+            (workshop::SUBSCRIBED, tr!("По подпискам", "Most Subscribed")),
+            (workshop::UPDATED, tr!("Обновленные", "Last Updated")),
+            (workshop::NEW, tr!("Новые", "New")),
+        ] {
+            theme::tab_value(ui, &mut w.home_sort, s, name);
+        }
+        if d.banners.get(&app).and_then(|b| b.as_ref()).is_some_and(|b| b.playtime) {
+            theme::tab_value(ui, &mut w.home_sort, workshop::PLAYTIME, tr!("По времени в игре", "Most Playtime"));
+        }
+    });
+    ui.label(egui::RichText::new(format!("  {note}")).size(11.5).color(theme::WEAK));
+    ui.add_space(6.0);
     match list_of(d, &k, cmds) {
         None => {
             crate::spin::spinner(ui);
@@ -416,94 +548,128 @@ fn home(ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, ws: &WorkshopState, cmds:
         Some(Err(e)) => theme::empty(ui, theme::icon_box, tr!("Не удалось загрузить", "Could not load"), &e),
         Some(Ok(p)) if p.items.is_empty() => theme::empty(ui, theme::icon_box, tr!("Модов нет", "No mods"), tr!("У некоторых игр Мастерской нет вовсе.", "Some games have no Workshop at all.")),
         Some(Ok(p)) => {
-            let cols = if ui.available_width() > 620.0 { 2 } else { 1 };
-            let gap = 8.0;
-            let cw = (ui.available_width() + gap) / cols as f32 - gap;
-            for l in p.items[..p.items.len().min(10)].chunks(cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for it in l {
-                        if row(ui, it, cw, subs.contains(&it.id)) {
-                            w.open(it.id);
-                        }
-                    }
-                });
-            }
+            rows(ui, w, &p.items[..p.items.len().min(12)], &subs, false, cmds);
             ui.add_space(4.0);
             if ui.button(tr!("Показать все", "View all")).clicked() {
-                go = Some(k);
+                w.show_list(k);
+                return;
             }
         }
     }
-    ui.add_space(12.0);
-    let mut shelf = |ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, title: &str, k: Key| {
-        let r = list_of(d, &k, cmds);
-        let Some(Ok(p)) = r else { return };
-        if p.items.is_empty() {
-            return;
-        }
-        ui.horizontal(|ui| {
-            theme::caps_title(ui, title, None);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::text_link(ui, tr!("Показать все", "View all")).clicked() {
-                    go = Some(k.clone());
-                }
-            });
-        });
-        ui.add_space(4.0);
-        let cols = grid_cols(ui.available_width()).0;
-        if let Some(id) = grid(ui, app, &p.items[..p.items.len().min(cols)], &subs, cmds) {
-            w.open(id);
-        }
-    };
-    shelf(ui, w, d, tr!("Избранное друзей", "Friends' favorites"), Key { sort: workshop::TOP, special: 2, ..Key::new(app, Kind::Items) });
-    shelf(ui, w, d, tr!("Чаще всего нужны другим модам", "Most required by other items"), Key { sort: workshop::SUBSCRIBED, special: 6, ..Key::new(app, Kind::Items) });
-    shelf(ui, w, d, tr!("Коллекции", "Collections"), Key::new(app, Kind::Collections));
-    if let Some(k) = go {
-        w.show_list(k);
+    ui.add_space(14.0);
+    for (t, k) in [
+        ((tr!("Избранное друзей", "Friends' Favorites"), tr!("Моды, которые добавили в избранное ваши друзья", "Items marked as favorites by your friends")), Key { sort: workshop::TOP, special: 2, ..Key::new(app, Kind::Items) }),
+        ((tr!("Чаще всего нужны другим модам", "Most Required by Other Items"), tr!("Без них не работают другие моды", "Most popular items that other items require in order to function properly")), Key { sort: workshop::SUBSCRIBED, special: 6, ..Key::new(app, Kind::Items) }),
+        ((tr!("Коллекции", "Collections"), tr!("Подборки модов, собранные игроками", "Sets of items put together by players")), Key::new(app, Kind::Collections)),
+    ] {
+        shelf(ui, w, d, &subs, t, k, cmds);
     }
 }
 
-/// A line of the home page: picture, name, author, tags, rating.
-fn row(ui: &mut egui::Ui, it: &WorkshopItem, w: f32, subscribed: bool) -> bool {
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 76.0), egui::Sense::click());
-    if !ui.is_rect_visible(r) {
-        return false;
+/// Mods as cards in two or three columns. `text` - with the beginning of the description instead of tags.
+fn rows(ui: &mut egui::Ui, w: &mut WsUi, items: &[WorkshopItem], subs: &HashSet<u64>, text: bool, cmds: &mut Vec<Cmd>) {
+    let gap = 8.0;
+    let least = if text { 250.0 } else { 300.0 };
+    let cols = ((ui.available_width() + gap) / (least + gap)).floor().clamp(1.0, if text { 3.0 } else { 2.0 }) as usize;
+    let cw = (ui.available_width() + gap) / cols as f32 - gap;
+    for l in items.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for it in l {
+                match row(ui, it, cw, subs.contains(&it.id), text) {
+                    Some(TileAct::Open) => w.open(it.id),
+                    Some(TileAct::Subscribe(on)) => cmds.push(Cmd::Social(SocialCmd::WorkshopSubscribe { appid: w.appid, id: it.id, on })),
+                    None => {}
+                }
+            }
+        });
     }
-    ui.painter().rect_filled(r, 2.0, if resp.hovered() { theme::BUTTON() } else { theme::CARD() });
-    let pic = egui::Rect::from_min_size(r.min + egui::vec2(4.0, 4.0), egui::vec2(68.0, 68.0));
+}
+
+/// A card: picture, name with the stars at the right, author, then tags with the ratings or a text.
+fn row(ui: &mut egui::Ui, it: &WorkshopItem, w: f32, subscribed: bool, text: bool) -> Option<TileAct> {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 78.0), egui::Sense::click());
+    if !ui.is_rect_visible(r) {
+        return None;
+    }
+    let mut act = None;
+    let hot = resp.contains_pointer();
+    let (a, b) = if hot { (theme::BUTTON(), theme::CARD()) } else { (theme::CARD(), egui::Color32::from_black_alpha(90)) };
+    theme::gradient_rect(ui.painter(), r, a, b);
+    let pic = egui::Rect::from_min_size(r.min, egui::vec2(78.0, 78.0));
     picture(ui, pic, it, 160);
     let x = pic.right() + 10.0;
-    let p = ui.painter_at(r.shrink(4.0));
-    let line = |t: &str, f: egui::FontId, c: egui::Color32, w: f32| {
-        let mut j = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, t), f, c);
-        j.wrap = egui::text::TextWrapping::truncate_at_width(w.max(20.0));
-        p.layout_job(j)
-    };
-    let room = r.right() - x - 10.0;
-    p.galley(egui::pos2(x, r.top() + 7.0), line(&it.title, theme::semibold(13.5), egui::Color32::WHITE, room), egui::Color32::WHITE);
-    if !it.creator_name.is_empty() {
-        p.galley(egui::pos2(x, r.top() + 27.0), line(&trf!("от {}", "by {}", it.creator_name), egui::FontId::proportional(11.5), theme::WEAK, room), theme::WEAK);
-    }
-    let y = r.bottom() - 15.0;
-    let votes = it.votes_up + it.votes_down;
-    let mut tx = x;
+    let p = ui.painter_at(r);
+    let end = r.right() - 8.0;
+    let votes = it.votes_up as u64 + it.votes_down as u64;
+    let mut name_end = end;
     if votes > 0 {
-        stars(&p, egui::pos2(x + 6.0, y), it.votes_up as f32 / votes as f32);
-        tx = p.text(egui::pos2(x + 72.0, y), egui::Align2::LEFT_CENTER, crate::store::group_digits(votes.into()), egui::FontId::proportional(11.0), theme::DIM).right() + 10.0;
+        stars(&p, egui::pos2(end - 58.0, r.top() + 14.0), it.votes_up as f32 / votes as f32);
+        name_end = end - 72.0;
     }
-    let end = if subscribed { p.text(egui::pos2(r.right() - 8.0, y), egui::Align2::RIGHT_CENTER, tr!("вы подписаны", "subscribed"), egui::FontId::proportional(11.0), theme::PLAY_TEXT).left() - 8.0 } else { r.right() - 8.0 };
-    for t in it.tags.iter().filter(|t| !t.is_empty()) {
-        let g = p.layout_no_wrap(crate::richtext::fix(ui, t), egui::FontId::proportional(10.5), theme::TEXT2);
-        let b = egui::Rect::from_min_size(egui::pos2(tx, y - 8.0), egui::vec2(g.size().x + 10.0, 16.0));
-        if b.right() > end {
-            break;
+    let g = theme::fit_line(ui, &it.title, theme::semibold(13.5), egui::Color32::WHITE, (name_end - x).max(20.0));
+    p.galley(egui::pos2(x, r.top() + 5.0), g, egui::Color32::WHITE);
+    if !it.creator_name.is_empty() {
+        let g = theme::fit_line(ui, &trf!("от {}", "By {}", it.creator_name), egui::FontId::proportional(11.5), theme::TEXT2, end - x);
+        p.galley(egui::pos2(x, r.top() + 24.0), g, theme::TEXT2);
+    }
+    // "+" to subscribe on hover, a check mark on what is subscribed already.
+    let mut low = end;
+    if (hot || subscribed) && it.kind == steam::steam_client::WorkshopItemKind::Item {
+        let b = egui::Rect::from_min_size(egui::pos2(end - 20.0, r.bottom() - 24.0), egui::vec2(20.0, 20.0));
+        if sub_button(ui, b, it.id, subscribed) {
+            act = Some(TileAct::Subscribe(!subscribed));
         }
-        p.rect_filled(b, 2.0, theme::SELECTED());
-        p.galley(b.center() - g.size() / 2.0, g, theme::TEXT2);
-        tx = b.right() + 4.0;
+        low = b.left() - 6.0;
     }
-    hover(resp.on_hover_cursor(egui::CursorIcon::PointingHand), it).clicked()
+    if text {
+        let kids = it.children.len();
+        let t = crate::util::excerpt(it.short_description.trim(), 240);
+        let mut job = egui::text::LayoutJob::simple(crate::richtext::fix(ui, &t), egui::FontId::proportional(11.0), theme::WEAK, (low - x).max(20.0));
+        job.wrap.max_rows = if kids > 0 && it.kind == steam::steam_client::WorkshopItemKind::Collection { 1 } else { 2 };
+        let g = ui.fonts(|f| f.layout_job(job));
+        p.galley(egui::pos2(x, r.top() + 42.0), g, theme::WEAK);
+        if kids > 0 && it.kind == steam::steam_client::WorkshopItemKind::Collection {
+            p.text(egui::pos2(x, r.bottom() - 11.0), egui::Align2::LEFT_CENTER, trf!("Работ внутри: {kids}", "Contains {kids} items"), egui::FontId::proportional(11.0), theme::TEXT2);
+        }
+    } else {
+        if votes > 0 {
+            p.text(egui::pos2(x, r.bottom() - 10.0), egui::Align2::LEFT_CENTER, trf!("оценок: {}", "{} ratings", crate::store::group_digits(votes)), egui::FontId::proportional(11.0), theme::WEAK);
+        }
+        let (mut tx, y) = (x, r.top() + 50.0);
+        for t in it.tags.iter().filter(|t| !t.is_empty()) {
+            let g = p.layout_no_wrap(crate::richtext::fix(ui, t), egui::FontId::proportional(10.5), theme::TEXT2);
+            let b = egui::Rect::from_min_size(egui::pos2(tx, y - 7.5), egui::vec2(g.size().x + 10.0, 15.0));
+            if b.right() > low {
+                break;
+            }
+            p.rect_filled(b, 2.0, theme::SELECTED());
+            p.galley(b.center() - g.size() / 2.0, g, theme::TEXT2);
+            tx = b.right() + 4.0;
+        }
+    }
+    if act.is_none() && hover(resp.on_hover_cursor(egui::CursorIcon::PointingHand), it).clicked() {
+        act = Some(TileAct::Open);
+    }
+    act
+}
+
+/// The square button over a mod: a green check mark if subscribed, "+" otherwise. True - pressed.
+fn sub_button(ui: &mut egui::Ui, b: egui::Rect, id: u64, subscribed: bool) -> bool {
+    let br = ui.interact(b, ui.id().with(("ws_sub", id)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    p.rect_filled(b, 2.0, if subscribed || br.hovered() { theme::PLAY } else { theme::PLAY_DARK });
+    let (c, k) = (b.center(), b.width() / 28.0);
+    let s = egui::Stroke::new(2.0_f32, egui::Color32::WHITE);
+    let l = |a: (f32, f32), b: (f32, f32)| p.line_segment([c + egui::vec2(a.0, a.1) * k, c + egui::vec2(b.0, b.1) * k], s);
+    if subscribed {
+        l((-6.0, 0.0), (-2.0, 4.5));
+        l((-2.0, 4.5), (6.5, -5.0));
+    } else {
+        l((-6.0, 0.0), (6.0, 0.0));
+        l((0.0, -6.0), (0.0, 6.0));
+    }
+    br.on_hover_text(if subscribed { tr!("Отписаться", "Unsubscribe") } else { tr!("Подписаться (Steam скачает мод при запуске игры)", "Subscribe (Steam downloads the mod when the game starts)") }).clicked()
 }
 
 /// The preview of a mod: the whole picture in the square.
@@ -588,23 +754,9 @@ fn tile(ui: &mut egui::Ui, it: &WorkshopItem, w: f32, subscribed: bool) -> Optio
     if hovered {
         p.rect_stroke(img_rect, 3.0, egui::Stroke::new(2.0_f32, theme::ACCENT()));
     }
-    // Subscription: a green check mark if subscribed; "+" on hover.
-    if subscribed || hovered {
-        let b = egui::Rect::from_min_size(egui::pos2(img_rect.right() - 34.0, img_rect.top() + 6.0), egui::vec2(28.0, 28.0));
-        let br = ui.interact(b, ui.id().with(("ws_sub", it.id)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let fill = if subscribed { theme::PLAY } else if br.hovered() { theme::ACCENT() } else { egui::Color32::from_rgba_unmultiplied(20, 26, 34, 220) };
-        p.rect_filled(b, 4.0, fill);
-        let c = b.center();
-        let s = egui::Stroke::new(2.2_f32, egui::Color32::WHITE);
-        if subscribed {
-            p.line_segment([c + egui::vec2(-6.0, 0.0), c + egui::vec2(-2.0, 4.5)], s);
-            p.line_segment([c + egui::vec2(-2.0, 4.5), c + egui::vec2(6.5, -5.0)], s);
-        } else {
-            p.line_segment([c + egui::vec2(-6.0, 0.0), c + egui::vec2(6.0, 0.0)], s);
-            p.line_segment([c + egui::vec2(0.0, -6.0), c + egui::vec2(0.0, 6.0)], s);
-        }
-        let br = br.on_hover_text(if subscribed { tr!("Отписаться", "Unsubscribe") } else { tr!("Подписаться (Steam скачает мод при запуске игры)", "Subscribe (Steam downloads the mod when the game starts)") });
-        if br.clicked() {
+    if subscribed || hovered || resp.contains_pointer() {
+        let b = egui::Rect::from_min_size(egui::pos2(img_rect.right() - 32.0, img_rect.top() + 6.0), egui::vec2(26.0, 26.0));
+        if sub_button(ui, b, it.id, subscribed) {
             act = Some(TileAct::Subscribe(!subscribed));
         }
     }
@@ -652,7 +804,7 @@ pub fn stars(p: &egui::Painter, left_center: egui::Pos2, share: f32) {
                 c + egui::vec2(a.cos() * r, a.sin() * r)
             })
             .collect();
-        let col = if i < filled { egui::Color32::from_rgb(230, 190, 70) } else { egui::Color32::from_rgb(70, 78, 92) };
+        let col = if i < filled { theme::ACCENT() } else { theme::BUTTON() };
         // A star is not convex: draw it as a fan of triangles from the center.
         let mut mesh = egui::Mesh::default();
         mesh.colored_vertex(c, col);
@@ -664,6 +816,66 @@ pub fn stars(p: &egui::Painter, left_center: egui::Pos2, share: f32) {
         }
         p.add(egui::Shape::mesh(mesh));
     }
+}
+
+/// A game with a Workshop: one of its mods, the game's picture over it, the number of items.
+fn shop_tile(ui: &mut egui::Ui, s: &workshop::Shop, w: f32) -> bool {
+    let (ph, gh) = (w * 0.62, w * 0.78 * 69.0 / 184.0);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, ph + gh * 0.5 + 24.0), egui::Sense::click());
+    if !ui.is_rect_visible(r) {
+        return false;
+    }
+    let hot = resp.hovered();
+    ui.painter().rect_filled(r, 2.0, egui::Color32::from_black_alpha(if hot { 150 } else { 90 }));
+    let pic = egui::Rect::from_min_size(r.min + egui::vec2(5.0, 5.0), egui::vec2(w - 10.0, ph - 5.0));
+    if s.item.is_empty() {
+        ui.painter().rect_filled(pic, 0.0, theme::TRACK);
+    } else {
+        // The middle of the picture fills the frame.
+        let img = egui::Image::new(s.item.as_str());
+        let own = img.load_and_calc_size(ui, egui::vec2(f32::INFINITY, f32::INFINITY)).unwrap_or(pic.size());
+        let k = (own.x / pic.width()).min(own.y / pic.height()).max(0.01);
+        let part = egui::vec2(pic.width() * k / own.x.max(1.0), pic.height() * k / own.y.max(1.0));
+        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), part.min(egui::vec2(1.0, 1.0)));
+        theme::QuietImage::paint_quiet(&img.uv(uv), ui, pic);
+    }
+    let logo = egui::Rect::from_min_size(egui::pos2(r.center().x - w * 0.39, pic.bottom() - gh * 0.5), egui::vec2(w * 0.78, gh));
+    ui.painter().rect_filled(logo.expand(2.0), 1.0, egui::Color32::from_black_alpha(170));
+    theme::game_pic(ui, logo, &s.picture, &s.name);
+    if s.new {
+        let b = egui::Rect::from_min_size(pic.min, egui::vec2(48.0, 17.0));
+        ui.painter().rect_filled(b, 0.0, theme::ACCENT());
+        ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, tr!("НОВАЯ", "NEW"), theme::semibold(10.5), egui::Color32::WHITE);
+    }
+    let t = trf!("Работ: {}", "{} items", crate::store::group_digits(s.items));
+    ui.painter().text(egui::pos2(r.center().x, r.bottom() - 11.0), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(12.0), if hot { egui::Color32::WHITE } else { theme::TEXT2 });
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&s.name).clicked()
+}
+
+/// The band of the Workshop home page: a drawing on blue squared paper.
+fn blueprint(ui: &egui::Ui, r: egui::Rect) {
+    let p = ui.painter_at(r);
+    theme::gradient_rect(&p, r, pagekit::slate_color(1.0), theme::lerp_color(theme::BG(), egui::Color32::from_rgb(52, 98, 160), 0.8));
+    let s = egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(10));
+    let mut x = r.left();
+    while x < r.right() {
+        p.vline(x, r.y_range(), s);
+        x += 14.5;
+    }
+    let mut y = r.top();
+    while y < r.bottom() {
+        p.hline(r.x_range(), y, s);
+        y += 14.5;
+    }
+    let ink = egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(170, 205, 245, 70));
+    for (dx, rad) in [(80.0, 44.0), (80.0, 30.0), (80.0, 9.0), (170.0, 20.0), (170.0, 6.0)] {
+        p.circle_stroke(egui::pos2(r.right() - dx, r.center().y + 8.0), rad, ink);
+    }
+    p.line_segment([egui::pos2(r.right() - 80.0, r.center().y - 1.0), egui::pos2(r.right() - 170.0, r.center().y + 2.0)], ink);
+    p.line_segment([egui::pos2(r.right() - 80.0, r.center().y + 17.0), egui::pos2(r.right() - 170.0, r.center().y + 14.0)], ink);
+    let left = r.left() + ((r.width() - 1060.0) / 2.0).max(14.0);
+    theme::icon_box(&p, egui::Rect::from_center_size(egui::pos2(left + 13.0, r.center().y), egui::vec2(24.0, 24.0)), egui::Color32::WHITE);
+    p.text(egui::pos2(left + 36.0, r.center().y), egui::Align2::LEFT_CENTER, tr!("МАСТЕРСКАЯ", "WORKSHOP"), theme::semibold(22.0), egui::Color32::WHITE);
 }
 
 impl crate::LauncherApp {
@@ -696,52 +908,69 @@ impl crate::LauncherApp {
         };
         let mut cmds = Vec::new();
         self.ws_ui.ensure(appid, &mut cmds);
-        let back = if !self.ws_ui.back.is_empty() {
-            Some(tr!("< Назад", "< Back"))
-        } else if self.ws_ui.item.is_some() {
-            Some(tr!("< К списку", "< Back to the list"))
-        } else if !self.ws_detached {
-            Some(tr!("< Мастерские", "< Workshops"))
-        } else {
-            None
-        };
-        let mut to_game = false;
-        if theme::page_head(ui, back, &trf!("Мастерская: {name}", "Workshop: {name}"), |ui| {
-            to_game = !self.ws_detached && self.owned_or_installed(appid) && theme::text_link(ui, tr!("Игра в библиотеке", "Game in the library")).clicked();
-        }) {
-            if self.ws_ui.item.is_some() {
-                self.ws_ui.step_back();
-            } else {
-                self.open_workshops();
+        let mut go = None;
+        let mut talk = false;
+        theme::centered(ui, 1160.0, |ui| {
+            go = pagekit::hub_head(ui, &name, crate::community::WORKSHOP);
+            // The tab of the open Workshop leads to its home page.
+            if matches!(go, Some(pagekit::HubGo::Tab(crate::community::WORKSHOP))) {
+                go = None;
+                self.ws_ui.home();
             }
-        }
-        let talk = menu(ui, &mut self.ws_ui);
-        ui.add_space(6.0);
-        if let Some(e) = &net.workshop.lock().unwrap().error {
-            ui.colored_label(theme::ERROR, e);
-        }
+            if let Some(e) = &net.workshop.locked().error {
+                ui.colored_label(theme::ERROR, e);
+            }
+        });
         let key = (self.ws_ui.item, self.ws_ui.list.clone());
         egui::ScrollArea::vertical().id_salt(("ws", &key)).auto_shrink([false, false]).show(ui, |ui| {
-            let ws = net.workshop.lock().unwrap();
+            let ws = net.workshop.locked();
             let w = &mut self.ws_ui;
-            theme::centered(ui, 1160.0, |ui| {
+            let d = &mut *net.ws.locked();
+            ask_groups(d, appid, &mut cmds);
+            theme::centered(ui, if w.item.is_some() { 1060.0 } else { 1160.0 }, |ui| {
                 if let Some(id) = w.item {
-                    theme::centered(ui, 1060.0, |ui| crate::modpage::page(ui, id, w, &ws, net, &mut cmds));
+                    let list = w.list.as_ref().map_or("", |k| kind_name(k.kind));
+                    let title = ws.details.get(&id).and_then(|r| r.as_ref().ok()).map_or(String::new(), |i| i.item.title.clone());
+                    let mut parts = vec![tr!("Мастерская", "Workshop")];
+                    parts.extend(w.back.last().map(|_| tr!("Назад", "Back")).or((!list.is_empty()).then_some(list)));
+                    parts.push(&title);
+                    match pagekit::crumbs(ui, &parts) {
+                        Some(0) => w.home(),
+                        Some(_) => w.step_back(),
+                        None => {}
+                    }
+                    let groups = d.groups.get(&appid).and_then(|g| g.as_deref());
+                    crate::modpage::page(ui, id, w, &ws, groups, net, &mut cmds);
                     return;
                 }
-                let d = &mut *net.ws.lock().unwrap();
+                banner(ui, d, appid);
+                egui::Frame::none().fill(egui::Color32::from_black_alpha(120)).inner_margin(egui::Margin::symmetric(8.0, 3.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    talk = menu(ui, w);
+                });
+                ui.add_space(10.0);
+                let subs = ws.sub_ids.get(&appid).cloned().unwrap_or_default();
+                if w.list.is_none() {
+                    shelf(ui, w, d, &subs, (tr!("Моды", "Items"), tr!("За последнюю неделю", "In the past week")), Key { days: 7, ..Key::new(appid, Kind::Items) }, &mut cmds);
+                }
+                if w.list.is_some() {
+                    list_head(ui, w, d);
+                }
                 let full = ui.available_width();
-                let side = 210.0;
+                let side = 200.0;
                 let main = |ui: &mut egui::Ui, w: &mut WsUi, d: &mut Data, cmds: &mut Vec<Cmd>| {
                     if w.list.is_some() { list_page(ui, w, d, &ws, cmds) } else { home(ui, w, d, &ws, cmds) }
                 };
-                if full > 680.0 {
+                let own = w.list.as_ref().is_some_and(|k| !matches!(k.kind, Kind::Items | Kind::Collections));
+                if own {
+                    main(ui, w, d, &mut cmds);
+                } else if full > 680.0 {
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 16.0;
                         ui.vertical(|ui| {
                             ui.set_width(side);
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            filters(ui, w, d, &mut cmds);
+                            filters(ui, w, d);
                         });
                         ui.vertical(|ui| {
                             ui.set_width(full - side - 16.0);
@@ -750,60 +979,77 @@ impl crate::LauncherApp {
                         });
                     });
                 } else {
-                    egui::CollapsingHeader::new(tr!("Поиск и метки", "Search and tags")).id_salt("ws_filters").show(ui, |ui| filters(ui, w, d, &mut cmds));
+                    egui::CollapsingHeader::new(tr!("Поиск и метки", "Search and tags")).id_salt("ws_filters").show(ui, |ui| filters(ui, w, d));
                     ui.add_space(6.0);
                     main(ui, w, d, &mut cmds);
                 }
+                ui.add_space(16.0);
             });
         });
         for c in cmds {
             let _ = self.tx.send(c);
         }
         if talk {
-            self.open_community(appid, name);
-            self.community_ui.tab = 0;
-        } else if to_game {
-            self.view = crate::View::Library;
-            self.lib_page = Some(appid);
+            go = Some(pagekit::HubGo::Tab(0));
         }
-    }
-
-    fn owned_or_installed(&self, appid: u32) -> bool {
-        self.games.iter().any(|g| g.appid == appid)
+        if let Some(g) = go {
+            self.hub_go(appid, name, g);
+        }
     }
 
     /// "Create, discover, and download content for your game": all workshops of Steam.
     fn workshops_contents(&mut self, ui: &mut egui::Ui, net: &net::NetState) {
         let mut open = None;
         egui::ScrollArea::vertical().id_salt("workshops").auto_shrink([false, false]).show(ui, |ui| {
-            theme::centered(ui, 1100.0, |ui| {
-                theme::page_head(ui, None, tr!("Мастерская", "Workshop"), |_| {});
-                ui.label(egui::RichText::new(tr!("Моды, карты и предметы, сделанные игроками, для ваших игр.", "Create, discover, and download player-created content for your game.")).size(12.5).color(theme::WEAK));
+            // The blueprint band across the page.
+            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), egui::Sense::hover());
+            blueprint(ui, r);
+            theme::centered(ui, 1060.0, |ui| {
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(tr!("Создавайте, находите и скачивайте моды для своих игр", "Create, discover, and download content for your game")).size(21.0).color(egui::Color32::WHITE));
+                ui.label(egui::RichText::new(tr!("Моды, карты и предметы, сделанные игроками.", "Start browsing below to find player-created content for your games.")).size(12.5).color(theme::WEAK));
                 ui.add_space(10.0);
-                // Own games first: their workshops are the ones needed most.
-                self.hub_shortcuts(ui, net, crate::community::WORKSHOP);
-                ui.add_space(14.0);
-                let u = &mut self.shops_ui;
-                theme::caps_title(ui, tr!("Все мастерские", "Browse all workshops"), None);
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    let before = u.sort;
-                    for (s, name) in [
-                        ("MostRecent", tr!("Обновленные", "Most recent")),
-                        ("Alphabetical", tr!("По алфавиту", "Alphabetical")),
-                        ("MyRecentPlaytime", tr!("Недавно запущенные", "Recently played")),
-                        ("Owned", tr!("Ваши игры", "Your games")),
-                        ("RecentlyVisited", tr!("Недавно просмотренные", "Recently visited")),
-                    ] {
-                        theme::tab_value(ui, &mut u.sort, s, name);
-                    }
-                    if before != u.sort {
-                        u.page = 1;
-                    }
+                pagekit::slate(ui, |ui| {
+                    self.hub_shortcuts(ui, net, crate::community::WORKSHOP);
+                    self.shops(ui, net, &mut open);
                 });
-                ui.add_space(6.0);
+                ui.add_space(16.0);
+            });
+        });
+        if let Some((id, name)) = open {
+            self.open_workshop(id, name, false);
+        }
+    }
+
+    /// The block "Browse All Workshops": tiles, the orders on the right.
+    fn shops(&mut self, ui: &mut egui::Ui, net: &net::NetState, open: &mut Option<(u32, String)>) {
+        let u = &mut self.shops_ui;
+        ui.label(egui::RichText::new(tr!("Все мастерские", "Browse All Workshops")).size(17.0).color(egui::Color32::WHITE));
+        ui.add_space(6.0);
+        let orders = [
+            ("MostRecent", tr!("Недавние", "Most Recent")),
+            ("Alphabetical", tr!("По алфавиту", "Alphabetical")),
+            ("MyRecentPlaytime", tr!("Недавно запущенные", "Recently Played")),
+            ("Owned", tr!("Ваши игры", "Your Games")),
+            ("RecentlyVisited", tr!("Недавно просмотренные", "Recently Visited")),
+        ];
+        let before = u.sort;
+        let side = if ui.available_width() > 620.0 { 180.0 } else { 0.0 };
+        let main = ui.available_width() - side - if side > 0.0 { 12.0 } else { 0.0 };
+        if side == 0.0 {
+            ui.horizontal_wrapped(|ui| {
+                for (s, name) in orders {
+                    theme::tab_value(ui, &mut u.sort, s, name);
+                }
+            });
+        }
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.vertical(|ui| {
+                ui.set_width(main);
+                ui.spacing_mut().item_spacing.x = 8.0;
                 let key = (u.sort.to_string(), u.page);
-                let mut d = net.ws.lock().unwrap();
+                let mut d = net.ws.locked();
                 match d.shops.get(&key) {
                     None => {
                         if net.account.is_some() {
@@ -813,6 +1059,7 @@ impl crate::LauncherApp {
                     }
                     Some(None) => {
                         crate::spin::spinner(ui);
+                        ui.add_space(200.0);
                     }
                     Some(Some(Err(e))) => {
                         ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
@@ -822,39 +1069,42 @@ impl crate::LauncherApp {
                             theme::empty(ui, theme::icon_box, tr!("Здесь пусто", "Nothing here"), tr!("Попробуйте другой порядок.", "Try another order."));
                         }
                         let gap = 10.0;
-                        let cols = ((ui.available_width() + gap) / (220.0 + gap)).floor().clamp(1.0, 4.0) as usize;
+                        let cols = if ui.available_width() > 560.0 { 4 } else { 2 };
                         let w = (ui.available_width() + gap) / cols as f32 - gap;
                         for l in list.chunks(cols) {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = gap;
                                 for s in l {
-                                    let ph = w * 69.0 / 184.0;
-                                    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, ph + 28.0), egui::Sense::click());
-                                    ui.painter().rect_filled(r, 2.0, if resp.hovered() { theme::BUTTON() } else { theme::CARD() });
-                                    theme::game_pic(ui, egui::Rect::from_min_size(r.min, egui::vec2(w, ph)), &s.picture, &s.name);
-                                    let y = r.bottom() - 14.0;
-                                    ui.painter().text(egui::pos2(r.left() + 9.0, y), egui::Align2::LEFT_CENTER, trf!("Работ: {}", "{} items", crate::store::group_digits(s.items)), egui::FontId::proportional(12.0), theme::TEXT2);
-                                    if s.new {
-                                        ui.painter().text(egui::pos2(r.right() - 9.0, y), egui::Align2::RIGHT_CENTER, tr!("новая", "new"), egui::FontId::proportional(12.0), theme::ACCENT());
-                                    }
-                                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&s.name).clicked() {
-                                        open = Some((s.app, s.name.clone()));
+                                    if shop_tile(ui, s, w) {
+                                        *open = Some((s.app, s.name.clone()));
                                     }
                                 }
                             });
                             ui.add_space(4.0);
                         }
-                        let pages = total.div_ceil(workshop::SHOPS_PAGE);
-                        if let Some(n) = theme::pager(ui, egui::Align::Center, u.page - 1, pages) {
+                        let first = (u.page - 1) * workshop::SHOPS_PAGE;
+                        ui.label(egui::RichText::new(trf!("{}-{} из {}", "Showing {}-{} of {}", first + 1, first + list.len() as u32, crate::store::group_digits((*total).into()))).size(11.5).color(theme::TEXT2));
+                        if let Some(n) = theme::pager(ui, egui::Align::Center, u.page - 1, total.div_ceil(workshop::SHOPS_PAGE)) {
                             u.page = n + 1;
                         }
                     }
                 }
-                ui.add_space(16.0);
             });
+            if side > 0.0 {
+                ui.vertical(|ui| {
+                    ui.set_width(side);
+                    pagekit::side_title(ui, tr!("Порядок", "Sort workshops"));
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (s, name) in orders {
+                        if pagekit::side_row(ui, u.sort == s, name, "").clicked() {
+                            u.sort = s;
+                        }
+                    }
+                });
+            }
         });
-        if let Some((id, name)) = open {
-            self.open_workshop(id, name, false);
+        if before != u.sort {
+            u.page = 1;
         }
     }
 

@@ -2,6 +2,7 @@
 //! Discussions - Steam community pages (as a browser sees them), replies - via the same
 //! comment mechanism as on the site. Guides are in guides.rs.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::net::{Cmd, NetState};
 use crate::comments::{parse_comments, Comment};
 use crate::{theme, webapi, LauncherApp};
@@ -39,6 +40,7 @@ pub struct TopicView {
     pub can_reply: bool,
     /// Steam reports new replies of this topic.
     pub subscribed: bool,
+    pub avatar: String,
     /// SteamID64 of the author (0 - not in the markup).
     pub author_id: u64,
     pub total: u32,
@@ -116,6 +118,7 @@ pub fn parse_topic(html: &str, url: &str) -> TopicView {
         }
     }
     v.author_id = between(op, "data-miniprofile=\"", "\"").and_then(|a| a.parse::<u64>().ok()).map_or(0, |a| a + crate::social::STEAMID64_BASE);
+    v.avatar = op.split_once("forum_op_avatar").and_then(|x| between(x.1, "<img src=\"", "\"")).unwrap_or("").to_string();
     v.can_reply = html.contains("\"can_reply\":1") && !v.owner.is_empty();
     // The first page of replies is already on the topic page.
     if let Some(area) = html.split("commentthread_area").nth(1) {
@@ -220,8 +223,7 @@ pub fn talk(ui: &mut egui::Ui, t: &TopicView, title: &str, msg: Option<&str>, dr
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         for (i, c) in t.replies.iter().enumerate() {
-            egui::Frame::none().fill(egui::Color32::from_black_alpha(45)).rounding(2.0).inner_margin(egui::Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
+            crate::pagekit::slate(ui, |ui| {
                 crate::comments::row_with(ui, c, true, |ui, hovered| {
                     if !t.author.is_empty() && c.author == t.author {
                         theme::plate(ui, tr!("автор", "author"));
@@ -298,6 +300,8 @@ pub struct CommunityUi {
     pub tab: u8,
     /// Order of the feed.
     pub order: &'static str,
+    /// Language of the reviews in the hub.
+    pub lang: &'static str,
     /// The forum on the "Discussions" tab and the game it belongs to.
     pub forum: Option<(u32, crate::forum::ForumUi)>,
     pub asked: Option<(u32, u8, u32)>,
@@ -305,41 +309,45 @@ pub struct CommunityUi {
     pub guides: crate::guides::GuidesUi,
 }
 
-/// Topic rows as on the Steam forum: the title (pinned ones with a mark), the author, the replies and
-/// the last post on the right. Returns the clicked topic.
+/// Topic rows as on the Steam forum: the title (pinned ones with a green mark), the author under it, the
+/// last post and the number of replies on the right. Returns the clicked topic.
 pub fn topics_list(ui: &mut egui::Ui, list: &[Topic]) -> Option<String> {
     let mut open = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for t in list {
-            let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
             if !ui.is_rect_visible(r) {
                 continue;
             }
             // A single post found by a search or in the history of a person: its text instead of the author.
             let post = t.author.is_empty() && !t.hint.is_empty();
-            let fill = if resp.hovered() { theme::BUTTON() } else if t.sticky { egui::Color32::from_rgb(39, 50, 64) } else { theme::CARD() };
-            ui.painter().rect_filled(r, 2.0, fill);
-            let right = egui::Rect::from_min_max(egui::pos2(r.right() - 130.0, r.top()), r.max - egui::vec2(10.0, 0.0));
+            let k = if resp.hovered() { -0.6 } else { 0.0 };
+            theme::vgradient_rect(ui.painter(), r, crate::pagekit::slate_color(k), crate::pagekit::slate_color(1.0 + k));
             let p = ui.painter();
             let small = egui::FontId::proportional(11.5);
-            p.text(egui::pos2(right.right(), r.center().y - 8.0), egui::Align2::RIGHT_CENTER, if post { String::new() } else { trf!("ответов: {}", "{} replies", t.replies) }, small.clone(), theme::TEXT2);
-            if t.last > 0 {
-                p.text(egui::pos2(right.right(), r.center().y + if post { -8.0 } else { 8.0 }), egui::Align2::RIGHT_CENTER, crate::comments::date(t.last), small.clone(), theme::DIM);
+            theme::icon_chat(p, egui::Rect::from_center_size(egui::pos2(r.left() + 17.0, r.center().y), egui::vec2(14.0, 14.0)), if t.sticky { theme::PLAY_TEXT } else { theme::LINK });
+            let mut right = r.right() - 12.0;
+            if !post {
+                let n = p.text(egui::pos2(right, r.center().y), egui::Align2::RIGHT_CENTER, crate::store::group_digits(t.replies as u64), egui::FontId::proportional(12.5), egui::Color32::WHITE);
+                theme::icon_chat(p, egui::Rect::from_center_size(egui::pos2(r.right() - 56.0, r.center().y), egui::vec2(12.0, 12.0)), theme::TEXT2);
+                right = n.left().min(r.right() - 66.0) - 8.0;
             }
-            let left = egui::Rect::from_min_max(r.min + egui::vec2(10.0, 0.0), egui::pos2(right.left() - 8.0, r.bottom()));
-            let p = ui.painter_at(left);
-            let mut x = left.left();
-            for (on, name, c) in [(t.sticky, tr!("Закреплено", "Pinned"), theme::WARN), (t.locked, tr!("Закрыта", "Locked"), theme::DIM)] {
+            if t.last > 0 {
+                right = p.text(egui::pos2(right, r.center().y), egui::Align2::RIGHT_CENTER, crate::comments::date(t.last), small.clone(), theme::TEXT2).left();
+            }
+            let mut x = r.left() + 34.0;
+            let end = right - 10.0;
+            for (on, name, c) in [(t.sticky, tr!("ЗАКРЕПЛЕНО:", "PINNED:"), theme::PLAY_TEXT), (t.locked, tr!("ЗАКРЫТА:", "LOCKED:"), theme::WEAK)] {
                 if on {
-                    x = p.text(egui::pos2(x, r.center().y - 8.0), egui::Align2::LEFT_CENTER, name, small.clone(), c).right() + 7.0;
+                    x = p.text(egui::pos2(x, r.top() + 13.0), egui::Align2::LEFT_CENTER, name, theme::semibold(11.5), c).right() + 6.0;
                 }
             }
-            let mut job = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, &t.title), egui::FontId::proportional(13.5), theme::LIGHT_BLUE);
-            job.wrap = egui::text::TextWrapping::truncate_at_width((left.right() - x).max(20.0));
-            let g = p.layout_job(job);
-            p.galley(egui::pos2(x, r.center().y - 8.0 - g.size().y / 2.0), g, theme::LIGHT_BLUE);
-            p.text(egui::pos2(left.left(), r.center().y + 8.0), egui::Align2::LEFT_CENTER, crate::richtext::fix(ui, &if post { crate::util::excerpt(&t.hint, 200) } else if t.forum.is_empty() { t.author.clone() } else { format!("{} · {}", t.author, t.forum) }), small, theme::DIM);
+            let g = theme::fit_line(ui, &t.title, theme::semibold(13.5), egui::Color32::WHITE, (end - x).max(20.0));
+            ui.painter().galley(egui::pos2(x, r.top() + 13.0 - g.size().y / 2.0), g, egui::Color32::WHITE);
+            let sub = if post { crate::util::excerpt(&t.hint, 200) } else if t.forum.is_empty() { t.author.clone() } else { format!("{} · {}", t.author, t.forum) };
+            let g = theme::fit_line(ui, &sub, small, theme::TEXT2, end - r.left() - 34.0);
+            ui.painter().galley(egui::pos2(r.left() + 34.0, r.top() + 30.0 - g.size().y / 2.0), g, theme::TEXT2);
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             let resp = if t.hint.is_empty() { resp } else { resp.on_hover_text(crate::util::excerpt(&t.hint, 300)) };
             if resp.clicked() {
@@ -354,7 +362,7 @@ impl LauncherApp {
     pub(crate) fn open_community(&mut self, appid: u32, name: String) {
         self.close_extras(crate::View::Community);
         self.community_ui = CommunityUi { appid: Some((appid, name)), tab: FEED + 1, order: "trend", ..Default::default() };
-        let mut s = self.net.lock().unwrap();
+        let mut s = self.net.locked();
         s.comm_topic = None;
         s.comm_guide = None;
         s.comm_msg = None;
@@ -364,12 +372,10 @@ impl LauncherApp {
 
     pub(crate) fn community_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let Some((appid, name)) = self.community_ui.appid.clone() else { return };
-        let st = &mut self.community_ui;
-        let mut back = false;
-        // The head as on a Steam hub: the picture, the name, links to the other pages of the game.
-        let (mut to_store, mut to_workshop, mut follow) = (false, false, None);
+        // Asked for by the strip over the feed.
+        let (mut follow, mut go) = (None, None);
         let (players, following) = {
-            let s = net.store.lock().unwrap();
+            let s = net.store.locked();
             if net.account.is_some() {
                 if s.first_ask(format!("online {appid}")) {
                     let _ = self.tx.send(Cmd::Store(crate::store::StoreCmd::Online(appid)));
@@ -380,62 +386,63 @@ impl LauncherApp {
             }
             (s.extras.get(&appid).and_then(|e| e.players), s.followed_apps.as_ref().map(|l| l.contains(&appid)))
         };
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(112.0, 42.0), egui::Sense::hover());
-            theme::game_pic(ui, r, &format!("https://cdn.akamai.steamstatic.com/steam/apps/{appid}/capsule_184x69.jpg"), &name);
-            ui.add_space(4.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                to_store = ui.button(tr!("Страница в магазине", "Store page")).clicked();
-                if let Some(on) = following {
-                    let label = if on { tr!("В подписках", "Following") } else { tr!("Подписаться", "Follow") };
-                    if ui.selectable_label(on, label).on_hover_text(tr!("Новости игры будут в вашей ленте", "The news of the game will be in your activity feed")).clicked() {
-                        follow = Some(!on);
+        let st = &mut self.community_ui;
+        let most = match st.tab {
+            t if t >= FEED => 1240.0,
+            _ => 1160.0,
+        };
+        theme::centered(ui, most, |ui| {
+            go = crate::pagekit::hub_head(ui, &name, st.tab);
+            if st.tab < FEED {
+                return;
+            }
+            egui::Frame::none().fill(egui::Color32::from_black_alpha(70)).inner_margin(egui::Margin::symmetric(12.0, 6.0)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.set_min_height(26.0);
+                    // Friends who are in this game now.
+                    let here: Vec<(u64, String, String)> = net.roster.reading().iter().filter(|(_, f)| f.game_app_id == Some(appid)).map(|(id, f)| (*id, f.persona_name.clone().unwrap_or_default(), f.avatar_hash.as_ref().map_or(String::new(), |h| format!("https://avatars.fastly.steamstatic.com/{h}.jpg")))).collect();
+                    if !here.is_empty() {
+                        ui.label(egui::RichText::new(tr!("Сейчас играют друзья:", "Friends playing now:")).size(12.5).color(theme::TEXT2));
+                        for (id, name, avatar) in here.iter().take(8) {
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                            crate::looks::person(ui, r, *id, avatar);
+                            if resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                crate::storewin::ask(crate::storewin::UiReq::Person(*id));
+                            }
+                        }
                     }
-                }
-                ui.add_space(8.0);
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &name)).size(20.0).color(egui::Color32::WHITE)).truncate());
-                    if let Some(n) = players.filter(|n| *n > 0) {
-                        ui.label(egui::RichText::new(trf!("Сейчас играют: {}", "{} in game", crate::store::group_digits(n as u64))).size(12.0).color(theme::WEAK));
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        crate::hub::order_box(ui, &mut st.order);
+                        if st.tab == FEED + 10 {
+                            crate::hub::lang_box(ui, &mut st.lang);
+                        }
+                        if let Some(on) = following {
+                            let label = if on { tr!("Вы подписаны", "Following") } else { tr!("Подписаться", "Follow") };
+                            if theme::text_link(ui, label).on_hover_text(tr!("Новости игры будут в вашей ленте", "The news of the game will be in your activity feed")).clicked() {
+                                follow = Some(!on);
+                            }
+                        }
+                        if let Some(n) = players.filter(|n| *n > 0) {
+                            ui.label(egui::RichText::new(trf!("В игре: {}", "{} In-Game", crate::store::group_digits(n as u64))).size(12.5).color(theme::PLAY_TEXT));
+                        }
+                    });
                 });
             });
+            ui.add_space(10.0);
         });
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            let feed = crate::hub::game_sections();
-            theme::tab_value(ui, &mut st.tab, FEED + feed[0].0, feed[0].1);
-            if theme::tab(ui, st.tab == 0, tr!("Обсуждения", "Discussions")).clicked() {
-                st.tab = 0;
-                back = true;
-            }
-            for (n, label) in &feed[1..] {
-                theme::tab_value(ui, &mut st.tab, FEED + n, *label);
-            }
-            to_workshop = theme::tab(ui, false, tr!("Мастерская", "Workshop")).clicked();
-            theme::tab_value(ui, &mut st.tab, NEWS, tr!("Новости", "News"));
-            theme::tab_value(ui, &mut st.tab, 1, tr!("Руководства", "Guides"));
-            if st.tab >= FEED {
-                ui.add_space(8.0);
-                crate::hub::order_box(ui, &mut st.order);
-            }
-        });
-        ui.add_space(6.0);
         if let Some(on) = follow {
             let _ = self.tx.send(Cmd::Store(crate::store::StoreCmd::Follow(appid, on)));
         }
-        if to_store {
-            self.open_store(Some(appid), false);
+        if let Some(g) = go {
+            self.hub_go(appid, name, g);
             return;
         }
-        if to_workshop {
-            self.open_workshop(appid, name, false);
-            return;
-        }
+        let st = &mut self.community_ui;
         if st.tab >= FEED {
-            let key = crate::hub::Key { app: appid, sub: st.tab - FEED, order: st.order };
-            egui::ScrollArea::vertical().id_salt(("hub", appid, st.tab)).auto_shrink([false, false]).show(ui, |ui| self.hub_feed(ui, net, key));
+            let key = crate::hub::Key { app: appid, sub: st.tab - FEED, order: st.order, lang: if st.tab - FEED == 10 { st.lang } else { "" } };
+            egui::ScrollArea::vertical().id_salt(("hub", appid, st.tab)).auto_shrink([false, false]).show(ui, |ui| theme::centered(ui, most, |ui| self.hub_feed(ui, net, key)));
             return;
         }
         if st.tab == NEWS {
@@ -449,7 +456,7 @@ impl LauncherApp {
             };
             let mut open = None;
             egui::ScrollArea::vertical().id_salt(("hub_news", appid)).auto_shrink([false, false]).show(ui, |ui| {
-                theme::centered(ui, 1000.0, |ui| {
+                theme::centered(ui, 1160.0, |ui| {
                     ui.spacing_mut().item_spacing.y = 10.0;
                     if list.is_empty() {
                         theme::empty(ui, theme::icon_news, tr!("Новостей нет", "No news"), tr!("Разработчик ничего не публиковал.", "The developer has posted nothing."));
@@ -472,15 +479,12 @@ impl LauncherApp {
             st.guides.show(ui, appid, net, &mut cmds);
             for c in cmds {
                 if matches!(c, Cmd::CommGuideClose) {
-                    self.net.lock().unwrap().comm_guide = None;
+                    self.net.locked().comm_guide = None;
                 } else {
                     let _ = self.tx.send(c);
                 }
             }
             return;
-        }
-        if back && net.comm_topic.is_some() {
-            self.net.lock().unwrap().comm_topic = None;
         }
         let mut f = match self.community_ui.forum.take() {
             Some((a, f)) if a == appid => f,
@@ -492,53 +496,142 @@ impl LauncherApp {
         }
     }
 
-    /// The open topic: the first post, a page of the replies, the field for a reply.
-    pub(crate) fn topic_page(&mut self, ui: &mut egui::Ui, net: &NetState, draft: &mut String) {
+    /// A tab of the hub was pressed on any community page of the game.
+    pub(crate) fn hub_go(&mut self, appid: u32, name: String, go: crate::pagekit::HubGo) {
+        use crate::pagekit::HubGo;
+        match go {
+            HubGo::Store => self.open_store(Some(appid), false),
+            HubGo::Tab(WORKSHOP) => self.open_workshop(appid, name, false),
+            HubGo::Tab(t) => {
+                if self.view != crate::View::Community || self.community_ui.appid.as_ref().is_none_or(|a| a.0 != appid) {
+                    self.open_community(appid, name);
+                } else {
+                    // The tab of an open topic or guide leads back to its list.
+                    let mut s = self.net.locked();
+                    s.comm_topic = None;
+                    s.comm_guide = None;
+                }
+                self.community_ui.tab = t;
+            }
+        }
+    }
+
+    /// The open topic: the first post, a page of the replies, the field for a reply; dates, the
+    /// subscription and other topics on the right.
+    pub(crate) fn topic_page(&mut self, ui: &mut egui::Ui, net: &NetState, forum: &str, f: &crate::forum::ForumUi, draft: &mut String) {
         let Some(t) = &net.comm_topic else { return };
-        ui.horizontal(|ui| {
-            if theme::text_link(ui, tr!("< К списку тем", "< Back to topics")).clicked() {
-                self.net.lock().unwrap().comm_topic = None;
-            }
-            if let Ok(t) = t {
-                ui.add_space(10.0);
-                if theme::text_link(ui, tr!("На сайте", "On the website")).clicked() {
-                    crate::util::open_url(ui.ctx(), &t.url);
-                }
-                if !t.owner.is_empty() && net.account.is_some() && crate::exp::on() {
-                    ui.add_space(10.0);
-                    let name = if t.subscribed { tr!("Не следить за темой", "Unsubscribe from the topic") } else { tr!("Следить за темой", "Subscribe to the topic") };
-                    if theme::text_link(ui, name).on_hover_text(tr!("Steam сообщит о новых ответах", "Steam reports new replies")).clicked() {
-                        let _ = self.tx.send(Cmd::CommSubscribe(Box::new(t.clone()), !t.subscribed));
-                    }
-                }
-            }
-        });
+        let (mut back, mut other) = (false, None);
         let t = match t {
             Err(e) => {
-                ui.label(trf!("Тема не загрузилась: {e}", "The topic did not load: {e}"));
+                back = crate::pagekit::crumbs(ui, &[forum, tr!("Тема", "Topic Details")]).is_some();
+                theme::empty(ui, theme::icon_chat, tr!("Тема не загрузилась", "The topic did not load"), e);
+                if back {
+                    self.net.locked().comm_topic = None;
+                }
                 return;
             }
             Ok(t) => t,
         };
-        ui.add_space(6.0);
-        // The first post in a card, the replies under it, as on the Steam forum.
-        theme::block(ui, |ui| {
-            ui.set_width(ui.available_width());
-            crate::comments::author_name(ui, &t.author, t.author_id, "", true);
-            if t.time > 0 {
-                ui.label(egui::RichText::new(crate::comments::date(t.time)).size(11.0).color(theme::WEAK));
+        back |= crate::pagekit::crumbs(ui, &[forum, tr!("Тема", "Topic Details")]).is_some();
+        let all = ui.available_width();
+        let side = if all > 720.0 { 250.0 } else { 0.0 };
+        let mut right = |ui: &mut egui::Ui, this: &Self| {
+            crate::pagekit::dark(ui, |ui| {
+                for (k, v) in [(tr!("Дата создания", "Date Posted"), crate::comments::date(t.time)), (tr!("Сообщений", "Posts"), crate::store::group_digits(t.total as u64 + 1))] {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(format!("{k}:")).size(12.5).color(theme::WEAK));
+                        ui.label(egui::RichText::new(v).size(12.5).color(theme::TEXT));
+                    });
+                }
+                if !t.owner.is_empty() && net.account.is_some() {
+                    ui.add_space(6.0);
+                    let name = if t.subscribed { tr!("Не следить за темой", "Unsubscribe") } else { tr!("Следить за темой", "Subscribe to discussion") };
+                    if crate::exp::button(ui, name).on_hover_text(tr!("Steam сообщит о новых ответах", "Steam reports new replies")).clicked() {
+                        let _ = this.tx.send(Cmd::CommSubscribe(Box::new(t.clone()), !t.subscribed));
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            crate::pagekit::dark(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                if theme::text_link(ui, tr!("Правила обсуждений", "Discussions Rules and Guidelines")).clicked() {
+                    crate::storewin::ask(crate::storewin::UiReq::Link("https://help.steampowered.com/faqs/view/6862-8119-C23E-EA7B".into()));
+                }
+                if theme::text_link(ui, tr!("Открыть на сайте", "Open on the website")).clicked() {
+                    crate::util::open_url(ui.ctx(), &t.url);
+                }
+            });
+            // The list this topic was opened from.
+            let more: Vec<&Topic> = match &net.forum {
+                Some((k, Ok(l))) if *k == f.key => l.list.iter().filter(|o| o.url != t.url && !o.sticky && !o.title.is_empty()).take(6).collect(),
+                _ => Vec::new(),
+            };
+            if !more.is_empty() {
+                ui.add_space(8.0);
+                crate::pagekit::side_title(ui, tr!("Другие обсуждения", "More discussions"));
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for o in more {
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::click());
+                    ui.painter().rect_filled(r, 0.0, crate::pagekit::slate_color(if resp.hovered() { 0.0 } else { 1.0 }));
+                    let n = ui.painter().text(egui::pos2(r.right() - 8.0, r.center().y), egui::Align2::RIGHT_CENTER, o.replies, egui::FontId::proportional(11.5), theme::TEXT2);
+                    let g = theme::fit_line(ui, &o.title, egui::FontId::proportional(12.5), egui::Color32::WHITE, n.left() - r.left() - 14.0);
+                    ui.painter().galley(egui::pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0), g, egui::Color32::WHITE);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        other = Some(o.url.clone());
+                    }
+                }
             }
-            ui.add_space(4.0);
-            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &t.title)).font(theme::semibold(18.0)).color(egui::Color32::WHITE)).wrap());
-            ui.add_space(4.0);
-            crate::richtext::show(ui, &t.items);
-        });
-        ui.add_space(12.0);
-        match talk(ui, t, tr!("Ответы", "Replies"), net.comm_msg.as_deref(), draft) {
-            Some(TalkAct::Page(page)) => drop(self.tx.send(Cmd::CommTopic { url: t.url.clone(), page })),
-            Some(TalkAct::Reply(text)) => drop(self.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), text, delete: false, news: false })),
-            Some(TalkAct::Delete(gid)) => drop(self.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), text: gid, delete: true, news: false })),
-            None => {}
+        };
+        let main = |ui: &mut egui::Ui, draft: &mut String, this: &Self| {
+            crate::pagekit::slate(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                    crate::looks::person(ui, r, t.author_id, &t.avatar);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        crate::comments::author_name(ui, &t.author, t.author_id, "", true);
+                        if t.time > 0 {
+                            ui.label(egui::RichText::new(crate::comments::date(t.time)).size(11.5).color(theme::TEXT2));
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &t.title)).font(theme::semibold(21.0)).color(egui::Color32::WHITE)).wrap());
+                ui.add_space(8.0);
+                crate::richtext::show(ui, &t.items);
+            });
+            ui.add_space(10.0);
+            match talk(ui, t, tr!("Ответы", "Replies"), net.comm_msg.as_deref(), draft) {
+                Some(TalkAct::Page(page)) => drop(this.tx.send(Cmd::CommTopic { url: t.url.clone(), page })),
+                Some(TalkAct::Reply(text)) => drop(this.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), text, delete: false, news: false })),
+                Some(TalkAct::Delete(gid)) => drop(this.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), text: gid, delete: true, news: false })),
+                None => {}
+            }
+        };
+        if side > 0.0 {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.vertical(|ui| {
+                    ui.set_width(all - side - 14.0);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    main(ui, draft, self);
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(side);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    right(ui, self);
+                });
+            });
+        } else {
+            main(ui, draft, self);
+            ui.add_space(10.0);
+            right(ui, self);
+        }
+        ui.add_space(20.0);
+        if back {
+            self.net.locked().comm_topic = None;
+        } else if let Some(url) = other {
+            let _ = self.tx.send(Cmd::CommTopic { url, page: 0 });
         }
     }
 }

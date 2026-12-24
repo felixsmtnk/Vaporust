@@ -3,6 +3,7 @@
 //! Turned on by `--demo` on the command line or `VAPORUST_DEMO=1`; nothing is saved differently,
 //! the real account is only shown differently.
 
+use crate::util::Shared as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -35,7 +36,7 @@ pub fn clean(s: &mut crate::net::NetState) {
     }
     use std::sync::Arc;
     {
-        let mut r = s.roster.write().unwrap();
+        let mut r = s.roster.writing();
         for f in r.values_mut() {
             f.persona_name = Some(name_for(f.steam_id));
             f.nickname = None;

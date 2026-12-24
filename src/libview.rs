@@ -1,6 +1,7 @@
 //! Library drawing: compact list (as before) or a grid of covers.
 //! Action buttons are shared by both views (`main_button`), so the code is not duplicated.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::covers::{self, Cover, Covers};
 use crate::theme::QuietImage;
 use crate::settings::Sort;
@@ -59,6 +60,8 @@ pub enum Action {
     Pause(u32),
     /// Ask whether to install the game (double click on a non-installed one).
     AskInstall(u32, String),
+    /// Only this collection in the list (its title).
+    OnlyGroup(String),
     /// Uninstall the game from disk (with confirmation).
     Uninstall(u32, String),
     /// A change of the library home shelves.
@@ -607,6 +610,18 @@ fn collections_menu(resp: &egui::Response, r: &Row, c: &Ctx, out: &mut Option<Ac
             if theme::menu_play(ui, true, tr!("Остановить", "Stop"), theme::icon_stop, true) {
                 *pick.borrow_mut() = Some(Action::Stop(r.appid));
             }
+        } else if c.installing_now(r.appid) {
+            if theme::menu_play(ui, true, tr!("Пауза", "Pause"), theme::icon_pause, true) {
+                *pick.borrow_mut() = Some(Action::Pause(r.appid));
+            }
+        } else if r.ready && c.needs_update(r) {
+            // As in Steam: a game with an update waiting offers the update first.
+            if theme::menu_play(ui, !c.launching, tr!("Обновить", "Update"), theme::icon_download, true) {
+                *pick.borrow_mut() = Some(Action::Update(r.appid));
+            }
+            if theme::menu_item_on(ui, c.can_play(r), tr!("Играть", "Play")) {
+                *pick.borrow_mut() = Some(Action::Play(r.appid));
+            }
         } else if r.ready || custom {
             if theme::menu_play(ui, c.can_play(r), tr!("Играть", "Play"), theme::icon_play, false) {
                 *pick.borrow_mut() = Some(Action::Play(r.appid));
@@ -692,6 +707,9 @@ fn menu_items(ui: &mut egui::Ui, r: &Row, c: &Ctx, pick: &std::cell::RefCell<Opt
                 let text = if hidden { tr!("Больше не скрывать", "Remove from hidden") } else { tr!("Скрыть эту игру", "Hide this game") };
                 item(ui, true, text, Action::Collection { id: "hidden".into(), appid: r.appid, add: !hidden });
             }
+            if theme::menu_item(ui, tr!("Копировать название", "Copy game title")) {
+                ui.ctx().copy_text(r.name.clone());
+            }
             if r.installed || custom {
                 theme::menu_sep(ui);
                 let (text, enabled) = if custom {
@@ -712,9 +730,6 @@ fn menu_items(ui: &mut egui::Ui, r: &Row, c: &Ctx, pick: &std::cell::RefCell<Opt
                 item(ui, c.logged_in, tr!("Достижения", "Achievements"), Action::Achievements(r.appid, r.name.clone()));
                 item(ui, true, tr!("Скриншоты", "Screenshots"), Action::Shots(r.appid));
             });
-        }
-        if theme::menu_item(ui, tr!("Копировать название", "Copy game title")) {
-            ui.ctx().copy_text(r.name.clone());
         }
         if r.installed || custom {
             theme::menu_sep(ui);
@@ -760,6 +775,27 @@ pub fn sidebar(ui: &mut egui::Ui, rows: &[Row], groups: &[(usize, String)], c: &
                     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 16.0);
                     let galley = ui.painter().layout_job(job);
                     ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0), galley, color);
+                    // Right click, as in Steam: only this collection, fold it or all of them.
+                    resp.context_menu(|ui| {
+                        theme::menu_style(ui);
+                        if groups.len() > 1 && c.collections.iter().any(|k| k.name == *title) {
+                            if theme::menu_item(ui, trf!("Показать только «{title}»", "View only \"{title}\"")) {
+                                out = Some(Action::OnlyGroup(title.clone()));
+                            }
+                            theme::menu_sep(ui);
+                        }
+                        if theme::menu_item(ui, if shut { tr!("Развернуть", "Expand") } else { tr!("Свернуть", "Collapse") }) && !closed.remove(title) {
+                            closed.insert(title.clone());
+                        }
+                        if groups.len() > 1 {
+                            if theme::menu_item(ui, tr!("Развернуть все", "Expand all")) {
+                                closed.clear();
+                            }
+                            if theme::menu_item(ui, tr!("Свернуть все", "Collapse all")) {
+                                closed.extend(groups.iter().map(|g| g.1.clone()));
+                            }
+                        }
+                    });
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !closed.remove(title) {
                         closed.insert(title.clone());
                     }
@@ -842,12 +878,8 @@ pub(crate) fn big_main_button(ui: &mut egui::Ui, r: &Row, c: &Ctx, out: &mut Opt
         theme::action_button(ui, tr!("Запуск...", "Starting..."), theme::PLAY, theme::PLAY_DARK, Some(theme::icon_play), false);
     } else if r.ready {
         let ok = c.can_play(r);
-        let b = theme::action_button(ui, tr!("Играть", "Play"), theme::PLAY, theme::PLAY_DARK, Some(theme::icon_play), ok)
-            .on_disabled_hover_text(tr!("Недоступно, пока идет запуск или установка", "Unavailable while a launch or installation is in progress"));
-        if b.clicked() {
-            *out = Some(Action::Play(r.appid));
-        }
-        if c.needs_update(r) {
+        let update = c.needs_update(r);
+        if update {
             let u = theme::action_button(ui, tr!("Обновить", "Update"), blue.0, blue.1, Some(theme::icon_download), ok).on_hover_text(if c.update_via_steam {
                 tr!("Есть обновление. Steam откроется незаметно, скачает его и закроется.", "An update is available. Steam opens unnoticed, downloads it and closes.")
             } else {
@@ -855,6 +887,15 @@ pub(crate) fn big_main_button(ui: &mut egui::Ui, r: &Row, c: &Ctx, out: &mut Opt
             });
             if u.clicked() {
                 *out = Some(Action::Update(r.appid));
+            }
+            if ok && theme::icon_button(ui, theme::icon_play, false).on_hover_text(tr!("Играть, не дожидаясь обновления", "Play without waiting for the update")).clicked() {
+                *out = Some(Action::Play(r.appid));
+            }
+        } else {
+            let b = theme::action_button(ui, tr!("Играть", "Play"), theme::PLAY, theme::PLAY_DARK, Some(theme::icon_play), ok)
+                .on_disabled_hover_text(tr!("Недоступно, пока идет запуск или установка", "Unavailable while a launch or installation is in progress"));
+            if b.clicked() {
+                *out = Some(Action::Play(r.appid));
             }
         }
     } else if c.installing_now(r.appid) {
@@ -962,6 +1003,8 @@ pub struct PageData<'a> {
     pub info: Option<&'a steam::steam_client::StoreAppInfo>,
     /// From the public store API: genres, trailer, support page.
     pub genres: &'a [String],
+    /// "Single-player", "Steam Cloud"... with their Steam numbers.
+    pub features: &'a [(u32, String)],
     pub trailer: Option<&'a str>,
     pub support: Option<&'a str>,
     /// Own note for the game.
@@ -990,10 +1033,13 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
         ui.spacing_mut().item_spacing.y = 0.0;
         // ----- Background with the logo -----
         let w = ui.available_width();
-        let h = if covers_on { (w / 3.2).clamp(150.0, 300.0) } else { 70.0 };
+        let hero = covers_on.then(|| covers.hero(r.appid));
+        let plain = !steam_game && !matches!(hero, Some(Cover::Ready(_)));
+        let h = if plain { 130.0 } else if covers_on { (w / 3.2).clamp(150.0, 300.0) } else { 70.0 };
         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
         let painter = ui.painter_at(rect);
-        match covers_on.then(|| covers.hero(r.appid)) {
+        match hero {
+            _ if plain => {}
             Some(Cover::Ready(tex)) => {
                 let s = tex.size_vec2();
                 let vis = (s.x / w * h / s.y).min(1.0);
@@ -1013,6 +1059,12 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                 let lr = egui::Rect::from_min_size(egui::pos2(rect.left() + 24.0, rect.bottom() - 18.0 - size.y), size);
                 painter.image(tex.id(), lr, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             }
+            _ if plain => {
+                let mut j = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, &r.name), theme::light(44.0), egui::Color32::WHITE);
+                j.wrap = egui::text::TextWrapping::truncate_at_width(w - 40.0);
+                let g = painter.layout_job(j);
+                painter.galley(egui::pos2(rect.left() + 16.0, rect.bottom() - 12.0 - g.size().y), g, egui::Color32::WHITE);
+            }
             _ => {
                 theme::vgradient_rect(
                     &painter,
@@ -1022,6 +1074,19 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                 );
                 painter.text(egui::pos2(rect.left() + 20.0, rect.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, &r.name, theme::semibold(26.0), egui::Color32::WHITE);
             }
+        }
+
+        // "VR required", as on the Steam page of such games.
+        let vr = d.features.iter().find_map(|f| match f.0 {
+            54 => Some(tr!("Нужен шлем VR", "VR required")),
+            53 | 31 => Some(tr!("Поддерживает VR", "VR supported")),
+            _ => None,
+        });
+        if let Some(t) = vr {
+            let g = painter.layout_no_wrap(t.into(), theme::semibold(12.0), egui::Color32::WHITE);
+            let q = egui::Rect::from_min_size(egui::pos2(rect.right() - g.size().x - 34.0, rect.bottom() - 34.0), g.size() + egui::vec2(18.0, 8.0));
+            painter.rect_filled(q, 2.0, egui::Color32::from_black_alpha(190));
+            painter.galley(q.min + egui::vec2(9.0, 4.0), g, egui::Color32::WHITE);
         }
 
         // ----- Play bar -----
@@ -1093,7 +1158,7 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
 
         bar_end = ui.min_rect().bottom() - page_top;
         if info {
-            info_panel(ui, r, c, d);
+            info_panel(ui, r, c, d, covers);
         }
 
         // ----- Band of links -----
@@ -1154,7 +1219,7 @@ pub fn page(ui: &mut egui::Ui, r: &Row, c: &Ctx, covers: &Covers, d: &PageData, 
                                 }
                             }
                             if theme::menu_item(ui, tr!("Поддержка", "Support")) {
-                                crate::util::open_url(ui.ctx(), d.support.map(str::to_string).unwrap_or_else(|| format!("https://help.steampowered.com/wizard/HelpWithGame/?appid={}", r.appid)));
+                                crate::route::open(d.support.map(str::to_string).unwrap_or_else(|| format!("https://help.steampowered.com/wizard/HelpWithGame/?appid={}", r.appid)));
                             }
                             if let Some(t) = d.trailer {
                                 if theme::menu_item(ui, tr!("Трейлер", "Trailer")) {
@@ -1292,8 +1357,8 @@ fn activity(ui: &mut egui::Ui, r: &Row, items: &[crate::newsfeed::FeedItem], d: 
         }
         match e {
             Event::News(n) => {
-                if crate::newsfeed::news_card(ui, n, false, false) == crate::newsfeed::CardClick::Read {
-                    crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::News((*n).clone()));
+                if crate::newsfeed::activity_row(ui, n) == crate::newsfeed::CardClick::Read {
+                    crate::storewin::UI_REQ.locked().push(crate::storewin::UiReq::News((*n).clone()));
                 }
             }
             Event::Unlocked(got) => {
@@ -1319,6 +1384,8 @@ fn activity(ui: &mut egui::Ui, r: &Row, items: &[crate::newsfeed::FeedItem], d: 
                 ui.data_mut(|m| m.insert_temp(key, shown + 10));
             }
         });
+    } else if !list.is_empty() {
+        ui.vertical_centered(|ui| ui.label(egui::RichText::new(tr!("Конец активности", "End of Activity")).size(12.0).color(theme::DIM)));
     }
 }
 
@@ -1415,7 +1482,7 @@ fn faces(ui: &mut egui::Ui, c: &Ctx, title: String, list: &[(u64, String)], edge
         return;
     }
     ui.label(egui::RichText::new(title).size(12.0).color(theme::TEXT2));
-    let roster = c.net.roster.read().unwrap();
+    let roster = c.net.roster.reading();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
         for (who, what) in list.iter().take(14) {
@@ -1428,7 +1495,7 @@ fn faces(ui: &mut egui::Ui, c: &Ctx, title: String, list: &[(u64, String)], edge
             ui.painter().rect_stroke(q, 1.0, egui::Stroke::new(if resp.hovered() { 2.0_f32 } else { 1.0_f32 }, edge));
             let tip = if what.is_empty() { name } else { format!("{name}: {what}") };
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
-                crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::Person(*who));
+                crate::storewin::UI_REQ.locked().push(crate::storewin::UiReq::Person(*who));
             }
         }
     });
@@ -1437,6 +1504,22 @@ fn faces(ui: &mut egui::Ui, c: &Ctx, title: String, list: &[(u64, String)], edge
 
 /// Left column of the game page: the feed, the purchase date.
 fn left_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Option<Action>) {
+    if crate::custom::is_custom(r.appid) {
+        // As in Steam: a dashed note instead of the activity.
+        let text = trf!(
+            "Подробных сведений об игре «{}» нет: это сторонняя игра или мод. Vaporust запускает ее и считает время.",
+            "Some detailed information on {} is unavailable because it is a non-Steam game or mod. Vaporust still launches it and counts the time.",
+            r.name
+        );
+        let f = egui::Frame::none().inner_margin(egui::Margin::symmetric(16.0, 14.0)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(egui::RichText::new(text).size(12.5).color(theme::WEAK)).wrap());
+        });
+        let q = f.response.rect.shrink(0.5);
+        let pts = [q.left_top(), q.right_top(), q.right_bottom(), q.left_bottom(), q.left_top()];
+        ui.painter().extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.0_f32, theme::DIM), 5.0, 4.0));
+        return;
+    }
     theme::caps_title(ui, tr!("Активность", "Activity"), None);
     if c.logged_in && !crate::custom::is_custom(r.appid) {
         status_line(ui, r, out);
@@ -1472,7 +1555,7 @@ fn left_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opti
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(crate::theme::WARN, h);
                 if ui.small_button(tr!("Оформить возврат", "Request a refund")).on_hover_text(tr!("Страница поддержки Steam для этой игры", "Steam Support page for this game")).clicked() {
-                    crate::util::open_url(ui.ctx(), format!("https://help.steampowered.com/wizard/HelpWithGame/?appid={}", r.appid));
+                    crate::route::open(format!("https://help.steampowered.com/wizard/HelpWithGame/?appid={}", r.appid));
                 }
             });
         }
@@ -1544,7 +1627,7 @@ fn community_part(ui: &mut egui::Ui, r: &Row, c: &Ctx, pad: f32, out: &mut Optio
                 }
                 return;
             }
-            crate::hub::mosaic(ui, feed);
+            crate::hub::tiles(ui, feed);
             ui.add_space(6.0);
             if ui.button(tr!("Открыть центр сообщества", "View Community Hub")).clicked() {
                 *out = Some(Action::Community(r.appid, r.name.clone()));
@@ -1601,7 +1684,7 @@ fn dlc_box(ui: &mut egui::Ui, r: &Row, c: &Ctx, out: &mut Option<Action>) {
 }
 
 /// The panel under the play bar, opened by its "i": what the game is and who made it.
-fn info_panel(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData) {
+fn info_panel(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, covers: &Covers) {
     egui::Frame::none().fill(egui::Color32::from_rgb(35, 41, 50)).inner_margin(egui::Margin { left: 16.0, right: 16.0, top: 14.0, bottom: 16.0 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let mut rows: Vec<(&str, String)> = Vec::new();
@@ -1651,18 +1734,42 @@ fn info_panel(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData) {
             });
         };
         let text = |ui: &mut egui::Ui| ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, about)).size(13.0).color(theme::TEXT)).wrap());
+        // What the game can do, with small icons, as on the right of Steam's panel.
+        let features = |ui: &mut egui::Ui| {
+            for (n, t) in d.features.iter().take(9) {
+                ui.horizontal(|ui| {
+                    let (q, _) = ui.allocate_exact_size(egui::vec2(18.0, 16.0), egui::Sense::hover());
+                    crate::storewin::look::feature_icon(*n)(ui.painter(), egui::Rect::from_center_size(q.center(), egui::vec2(12.0, 12.0)), theme::TEXT2);
+                    ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, t)).size(12.0).color(theme::TEXT2)).truncate());
+                });
+            }
+        };
         if two {
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 28.0;
+                ui.spacing_mut().item_spacing.x = 22.0;
                 let w = ui.available_width();
+                let cover = matches!(covers.get(r.appid), Cover::Ready(_)) && w >= 700.0;
+                if let (true, Cover::Ready(t)) = (cover, covers.get(r.appid)) {
+                    let (q, _) = ui.allocate_exact_size(egui::vec2(88.0, 132.0), egui::Sense::hover());
+                    ui.painter().image(t.id(), q, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                }
+                let side = if d.features.is_empty() || w < 860.0 { 0.0 } else { 180.0 };
+                let rest = w - if cover { 110.0 } else { 0.0 } - if side > 0.0 { side + 22.0 } else { 0.0 };
                 ui.vertical(|ui| {
-                    ui.set_width((w * 0.5).floor());
+                    ui.set_width((rest * 0.47).floor());
                     text(ui);
                 });
                 ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
+                    ui.set_width((rest * 0.53 - 24.0).floor());
                     table(ui);
                 });
+                if side > 0.0 {
+                    ui.vertical(|ui| {
+                        ui.set_width(side);
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 3.0);
+                        features(ui);
+                    });
+                }
             });
         } else {
             if !about.is_empty() {
@@ -1690,8 +1797,15 @@ fn right_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opt
         });
     }
 
-    if !d.shots.is_empty() {
-        side_box(ui, tr!("Скриншоты", "Screenshots"), |ui| {
+    if d.shots.is_empty() {
+        side_box(ui, tr!("Записи и скриншоты", "Recordings and Screenshots"), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(tr!("Скриншотов этой игры на компьютере нет.", "You have not taken any screenshots yet.")).size(12.5).color(theme::WEAK)).wrap());
+            if c.logged_in && theme::text_link(ui, tr!("Все скриншоты", "Manage my screenshots")).clicked() {
+                *out = Some(Action::Shots(r.appid));
+            }
+        });
+    } else {
+        side_box(ui, tr!("Записи и скриншоты", "Recordings and Screenshots"), |ui| {
             // The newest one large, three small under it.
             let w = ui.available_width();
             let shot = |ui: &mut egui::Ui, s: &crate::shots::LocalShot, w: f32| {
@@ -1715,14 +1829,15 @@ fn right_column(ui: &mut egui::Ui, r: &Row, c: &Ctx, d: &PageData, out: &mut Opt
         });
     }
 
-    if !d.note.trim().is_empty() {
-        side_box(ui, tr!("Заметка", "Notes"), |ui| {
+    side_box(ui, tr!("Заметки", "Notes"), |ui| {
+        let empty = d.note.trim().is_empty();
+        if !empty {
             ui.add(egui::Label::new(egui::RichText::new(d.note).size(12.5).color(theme::TEXT2)).wrap());
-            if ui.add(egui::Button::new(egui::RichText::new(tr!("Изменить", "Edit")).size(12.0).color(theme::WEAK)).frame(false)).clicked() {
-                *out = Some(Action::Note(r.appid, r.name.clone()));
-            }
-        });
-    }
+        }
+        if theme::text_link(ui, if empty { tr!("Новая заметка", "New note") } else { tr!("Изменить", "Edit") }).clicked() {
+            *out = Some(Action::Note(r.appid, r.name.clone()));
+        }
+    });
 }
 
 /// "Family library (owner: name)" - the name is taken from the friend list if the owner is there.

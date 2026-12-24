@@ -20,6 +20,8 @@ use tokio_stream::StreamExt;
 pub struct AppInfo {
     app_id: u32,
     vdf: Vdf<'static>,
+    /// The closed branches this account opened with a code: each is a section "depots" of its own.
+    opened: Vec<Vdf<'static>>,
 }
 
 /// A version of a game that can be chosen.
@@ -79,7 +81,12 @@ pub struct Eula {
 
 impl AppInfo {
     pub(super) fn new(app_id: u32, buffer: &[u8]) -> Result<Self> {
-        Ok(Self { app_id, vdf: parse(buffer)? })
+        Ok(Self { app_id, vdf: parse(buffer)?, opened: Vec::new() })
+    }
+
+    /// Add a closed branch.
+    pub(super) fn open(&mut self, section: Vdf<'static>) {
+        self.opened.push(section);
     }
 
     /// The object with the sections. They lie at the root or one level down, under the number of the app.
@@ -125,7 +132,9 @@ impl AppInfo {
     }
 
     pub fn branches(&self) -> Vec<Branch> {
-        let mut out: Vec<Branch> = children(self.root(), &["depots", "branches"])
+        let opened = self.opened.iter().flat_map(|v| children(v.value(), &["branches"]));
+        let mut out: Vec<Branch> = opened
+            .chain(children(self.root(), &["depots", "branches"]))
             .map(|(name, b)| Branch {
                 name: name.to_string(),
                 description: text_at(b, &["description"]),
@@ -133,12 +142,16 @@ impl AppInfo {
             })
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.dedup_by(|a, b| a.name == b.name);
         out
     }
 
     /// The number of the current build of a branch; of the public one if there is no such branch.
     pub fn build_id(&self, branch: &str) -> Option<String> {
-        let of = |name: &str| number_at(self.root(), &["depots", "branches", name, "buildid"]);
+        let of = |name: &str| {
+            let own = self.opened.iter().find_map(|v| number_at(v.value(), &["branches", name, "buildid"]));
+            own.or_else(|| number_at(self.root(), &["depots", "branches", name, "buildid"]))
+        };
         of(branch).or_else(|| of("public")).map(|id| id.to_string())
     }
 
@@ -164,7 +177,18 @@ impl AppInfo {
 
     /// The depots, in Steam's order.
     pub fn depots(&self) -> Vec<Depot> {
-        children(self.root(), &["depots"]).filter_map(|(key, row)| Some(Depot::read(key.parse().ok()?, row))).collect()
+        let read = |v| children(v, &["depots"]).filter_map(|(key, row)| Some(Depot::read(key.parse().ok()?, row)));
+        let mut out: Vec<Depot> = read(self.root()).collect();
+        // A closed branch tells its versions apart from the rest.
+        for (key, row) in self.opened.iter().filter_map(|v| v.value().as_obj()).flat_map(Obj::iter) {
+            let Ok(id) = key.parse() else { continue };
+            let more = Depot::read(id, row);
+            match out.iter_mut().find(|d| d.id == id) {
+                Some(known) => known.versions.extend(more.versions),
+                None => out.push(more),
+            }
+        }
+        out
     }
 
     pub fn launch_options(&self) -> Vec<LaunchOptionInfo> {
@@ -340,7 +364,7 @@ async fn ask(connection: &Connection, apps: impl IntoIterator<Item = (u32, Optio
 }
 
 /// Some apps tell everything only to those who own them.
-async fn access_token(connection: &Connection, app: u32) -> Result<u64> {
+pub(super) async fn access_token(connection: &Connection, app: u32) -> Result<u64> {
     let mut request = CMsgClientPICSAccessTokenRequest::new();
     request.appids.push(app);
     let reply: CMsgClientPICSAccessTokenResponse = connection.job(request).await.context("Steam gave no access to the app info")?;
@@ -351,6 +375,18 @@ async fn access_token(connection: &Connection, app: u32) -> Result<u64> {
 
 impl SteamClient {
     pub async fn app_info(&self, app: u32) -> Result<AppInfo> {
+        let mut info = self.public_info(app).await?;
+        for beta in super::private_beta::opened(app) {
+            // The code may have been withdrawn: the other branches stay.
+            match self.private_depots(app, &beta).await {
+                Ok(section) => info.open(section),
+                Err(e) => tracing::warn!("beta {} of app {app}: {e:#}", beta.branch),
+            }
+        }
+        Ok(info)
+    }
+
+    async fn public_info(&self, app: u32) -> Result<AppInfo> {
         let connection = self.require_connection()?;
         let one = async |token| {
             let list = ask(connection, [(app, token)]).await?;
@@ -374,7 +410,7 @@ impl SteamClient {
             for reply in ask(self.require_connection()?, some.iter().map(|&id| (id, None))).await? {
                 let app = reply.appid();
                 let info = match AppInfo::new(app, reply.buffer()) {
-                    Ok(info) if !reply.missing_token() => Ok(info),
+                    Ok(info) if !reply.missing_token() && super::private_beta::opened(app).is_empty() => Ok(info),
                     _ => self.app_info(app).await,
                 };
                 match info {

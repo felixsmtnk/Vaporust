@@ -2,6 +2,7 @@
 //! Selling (quick, instant, own price), listings and trade offers are in trade.rs (experimental
 //! functions); buying happens on the Steam site.
 
+use crate::util::Locked as _;
 use steam::steam_client::{self as sc, InventoryItem, MarketPrice, SteamClient, WalletBalance};
 use eframe::egui;
 use serde_json::Value;
@@ -19,6 +20,8 @@ pub struct InvApp {
     pub contexts: Vec<(u32, String, u64)>,
     /// The game's market fee (market_pubfee_rate) if the game has its own; otherwise from the wallet.
     pub pubfee: Option<f64>,
+    /// The wide logo over the items.
+    pub logo: Option<String>,
 }
 
 #[derive(Default)]
@@ -59,7 +62,7 @@ pub fn handle(client: &SteamClient, cmd: InvCmd, st: &SharedInv, ctx: &egui::Con
             Ok(w) => w,
             Err(e) => {
                 let e = trf!("Нет доступа к сайту Steam: {}", "No access to the Steam website: {}", err(e));
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 match cmd {
                     InvCmd::Apps => s.apps = Some(Err(e)),
                     InvCmd::Items { appid, ctx: cx } => {
@@ -93,26 +96,26 @@ pub fn handle(client: &SteamClient, cmd: InvCmd, st: &SharedInv, ctx: &egui::Con
                         Ok(vec![steam_app()])
                     }
                 };
-                st.lock().unwrap().apps = Some(res);
+                st.locked().apps = Some(res);
             }
             InvCmd::Items { appid, ctx: cx } => {
                 let res = sc::inventory_via_lang(&web, appid, cx, crate::lang::steam()).await.map_err(err);
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 s.loading.remove(&(appid, cx));
                 s.items.insert((appid, cx), res);
             }
             InvCmd::Wallet => {
                 let res = sc::wallet_via(&web).await.map_err(err);
-                st.lock().unwrap().wallet = Some(res);
+                st.locked().wallet = Some(res);
             }
             InvCmd::Listings => {
                 let res = crate::market::my_market(&web).await;
-                st.lock().unwrap().listings = Some(res);
+                st.locked().listings = Some(res);
             }
             InvCmd::Price { appid, name } => {
                 let cur = currency(&st);
                 let res = sc::market_price(appid, &name, cur).await.map_err(err);
-                st.lock().unwrap().prices.insert((appid, name), res);
+                st.locked().prices.insert((appid, name), res);
             }
         }
         ctx.request_repaint();
@@ -120,12 +123,12 @@ pub fn handle(client: &SteamClient, cmd: InvCmd, st: &SharedInv, ctx: &egui::Con
 }
 
 fn steam_app() -> InvApp {
-    InvApp { appid: STEAM_APP, name: "Steam".into(), icon: None, count: 0, contexts: vec![(6, tr!("Сообщество", "Community").into(), 0)], pubfee: None }
+    InvApp { appid: STEAM_APP, name: "Steam".into(), icon: None, count: 0, contexts: vec![(6, tr!("Сообщество", "Community").into(), 0)], pubfee: None, logo: None }
 }
 
 /// Wallet currency (for market prices); dollars while unknown.
 fn currency(st: &SharedInv) -> u32 {
-    match &st.lock().unwrap().wallet {
+    match &st.locked().wallet {
         Some(Ok(w)) if w.currency > 0 => w.currency,
         _ => 1,
     }
@@ -236,10 +239,10 @@ pub fn parse_app_contexts(html: &str) -> Result<Vec<InvApp>, String> {
                 .and_then(Value::as_object)
                 .map(|m| {
                     m.values()
-                        .filter_map(|cx| {
+                        .map(|cx| {
                             let id = num(cx.get("id")) as u32;
                             let name = cx.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-                            Some((id, name, num(cx.get("asset_count"))))
+                            (id, name, num(cx.get("asset_count")))
                         })
                         .collect()
                 })
@@ -250,6 +253,7 @@ pub fn parse_app_contexts(html: &str) -> Result<Vec<InvApp>, String> {
                 appid,
                 name: a.get("name").and_then(Value::as_str).unwrap_or_default().to_string(),
                 icon: a.get("icon").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from),
+                logo: a.get("inventory_logo").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from),
                 count: num(a.get("asset_count")),
                 contexts,
                 pubfee: a.get("market_pubfee_rate").and_then(|x| x.as_f64().or_else(|| x.as_str().and_then(|s| s.parse().ok()))),

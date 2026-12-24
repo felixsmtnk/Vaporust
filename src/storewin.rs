@@ -2,6 +2,7 @@
 //! and the game page (price, description, screenshots, news, reviews, similar games).
 //! Purchase happens on the Steam page in a browser: the launcher does not process payments.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::net::{Cmd, NetState};
 use crate::theme::QuietImage;
 use crate::store::{self, StoreCmd};
@@ -218,7 +219,7 @@ impl LauncherApp {
     /// The store on the "Wishlist: <friend>" tab.
     pub(crate) fn open_friend_wishlist(&mut self, id: u64, name: String) {
         self.open_store(None, false);
-        self.net.lock().unwrap().store.lock().unwrap().friend_wishlist = Some((id, name, None));
+        self.net.locked().store.locked().friend_wishlist = Some((id, name, None));
         let _ = self.tx.send(Cmd::Store(StoreCmd::FriendWishlist(id)));
         if let Some(w) = self.store_win.as_mut() {
             w.tab = Tab::FriendWishlist;
@@ -296,7 +297,7 @@ impl LauncherApp {
             return;
         }
         let shared = net.store.clone();
-        let mut st = shared.lock().unwrap();
+        let mut st = shared.locked();
         let owned: HashSet<u32> = net.owned.iter().map(|g| g.app_id).collect();
         let installed: HashSet<u32> = self.games.iter().filter(|g| g.ready).map(|g| g.appid).collect();
         let wish: HashSet<u32> = match &st.wishlist {
@@ -307,7 +308,7 @@ impl LauncherApp {
         // Friends (people only): names and faces.
         let mut friends: Vec<(u64, String)> = Vec::new();
         let mut people = std::collections::HashMap::new();
-        for f in net.roster.read().unwrap().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1) {
+        for f in net.roster.reading().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1) {
             let name = f.nickname.clone().or_else(|| f.persona_name.clone()).unwrap_or_else(crate::social::unknown_name);
             let face = f.avatar_hash.as_ref().map(|h| format!("https://avatars.fastly.steamstatic.com/{h}.jpg")).unwrap_or_default();
             friends.push((f.steam_id, name.clone()));
@@ -381,7 +382,7 @@ impl LauncherApp {
         }
         drop(st);
         if acts.close_friend {
-            shared.lock().unwrap().friend_wishlist = None;
+            shared.locked().friend_wishlist = None;
             if w.tab == Tab::FriendWishlist {
                 w.tab = Tab::Wishlist;
             }
@@ -667,12 +668,18 @@ pub enum UiReq {
     Achievements(u32, String),
     /// The game's page in the library.
     Library(u32),
+    /// Join a game with a command of Steam: the game, the command.
+    Join(u32, String),
+    /// A menu with invitations is open: what does this account play.
+    OwnGame,
     /// The game's page in the store.
     Store(u32),
     /// A command for the network thread.
     Net(Cmd),
     /// Any address: the program's own page for it, or the browser (route.rs).
     Link(String),
+    /// Cards of a game in the badges of a person: whose, game, foil.
+    Cards(u64, u32, bool),
     /// A page of a person whose short name was resolved.
     PersonPage(u64, Option<crate::person::Tab>),
     /// A "sharedfiles" page was looked at (None - its kind is unknown).
@@ -696,7 +703,7 @@ pub static UI_REQ: std::sync::Mutex<Vec<UiReq>> = std::sync::Mutex::new(Vec::new
 
 /// Ask the main window to open something (from pages and threads without access to it).
 pub fn ask(r: UiReq) {
-    UI_REQ.lock().unwrap().push(r);
+    UI_REQ.locked().push(r);
 }
 
 /// Curators who reviewed the game (like the "Curators" block on the Steam game page).
@@ -1182,7 +1189,7 @@ fn gift_block(ui: &mut egui::Ui, appid: u32, st: &store::StoreState, cmds: &mut 
                         .color(theme::DIM),
                 );
                 if ui.button(trf!("В корзину как подарок для {name}", "Add to cart as a gift for {name}")).clicked() {
-                    UI_REQ.lock().unwrap().push(UiReq::CartGift(appid, friend, name.clone()));
+                    UI_REQ.locked().push(UiReq::CartGift(appid, friend, name.clone()));
                 }
             }
         }

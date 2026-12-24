@@ -48,6 +48,7 @@ pub fn set_key(key: u8) {
 pub fn register() {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT};
     let (_, mods, vk) = KEYS[(WANTED.load(Ordering::Relaxed) as usize).min(KEYS.len() - 1)];
+    // SAFETY: the key belongs to this thread, not to a window.
     unsafe {
         UnregisterHotKey(std::ptr::null_mut(), 1);
         FAILED.store(vk != 0 && RegisterHotKey(std::ptr::null_mut(), 1, mods | MOD_NOREPEAT, vk) == 0, Ordering::Relaxed);

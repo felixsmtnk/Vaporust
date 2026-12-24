@@ -1,6 +1,7 @@
 //! What the library filters look at besides the name: the type of a program, player and controller
 //! categories, Steam Deck rating, release date and reviews. Asked from the store once per run.
 
+use crate::util::Locked as _;
 use std::collections::{BTreeSet, HashMap};
 
 use eframe::egui;
@@ -141,7 +142,7 @@ impl LauncherApp {
     /// The groups of the filter panel; the data is asked when the panel opens.
     pub(crate) fn want_filters(&mut self, ui: &mut egui::Ui, net: &NetState) {
         self.ask_facts(net);
-        let st = net.store.lock().unwrap();
+        let st = net.store.locked();
         let loading = st.facts.is_empty();
         drop(st);
         let w = &mut self.want;
@@ -172,7 +173,7 @@ impl LauncherApp {
 
     /// Asks the store about all games of the library, once.
     pub(crate) fn ask_facts(&mut self, net: &NetState) {
-        if net.account.is_none() || net.owned.is_empty() || !net.store.lock().unwrap().first_ask("library facts") {
+        if net.account.is_none() || net.owned.is_empty() || !net.store.locked().first_ask("library facts") {
             return;
         }
         let ids: Vec<u32> = self.row_map(net).keys().copied().filter(|id| *id < crate::custom::BASE).collect();

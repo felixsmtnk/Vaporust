@@ -1,7 +1,7 @@
 //! Downloading: a few threads that take the most needed piece, so the next half a minute is ready.
 
 use crate::plan::{self, Plan, Variant};
-use crate::{Fetch, Shared, Source, St};
+use crate::{Fetch, Shared, Source, St, mp4};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,11 +15,20 @@ const MAX_PIECE: usize = 32 << 20;
 const MAX_FILE: usize = 128 << 20;
 /// A piece is asked for this many times, with growing pauses.
 const TRIES: u32 = 4;
+/// Pieces between the picture and the newest one of a live stream: about six seconds.
+const BEHIND: usize = 3;
+/// How often the lists of a live stream are asked for.
+const AGAIN: Duration = Duration::from_millis(1500);
+/// Lists in a row without anything new, and failures in a row, after which the broadcast is over.
+const SAME: u32 = 25;
+const ERRORS: u32 = 8;
 
 enum Job {
     Open,
     Quality(usize, Variant),
     Piece(String, usize),
+    /// The lists of a live stream again.
+    Again(String, Option<String>),
 }
 
 /// The quality to play: the chosen one, or the smallest that is not blurry at the shown width.
@@ -47,6 +56,11 @@ fn next_job(st: &mut St) -> Option<Job> {
         return Some(Job::Quality(want, st.variants[want].clone()));
     }
     let now = Instant::now();
+    // A paused broadcast is not followed: it goes on from the newest place.
+    if st.live && !st.opening && st.playing() && st.lists_at <= now {
+        st.opening = true;
+        return Some(Job::Again(st.lists.0.clone(), st.lists.1.clone()));
+    }
     let free = |u: &&str| !st.data.contains_key(*u) && !st.busy.contains(*u) && st.failed.get(*u).is_none_or(|f| f.1 <= now);
     let url = needed(st).into_iter().find(free)?.to_string();
     st.busy.insert(url.clone());
@@ -60,7 +74,7 @@ pub fn run(sh: &Shared, source: &Source, fetch: &Fetch) {
         let Some(job) = next_job(&mut st) else {
             // The window of needed pieces moves with the clock.
             let idle = if st.playing() { 500 } else { 5_000 };
-            let idle = if st.failed.is_empty() { idle } else { 300 };
+            let idle = if st.failed.is_empty() && !st.live { idle } else { 300 };
             st = sh.wait(st, idle);
             continue;
         };
@@ -72,18 +86,26 @@ pub fn run(sh: &Shared, source: &Source, fetch: &Fetch) {
                 st.opening = false;
                 match r {
                     Ok((video, sound, variants, variant)) => {
+                        let edge = edge(&video, sound.as_deref());
                         st.duration = video.length;
                         (st.video, st.sound, st.variants, st.variant) = (Some(video), sound.filter(|_| st.with_sound), variants, variant);
+                        if st.live {
+                            st.duration = 0.0;
+                            st.restart(edge);
+                        }
                     }
                     Err(e) => st.fail(e),
                 }
             }
             Job::Quality(i, v) => {
-                let r = media(sh, &v.url, fetch);
+                let r = stream(sh, &v.url, true, fetch);
                 st = sh.lock();
                 st.opening = false;
                 match r {
                     Ok(p) => {
+                        if st.live {
+                            st.lists = (v.url.clone(), v.sound.clone());
+                        }
                         let p = Arc::new(p);
                         if v.sound.is_none() && st.sound.is_some() {
                             st.sound = Some(p.clone());
@@ -96,6 +118,41 @@ pub fn run(sh: &Shared, source: &Source, fetch: &Fetch) {
                     Err(_) => (st.manual, st.cap) = (st.manual.map(|_| st.variant), st.variant),
                 }
             }
+            Job::Again(video, sound) => {
+                let (v, s) = both(sh, &video, sound.as_deref(), fetch);
+                st = sh.lock();
+                st.opening = false;
+                st.lists_at = Instant::now() + AGAIN;
+                match v {
+                    Ok(v) => {
+                        let last = |p: &Option<Arc<Plan>>| p.as_ref().and_then(|p| p.pieces.last()).map(|p| p.seq);
+                        let v = Some(Arc::new(v));
+                        st.same = if last(&v) == last(&st.video) { st.same + 1 } else { 0 };
+                        // The sound stays with its former list if the new one did not come.
+                        match s {
+                            Some(Ok(s)) => st.sound = st.with_sound.then(|| Arc::new(s)),
+                            Some(Err(_)) => {}
+                            None => st.sound = v.clone().filter(|_| st.with_sound),
+                        }
+                        st.video = v;
+                        if st.same > SAME {
+                            st.fail("the broadcast is over".into());
+                        }
+                        // After a pause, a slow download or a new start of the broadcast.
+                        let (first, end) = st.video.as_ref().map_or((0.0, 0.0), |p| (p.pieces[0].start, p.pieces.last().map_or(0.0, |l| l.start)));
+                        if st.clock < first || st.clock > end + 15.0 {
+                            let at = edge(&st.video.clone().unwrap_or_else(|| Arc::new(Plan::file(""))), st.sound.clone().as_deref());
+                            st.restart(at);
+                        }
+                    }
+                    Err(e) => {
+                        st.errors += 1;
+                        if st.errors > ERRORS {
+                            st.fail(e);
+                        }
+                    }
+                }
+            }
             Job::Piece(url, max) => {
                 let r = fetch(&url, max, &|| {
                     let st = sh.lock();
@@ -106,12 +163,20 @@ pub fn run(sh: &Shared, source: &Source, fetch: &Fetch) {
                 match r {
                     Ok(data) => {
                         st.failed.remove(&url);
+                        st.errors = 0;
                         st.data.insert(url, Arc::new(data));
                     }
                     Err(e) if needed(&st).contains(&url.as_str()) => {
                         let f = st.failed.entry(url).or_insert((0, Instant::now()));
                         *f = (f.0 + 1, Instant::now() + Duration::from_millis(400 << f.0));
-                        if f.0 >= TRIES {
+                        let gone = f.0 >= TRIES;
+                        if gone && st.live {
+                            // The piece is no longer kept by Steam: go on from the newest place.
+                            st.errors += 1;
+                            let at = st.video.as_deref().map(|v| edge(v, st.sound.as_deref())).unwrap_or(st.clock);
+                            st.restart(at);
+                        }
+                        if gone && (!st.live || st.errors > ERRORS) {
                             st.fail(format!("download: {e}"));
                         }
                     }
@@ -148,6 +213,53 @@ fn media(sh: &Shared, url: &str, fetch: &Fetch) -> Result<Plan, String> {
     plan::parse_media(&text(sh, url, fetch)?, url)
 }
 
+/// The list of a live or of an ordinary stream.
+fn stream(sh: &Shared, url: &str, video: bool, fetch: &Fetch) -> Result<Plan, String> {
+    let plan = media(sh, url, fetch)?;
+    if !sh.lock().live {
+        return Ok(plan);
+    }
+    timed(sh, plan, video, fetch)
+}
+
+/// The list of a live stream gives only the lengths of its pieces, rounded; the time of a piece is written
+/// in the piece itself. One of them tells it, the others follow from there.
+fn timed(sh: &Shared, mut plan: Plan, video: bool, fetch: &Fetch) -> Result<Plan, String> {
+    plan.live = true;
+    let get = |url: &str| -> Result<Arc<Vec<u8>>, String> {
+        if let Some(d) = sh.lock().data.get(url) {
+            return Ok(d.clone());
+        }
+        let d = Arc::new(fetch(url, MAX_PIECE, &|| !sh.lock().stop)?);
+        sh.lock().data.insert(url.to_string(), d.clone());
+        Ok(d)
+    };
+    let track = mp4::track(&get(&plan.head)?, video).ok_or("a stream of an unknown kind")?;
+    // The newest one that is here already, else the one the playing starts with.
+    let i = {
+        let st = sh.lock();
+        plan.pieces.iter().rposition(|p| st.data.contains_key(&p.url)).unwrap_or(plan.pieces.len().saturating_sub(1 + BEHIND))
+    };
+    let (seq, url) = (plan.pieces[i].seq, plan.pieces[i].url.clone());
+    let start = track.piece(&get(&url)?).iter().map(|s| s.pts).min_by(f64::total_cmp).ok_or("an empty piece")?;
+    plan.move_to(seq, start);
+    Ok(plan)
+}
+
+/// The place where a live stream starts: both the pictures and the sound are there already.
+fn edge(video: &Plan, sound: Option<&Plan>) -> f64 {
+    let of = |p: &Plan| p.pieces[p.pieces.len().saturating_sub(1 + BEHIND)].start;
+    sound.map_or(of(video), |s| of(s).min(of(video)))
+}
+
+/// The lists of the pictures and of the sound at the same time.
+fn both(sh: &Shared, video: &str, sound: Option<&str>, fetch: &Fetch) -> (Result<Plan, String>, Option<Result<Plan, String>>) {
+    std::thread::scope(|s| {
+        let sound = sound.map(|u| s.spawn(|| stream(sh, u, false, fetch)));
+        (stream(sh, video, true, fetch), sound.map(|t| t.join().unwrap_or_else(|_| Err("the list of the sound".into()))))
+    })
+}
+
 type Opened = (Arc<Plan>, Option<Arc<Plan>>, Vec<Variant>, usize);
 
 /// What there is to play: the video, the sound, the qualities and the one to start with.
@@ -157,11 +269,16 @@ fn open(sh: &Shared, source: &Source, fetch: &Fetch) -> Result<Opened, String> {
             let p = Arc::new(Plan::file(url));
             return Ok((p.clone(), Some(p), Vec::new(), 0));
         }
-        Source::Hls(url) => url,
+        Source::Hls(url) | Source::Live(url) => url,
     };
     let list = text(sh, url, fetch)?;
     if !plan::is_master(&list) {
-        let p = Arc::new(plan::parse_media(&list, url)?);
+        let mut p = plan::parse_media(&list, url)?;
+        if sh.lock().live {
+            sh.lock().lists = (url.clone(), None);
+            p = timed(sh, p, true, fetch)?;
+        }
+        let p = Arc::new(p);
         return Ok((p.clone(), Some(p), Vec::new(), 0));
     }
     let variants = plan::parse_master(&list, url)?;
@@ -171,16 +288,14 @@ fn open(sh: &Shared, source: &Source, fetch: &Fetch) -> Result<Opened, String> {
         quality(&st)
     };
     let v = &variants[first];
-    let (video, sound) = std::thread::scope(|s| {
-        let sound = v.sound.as_ref().map(|u| s.spawn(|| media(sh, u, fetch)));
-        (media(sh, &v.url, fetch), sound.map(|t| t.join()))
-    });
+    let (video, sound) = both(sh, &v.url, v.sound.as_deref(), fetch);
+    sh.lock().lists = (v.url.clone(), v.sound.clone());
     let video = Arc::new(video?);
     let sound = match sound {
         // The sound is in the pieces of the video.
         None => Some(video.clone()),
         // Without its sound a trailer still plays.
-        Some(s) => s.ok().and_then(Result::ok).map(Arc::new),
+        Some(s) => s.ok().map(Arc::new),
     };
     Ok((video, sound, variants, first))
 }

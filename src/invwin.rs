@@ -1,19 +1,23 @@
 //! The "Inventory" page (or a separate window with Ctrl): items by game, wallet, own listings,
 //! Community Market search and trade offers. Selling - tradeui.rs; buying - on the Steam site.
 
+use crate::util::Locked as _;
 use crate::invent::{self, InvCmd, InvState};
-use crate::theme::QuietImage;
+use crate::theme::{self, QuietImage};
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
 use steam::steam_client::InventoryItem;
-use eframe::egui;
+use eframe::egui::{self, Color32};
 use std::collections::{HashMap, HashSet};
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(PartialEq, Clone, Copy, Default)]
 enum Tab {
+    #[default]
     Items,
     Offers,
     Extras,
+    /// Trade and inventory history.
+    Past,
     // The pages of the market, with a head of their own.
     Market,
     Listings,
@@ -27,8 +31,17 @@ impl Tab {
     }
 }
 
+#[derive(Default)]
 pub struct InvWin {
     tab: Tab,
+    /// "Show advanced filters": marked tags, groups shown whole.
+    advanced: bool,
+    tags: HashSet<(String, String)>,
+    more_tags: HashSet<String>,
+    all_games: bool,
+    /// Which history is open (true - of the inventory), which were asked for.
+    past: bool,
+    past_asked: HashSet<bool>,
     /// Selected game (all its inventory sections are shown together).
     app: Option<u32>,
     filter: String,
@@ -50,12 +63,15 @@ struct Stack<'a> {
     ctx: u32,
 }
 
-fn stacks<'a>(parts: &[(u32, &'a [InventoryItem])], filter: &str, stack: bool) -> Vec<Stack<'a>> {
+fn stacks<'a>(parts: &[(u32, &'a [InventoryItem])], filter: &str, tags: &HashSet<(String, String)>, stack: bool) -> Vec<Stack<'a>> {
     let f = filter.trim().to_lowercase();
     let mut index: HashMap<(&str, bool, bool, u32), usize> = HashMap::new();
     let mut out: Vec<Stack> = Vec::new();
     for (ctx, it) in parts.iter().flat_map(|(c, items)| items.iter().map(move |it| (*c, it))) {
         if !f.is_empty() && !it.name.to_lowercase().contains(&f) && !it.item_type.to_lowercase().contains(&f) {
+            continue;
+        }
+        if !fits(it, tags) {
             continue;
         }
         // Only equal items: the same class, section and the same "can be traded / sold".
@@ -103,15 +119,7 @@ impl LauncherApp {
             w.mk.item = None;
         }
         if self.inv_win.is_none() {
-            self.inv_win = Some(InvWin {
-                tab: Tab::Items,
-                app: None,
-                filter: String::new(),
-                selected: None,
-                asked_prices: HashSet::new(),
-                mk: Default::default(),
-                history_asked: false,
-            });
+            self.inv_win = Some(InvWin::default());
             // Wallet first: it decides the price currency.
             for c in [InvCmd::Wallet, InvCmd::Apps, InvCmd::Listings] {
                 let _ = self.tx.send(Cmd::Inv(c));
@@ -172,7 +180,7 @@ impl LauncherApp {
             w.mk.undercut = self.settings.quick_undercut;
         }
         let shared = net.inv.clone();
-        let st = shared.lock().unwrap();
+        let st = shared.locked();
         let mut cmds: Vec<InvCmd> = Vec::new();
         let my_id = net.my_id.unwrap_or(0);
         let Some(w) = self.inv_win.as_mut() else { return };
@@ -197,6 +205,7 @@ impl LauncherApp {
         let item_open = w.mk.item.is_some();
         let market = w.tab.of_market();
         let mut go = false;
+        let (mut to_profile, mut privacy) = (false, false);
         if market && !item_open {
             let mut refresh = false;
             egui::TopBottomPanel::top("market_top").frame(egui::Frame::none()).show_separator_line(false).show_inside(ui, |ui| {
@@ -230,43 +239,79 @@ impl LauncherApp {
                 cmds.push(InvCmd::Wallet);
                 cmds.push(InvCmd::Listings);
                 if w.tab == Tab::History {
-                    crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: 0 });
+                    crate::tradeui::MARKET_REQ.locked().push(crate::trade::MarketCmd::MyHistory { start: 0 });
                 }
             }
         }
+        let me_name = crate::pagekit::who(net, my_id, "");
         egui::TopBottomPanel::top("inv_top").frame(egui::Frame::none()).show_separator_line(false).show_animated_inside(ui, !item_open && !market, |ui| {
-            let mut refresh = false;
-            crate::theme::page_head(ui, None, tr!("Инвентарь", "Inventory"), |ui| {
-                refresh = crate::theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать кошелек и предметы", "Reload the wallet and items")).clicked();
+            theme::centered(ui, 1060.0, |ui| {
+                ui.add_space(6.0);
+                let mut refresh = false;
+                let section = match w.tab {
+                    Tab::Offers => tr!("Инвентарь  »  Предложения обмена", "Item Inventory  »  Trade Offers"),
+                    Tab::Extras => tr!("Инвентарь  »  Самоцветы и подарки", "Item Inventory  »  Gems and Gifts"),
+                    Tab::Past if w.past => tr!("Инвентарь  »  История инвентаря", "Item Inventory  »  Inventory History"),
+                    Tab::Past => tr!("Инвентарь  »  История обменов", "Item Inventory  »  Trade History"),
+                    _ => tr!("Инвентарь", "Item Inventory"),
+                };
+                to_profile = crate::pagekit::owner_head(ui, my_id, &me_name.0, &me_name.1, section, |ui| {
+                    refresh = theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать кошелек и предметы", "Reload the wallet and items")).clicked();
+                    ui.add_space(8.0);
+                    match &st.wallet {
+                        None => {
+                            crate::spin::spinner(ui);
+                        }
+                        Some(Ok(_)) if crate::demo::on() => {}
+                        Some(Ok(wl)) => {
+                            ui.label(egui::RichText::new(trf!("Кошелек: {}", "Wallet: {}", crate::invent::money(wl.balance_cents, wl.currency))).size(13.0).color(theme::TEXT));
+                        }
+                        Some(Err(e)) => {
+                            ui.weak(tr!("Кошелек: нет данных", "Wallet: no data")).on_hover_text(e);
+                        }
+                    }
+                });
+                if refresh {
+                    cmds.push(InvCmd::Wallet);
+                    cmds.push(InvCmd::Listings);
+                    w.past_asked.clear();
+                    w.mk.offers_asked = false;
+                    w.mk.old_asked = false;
+                    if let Some(appid) = w.app {
+                        for cx in app_ctxs(&st, appid) {
+                            cmds.push(InvCmd::Items { appid, ctx: cx });
+                        }
+                    }
+                }
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::menu::menu_button(ui, tr!("Еще...", "More..."), |ui| {
+                        theme::menu_style(ui);
+                        ui.set_min_width(220.0);
+                        for (past, t) in [(false, tr!("История обменов", "View Trade History")), (true, tr!("История инвентаря", "View Inventory History"))] {
+                            if theme::menu_item(ui, t) {
+                                (w.tab, w.past) = (Tab::Past, past);
+                            }
+                        }
+                        if theme::menu_item(ui, tr!("История площадки", "View Market History")) {
+                            w.tab = Tab::History;
+                        }
+                        theme::menu_sep(ui);
+                        if theme::menu_item(ui, tr!("Приватность инвентаря", "Inventory Privacy Settings")) {
+                            privacy = true;
+                        }
+                    });
+                    let waiting = st.trade.offers.as_ref().and_then(|o| o.as_ref().ok()).map_or(0, |o| o.iter().filter(|o| o.incoming).count());
+                    let offers = if waiting > 0 { trf!("Предложения обмена ({waiting})", "Trade Offers ({waiting})") } else { tr!("Предложения обмена", "Trade Offers").to_string() };
+                    for (tab, label) in [(Tab::Extras, tr!("Самоцветы и подарки", "Gems and Gifts").to_string()), (Tab::Offers, offers), (Tab::Items, tr!("Предметы", "Items").to_string())] {
+                        let b = egui::Button::new(egui::RichText::new(label).color(if w.tab == tab { Color32::WHITE } else { theme::TEXT }));
+                        let b = if w.tab == tab { b.fill(theme::ACCENT().gamma_multiply(0.7)) } else { b };
+                        if ui.add(b).clicked() {
+                            w.tab = tab;
+                        }
+                    }
+                });
                 ui.add_space(8.0);
-                match &st.wallet {
-                    None => {
-                        crate::spin::spinner(ui);
-                    }
-                    Some(Ok(_)) if crate::demo::on() => {}
-                    Some(Ok(wl)) => {
-                        ui.label(trf!("Кошелек: {}", "Wallet: {}", crate::invent::money(wl.balance_cents, wl.currency)));
-                    }
-                    Some(Err(e)) => {
-                        ui.weak(tr!("Кошелек: нет данных", "Wallet: no data")).on_hover_text(e);
-                    }
-                }
             });
-            if refresh {
-                cmds.push(InvCmd::Wallet);
-                cmds.push(InvCmd::Listings);
-                if let Some(appid) = w.app {
-                    for cx in app_ctxs(&st, appid) {
-                        cmds.push(InvCmd::Items { appid, ctx: cx });
-                    }
-                }
-            }
-            ui.horizontal_wrapped(|ui| {
-                for (tab, label) in [(Tab::Items, tr!("Инвентарь", "Inventory")), (Tab::Offers, tr!("Обмены", "Trades")), (Tab::Extras, tr!("Самоцветы и подарки", "Gems and gifts"))] {
-                    crate::theme::tab_value(ui, &mut w.tab, tab, label);
-                }
-            });
-            ui.add_space(4.0);
         });
 
         match w.tab {
@@ -275,20 +320,38 @@ impl LauncherApp {
                     crate::theme::centered(ui, 1000.0, |ui| crate::marketui::item_page(ui, &mut w.mk, &st));
                 });
             }
-            Tab::Items => items_tab(ui, w, &st, my_id, &mut cmds),
+            Tab::Items => {
+                // A low window: the whole page scrolls, so that the filters do not eat the grid.
+                let need = if w.advanced { 640.0 } else { 480.0 };
+                if ui.available_height() < need {
+                    egui::ScrollArea::vertical().id_salt("inv_page").auto_shrink([false, false]).show(ui, |ui| {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width() - 6.0, need), egui::Sense::hover());
+                        items_tab(&mut ui.new_child(egui::UiBuilder::new().max_rect(r)), w, &st, my_id, &mut cmds);
+                    });
+                } else {
+                    items_tab(ui, w, &st, my_id, &mut cmds);
+                }
+            }
             Tab::Listings => listings_tab(ui, &st, &mut w.mk),
             Tab::Market => crate::marketui::market(ui, &mut w.mk, &st, go),
             Tab::Watch => crate::marketui::watchlist(ui, &mut w.mk, &st),
             Tab::History => {
                 if st.trade.my_history.is_none() && !std::mem::replace(&mut w.history_asked, true) {
-                    crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: 0 });
+                    crate::tradeui::MARKET_REQ.locked().push(crate::trade::MarketCmd::MyHistory { start: 0 });
                 }
                 crate::theme::centered(ui, 1100.0, |ui| market_history(ui, &st));
             }
             Tab::Offers => crate::trade::offers_tab(ui, &st, &mut w.mk),
             Tab::Extras => crate::econui::extras_tab(ui, &mut w.mk, &st),
+            Tab::Past => past_tab(ui, w, &st),
         }
         // The page of an item leads to the search or to the own copies.
+        match std::mem::take(&mut w.mk.go_tab) {
+            1 => w.tab = Tab::Items,
+            2 => w.tab = Tab::Listings,
+            3 => w.tab = Tab::History,
+            _ => {}
+        }
         if std::mem::take(&mut w.mk.to_search) {
             w.tab = Tab::Market;
         }
@@ -307,70 +370,176 @@ impl LauncherApp {
         }
 
         drop(st);
-        let mut s = shared.lock().unwrap();
+        let mut s = shared.locked();
         for c in cmds {
             if let InvCmd::Items { appid, ctx } = &c {
                 s.loading.insert((*appid, *ctx));
             }
             let _ = self.tx.send(Cmd::Inv(c));
         }
+        drop(s);
+        if to_profile && my_id != 0 {
+            self.open_profile(my_id, net);
+        } else if privacy {
+            self.open_profile_privacy();
+        }
     }
 }
 
-fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds: &mut Vec<InvCmd>) {
-    // Games with items on top, as the game tabs of the Steam inventory: icon, name, count.
-    egui::TopBottomPanel::top("inv_apps").frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(0.0, 6.0))).show_inside(ui, |ui| match &st.apps {
-        None => {
-            crate::spin::spinner(ui);
+/// The column of these pages: at most this wide, in the middle, the full height.
+fn column(ui: &mut egui::Ui, most: f32) -> egui::Ui {
+    let r = ui.available_rect_before_wrap();
+    let w = r.width().min(most);
+    ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(egui::pos2(r.center().x - w / 2.0, r.top()), egui::vec2(w, r.height()))))
+}
+
+/// The games with items as tiles, four in a row: icon, name, count.
+fn game_tabs(ui: &mut egui::Ui, w: &mut InvWin, apps: &[invent::InvApp]) {
+    let all = ui.available_width();
+    let cols = (all / 215.0).floor().max(1.0) as usize;
+    let cw = all / cols as f32;
+    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    // Many games: the rest opens with the button.
+    let most = if w.all_games { usize::MAX } else { 3 * cols };
+    for row in apps.iter().take(most).collect::<Vec<_>>().chunks(cols) {
+        ui.horizontal(|ui| {
+            for a in row {
+                let count: u64 = a.contexts.iter().map(|c| c.2).sum();
+                let sel = w.app == Some(a.appid);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(cw, 36.0), egui::Sense::click());
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let c = r.shrink(0.5);
+                if sel {
+                    ui.painter().rect_filled(c, 0.0, Color32::from_rgb(24, 27, 32));
+                } else {
+                    let k = if resp.hovered() { 16 } else { 0 };
+                    theme::vgradient_rect(ui.painter(), c, Color32::from_rgb(62 + k, 66 + k, 72 + k), Color32::from_rgb(48 + k, 52 + k, 58 + k));
+                }
+                let ir = egui::Rect::from_min_size(r.min + egui::vec2(10.0, 8.0), egui::vec2(20.0, 20.0));
+                if let Some(u) = a.icon.as_deref().filter(|u| u.starts_with("http")) {
+                    egui::Image::new(u).paint_quiet(ui, ir);
+                }
+                let color = if sel || resp.hovered() { Color32::WHITE } else { theme::TEXT2 };
+                let g = theme::fit_line(ui, &format!("{} ({count})", a.name), egui::FontId::proportional(13.0), color, cw - 46.0);
+                ui.painter().galley(egui::pos2(r.left() + 38.0, r.center().y - g.size().y / 2.0), g, color);
+                if resp.clicked() && !sel {
+                    w.app = Some(a.appid);
+                    w.selected = None;
+                    w.tags.clear();
+                }
+            }
+        });
+    }
+    if apps.len() > 3 * cols {
+        ui.add_space(4.0);
+        let t = if w.all_games { tr!("Свернуть", "Show less").to_string() } else { trf!("Все игры ({})", "All games ({})", apps.len()) };
+        if theme::text_link(ui, &t).clicked() {
+            w.all_games = !w.all_games;
         }
-        Some(Err(e)) => {
-            ui.label(trf!("Не удалось загрузить: {e}", "Could not load: {e}"));
+    }
+}
+
+/// The groups of the advanced filters with how many items each has.
+fn tag_groups(items: &[&InventoryItem]) -> Vec<(String, Vec<(String, usize)>)> {
+    let mut out: Vec<(String, Vec<(String, usize)>)> = Vec::new();
+    for it in items {
+        for (group, tag) in all_tags(it) {
+            let g = match out.iter().position(|g| g.0 == group) {
+                Some(i) => &mut out[i].1,
+                None => {
+                    out.push((group, Vec::new()));
+                    &mut out.last_mut().unwrap().1
+                }
+            };
+            match g.iter_mut().find(|t| t.0 == tag) {
+                Some(t) => t.1 += 1,
+                None => g.push((tag, 1)),
+            }
         }
-        Some(Ok(apps)) => {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                for a in apps {
-                    // Game sections (CS2 has normal and "trade protected", Steam has
-                    // gifts and community items) are shown as one list.
-                    let count: u64 = a.contexts.iter().map(|c| c.2).sum();
-                    let sel = w.app == Some(a.appid);
-                    let name = format!("{}  ({count})", a.name);
-                    let galley = ui.painter().layout_no_wrap(name, egui::FontId::proportional(13.0), egui::Color32::WHITE);
-                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley.size().x + 44.0, 34.0), egui::Sense::click());
-                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    let fill = if sel {
-                        egui::Color32::from_rgb(61, 68, 80)
-                    } else if resp.hovered() {
-                        egui::Color32::from_rgb(45, 52, 62)
-                    } else {
-                        crate::theme::CARD()
-                    };
-                    ui.painter().rect_filled(rect, 3.0, fill);
-                    if sel {
-                        ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(2.0_f32, crate::theme::ACCENT()));
-                    }
-                    let ir = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 7.0), egui::vec2(20.0, 20.0));
-                    if let Some(u) = a.icon.as_deref().filter(|u| u.starts_with("http")) {
-                        egui::Image::new(u).paint_quiet(ui, ir);
-                    }
-                    let color = if sel { egui::Color32::WHITE } else { crate::theme::TEXT2 };
-                    ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 36.0, rect.center().y - galley.size().y / 2.0), galley, color);
-                    if resp.clicked() && !sel {
-                        w.app = Some(a.appid);
-                        w.selected = None;
-                    }
+    }
+    for g in &mut out {
+        g.1.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    }
+    out
+}
+
+/// The tags Steam gave the item, and "Misc": can it be traded and sold.
+fn all_tags(it: &InventoryItem) -> Vec<(String, String)> {
+    let misc = tr!("Разное", "Misc").to_string();
+    let mut v = vec![
+        (misc.clone(), if it.marketable { tr!("Можно продать", "Marketable") } else { tr!("Нельзя продать", "Not Marketable") }.to_string()),
+        (misc, if it.tradable { tr!("Можно обменять", "Tradable") } else { tr!("Нельзя обменять", "Not Tradable") }.to_string()),
+    ];
+    v.extend(it.tags.iter().cloned());
+    v
+}
+
+/// Within a group any of the marked tags is enough, every group with marks must agree.
+fn fits(it: &InventoryItem, want: &HashSet<(String, String)>) -> bool {
+    if want.is_empty() {
+        return true;
+    }
+    let have = all_tags(it);
+    want.iter().all(|w| want.iter().any(|o| o.0 == w.0 && have.contains(o)))
+}
+
+fn filters(ui: &mut egui::Ui, w: &mut InvWin, groups: &[(String, Vec<(String, usize)>)]) {
+    let cols = (ui.available_width() / 180.0).floor().max(1.0) as usize;
+    let cw = ui.available_width() / cols as f32 - 8.0;
+    egui::ScrollArea::vertical().id_salt("inv_filters").max_height((ui.available_height() * 0.35).min(ui.available_height() - 210.0).clamp(56.0, 220.0)).auto_shrink([false, true]).show(ui, |ui| {
+        for row in groups.chunks(cols) {
+            ui.horizontal_top(|ui| {
+                for (group, tags) in row {
+                    ui.vertical(|ui| {
+                        ui.set_width(cw);
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(egui::RichText::new(group).font(theme::semibold(12.5)).color(Color32::WHITE));
+                        let open = w.more_tags.contains(group);
+                        for (tag, n) in tags.iter().take(if open { usize::MAX } else { 5 }) {
+                            let key = (group.clone(), tag.clone());
+                            let on = w.tags.contains(&key);
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(cw, 19.0), egui::Sense::click());
+                            let b = egui::Rect::from_min_size(egui::pos2(r.left(), r.center().y - 6.5), egui::vec2(13.0, 13.0));
+                            ui.painter().rect(b, 1.0, Color32::from_black_alpha(120), egui::Stroke::new(1.0_f32, theme::DIM));
+                            if on {
+                                theme::icon_check(ui.painter(), b.shrink(1.5), Color32::WHITE);
+                            }
+                            let c = if on || resp.hovered() { Color32::WHITE } else { theme::TEXT2 };
+                            let g = theme::fit_line(ui, &format!("{tag} ({n})"), egui::FontId::proportional(12.0), c, cw - 20.0);
+                            ui.painter().galley(egui::pos2(r.left() + 19.0, r.center().y - g.size().y / 2.0), g, c);
+                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !w.tags.remove(&key) {
+                                w.tags.insert(key);
+                            }
+                        }
+                        if tags.len() > 5 && theme::text_link(ui, if open { tr!("- Свернуть", "- Show less") } else { tr!("+ Показать еще", "+ Show more") }).clicked() && !w.more_tags.remove(group) {
+                            w.more_tags.insert(group.clone());
+                        }
+                        ui.add_space(8.0);
+                    });
                 }
             });
         }
     });
+}
 
-    let Some(appid) = w.app else {
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds: &mut Vec<InvCmd>) {
+    let ui = &mut column(ui, 1060.0);
+    let apps = match &st.apps {
+        None => {
             crate::spin::spinner(ui);
-        });
-        return;
+            return;
+        }
+        Some(Err(e)) => return theme::empty(ui, theme::icon_box, tr!("Не удалось загрузить", "Could not load"), e),
+        Some(Ok(apps)) => apps,
     };
-    // Items of all game sections; while some section loads, a spinner turns.
+    ui.scope(|ui| game_tabs(ui, w, apps));
+    ui.add_space(8.0);
+    let Some(appid) = w.app else {
+        return theme::empty(ui, theme::icon_box, tr!("Инвентарь пуст", "Your inventory is empty"), "");
+    };
+    let app = apps.iter().find(|a| a.appid == appid);
+    // Items of all game sections (CS2 has normal and "trade protected", Steam has gifts and community
+    // items); while some section loads, a spinner turns.
     let mut parts: Vec<(u32, &[InventoryItem])> = Vec::new();
     let mut error: Option<&String> = None;
     let mut loading = false;
@@ -381,169 +550,239 @@ fn items_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, my_id: u64, cmds:
             None => loading = true,
         }
     }
-    if parts.is_empty() {
-        egui::CentralPanel::default().show_inside(ui, |ui| match error {
-            Some(e) if !loading => {
-                ui.label(trf!("Не удалось загрузить предметы: {e}", "Could not load items: {e}"));
-                ui.weak(tr!("Steam ограничивает частые запросы инвентаря - попробуйте «Обновить» через минуту.", "Steam limits frequent inventory requests - try \"Refresh\" in a minute."));
+    let area = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(area, 0.0, Color32::from_black_alpha(95));
+    let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area.shrink(12.0)));
+    // The logo of the game over the grid.
+    ui.horizontal(|ui| {
+        ui.set_height(44.0);
+        let logo = app.and_then(|a| a.logo.as_deref()).filter(|u| u.starts_with("http"));
+        let size = logo.and_then(|u| egui::Image::new(u).load_for_size(ui.ctx(), egui::vec2(300.0, 44.0)).ok()).and_then(|p| p.size());
+        match (logo, size) {
+            (Some(u), Some(s)) if s.y > 0.0 => {
+                let k = (44.0 / s.y).min(280.0 / s.x).min(1.0);
+                let (r, _) = ui.allocate_exact_size(s * k, egui::Sense::hover());
+                egui::Image::new(u).paint_quiet(ui, r);
             }
+            _ => {
+                ui.label(egui::RichText::new(app.map_or("", |a| a.name.as_str())).size(24.0).color(Color32::WHITE));
+            }
+        }
+        if loading {
+            crate::spin::spinner(ui);
+        }
+    });
+    if parts.is_empty() {
+        match error {
+            Some(e) if !loading => theme::empty(ui, theme::icon_box, tr!("Не удалось загрузить предметы", "Could not load items"), &format!("{e}\n{}", tr!("Steam ограничивает частые запросы инвентаря - попробуйте «Обновить» через минуту.", "Steam limits frequent inventory requests - try \"Refresh\" in a minute."))),
             _ => {
                 crate::spin::spinner(ui);
             }
-        });
+        }
         return;
     }
-    let total: usize = parts.iter().map(|p| p.1.len()).sum();
+    let every: Vec<&InventoryItem> = parts.iter().flat_map(|p| p.1).collect();
+    let total = every.len();
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let t = if w.advanced { tr!("Скрыть фильтры", "Hide advanced filters...") } else { tr!("Показать фильтры...", "Show advanced filters...") };
+            if ui.add(egui::Button::new(t).selected(w.advanced)).clicked() {
+                w.advanced = !w.advanced;
+                if !w.advanced {
+                    w.tags.clear();
+                }
+            }
+            let fw = ui.available_width() - 4.0;
+            theme::search_field(ui, &mut w.filter, tr!("Поиск по предметам", "Search within listings"), fw);
+        });
+    });
+    if w.advanced {
+        ui.add_space(8.0);
+        let groups = tag_groups(&every);
+        filters(ui, w, &groups);
+    }
+    // One section of the game failed: without this line its items just seemed to be gone.
+    if let Some(e) = error {
+        ui.colored_label(theme::WARN, trf!("Часть предметов не загрузилась: {e}", "Some items did not load: {e}"));
+    }
+    ui.add_space(8.0);
     // Steam items (cards, backgrounds) are stacked; game items are shown one by one, as in Steam:
     // two copies of a skin differ (wear, stickers, trade lock), the first one must not stand for all.
-    let list = stacks(&parts, &w.filter, w.app == Some(753));
-
-    // On the right - the selected item.
-    let chosen = w.selected.as_ref().and_then(|id| list.iter().find(|s| &sel_key(s) == id));
-    if let Some(s) = chosen {
-        let it = s.item;
-        egui::SidePanel::right("inv_item").resizable(false).exact_width(320.0).frame(egui::Frame::none().fill(egui::Color32::from_rgb(29, 34, 41)).inner_margin(egui::Margin::same(12.0))).show_inside(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                let (pic, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 200.0), egui::Sense::hover());
-                crate::theme::vgradient_rect(ui.painter(), pic, egui::Color32::from_rgb(52, 60, 72), egui::Color32::from_rgb(29, 34, 41));
-                if let Some(u) = &it.icon_url {
-                    egui::Image::new(icon(u, 330)).paint_quiet(ui, egui::Rect::from_center_size(pic.center(), egui::vec2(180.0, 180.0)));
-                }
-                ui.add_space(8.0);
-                let name_c = rarity_color(it).unwrap_or(egui::Color32::WHITE);
-                ui.label(egui::RichText::new(&it.name).font(crate::theme::semibold(17.0)).color(name_c));
-                if !it.item_type.is_empty() {
-                    ui.label(egui::RichText::new(&it.item_type).size(12.5).color(crate::theme::WEAK));
-                }
-                if !it.description.is_empty() {
-                    ui.add_space(6.0);
-                    for line in it.description.iter().take(30) {
-                        ui.add(egui::Label::new(egui::RichText::new(line).size(12.5).color(crate::theme::TEXT2)).wrap());
-                    }
-                }
-                ui.add_space(6.0);
-                if s.amount > 1 {
-                    ui.label(trf!("Количество: {}", "Quantity: {}", s.amount));
-                }
-                ui.label(if it.tradable { tr!("Можно обменять", "Tradable") } else { tr!("Нельзя обменять", "Not tradable") });
-                ui.label(if it.marketable { tr!("Можно продать на площадке", "Marketable") } else { tr!("Нельзя продать на площадке", "Not marketable") });
-                if it.marketable && !it.market_hash_name.is_empty() {
-                    let key = (appid, it.market_hash_name.clone());
-                    ui.separator();
-                    match st.prices.get(&key) {
-                        None => {
-                            // The price is requested once the wallet is known: in its currency.
-                            if st.wallet.is_some() && w.asked_prices.insert(key.clone()) {
-                                cmds.push(InvCmd::Price { appid, name: it.market_hash_name.clone() });
-                            }
-                            ui.horizontal(|ui| {
-                                crate::spin::spinner(ui);
-                                ui.weak(tr!("Узнаю цену...", "Checking the price..."));
-                            });
-                        }
-                        Some(Err(_)) => {
-                            ui.weak(tr!("Цену узнать не удалось (Steam ограничивает частые запросы).", "Could not get the price (Steam limits frequent requests)."));
-                        }
-                        Some(Ok(p)) => {
-                            egui::Grid::new("price").num_columns(2).show(ui, |ui| {
-                                ui.weak(tr!("Самая низкая", "Lowest"));
-                                ui.label(p.lowest_price.as_deref().unwrap_or("-"));
-                                ui.end_row();
-                                ui.weak(tr!("Средняя", "Median"));
-                                ui.label(p.median_price.as_deref().unwrap_or("-"));
-                                ui.end_row();
-                                ui.weak(tr!("Продано за сутки", "Sold in 24 hours"));
-                                ui.label(p.volume.as_deref().unwrap_or("0"));
-                                ui.end_row();
-                            });
-                        }
-                    }
-                    crate::trade::market_block(ui, &mut w.mk, st, appid, s.ctx, it);
-                    if ui.button(tr!("Страница на площадке", "Market page")).clicked() {
-                        w.mk.open(crate::tradeui::MarketItem { appid, hash: it.market_hash_name.clone(), name: it.name.clone(), icon: it.icon_url.clone(), about: it.item_type.clone() });
-                    }
-                }
-                ui.separator();
-                if crate::theme::text_link(ui, tr!("Открыть на сайте Steam", "Open on the Steam website"))
-                    .on_hover_text(tr!("Для действий, которых здесь нет: использовать предмет, поставить фон профиля", "For actions missing here: use an item, set a profile background"))
-                    .clicked()
-                {
-                    let url = format!("https://steamcommunity.com/profiles/{my_id}/inventory/#{appid}_{}_{}", s.ctx, it.asset_id);
-                    crate::util::open_url(ui.ctx(), url);
-                }
-            });
-        });
-    }
-
-    egui::CentralPanel::default().show_inside(ui, |ui| {
-        // Search width fits the space (little when an item is open on the right), the count wraps.
-        ui.horizontal_wrapped(|ui| {
-            let fw = (ui.available_width() - 110.0).clamp(90.0, 220.0);
-            crate::theme::search_field(ui, &mut w.filter, tr!("Поиск по предметам", "Search items"), fw);
-            ui.weak(trf!("Предметов: {}", "Items: {}", list.len()));
-            if loading {
-                crate::spin::spinner(ui);
-            }
-        });
-        // One section of the game failed: without this line its items just seemed to be gone.
-        if let Some(e) = error {
-            ui.colored_label(crate::theme::WARN, trf!("Часть предметов не загрузилась: {e}", "Some items did not load: {e}"))
-                .on_hover_text(tr!("Steam ограничивает частые запросы инвентаря - попробуйте «Обновить» через минуту.", "Steam limits frequent inventory requests - try \"Refresh\" in a minute."));
-        }
-        ui.add_space(4.0);
-        if list.is_empty() {
-            ui.weak(if total == 0 { tr!("Здесь пусто.", "Nothing here.") } else { tr!("Ничего не найдено.", "Nothing found.") });
-            return;
-        }
-        // Tiles as in the Steam inventory: a dark square, the item, a border of its rarity color;
-        // only visible rows are loaded and drawn.
-        let cell = egui::vec2(92.0, 92.0);
-        let cols = ((ui.available_width() - 16.0) / (cell.x + 6.0)).floor().max(1.0) as usize;
-        let rows = list.len().div_ceil(cols);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, cell.y + 6.0, rows, |ui, range| {
+    let list = stacks(&parts, &w.filter, &w.tags, appid == 753);
+    let body = ui.available_rect_before_wrap();
+    let side = if body.width() > 760.0 { 340.0 } else { (body.width() * 0.46).max(230.0) };
+    let grid = body.with_max_x(body.right() - side - 12.0);
+    let card = body.with_min_x(body.right() - side);
+    // Something is always open, as on Steam: the first item until another is chosen.
+    let chosen = w.selected.as_ref().and_then(|id| list.iter().find(|s| &sel_key(s) == id)).or(list.first());
+    let chosen_key = chosen.map(sel_key);
+    {
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(grid));
+        let gap = 4.0;
+        let cols = ((grid.width() - 10.0 + gap) / (84.0 + gap)).floor().max(1.0) as usize;
+        let size = (grid.width() - 10.0 + gap) / cols as f32 - gap;
+        // Empty squares fill the page, as the grid of Steam.
+        let rows = list.len().div_ceil(cols).max(((grid.height() + gap) / (size + gap)).floor() as usize).max(1);
+        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+        egui::ScrollArea::vertical().id_salt(("inv_grid", appid)).auto_shrink([false, false]).show_rows(ui, size, rows, |ui, range| {
             for row in range {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for s in list.iter().skip(row * cols).take(cols) {
-                        let it = s.item;
-                        let (rect, resp) = ui.allocate_exact_size(cell, egui::Sense::click());
-                        let key = sel_key(s);
-                        let sel = w.selected.as_deref() == Some(key.as_str());
-                        let rarity = rarity_color(it);
-                        crate::theme::vgradient_rect(ui.painter(), rect, egui::Color32::from_rgb(48, 54, 64), egui::Color32::from_rgb(30, 35, 42));
-                        if let Some(u) = &it.icon_url {
-                            egui::Image::new(icon(u, 96)).paint_quiet(ui, rect.shrink(8.0));
-                        }
-                        let border = if sel {
-                            egui::Stroke::new(2.0_f32, egui::Color32::WHITE)
-                        } else if resp.hovered() {
-                            egui::Stroke::new(1.5_f32, rarity.unwrap_or(egui::Color32::from_rgb(140, 150, 160)))
-                        } else {
-                            egui::Stroke::new(1.0_f32, rarity.map(|c| c.gamma_multiply(0.7)).unwrap_or(egui::Color32::from_rgb(60, 66, 76)))
+                    for i in row * cols..(row + 1) * cols {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(size, size), if i < list.len() { egui::Sense::click() } else { egui::Sense::hover() });
+                        let Some(s) = list.get(i) else {
+                            ui.painter().rect(r, 0.0, Color32::from_black_alpha(90), egui::Stroke::new(1.0_f32, Color32::from_white_alpha(12)));
+                            continue;
                         };
-                        ui.painter().rect_stroke(rect, 2.0, border);
-                        if s.amount > 1 {
-                            ui.painter().text(rect.left_bottom() + egui::vec2(5.0, -3.0), egui::Align2::LEFT_BOTTOM, format!("{}", s.amount), egui::FontId::proportional(12.0), egui::Color32::WHITE);
-                        }
-                        let resp = resp.on_hover_text(format!("{}\n{}", it.name, it.item_type)).on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if resp.clicked() {
-                            w.selected = if sel { None } else { Some(key.clone()) };
+                        let key = sel_key(s);
+                        let sel = chosen_key.as_ref() == Some(&key);
+                        if tile(ui, r, s, sel, resp.hovered()) && resp.on_hover_text(format!("{}\n{}", s.item.name, s.item.item_type)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            w.selected = Some(key);
                         }
                     }
                 });
             }
         });
+        if list.is_empty() {
+            let t = if total == 0 { tr!("Здесь пусто.", "Nothing here.") } else { tr!("Ничего не найдено.", "No items match your search.") };
+            ui.painter().text(grid.center_top() + egui::vec2(0.0, 60.0), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(14.0), theme::TEXT);
+        }
+    }
+    if let Some(s) = chosen {
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(card));
+        item_card(ui, w, st, app.map_or("", |a| a.name.as_str()), app.and_then(|a| a.icon.as_deref()), appid, s, my_id, cmds);
+    }
+}
+
+/// A square of the grid: the item on the tint of its rarity.
+fn tile(ui: &egui::Ui, r: egui::Rect, s: &Stack, sel: bool, over: bool) -> bool {
+    let rarity = rarity_color(s.item);
+    let base = Color32::from_rgb(44, 48, 55);
+    let low = rarity.map_or(base, |c| theme::lerp_color(base, c, 0.22));
+    theme::vgradient_rect(ui.painter(), r, Color32::from_rgb(34, 37, 43), low);
+    if let Some(u) = &s.item.icon_url {
+        egui::Image::new(icon(u, 96)).paint_quiet(ui, r.shrink(6.0));
+    }
+    let border = if sel || over { egui::Stroke::new(if sel { 2.0_f32 } else { 1.0 }, Color32::WHITE) } else { egui::Stroke::new(1.0_f32, rarity.map_or(Color32::from_white_alpha(26), |c| c.gamma_multiply(0.75))) };
+    ui.painter().rect_stroke(r.shrink(0.5), 0.0, border);
+    if s.amount > 1 {
+        ui.painter().text(r.left_bottom() + egui::vec2(6.0, -4.0), egui::Align2::LEFT_BOTTOM, s.amount.to_string(), theme::semibold(12.5), Color32::WHITE);
+    }
+    true
+}
+
+/// The card of the chosen item in a white frame.
+#[allow(clippy::too_many_arguments)]
+fn item_card(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState, game: &str, game_icon: Option<&str>, appid: u32, s: &Stack, my_id: u64, cmds: &mut Vec<InvCmd>) {
+    let it = s.item;
+    let r = ui.max_rect();
+    let rarity = rarity_color(it);
+    let base = Color32::from_rgb(30, 33, 39);
+    theme::vgradient_rect(ui.painter(), r, rarity.map_or(base, |c| theme::lerp_color(base, c, 0.10)), Color32::from_rgb(24, 26, 31));
+    ui.painter().rect_stroke(r.shrink(0.5), 0.0, egui::Stroke::new(1.0_f32, Color32::from_white_alpha(150)));
+    let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(12.0)));
+    egui::ScrollArea::vertical().id_salt(("inv_card", &it.asset_id)).auto_shrink([false, false]).show(ui, |ui| {
+        let w0 = ui.available_width();
+        let (pic, _) = ui.allocate_exact_size(egui::vec2(w0, (w0 * 0.66).min(210.0)), egui::Sense::hover());
+        if let Some(u) = &it.icon_url {
+            let d = pic.height().min(pic.width());
+            egui::Image::new(icon(u, 330)).paint_quiet(ui, egui::Rect::from_center_size(pic.center(), egui::vec2(d, d)));
+        }
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &it.name)).font(theme::semibold(18.0)).color(rarity.unwrap_or(Color32::WHITE))).wrap());
+        ui.horizontal_top(|ui| {
+            let (ir, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+            if let Some(u) = game_icon.filter(|u| u.starts_with("http")) {
+                egui::Image::new(u).paint_quiet(ui, ir);
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(egui::RichText::new(game).size(12.5).color(theme::TEXT));
+                ui.add(egui::Label::new(egui::RichText::new(&it.item_type).size(12.5).color(theme::TEXT2)).wrap());
+            });
+        });
+        ui.add_space(4.0);
+        for line in it.description.iter().take(30) {
+            ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, line)).size(12.5).color(theme::TEXT2)).wrap());
+        }
+        if s.amount > 1 {
+            ui.label(egui::RichText::new(trf!("Количество: {}", "Quantity: {}", s.amount)).size(12.5).color(theme::TEXT));
+        }
+        let tags: Vec<String> = it.tags.iter().map(|t| t.1.clone()).chain((!it.tradable).then(|| tr!("нельзя обменять", "Not Tradable").to_string())).chain((!it.marketable).then(|| tr!("нельзя продать", "Not Marketable").to_string())).collect();
+        if !tags.is_empty() {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(egui::RichText::new(trf!("Метки: {}", "Tags: {}", tags.join(", "))).size(12.0).color(theme::WEAK)).wrap());
+        }
+        if it.marketable && !it.market_hash_name.is_empty() {
+            let key = (appid, it.market_hash_name.clone());
+            ui.add_space(8.0);
+            let page = ui.add_sized([w0, 28.0], egui::Button::new(tr!("Посмотреть на торговой площадке", "View in Community Market")));
+            if page.clicked() {
+                w.mk.open(crate::tradeui::MarketItem { appid, hash: it.market_hash_name.clone(), name: it.name.clone(), icon: it.icon_url.clone(), about: it.item_type.clone() });
+            }
+            match st.prices.get(&key) {
+                None => {
+                    // The price is requested once the wallet is known: in its currency.
+                    if st.wallet.is_some() && w.asked_prices.insert(key.clone()) {
+                        cmds.push(InvCmd::Price { appid, name: it.market_hash_name.clone() });
+                    }
+                    crate::spin::spinner(ui);
+                }
+                Some(Err(_)) => {
+                    ui.weak(tr!("Цену узнать не удалось (Steam ограничивает частые запросы).", "Could not get the price (Steam limits frequent requests)."));
+                }
+                Some(Ok(p)) => {
+                    let line = |ui: &mut egui::Ui, a: &str, b: &str| {
+                        ui.label(egui::RichText::new(format!("{a}: {b}")).size(13.0).color(theme::TEXT));
+                    };
+                    line(ui, tr!("Цена от", "Starting at"), p.lowest_price.as_deref().unwrap_or("-"));
+                    line(ui, tr!("Средняя цена", "Median price"), p.median_price.as_deref().unwrap_or("-"));
+                    line(ui, tr!("Продано за последние сутки", "Volume in the last 24 hours"), p.volume.as_deref().unwrap_or("0"));
+                }
+            }
+            crate::trade::market_block(ui, &mut w.mk, st, appid, s.ctx, it);
+        }
+        ui.add_space(8.0);
+        if theme::text_link(ui, tr!("Открыть на сайте Steam", "Open on the Steam website"))
+            .on_hover_text(tr!("Для действий, которых здесь нет: использовать предмет, поставить фон профиля", "For actions missing here: use an item, set a profile background"))
+            .clicked()
+        {
+            crate::util::open_url(ui.ctx(), format!("https://steamcommunity.com/profiles/{my_id}/inventory/#{appid}_{}_{}", s.ctx, it.asset_id));
+        }
     });
 }
 
-/// The rarity color of an item (its name color), as the Steam inventory borders.
-fn rarity_color(it: &InventoryItem) -> Option<egui::Color32> {
-    let h = it.name_color.as_deref()?.trim_start_matches('#');
-    if h.len() != 6 {
-        return None;
+/// The rarity color of an item (its name color), as the Steam inventory borders. Plain items have
+/// a grey name: no border of their own.
+fn rarity_color(it: &InventoryItem) -> Option<Color32> {
+    crate::invhist::color(it.name_color.as_deref()?).filter(|c| *c != Color32::from_rgb(0xD2, 0xD2, 0xD2))
+}
+
+/// Trade and inventory history.
+fn past_tab(ui: &mut egui::Ui, w: &mut InvWin, st: &InvState) {
+    let ui = &mut column(ui, 1000.0);
+    ui.horizontal(|ui| {
+        theme::tab_value(ui, &mut w.past, false, tr!("История обменов", "Trade History"));
+        theme::tab_value(ui, &mut w.past, true, tr!("История инвентаря", "Inventory History"));
+    });
+    ui.add_space(8.0);
+    let ask = |next: Option<String>| crate::tradeui::MARKET_REQ.locked().push(crate::trade::MarketCmd::Past { inventory: w.past, next });
+    if w.past_asked.insert(w.past) {
+        ask(None);
     }
-    let v = u32::from_str_radix(h, 16).ok()?;
-    Some(egui::Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+    match st.trade.past.get(&w.past) {
+        None => {
+            crate::spin::spinner(ui);
+        }
+        Some(Err(e)) => theme::empty(ui, theme::icon_clock, tr!("Не удалось загрузить", "Could not load"), e),
+        Some(Ok(p)) => {
+            egui::ScrollArea::vertical().id_salt(("past", w.past)).auto_shrink([false, false]).show(ui, |ui| {
+                if crate::invhist::show(ui, p, st.trade.past_busy) {
+                    ask(p.next.clone());
+                }
+            });
+        }
+    }
 }
 
 /// List row: the picture, the name (opens the page of the item), a caption and the price on the right;
@@ -641,6 +880,14 @@ impl InvWin {
     }
 
     /// Section tour (tour.rs): select a game and an item.
+    pub(crate) fn tour_page(&mut self, n: u8) {
+        self.tab = [Tab::Items, Tab::Offers, Tab::Extras, Tab::Past, Tab::Past][n.min(4) as usize];
+        self.advanced = n == 0;
+        self.past = n == 4;
+        self.mk.offers_page = u8::from(n == 1);
+        self.app = Some(730);
+    }
+
     pub(crate) fn tour_select(&mut self, app: u32, ctx: u32, asset: &str) {
         self.tab = Tab::Items;
         self.app = Some(app);
@@ -689,7 +936,7 @@ fn market_history(ui: &mut egui::Ui, st: &InvState) {
                     }
                 });
                 if (rows.len() as u32) < *total && ui.button(tr!("Показать еще", "Show more")).clicked() {
-                    crate::tradeui::MARKET_REQ.lock().unwrap().push(crate::trade::MarketCmd::MyHistory { start: rows.len() as u32 });
+                    crate::tradeui::MARKET_REQ.locked().push(crate::trade::MarketCmd::MyHistory { start: rows.len() as u32 });
                 }
             });
         }

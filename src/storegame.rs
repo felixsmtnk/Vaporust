@@ -106,7 +106,7 @@ fn side_link(ui: &mut egui::Ui, text: &str) -> bool {
 }
 
 /// The icon of a game feature by its Steam number.
-fn feature_icon(id: u32) -> theme::Icon {
+pub(crate) fn feature_icon(id: u32) -> theme::Icon {
     match id {
         2 => theme::icon_person,
         1 | 9 | 20 | 24 | 27 | 36 | 37 | 38 | 39 | 44 | 47 | 48 | 49 => theme::icon_friends,

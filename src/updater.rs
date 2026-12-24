@@ -6,6 +6,7 @@
 //! the running vaporust.exe to vaporust.exe.old (Windows allows that), put the new one in place and
 //! restart. The old file is deleted on the next start.
 
+use crate::util::Locked as _;
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::path::Path;
@@ -151,11 +152,11 @@ pub fn parse_latest(json: &[u8], current: &str) -> Result<Option<Release>, Strin
 
 /// Check for updates in the background.
 pub fn check(state: &Shared, ctx: &eframe::egui::Context) {
-    *state.lock().unwrap() = State::Checking;
+    *state.locked() = State::Checking;
     let (state, ctx) = (state.clone(), ctx.clone());
     std::thread::spawn(move || {
         let res = get(API).and_then(|b| parse_latest(&b, CURRENT));
-        *state.lock().unwrap() = match res {
+        *state.locked() = match res {
             Ok(Some(r)) if failed_version().as_deref() == Some(r.version.as_str()) => State::Failed(trf!(
                 "Версия {} не запустилась на этом ПК, и Vaporust вернул прошлую. Ее можно скачать вручную со страницы релиза.",
                 "Version {} did not start on this PC, and Vaporust put the previous one back. It can be downloaded by hand from the release page.",
@@ -174,7 +175,7 @@ pub fn install(release: Release, state: &Shared, ctx: &eframe::egui::Context) {
     let (state, ctx) = (state.clone(), ctx.clone());
     std::thread::spawn(move || {
         let set = |s: State| {
-            *state.lock().unwrap() = s;
+            *state.locked() = s;
             ctx.request_repaint();
         };
         set(State::Downloading(trf!("Скачиваю Vaporust {}...", "Downloading Vaporust {}...", release.version)));
@@ -303,7 +304,7 @@ pub fn replace_exe(exe: &Path, zip: &[u8]) -> Result<(), String> {
         .read_to_end(&mut data)
         .map_err(|e| trf!("не удалось распаковать архив: {e}", "could not unpack the archive: {e}"))?;
     match pe_is_64(&data, false) {
-        Some(is64) if is64 == cfg!(target_pointer_width = "64") => {}
+        Some(cfg!(target_pointer_width = "64")) => {}
         Some(_) => return Err(tr!("в архиве программа другой разрядности (x64/x86), обновление не установлено", "the archive has a program of a different bitness (x64/x86), the update was not installed").into()),
         None => return Err(tr!("в архиве не программа Windows, обновление не установлено", "the archive has no Windows program, the update was not installed").into()),
     }
@@ -435,7 +436,7 @@ impl crate::LauncherApp {
     /// Bar above the main window: "A new version is available", install progress, restart.
     pub(crate) fn update_banner(&mut self, ctx: &eframe::egui::Context) {
         use eframe::egui;
-        let state = self.upd.lock().unwrap().clone();
+        let state = self.upd.locked().clone();
         let show = match &state {
             State::Available(_) => !self.upd_hidden,
             State::Downloading(_) | State::Ready => true,

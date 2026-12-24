@@ -2,6 +2,7 @@
 //! friend requests, wishlist discounts, trade offers. Fetched via the Web API method
 //! ISteamNotificationService/GetSteamNotifications with the login token, every 5 minutes.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::net::{Cmd, NetState};
 use crate::theme::QuietImage;
 use crate::{webapi, LauncherApp};
@@ -290,7 +291,7 @@ impl LauncherApp {
                 });
             }
         });
-        let requests = net.roster.read().unwrap().values().filter(|f| f.relationship == 2 && (f.steam_id >> 52) & 0xF == 1).count();
+        let requests = net.roster.reading().values().filter(|f| f.relationship == 2 && (f.steam_id >> 52) & 0xF == 1).count();
         if requests > 0 {
             let (r, resp) = ui.allocate_exact_size(egui::vec2(PANEL, 34.0), egui::Sense::click());
             ui.painter().rect_filled(r, 0.0, if resp.hovered() { egui::Color32::from_rgb(42, 82, 118) } else { egui::Color32::from_rgb(33, 64, 94) });
@@ -338,7 +339,7 @@ impl LauncherApp {
             .list
             .iter()
             .filter_map(|n| n.asset.as_ref())
-            .filter(|a| !net.notif_icons.contains_key(&a.2) && ICONS_ASKED.lock().unwrap().insert(a.2.clone()))
+            .filter(|a| !net.notif_icons.contains_key(&a.2) && ICONS_ASKED.locked().insert(a.2.clone()))
             .map(|a| (a.0, a.1))
             .collect();
         if !invs.is_empty() {

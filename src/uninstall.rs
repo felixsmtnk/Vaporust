@@ -4,6 +4,7 @@
 //! a game can be installed in two libraries, and an unfinished download is hidden from Steam
 //! (see local::stash_manifest).
 
+use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
 use crate::{local, LauncherApp};
 use eframe::egui;
@@ -38,7 +39,7 @@ impl LauncherApp {
         // Own unfinished one (started in Vaporust) - Steam does not download it, it can be removed.
         let ready = self.games.iter().find(|g| g.appid == appid).is_some_and(|g| g.ready) || self.settings.holding.contains(&appid);
         // Only this game itself blocks it (another running one does not) and Steam closing.
-        let this_running = local::RUNNING.lock().unwrap().as_ref().is_some_and(|r| r.0 == appid);
+        let this_running = local::RUNNING.locked().as_ref().is_some_and(|r| r.0 == appid);
         let busy = this_running || (!custom && self.closing.load(Ordering::Relaxed));
         let downloading = net.install.as_ref().is_some_and(|i| i.active() && i.appid == appid);
         let neighbours = self.neighbours(appid);
@@ -110,6 +111,10 @@ impl LauncherApp {
     }
 
     pub(crate) fn uninstall_game(&mut self, appid: u32, name: String) {
+        // The section tour only looks: its clicks must not start, download or remove anything.
+        if crate::tour::hidden() {
+            return;
+        }
         let Some(game) = self.games.iter().find(|g| g.appid == appid).cloned() else { return };
         // No longer "our" download: remove from the queue, from the hidden ones and from the interrupted one.
         self.settings.downloads.retain(|q| q.appid != appid);
@@ -130,7 +135,7 @@ impl LauncherApp {
             let _ = self.tx.send(Cmd::Uninstall { game });
             return;
         }
-        *self.launch_status.lock().unwrap() = trf!("Удаляю «{name}»...", "Uninstalling \"{name}\"...");
+        *self.launch_status.locked() = trf!("Удаляю «{name}»...", "Uninstalling \"{name}\"...");
         let (status, rescan) = (self.launch_status.clone(), self.rescan_needed.clone());
         std::thread::spawn(move || {
             let text = match local::uninstall_files(&game) {
@@ -140,7 +145,7 @@ impl LauncherApp {
                     trf!("Не удалось удалить «{name}»: {e}", "Could not uninstall \"{name}\": {e}")
                 }
             };
-            *status.lock().unwrap() = text;
+            *status.locked() = text;
             rescan.store(true, Ordering::Relaxed);
         });
     }

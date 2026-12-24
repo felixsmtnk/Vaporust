@@ -2,6 +2,7 @@
 //! what the bell, the desktop client and the phone report, and the store preferences
 //! (kinds of products, hidden tags, sensitive content, platforms, text filter).
 
+use crate::util::Locked as _;
 use std::collections::{BTreeMap, HashSet};
 
 use steam::steam_client::SteamClient;
@@ -254,7 +255,7 @@ impl LauncherApp {
         if net.account.is_none() || searching() {
             return;
         }
-        if net.store.lock().unwrap().first_ask("notif prefs") {
+        if net.store.locked().first_ask("notif prefs") {
             self.pref(PrefCmd::LoadNotif);
         }
         sub(ui, tr!("Уведомления аккаунта Steam", "Steam account notifications"));
@@ -311,7 +312,7 @@ impl LauncherApp {
         if net.account.is_none() {
             return;
         }
-        if net.store.lock().unwrap().first_ask("store prefs") {
+        if net.store.locked().first_ask("store prefs") {
             self.pref(PrefCmd::LoadStore);
         }
         let old = match &net.prefs.store {
@@ -418,7 +419,7 @@ impl LauncherApp {
         if net.account.is_none() {
             return;
         }
-        if net.store.lock().unwrap().first_ask("store prefs") {
+        if net.store.locked().first_ask("store prefs") {
             self.pref(PrefCmd::LoadStore);
         }
         let Some(Ok(old)) = &net.prefs.store else { return };

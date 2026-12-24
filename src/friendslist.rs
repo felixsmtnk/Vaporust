@@ -1,5 +1,6 @@
 //! The friends panel on the right, as the Steam friends list, and opening a chat.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::*;
 
 impl LauncherApp {
@@ -7,7 +8,7 @@ impl LauncherApp {
         // Friend list snapshot: (id, name, status, game, unread).
         let mut unknown_apps: Vec<u32> = Vec::new();
         let mut list: Vec<(u64, String, u32, Option<String>, u32)> = {
-            let roster = net.roster.read().unwrap();
+            let roster = net.roster.reading();
             roster
                 .values()
                 // 3 = friend (EFriendRelationship); Steam groups (account type 7) are in the same list - we hide them.
@@ -74,8 +75,7 @@ impl LauncherApp {
         // Avatars (hash from the friend status): avatars.fastly.steamstatic.com/<hash>.jpg - 32x32.
         let avatars: HashMap<u64, String> = net
             .roster
-            .read()
-            .unwrap()
+            .reading()
             .values()
             .filter_map(|f| f.avatar_hash.as_ref().map(|h| (f.steam_id, format!("https://avatars.fastly.steamstatic.com/{h}.jpg"))))
             .collect();
@@ -83,6 +83,20 @@ impl LauncherApp {
 
         // Header with the menu, friend requests.
         self.friends_header(ui, net);
+        // Offline in the friends network: as in Steam, no list until you come back.
+        if self.settings.persona == 0 {
+            ui.add_space(20.0);
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(tr!("Вы не в сети", "You are offline")).font(theme::semibold(15.0)).color(egui::Color32::WHITE));
+                ui.label(egui::RichText::new(tr!("Друзья видят вас не в сети, сообщения не приходят.", "Friends see you as offline, messages do not arrive.")).size(12.0).color(theme::WEAK));
+                ui.add_space(8.0);
+                if theme::accent_button(ui, tr!("Войти в сеть", "Go online")).clicked() {
+                    self.settings.persona = 1;
+                    let _ = self.tx.send(Cmd::SetPersona(1));
+                }
+            });
+            return;
+        }
         if list.is_empty() {
             ui.horizontal(|ui| {
                 crate::spin::spinner(ui);
@@ -101,7 +115,7 @@ impl LauncherApp {
                 // "Add a friend", as the icon in the same bar of Steam.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if small_icon(ui, theme::icon_plus).on_hover_text(tr!("Добавить друга", "Add a friend")).clicked() {
-                        self.social_ui.add_open = true;
+                        self.open_add_friend();
                     }
                 });
             });
@@ -275,8 +289,7 @@ impl LauncherApp {
                     open = Some((*id, name.clone()));
                 }
                 // Right click: profile, message, remove from friends.
-                let join = net.roster.read().unwrap().get(id).and_then(|f| Some((f.game_app_id?, f.join.clone()?)));
-                socialwin::friend_menu(&resp, *id, name, favs.contains(id), join, &mut friend_act);
+                socialwin::friend_menu(&resp, *id, name, favs.contains(id), net, &mut friend_act);
                 ui.add_space(if compact { 0.0 } else { 4.0 });
             }
             ui.add_space(4.0);
@@ -286,7 +299,7 @@ impl LauncherApp {
         if groups_new.0 {
             self.open_groups();
         } else if groups_new.1 {
-            self.net.lock().unwrap().action_msg = None;
+            self.net.locked().action_msg = None;
             self.social_ui.group_create = Some((String::new(), Default::default()));
         }
         if let Some(g) = toggle_group {
@@ -309,7 +322,7 @@ impl LauncherApp {
         }
         // The same friend - just keep the window; another one - switch the window to them.
         // The window is already open - a new conversation opens as a tab (as in Steam).
-        let mut chat = self.chat.lock().unwrap();
+        let mut chat = self.chat.locked();
         match chat.as_mut() {
             Some(c) => c.switch_to(id, name),
             None => *chat = Some(chatwin::ChatWin::new(id, name)),
@@ -333,7 +346,7 @@ impl LauncherApp {
         }
         let over = crate::overlay::open();
         // "Friends & Chat" in one window (as Steam): the open chat on the left, the list on the right.
-        let docked = (self.settings.chat_docked || over) && self.chat.lock().unwrap().is_some();
+        let docked = (self.settings.chat_docked || over) && self.chat.locked().is_some();
         let builder = egui::ViewportBuilder::default()
             .with_title(if self.settings.chat_docked { tr!("Друзья и чат - Vaporust", "Friends & Chat - Vaporust") } else { tr!("Друзья - Vaporust", "Friends - Vaporust") })
             .with_inner_size([300.0, 620.0])
@@ -366,7 +379,7 @@ impl LauncherApp {
                 egui::SidePanel::right("docked_friends").resizable(false).exact_width(280.0).frame(frame).show(ctx, |ui| self.friends_panel(ui, net));
                 let (chat, shared, tx) = (self.chat.clone(), self.net.clone(), self.tx.clone());
                 egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
-                    let mut g = chat.lock().unwrap();
+                    let mut g = chat.locked();
                     if let Some(win) = g.as_mut() {
                         win.frame(ui, net, &shared, &tx);
                         if win.tabs.is_empty() {
@@ -382,7 +395,7 @@ impl LauncherApp {
             }
         });
         if close_chat {
-            *self.chat.lock().unwrap() = None;
+            *self.chat.locked() = None;
             crate::notify::set_open_chat(0);
         }
         if close && over {
@@ -391,7 +404,7 @@ impl LauncherApp {
             self.show_friends = false;
             if docked {
                 // The chat is a part of this window: it closes too, not moves into its own.
-                *self.chat.lock().unwrap() = None;
+                *self.chat.locked() = None;
                 crate::notify::set_open_chat(0);
             }
         }
@@ -429,7 +442,7 @@ fn mini_profile(ui: &egui::Ui, resp: &egui::Response, net: &NetState, id: u64, n
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(REST - (now - since) + 0.01));
         return;
     }
-    let f = net.roster.read().unwrap().get(&id).cloned();
+    let f = net.roster.reading().get(&id).cloned();
     let app = f.as_ref().and_then(|f| f.game_app_id).filter(|a| *a > 0);
     let game = f.as_ref().and_then(|f| net.friend_game(f));
     let rich = f.as_ref().and_then(|f| f.rich_status.clone()).unwrap_or_default();
@@ -488,8 +501,7 @@ fn favorites(
                 if resp.clicked() {
                     *open = Some((id, name.clone()));
                 }
-                let join = net.roster.read().unwrap().get(&id).and_then(|f| Some((f.game_app_id?, f.join.clone()?)));
-                socialwin::friend_menu(&resp, id, name, true, join, act);
+                socialwin::friend_menu(&resp, id, name, true, net, act);
             }
         });
     }

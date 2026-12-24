@@ -24,6 +24,27 @@ pub fn account() -> u64 {
     ACCOUNT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Tell the library which closed betas the signed-in account opened (when the list or the account changed).
+pub fn betas_tick(opened: &[(u64, u32, steam::steam_client::OpenedBeta)]) {
+    static LAST: std::sync::Mutex<Option<(u64, usize)>> = std::sync::Mutex::new(None);
+    use crate::util::Locked as _;
+    let now = Some((account(), opened.len()));
+    let mut last = LAST.locked();
+    if *last != now {
+        *last = now;
+        let mine = opened.iter().filter(|o| o.0 == account()).map(|o| (o.1, o.2.clone())).collect();
+        steam::steam_client::set_opened_betas(mine);
+    }
+}
+
+/// Leave the key of a closed beta where Steam keeps it, so that it does not go back to the usual version at
+/// the next start of the game.
+pub fn write_beta(localconfig: &Path, appid: u32, beta: &steam::steam_client::OpenedBeta) -> Result<(), String> {
+    let id = appid.to_string();
+    write_key(localconfig, &app_path(&id), &format!("betahash_{}", beta.branch), &beta.key)?;
+    write_key(localconfig, &app_path(&id), &format!("betadesc_{}", beta.branch), &beta.description)
+}
+
 /// The current user's localconfig.vdf. With several Steam accounts on the PC - the folder of the
 /// account signed in to Vaporust (userdata/<account number>); otherwise (no login, no such folder)
 /// the most recently modified one (Steam rewrites it every time the logged-in account exits).

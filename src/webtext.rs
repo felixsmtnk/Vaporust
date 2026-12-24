@@ -118,6 +118,7 @@ pub fn plain(lines: &[Line]) -> String {
 
 /// Draws the lines; `color` - of the plain words. A link opens by its page of the program or in the browser.
 pub fn show(ui: &mut egui::Ui, lines: &[Line], size: f32, color: Color32) {
+    theme::readable(ui);
     ui.spacing_mut().item_spacing.y = 0.0;
     // The height of an empty row is taken before the row begins.
     ui.spacing_mut().interact_size.y = size + 5.0;

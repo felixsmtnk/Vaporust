@@ -2,6 +2,7 @@
 //! window, the cart page, who each game is for. Payment only on the Steam site (Vaporust never
 //! enters payment details): the "Continue to payment" button.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::actions::{Cart, CartLine};
 use crate::net::{Cmd, NetState};
 use crate::{theme, LauncherApp};
@@ -72,7 +73,7 @@ fn line(ui: &mut egui::Ui, l: &CartLine, net: &NetState, out: &mut Pressed) {
             let mut pick = now;
             let shown = if l.gift_to != 0 {
                 // The friend by account number (the low half of the SteamID).
-                let who = net.roster.read().unwrap().values().find(|f| (f.steam_id & 0xFFFF_FFFF) as u32 == l.gift_to).and_then(|f| f.persona_name.clone());
+                let who = net.roster.reading().values().find(|f| (f.steam_id & 0xFFFF_FFFF) as u32 == l.gift_to).and_then(|f| f.persona_name.clone());
                 trf!("Подарок: {}", "Gift: {}", who.unwrap_or_else(|| tr!("друг", "a friend").into()))
             } else {
                 [mine, quiet, gift][now as usize].to_string()
@@ -223,7 +224,7 @@ impl LauncherApp {
                 }
                 // Games like the first one of the cart, as "Recommendations for you" in Steam.
                 let shared = net.store.clone();
-                let st = shared.lock().unwrap();
+                let st = shared.locked();
                 let first = cart.lines.iter().map(|l| l.app).find(|a| *a > 0);
                 if let Some(app) = crate::storewin::recommended(ui, first, &st, net, &mut out.cmds) {
                     out.open = Some(app);
@@ -267,7 +268,7 @@ impl LauncherApp {
         }
         self.cart_pressed(out);
         if close {
-            self.net.lock().unwrap().cart_added = None;
+            self.net.locked().cart_added = None;
         }
         if to_cart {
             self.open_cart();
@@ -350,7 +351,7 @@ fn lines(ui: &mut egui::Ui, cart: &Cart, net: &NetState, out: &mut Pressed) -> b
 
 /// The right column: country, total, payment, the developers of the games.
 fn total(ui: &mut egui::Ui, cart: &Cart, net: &NetState, out: &mut Pressed) {
-    let followed = net.store.lock().unwrap().followed.clone();
+    let followed = net.store.locked().followed.clone();
     plate(ui, egui::Color32::from_black_alpha(80), |ui| {
         let row = |ui: &mut egui::Ui, name: &str, value: egui::RichText| {
             ui.horizontal(|ui| {

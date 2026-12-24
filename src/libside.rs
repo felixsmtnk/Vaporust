@@ -1,5 +1,6 @@
 //! The left column of the library: list choice, search, filters, the game list; the empty library screen.
 
+use crate::util::Locked as _;
 use crate::*;
 
 impl LauncherApp {
@@ -247,7 +248,7 @@ impl LauncherApp {
         let (genres, loaded) = if !open {
             (Vec::new(), 0)
         } else {
-            let st = net.store.lock().unwrap();
+            let st = net.store.locked();
             let mut count: std::collections::HashMap<String, usize> = Default::default();
             let mut loaded = 0;
             for id in &ids {
@@ -396,7 +397,13 @@ impl LauncherApp {
         let rows = grouped.as_ref().map_or(rows, |g| g.0.as_slice());
         ui.add_space(4.0);
         if let Some(a) = libview::sidebar(ui, rows, &groups, vc, &self.covers, self.lib_page, self.settings.covers) {
-            out = Some(a);
+            out = match a {
+                libview::Action::OnlyGroup(title) => {
+                    self.collection = net.collections.as_ref().and_then(|c| c.iter().find(|c| c.name == title)).map(|c| c.id.clone());
+                    None
+                }
+                a => Some(a),
+            };
         }
         out
     }

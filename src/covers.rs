@@ -5,6 +5,7 @@
 //! cover 140x210 (~115 KB in memory instead of ~2 MB for 600x900), game page background - up to 960 px.
 //! One background thread loads them, in turn, and only what is visible on screen.
 
+use crate::util::Locked as _;
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,7 +48,7 @@ impl Covers {
         std::thread::spawn(move || {
             while let Ok((kind, appid)) = rx.recv() {
                 let cover = load(&ctx, steam_dir.as_deref(), kind, appid);
-                map2.lock().unwrap().insert((kind, appid), cover);
+                map2.locked().insert((kind, appid), cover);
                 ctx.request_repaint();
             }
         });
@@ -55,7 +56,7 @@ impl Covers {
     }
 
     fn get_kind(&self, kind: Kind, appid: u32) -> Cover {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.locked();
         match map.get(&(kind, appid)) {
             Some(c) => c.clone(),
             None => {
@@ -109,7 +110,7 @@ impl Covers {
 
     /// Forget all images (free memory; visible ones will load again).
     pub fn clear(&self) {
-        self.map.lock().unwrap().retain(|_, c| matches!(c, Cover::Loading));
+        self.map.locked().retain(|_, c| matches!(c, Cover::Loading));
     }
 }
 
@@ -150,7 +151,7 @@ struct Assets {
 /// The addresses, from the public store method (no account needed); asked once per game.
 fn assets(appid: u32) -> Assets {
     static KNOWN: Mutex<Option<HashMap<u32, Assets>>> = Mutex::new(None);
-    if let Some(a) = KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).get(&appid) {
+    if let Some(a) = KNOWN.locked().get_or_insert_with(HashMap::new).get(&appid) {
         return a.clone();
     }
     let input = serde_json::json!({
@@ -174,7 +175,7 @@ fn assets(appid: u32) -> Assets {
             out.icon = format!("https://shared.steamstatic.com/community_assets/images/apps/{appid}/{h}.jpg");
         }
     }
-    KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).insert(appid, out.clone());
+    KNOWN.locked().get_or_insert_with(HashMap::new).insert(appid, out.clone());
     out
 }
 
@@ -324,18 +325,18 @@ pub fn grid_names(kind: u8, appid: u32) -> Vec<String> {
 
 fn custom_bytes(kind: Kind, appid: u32) -> Option<Vec<u8>> {
     let k = kind_no(kind);
-    let own = CUSTOM.lock().unwrap().as_ref().and_then(|m| m.get(&(k, appid)).cloned());
+    let own = CUSTOM.locked().as_ref().and_then(|m| m.get(&(k, appid)).cloned());
     if let Some(b) = own.and_then(|p| std::fs::read(p).ok()) {
         return Some(b);
     }
-    let grid = GRID.lock().unwrap().clone()?;
+    let grid = GRID.locked().clone()?;
     grid_names(k, appid).into_iter().find_map(|n| std::fs::read(grid.join(n)).ok())
 }
 
 impl Covers {
     /// Forget one game's pictures (after its artwork changed).
     pub fn forget(&self, appid: u32) {
-        self.map.lock().unwrap().retain(|(_, a), _| *a != appid);
+        self.map.locked().retain(|(_, a), _| *a != appid);
     }
 }
 
@@ -344,14 +345,14 @@ static LAST_ACC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 /// Keep the artwork sources current: own pictures from settings (once, then on every change) and
 /// Steam's grid folder of the signed-in account. Cheap: called every frame.
 pub fn tick(covers: &Covers, steam_dir: Option<&Path>, art: &std::collections::BTreeMap<u32, [Option<String>; 4]>) {
-    if CUSTOM.lock().unwrap().is_none() {
+    if CUSTOM.locked().is_none() {
         sync_custom(art);
     }
     let acc = crate::launchopts::ACCOUNT.load(std::sync::atomic::Ordering::Relaxed);
     if LAST_ACC.swap(acc, std::sync::atomic::Ordering::Relaxed) != acc {
         let grid = steam_dir.and_then(crate::launchopts::find_localconfig).and_then(|p| p.parent().map(|c| c.join("grid")));
         let grid = grid.filter(|g| g.is_dir());
-        let old = std::mem::replace(&mut *GRID.lock().unwrap(), grid.clone());
+        let old = std::mem::replace(&mut *GRID.locked(), grid.clone());
         if old != grid {
             // Another account: its own artwork instead of the previous one's.
             covers.clear();
@@ -369,5 +370,5 @@ pub fn sync_custom(art: &std::collections::BTreeMap<u32, [Option<String>; 4]>) {
             }
         }
     }
-    *CUSTOM.lock().unwrap() = Some(m);
+    *CUSTOM.locked() = Some(m);
 }

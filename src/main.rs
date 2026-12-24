@@ -10,11 +10,14 @@ mod reviewpage;
 mod route;
 mod person;
 mod profilelook;
+mod pagekit;
 mod profileui;
+mod showcases;
 mod profile_themes;
 mod levels;
 mod webtext;
 mod activity;
+mod addfriend;
 mod anim;
 mod autostart;
 mod backup;
@@ -48,6 +51,8 @@ mod export;
 mod family;
 mod feed;
 mod failtests;
+#[cfg(test)]
+mod fuzztests;
 mod fixtures;
 mod coplay;
 mod shelllink;
@@ -70,6 +75,7 @@ mod imgload;
 mod winframe;
 mod winpos;
 mod invent;
+mod invhist;
 mod invwin;
 mod exp;
 mod lite;
@@ -141,6 +147,7 @@ mod joingame;
 mod friendinvite;
 mod demo;
 mod dynfilter;
+mod broadcast;
 mod economy;
 mod econui;
 mod bigpicture;
@@ -186,6 +193,8 @@ pub enum View {
     ProfileEdit,
     /// Game achievements - a page of the main window (properties are a separate window).
     Achievements,
+    /// Watching a live broadcast.
+    Broadcast,
     /// Store cart.
     Cart,
     /// Soundtracks from the library.
@@ -202,6 +211,7 @@ pub enum View {
     Plugin,
 }
 
+use crate::util::{Locked as _, Shared as _};
 use eframe::egui;
 use std::{
     collections::HashMap,
@@ -427,6 +437,7 @@ struct LauncherApp {
     notifs_seen: std::collections::HashSet<String>,
     /// "Badges" tab.
     badges_ui: badges::BadgesUi,
+    add_friend: addfriend::AddFriend,
     /// "Steam Points" tab.
     points_ui: points::PointsUi,
     /// "Family" tab.
@@ -473,7 +484,10 @@ struct LauncherApp {
     /// Game "Community" tab.
     community_ui: community::CommunityUi,
     forums_ui: forum::ForumsUi,
+    /// What friends play was asked for the library shelf.
+    friends_shelf_asked: bool,
     hub_ui: hub::HubUi,
+    broadcast_ui: broadcast::BroadcastUi,
     review_comments: comments::CommentsUi,
     person_ui: person::PersonUi,
     /// "Group chats" tab.
@@ -555,6 +569,7 @@ impl LauncherApp {
         let mut saved = saved;
         let gpu_name = cc.gl.as_ref().map_or(String::new(), |gl| {
             use eframe::glow::HasContext;
+            // SAFETY: the OpenGL context is the current one while the program is being made.
             unsafe { gl.get_parameter_string(eframe::glow::RENDERER) }
         });
         if !saved.frame_checked {
@@ -562,6 +577,7 @@ impl LauncherApp {
             if let Some(gl) = cc.gl.as_ref() {
                 saved.frame_checked = true;
                 use eframe::glow::HasContext;
+                // SAFETY: the OpenGL context is the current one while the program is being made.
                 let (vendor, renderer) = unsafe { (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER)) };
                 if crate::winframe::needs_system_frame(&vendor, &renderer) {
                     saved.system_frame = true;
@@ -729,6 +745,7 @@ impl LauncherApp {
             notifs_at: None,
             notifs_seen: Default::default(),
             badges_ui: Default::default(),
+            add_friend: Default::default(),
             points_ui: Default::default(),
             family_ui: Default::default(),
             group_ui: Default::default(),
@@ -760,7 +777,9 @@ impl LauncherApp {
             shot_comments: None,
             community_ui: Default::default(),
             forums_ui: Default::default(),
+            friends_shelf_asked: false,
             hub_ui: Default::default(),
+            broadcast_ui: Default::default(),
             review_comments: Default::default(),
             person_ui: Default::default(),
             groups_ui: Default::default(),
@@ -813,10 +832,10 @@ impl LauncherApp {
             return;
         }
         let before = self.games.len();
-        let status = self.launch_status.lock().unwrap().clone();
+        let status = self.launch_status.locked().clone();
         self.rescan();
         if self.games.len() == before {
-            *self.launch_status.lock().unwrap() = status;
+            *self.launch_status.locked() = status;
         }
     }
 
@@ -850,7 +869,7 @@ impl LauncherApp {
             .map(|p| launchopts::read_last_played(&p))
             .unwrap_or_default();
         if !self.launching.load(Ordering::Relaxed) {
-            *self.launch_status.lock().unwrap() = match &self.steam {
+            *self.launch_status.locked() = match &self.steam {
                 Some(_) => String::new(),
                 None => tr!("Steam не найден в реестре", "Steam not found in the registry").to_string(),
             };
@@ -879,6 +898,10 @@ impl LauncherApp {
                 }
             });
             return;
+        }
+        // Pages of the community stand on Steam's slate background.
+        if matches!(self.view, View::Badges | View::Family | View::Activity | View::Community | View::Hub | View::Forums | View::Person | View::Group | View::Friends | View::Inventory | View::Workshop) {
+            pagekit::community_bg(ui, self.view == View::Friends);
         }
         match self.view {
             View::Store => {
@@ -922,6 +945,7 @@ impl LauncherApp {
             View::Stats => self.stats_contents(ui, net),
             View::Community => self.community_contents(ui, net),
             View::Hub => self.hub_contents(ui, net),
+            View::Broadcast => self.broadcast_contents(ui, net),
             View::Forums => self.forums_contents(ui, net),
             View::Person => self.person_contents(ui, net),
             View::Groups => self.groups_contents(ui, net),
@@ -949,7 +973,7 @@ impl LauncherApp {
     /// In the background (window in the tray or a game running, and Vaporust not active) - unload images
     /// and give memory back to the system: the game needs it more. Repeated once a minute while in the background.
     fn memory_tick(&mut self, ctx: &egui::Context) {
-        let game = local::RUNNING.lock().unwrap().is_some();
+        let game = local::RUNNING.locked().is_some();
         let background = notify::in_tray() || (game && !ctx.input(|i| i.focused));
         if !(self.settings.trim_memory && background) {
             self.trimmed = false;
@@ -967,144 +991,6 @@ impl LauncherApp {
         }
     }
 
-    pub(crate) fn account_panel(&mut self, ui: &mut egui::Ui, net: &NetState) {
-        if net.account.is_some() {
-            // Signed in: the sections are drawn by nav::sections.
-        } else if self.settings.local_mode {
-            // No-login mode: only installed games and launching via Steam. The same top bar as with
-            // a login, with the sections that work without it and a sign-in button.
-            ui.horizontal(|ui| {
-                let lib = nav::top_item(ui, self.view == View::Library, tr!("БИБЛИОТЕКА", "LIBRARY"));
-                self.drop_down(ui, &lib, nav::Section::Library, net);
-                if lib.clicked() {
-                    self.view = View::Library;
-                    self.lib_page = None;
-                    self.collections_page = false;
-                }
-                if nav::top_item(ui, self.view == View::Settings, tr!("НАСТРОЙКИ", "SETTINGS")).clicked() {
-                    self.view = View::Settings;
-                }
-                ui.label(egui::RichText::new(tr!("без входа", "no login")).size(12.0).color(theme::WEAK)).on_hover_text(tr!(
-                    "Установленные игры из файлов Steam, запуск через Steam. Пароль Steam в Vaporust не вводится.",
-                    "Installed games from Steam files, launched through Steam. The Steam password is not entered in Vaporust."
-                ));
-                // "Sign in": a menu of the saved accounts (their login is remembered, no password needed)
-                // and "Another account...".
-                let b = egui::Button::new(egui::RichText::new(tr!("Войти в аккаунт", "Sign in")).color(egui::Color32::WHITE)).fill(theme::ACCENT()).rounding(3.0);
-                let resp = ui
-                    .add(b)
-                    .on_hover_text(tr!("Включит магазин, друзей и чат, загрузку и обновление игр без Steam", "Turns on the store, friends and chat, game downloads and updates without Steam"));
-                let menu_id = ui.make_persistent_id("signin_menu");
-                if resp.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(menu_id));
-                }
-                let mut pick: Option<Option<String>> = None; // Some(Some(dir)) - an account, Some(None) - another one
-                egui::popup::popup_below_widget(ui, menu_id, &resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                    theme::menu_style(ui);
-                    let saved = accounts::load();
-                    for e in saved.list.iter().filter(|e| !e.login.is_empty()) {
-                        let title = if e.name.is_empty() { e.login.clone() } else { format!("{} ({})", e.name, e.login) };
-                        if ui.button(crate::richtext::fix(ui, &title)).on_hover_text(tr!("Вход сохранен, пароль не нужен", "The login is saved, no password needed")).clicked() {
-                            pick = Some(Some(e.dir.clone()));
-                        }
-                    }
-                    if saved.list.iter().any(|e| !e.login.is_empty()) {
-                        ui.separator();
-                    }
-                    if ui.button(tr!("Другой аккаунт...", "Another account...")).clicked() {
-                        pick = Some(None);
-                    }
-                });
-                match pick {
-                    Some(Some(dir)) => {
-                        self.settings.local_mode = false;
-                        if dir == accounts::load().active {
-                            let _ = self.tx.send(Cmd::Restore);
-                        } else {
-                            self.switch_account(ui.ctx(), dir);
-                        }
-                    }
-                    Some(None) => {
-                        self.settings.local_mode = false;
-                        let mut s = self.net.lock().unwrap();
-                        s.need_login = true;
-                        s.message.clear();
-                    }
-                    None => {}
-                }
-            });
-        } else if net.offline && net.stay_offline {
-            // "Go offline" was chosen: nothing is wrong, so no warning colour and no reconnecting.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                if nav::top_item(ui, self.view == View::Library, tr!("БИБЛИОТЕКА", "LIBRARY")).clicked() {
-                    self.view = View::Library;
-                    self.lib_page = None;
-                }
-                if nav::top_item(ui, self.view == View::Settings, tr!("НАСТРОЙКИ", "SETTINGS")).clicked() {
-                    self.view = View::Settings;
-                }
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new(tr!("Автономный режим", "Offline mode")).color(theme::WEAK)).on_hover_text(tr!(
-                    "Установленные игры запускаются без сети. Друзья, магазин и загрузки ждут выхода в сеть.",
-                    "Installed games start without the network. Friends, the store and downloads wait until you go online."
-                ));
-                if net.busy {
-                    crate::spin::spinner(ui);
-                } else if crate::theme::accent_button(ui, tr!("Выйти в сеть", "Go online")).clicked() {
-                    self.go_online();
-                }
-            });
-        } else if net.offline {
-            // No connection: a quiet amber status in the top bar with the actions next to it.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(egui::RichText::new("VAPORUST").font(crate::theme::semibold(14.0)).color(theme::TEXT));
-                // The sections that work without a connection: from any other one (downloads, store)
-                // there must be a way back.
-                if nav::top_item(ui, self.view == View::Library, tr!("БИБЛИОТЕКА", "LIBRARY")).clicked() {
-                    self.view = View::Library;
-                    self.lib_page = None;
-                }
-                if nav::top_item(ui, self.view == View::Settings, tr!("НАСТРОЙКИ", "SETTINGS")).clicked() {
-                    self.view = View::Settings;
-                }
-                ui.add_space(8.0);
-                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.0, crate::theme::WARN);
-                ui.label(egui::RichText::new(tr!("Нет связи со Steam", "No connection to Steam")).color(crate::theme::WARN))
-                    .on_hover_text(trf!(
-                        "Автономный режим: игры из сохраненного списка, запуск через Steam без сети.\n{}",
-                        "Offline mode: games from the saved list, launched through Steam without network.\n{}",
-                        net.offline_reason
-                    ));
-                if net.busy {
-                    crate::spin::spinner(ui);
-                } else if ui.add(egui::Button::new(tr!("Переподключиться", "Reconnect")).rounding(3.0)).clicked() {
-                    self.offline_retry = Some(std::time::Instant::now());
-                    let _ = self.tx.send(Cmd::Restore);
-                }
-                if ui
-                    .add_enabled(!net.busy, egui::Button::new(tr!("Войти заново", "Sign in again")).frame(false))
-                    .on_hover_text(tr!("Если дело не в сети: войти в аккаунт логином и паролем или QR-кодом", "If it is not the network: sign in with login and password or a QR code"))
-                    .clicked()
-                {
-                    let mut s = self.net.lock().unwrap();
-                    s.offline = false;
-                    s.need_login = true;
-                }
-            });
-        } else if self.login_screen(net) {
-            // The login form itself is a page in the middle of the window (loginui.rs); the top bar
-            // keeps only the name, the window buttons and dragging.
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new("VAPORUST").font(crate::theme::semibold(14.0)).color(theme::TEXT));
-            return;
-        }
-        if !net.message.is_empty() {
-            ui.label(&net.message);
-        }
-    }
 
 }
 
@@ -1163,6 +1049,7 @@ fn emoticons_to_bbcode(text: &str, net: &NetState) -> String {
 #[cfg(windows)]
 fn key_v_down() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    // SAFETY: takes a number, only reads the state of a key.
     unsafe { (GetAsyncKeyState(0x56) as u16 & 0x8000) != 0 } // 0x56 = VK_V
 }
 
@@ -1269,6 +1156,9 @@ pub(crate) fn draw_seg(ui: &mut egui::Ui, seg: chatfmt::Seg, anims: &mut anim::C
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("chat_open_store"), appid));
                 }
             }
+        }
+        Seg::Invite { .. } => {
+            ui.label(egui::RichText::new(tr!("[приглашение в игру]", "[game invite]")).italics());
         }
         Seg::Emoticon(name) => {
             ui.add(egui::Image::new(chatfmt::emoticon_url(&name)).fit_to_exact_size(egui::vec2(emote, emote)))
@@ -1456,11 +1346,11 @@ impl eframe::App for LauncherApp {
         // The price region chosen for this account, before the pages ask for prices.
         if !self.settings.store_countries.is_empty() {
             let (me, store) = {
-                let net = self.net.lock().unwrap();
+                let net = self.net.locked();
                 (net.my_id, net.store.clone())
             };
             if let Some(cc) = me.and_then(|id| self.settings.store_countries.get(&id)) {
-                let mut st = store.lock().unwrap();
+                let mut st = store.locked();
                 if st.country != *cc {
                     let late = !st.country.is_empty();
                     st.country = cc.clone();
@@ -1482,7 +1372,7 @@ impl eframe::App for LauncherApp {
         // when the state changed (and every 2 s just in case), otherwise the previous copy is used.
         let gen = self.net.gen();
         if gen != self.net_gen || self.net_snap_at.elapsed() >= std::time::Duration::from_secs(2) {
-            self.net_snap = self.net.lock().unwrap().clone();
+            self.net_snap = self.net.locked().clone();
             // Demo mode: names, avatars and money are replaced in this copy, before anything is drawn.
             demo::clean(&mut self.net_snap);
             self.net_gen = gen;
@@ -1550,7 +1440,7 @@ impl eframe::App for LauncherApp {
         tour::keep_hidden();
         chatwin::ROOM_EFFECTS.store(self.settings.room_effects, Ordering::Relaxed);
         chatwin::PICTURES.store(self.settings.chat_pictures, Ordering::Relaxed);
-        match &mut *chatwin::RECENT.lock().unwrap() {
+        match &mut *chatwin::RECENT.locked() {
             Some(r) if *r != self.settings.chat_recent => self.settings.chat_recent.clone_from(r),
             Some(_) => {}
             r => *r = Some(self.settings.chat_recent.clone()),
@@ -1628,7 +1518,7 @@ impl eframe::App for LauncherApp {
             self.send_net_config();
             // Own room effects: right away from the saved list, a fresh one from the inventory in the background.
             if net.chat_effects.is_none() {
-                self.net.lock().unwrap().chat_effects = Some(self.settings.chat_effects.clone());
+                self.net.locked().chat_effects = Some(self.settings.chat_effects.clone());
             }
             let _ = self.tx.send(Cmd::LoadChatEffects);
         }
@@ -1651,7 +1541,7 @@ impl eframe::App for LauncherApp {
         // Repaint: during a download or game launch - once a second (progress bar, status),
         // when idle - every 5 s (the "Close Steam" button if Steam was started manually).
         // While a game runs and the Vaporust window is not active - less often (nobody looks at the status).
-        let game_bg = local::RUNNING.lock().unwrap().is_some() && !ctx.input(|i| i.focused);
+        let game_bg = local::RUNNING.locked().is_some() && !ctx.input(|i| i.focused);
         let busy = installing || (!game_bg && (self.launching.load(Ordering::Relaxed) || self.closing.load(Ordering::Relaxed)));
         ctx.request_repaint_after(if busy { crate::lite::secs(1, 2) } else { crate::lite::secs(5, 15) });
 
@@ -1730,7 +1620,7 @@ impl eframe::App for LauncherApp {
                         {
                             self.key_input = Some(String::new());
                             self.key_refreshed = false;
-                            self.net.lock().unwrap().key_result = None;
+                            self.net.locked().key_result = None;
                         }
                     });
                     // On the right, as in Steam - "Friends and chat".
@@ -1765,7 +1655,7 @@ impl eframe::App for LauncherApp {
                 self.settings.downloads.iter().filter(|q| !q.paused).map(|q| q.appid).collect();
             let paused: std::collections::HashSet<u32> =
                 self.settings.downloads.iter().filter(|q| q.paused).map(|q| q.appid).collect();
-            let status_text = self.launch_status.lock().unwrap().clone();
+            let status_text = self.launch_status.locked().clone();
             let vc = libview::Ctx {
                 list_title: self.list_title(&net),
                 sort: self.settings.sort,
@@ -1777,7 +1667,7 @@ impl eframe::App for LauncherApp {
                 paused: &paused,
                 collections: net.collections.as_deref().unwrap_or(&[]),
                 update_via_steam: self.settings.update_via_steam,
-                running: local::RUNNING.lock().unwrap().as_ref().map(|r| r.0),
+                running: local::RUNNING.locked().as_ref().map(|r| r.0),
                 status_app: self.status_app,
                 cover_size: self.settings.cover_size,
                 status: &status_text,
@@ -1821,7 +1711,7 @@ impl eframe::App for LauncherApp {
                 }
                 let page_row = self.lib_page.and_then(|id| self.row_map(&net).get(&id).cloned());
                 // For the "played in two weeks" line on the game page - load friends activity once.
-                if page_row.is_some() && !crate::lite::on() && !self.activity_ui.asked && net.account.is_some() && !net.roster.read().unwrap().is_empty() {
+                if page_row.is_some() && !crate::lite::on() && !self.activity_ui.asked && net.account.is_some() && !net.roster.reading().is_empty() {
                     self.activity_ui.asked = true;
                     self.ask_activity(&net);
                 }
@@ -1837,7 +1727,7 @@ impl eframe::App for LauncherApp {
                     self.small_list(ui, &net, &rows, &vc)
                 } else if let Some(r) = &page_row {
                     // Game page: news and player count from store data, achievements from the network.
-                    let store = net.store.lock().unwrap();
+                    let store = net.store.locked();
                     let ex = store.extras.get(&r.appid);
                     let note = self.settings.game_notes.get(&r.appid).cloned().unwrap_or_default();
                     let data = libview::PageData {
@@ -1846,6 +1736,7 @@ impl eframe::App for LauncherApp {
                         players: ex.and_then(|e| e.players),
                         info: store.apps.get(&r.appid),
                         genres: ex.map(|e| e.genres.as_slice()).unwrap_or(&[]),
+                        features: ex.map(|e| e.facts.features.as_slice()).unwrap_or(&[]),
                         trailer: ex.and_then(|e| e.trailer.as_deref()),
                         support: ex.and_then(|e| e.support.as_deref()),
                         note: &note,
@@ -1879,6 +1770,13 @@ impl eframe::App for LauncherApp {
                     } else {
                         // The home shelves - on "All games" without a search or genre, as in Steam.
                         let home = self.collection.is_none() && self.filter.trim().is_empty() && self.genre.is_none() && !self.want.any();
+                        // What friends played in two weeks is asked once, when the shelf is there.
+                        if home && net.account.is_some() && self.settings.shelves.iter().any(|s| s == "friends") && !self.friends_shelf_asked {
+                            self.friends_shelf_asked = true;
+                            if net.activity.is_none() && !net.activity_busy && !lite::on() {
+                                self.ask_activity(&net);
+                            }
+                        }
                         let (shelves, kinds) = if home {
                             let map = self.row_map(&net);
                             let shelves: Vec<libview::Shelf> = self
@@ -1914,7 +1812,7 @@ impl eframe::App for LauncherApp {
                         // Game DLC (what is owned) - for the page.
                         let _ = self.tx.send(Cmd::PageDlc(p));
                         // The trading cards of the game; the list of all badges comes at once.
-                        if net.badges.is_none() && !lite::on() && net.store.lock().unwrap().first_ask("badges for pages") {
+                        if net.badges.is_none() && !lite::on() && net.store.locked().first_ask("badges for pages") {
                             let _ = self.tx.send(Cmd::Badges);
                         }
                     }
@@ -1934,6 +1832,8 @@ impl eframe::App for LauncherApp {
                         }
                     }
                     Some(libview::Action::AskInstall(appid, name)) => self.ask_install(appid, name),
+                    // Taken by the list itself.
+                    Some(libview::Action::OnlyGroup(_)) => {}
                     Some(libview::Action::Props(appid, name)) => self.open_props(appid, name),
                     Some(libview::Action::Achievements(appid, name)) => self.open_achievements(appid, name),
                     Some(libview::Action::Page(appid)) => {
@@ -1951,8 +1851,8 @@ impl eframe::App for LauncherApp {
                         self.community_ui.tab = tab;
                     }
                     Some(libview::Action::HubFeed(appid)) => {
-                        let key = hub::Key { app: appid, sub: 1, order: "trend" };
-                        let mut s = self.net.lock().unwrap();
+                        let key = hub::Key { app: appid, sub: 1, order: "trend", lang: "" };
+                        let mut s = self.net.locked();
                         if s.hub.key != key {
                             s.hub = Arc::new(hub::Feed { key: key.clone(), busy: true, ..Default::default() });
                             drop(s);
@@ -2030,6 +1930,7 @@ impl eframe::App for LauncherApp {
         self.bulk_tick(ctx, &net);
         self.note_dialog(ctx);
         self.art_dialog(ctx);
+        self.viewer_acts(ctx);
         self.shot_delete_dialog(ctx);
         self.shot_caption_dialog(ctx);
         crate::trailer::tick(ctx, &mut self.settings);
@@ -2074,6 +1975,7 @@ impl eframe::App for LauncherApp {
             self.guard_partials(&net);
             self.steam_closed_tick(false);
         }
+        launchopts::betas_tick(&self.settings.opened_betas);
 
         self.store_window(ctx, &net);
         self.inventory_window(ctx, &net);
@@ -2081,7 +1983,7 @@ impl eframe::App for LauncherApp {
         overlay::set_key(self.settings.overlay_key);
         self.friends_window(ctx, &net);
         if let Some((id, name, install)) = net.free_added.clone() {
-            self.net.lock().unwrap().free_added = None;
+            self.net.locked().free_added = None;
             let _ = self.tx.send(Cmd::RefreshLibrary);
             if install {
                 self.ask_install(id, name);
@@ -2202,7 +2104,7 @@ pub(crate) fn family_busy(net: &net::NetState, appid: u32) -> Option<Vec<u64>> {
 
 /// Their names for a message: "A, B".
 pub(crate) fn member_names(net: &net::NetState, ids: &[u64]) -> String {
-    let roster = net.roster.read().unwrap();
+    let roster = net.roster.reading();
     let name = |id: &u64| {
         roster
             .get(id)

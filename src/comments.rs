@@ -37,6 +37,9 @@ pub enum Kind {
     File,
     /// A review: the author and the game.
     Review,
+    /// Events of the friends feed, the item is their time: a new game, a status.
+    NewGame,
+    Status,
 }
 
 /// Whose thread it is: the profile, the group, or the author and the number of the shared file.
@@ -75,6 +78,8 @@ impl Key {
             Kind::Group => ("Clan", "-1".to_string()),
             Kind::File => ("PublishedFile_Public", self.item.to_string()),
             Kind::Review => ("Recommendation", self.item.to_string()),
+            Kind::NewGame => ("UserReceivedNewGame", self.item.to_string()),
+            Kind::Status => ("UserStatusPublished", self.item.to_string()),
         };
         format!("https://steamcommunity.com/comment/{kind}/{action}/{}/{item}/", self.owner)
     }
@@ -86,6 +91,7 @@ impl Key {
             Kind::Group => format!("https://steamcommunity.com/gid/{}", self.owner),
             Kind::File => format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", self.item),
             Kind::Review => format!("https://steamcommunity.com/profiles/{}/recommended/{}/", self.owner, self.item),
+            Kind::NewGame | Kind::Status => "https://steamcommunity.com/my/home/".to_string(),
         }
     }
 }
@@ -233,6 +239,11 @@ async fn send(client: &SteamClient, key: Key, action: &str, field: (&'static str
     }
 }
 
+/// "Rate up" for an event of the feed.
+pub async fn vote_up(client: &SteamClient, key: Key) -> Result<(), String> {
+    send(client, key, "voteup", ("vote", "1".to_string())).await
+}
+
 pub async fn post(client: &SteamClient, key: Key, text: &str) -> Result<(), String> {
     send(client, key, "post", ("comment", text.to_string())).await.map_err(|why| trf!("Комментарий не отправлен: {why}", "Comment not sent: {why}"))
 }
@@ -307,6 +318,7 @@ fn trash_button(ui: &mut egui::Ui) -> egui::Response {
 
 /// The text of a comment with its emoticons as pictures.
 pub fn text(ui: &mut egui::Ui, s: &str) {
+    theme::readable(ui);
     ui.spacing_mut().item_spacing.y = 2.0;
     let mut rest = s.lines().peekable();
     while let Some(line) = rest.next() {

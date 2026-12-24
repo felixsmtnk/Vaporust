@@ -1,16 +1,15 @@
-//! Steam screenshots: "On this PC" (Steam folder userdata\<account>\760\remote\<game>\screenshots)
-//! and "In the Steam cloud" (uploaded screenshots - PublishedFile.GetUserFiles, filter 4).
-//! A grid of thumbnails (Steam thumbnails for local ones), click - full size,
-//! right click - show in folder / page in Steam / download to the computer.
+//! "Screenshots", as the Steam window of the same name: pictures on this PC (Steam folder
+//! userdata\<account>\760\remote\<game>\screenshots) and those in the Steam cloud (GetUserFiles) on one
+//! page. The grid or the list, the game and the order, choosing several to delete or share.
 
+use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
-use crate::LauncherApp;
+use crate::viewer::Act;
+use crate::{theme, LauncherApp};
+use steam::steam_client::CloudScreenshot;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-
-const TILE: egui::Vec2 = egui::vec2(220.0, 124.0);
-const ROW_H: f32 = 24.0;
 
 /// A screenshot on this PC.
 #[derive(Clone)]
@@ -25,37 +24,48 @@ pub struct LocalShot {
 }
 
 pub struct ShotsWin {
-    /// 0 - on this PC, 1 - in the Steam cloud.
-    pub tab: u8,
     /// Only this game (None - all).
     pub filter: Option<u32>,
+    /// 0 - all, 1 - on this PC, 2 - in the Steam cloud.
+    source: u8,
+    oldest: bool,
+    /// The list instead of the grid.
+    rows: bool,
+    /// "Select...": choosing and the chosen ones.
+    picking: bool,
+    picked: std::collections::HashSet<String>,
+    /// The search of a game in the filter; games that have screenshots.
+    find: String,
+    games: std::collections::BTreeMap<u32, String>,
     local: Option<Vec<LocalShot>>,
     /// Looking for screenshots on the disk (its own thread).
     scan: Option<crate::util::Later<Vec<LocalShot>>>,
-    /// For which filter cloud ones were already requested: (whose, game) - so we do not ask every frame.
-    cloud_asked: Option<(u64, u32)>,
-    /// A friend's screenshots (SteamID64, name); None - own.
-    pub user: Option<(u64, String)>,
+    /// For which game cloud ones were already requested - so we do not ask every frame; the next page.
+    cloud_asked: Option<u32>,
+    page_asked: (u32, u32),
     /// Download-to-computer progress.
     status: Arc<Mutex<String>>,
-    /// The download finished - reread "On this PC".
+    /// The download finished - reread the folders.
     rescan: Arc<std::sync::atomic::AtomicBool>,
-    /// Games seen in cloud screenshots (for the filter).
-    cloud_games: std::collections::BTreeMap<u32, String>,
 }
 
 impl ShotsWin {
     pub fn new(filter: Option<u32>) -> Self {
         Self {
-            tab: 0,
             filter,
+            source: 0,
+            oldest: false,
+            rows: false,
+            picking: false,
+            picked: Default::default(),
+            find: String::new(),
+            games: Default::default(),
             local: None,
             scan: None,
             cloud_asked: None,
-            user: None,
+            page_asked: (0, 0),
             status: Default::default(),
             rescan: Default::default(),
-            cloud_games: Default::default(),
         }
     }
 }
@@ -158,11 +168,6 @@ fn download_dir(game: &str) -> PathBuf {
     if game.is_empty() { dir } else { dir.join(crate::util::safe_filename(game)) }
 }
 
-/// Open a file with the default program (photo viewer).
-fn open_file(p: &Path) {
-    let _ = crate::http::command(crate::util::system_exe("explorer.exe")).arg(p).spawn();
-}
-
 /// Show a file in Explorer (selected).
 fn show_in_folder(p: &Path) {
     // Explorer understands only /select,"path" - with quotes around the path, not the whole argument,
@@ -180,22 +185,8 @@ impl LauncherApp {
     /// Open "Screenshots" (filtered by game, if given).
     pub(crate) fn open_shots(&mut self, filter: Option<u32>) {
         self.close_extras(crate::View::Screenshots);
-        // A friend's screenshots were open - start over with own ones.
-        if self.shots_win.as_ref().is_some_and(|w| w.user.is_some()) {
-            self.shots_win = None;
-        }
         let w = self.shots_win.get_or_insert_with(|| ShotsWin::new(filter));
         w.filter = filter;
-        self.view = crate::View::Screenshots;
-    }
-
-    /// A friend's screenshots (those they show to you).
-    pub(crate) fn open_friend_shots(&mut self, id: u64, name: String) {
-        self.close_extras(crate::View::Screenshots);
-        let mut w = ShotsWin::new(None);
-        w.user = Some((id, name));
-        w.tab = 1;
-        self.shots_win = Some(w);
         self.view = crate::View::Screenshots;
     }
 
@@ -218,13 +209,91 @@ impl LauncherApp {
         }
         trf!("Игра {appid}", "Game {appid}")
     }
+}
 
+/// One picture of the page: a file on this PC or one in the Steam cloud.
+struct Item<'a> {
+    app: u64,
+    name: String,
+    time: u64,
+    thumb: String,
+    full: String,
+    from: From<'a>,
+}
+
+enum From<'a> {
+    Pc(&'a LocalShot),
+    Cloud(&'a CloudScreenshot),
+}
+
+impl Item<'_> {
+    fn key(&self) -> String {
+        match self.from {
+            From::Pc(s) => s.path.display().to_string(),
+            From::Cloud(s) => s.id.to_string(),
+        }
+    }
+
+    fn del(&self) -> Del {
+        match self.from {
+            From::Pc(s) => Del::Pc(s.path.clone(), s.thumb.clone()),
+            From::Cloud(s) => Del::Cloud(s.id, s.appid),
+        }
+    }
+}
+
+fn who_sees(v: u32) -> &'static str {
+    match v {
+        0 => tr!("Видят все", "Visibility: Public"),
+        1 => tr!("Видят друзья", "Visibility: Friends-only"),
+        2 => tr!("Вижу только я", "Visibility: Private"),
+        _ => tr!("По ссылке", "Visibility: Unlisted"),
+    }
+}
+
+fn link(id: u64) -> String {
+    format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}")
+}
+
+/// What the viewer shows about a picture.
+fn pic(i: &Item, me: u64) -> crate::viewer::Pic {
+    use crate::viewer::{Act, Pic};
+    let day = crate::fmt_time(i.time);
+    let one = |f: theme::Icon, name: &'static str, a: Act| (f, name, a);
+    let del = one(theme::icon_trash, tr!("Удалить", "Delete"), Act::Delete(vec![i.del()]));
+    match i.from {
+        From::Pc(s) => {
+            let size = std::fs::metadata(&s.path).map(|m| trf!("{:.1} МБ", "{:.1} MB", m.len() as f64 / 1048576.0)).unwrap_or_default();
+            Pic {
+                url: i.full.clone(),
+                game: i.name.clone(),
+                line: trf!("Снято: {day}  ·  {size}", "Taken: {day}  ·  {size}"),
+                side: tr!("Только на этом ПК", "On this PC only").into(),
+                acts: vec![del, one(theme::icon_folder, tr!("Показать в папке", "Show on disk"), Act::Folder(s.path.clone()))],
+                ..Default::default()
+            }
+        }
+        From::Cloud(s) => Pic {
+            url: i.full.clone(),
+            caption: s.caption.clone(),
+            game: i.name.clone(),
+            line: trf!("Снято: {day}", "Taken: {day}"),
+            side: who_sees(s.visibility).into(),
+            acts: vec![
+                del,
+                one(theme::icon_note, tr!("Подпись", "Caption"), Act::Caption(s.id, s.appid, s.caption.clone())),
+                one(theme::icon_download, tr!("Скачать", "Download"), Act::Download(Box::new(s.clone()))),
+                one(theme::icon_chat, tr!("Комментарии", "Comments"), Act::Comments(me, s.id, s.caption.clone(), s.preview_url.clone())),
+                one(theme::icon_share, tr!("Скопировать ссылку", "Copy link"), Act::Copy(link(s.id))),
+            ],
+        },
+    }
+}
+
+impl LauncherApp {
     pub(crate) fn shots_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let Some(mut w) = self.shots_win.take() else { return };
-        if SHOTS_RESCAN.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            w.local = None;
-        }
-        if w.rescan.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if SHOTS_RESCAN.swap(false, std::sync::atomic::Ordering::Relaxed) || w.rescan.swap(false, std::sync::atomic::Ordering::Relaxed) {
             w.local = None;
         }
         if w.local.is_none() {
@@ -234,7 +303,6 @@ impl LauncherApp {
                 crate::util::Later::new(ui.ctx(), move || {
                     let mut v = dir.map(|d| scan_local(&d)).unwrap_or_default();
                     v.extend(scan_downloads());
-                    v.sort_by(|a, b| b.time.cmp(&a.time));
                     v
                 })
             });
@@ -243,265 +311,449 @@ impl LauncherApp {
                 w.scan = None;
             }
         }
-        // Games from cloud screenshots go into the filter (remembered while the section is open).
-        if let Some(Ok((_, _, list))) = &net.cloud_shots {
-            for s in list {
-                let name = if s.app_name.is_empty() { self.game_name(s.appid as u64, net) } else { s.app_name.clone() };
-                w.cloud_games.entry(s.appid).or_insert(name);
-            }
+        let app = w.filter.unwrap_or(0);
+        if net.account.is_some() && w.cloud_asked != Some(app) {
+            w.cloud_asked = Some(app);
+            let _ = self.tx.send(Cmd::CloudShots { appid: app, page: 1 });
         }
-        let uid = w.user.as_ref().map_or(0, |u| u.0);
-        if uid != 0 {
-            w.tab = 1; // for a friend - only the cloud
-        }
-        if w.tab == 1 && net.account.is_some() && w.cloud_asked != Some((uid, w.filter.unwrap_or(0))) {
-            w.cloud_asked = Some((uid, w.filter.unwrap_or(0)));
-            let _ = self.tx.send(Cmd::CloudShots { user: uid, appid: w.filter.unwrap_or(0), page: 1 });
-        }
-        // None while the folders are being read (in a thread).
-        let scanning = w.local.is_none();
-        let local: Vec<LocalShot> = w
-            .local
-            .iter()
-            .flatten()
-            .filter(|s| w.filter.is_none_or(|f| s.appid == f as u64))
-            .cloned()
-            .collect();
-        let cloud_all = match &net.cloud_shots {
-            Some(Ok((a, total, v))) if *a == w.filter.unwrap_or(0) && net.cloud_shots_user == uid => Some((*total, v.clone())),
-            _ => None,
+        let (total, cloud): (u32, &[CloudScreenshot]) = match &net.cloud_shots {
+            Some(Ok((a, t, v))) if *a == app => (*t, v),
+            _ => (0, &[]),
         };
+        let waiting = w.local.is_none() || (net.account.is_some() && net.cloud_shots.as_ref().is_none_or(|r| r.as_ref().is_ok_and(|r| r.0 != app)));
+        // Games of both kinds go into the filter (remembered while the page is open).
+        for s in cloud {
+            w.games.entry(s.appid).or_insert_with(|| if s.app_name.is_empty() { self.game_name(s.appid as u64, net) } else { s.app_name.clone() });
+        }
+        for s in w.local.iter().flatten().filter(|s| s.appid != 0 && s.appid <= u32::MAX as u64) {
+            w.games.entry(s.appid as u32).or_insert_with(|| s.game.clone().unwrap_or_else(|| self.game_name(s.appid, net)));
+        }
+        let local = w.local.take();
+        let mut items: Vec<Item> = Vec::new();
+        if w.source != 2 {
+            items.extend(local.iter().flatten().filter(|s| app == 0 || s.appid == app as u64).map(|s| Item {
+                app: s.appid,
+                name: s.game.clone().unwrap_or_else(|| self.game_name(s.appid, net)),
+                time: s.time,
+                thumb: file_uri(s.thumb.as_ref().unwrap_or(&s.path)),
+                full: file_uri(&s.path),
+                from: From::Pc(s),
+            }));
+        }
+        if w.source != 1 {
+            items.extend(cloud.iter().map(|s| Item {
+                app: s.appid as u64,
+                name: w.games.get(&s.appid).cloned().unwrap_or_default(),
+                time: s.time as u64,
+                thumb: if s.preview_url.is_empty() { s.file_url.clone() } else { s.preview_url.clone() },
+                full: s.file_url.clone(),
+                from: From::Cloud(s),
+            }));
+        }
+        items.sort_by_key(|i| std::cmp::Reverse(i.time));
+        if w.oldest {
+            items.reverse();
+        }
 
-        let title = match &w.user {
-            Some((_, name)) => trf!("Скриншоты: {name}", "Screenshots: {name}"),
-            None => tr!("Скриншоты", "Screenshots").to_string(),
-        };
-        let mut again = false;
-        crate::theme::page_head(ui, None, &title, |ui| {
-            again = w.tab == 0 && crate::theme::text_link(ui, tr!("Обновить", "Refresh")).on_hover_text(tr!("Перечитать папку скриншотов", "Reread the screenshot folder")).clicked();
-        });
-        if again {
-            w.local = None;
-        }
-        ui.horizontal_wrapped(|ui| {
-            if w.user.is_some() {
-                if let Some((total, _)) = &cloud_all {
-                    ui.weak(trf!("Всего: {total}", "Total: {total}"));
-                }
-            } else {
-                crate::theme::tab_value(ui, &mut w.tab, 0, trf!("На этом ПК ({})", "On this PC ({})", local.len()));
-                let cloud_label = match &cloud_all {
-                    Some((total, _)) => trf!("В облаке Steam ({total})", "In the Steam cloud ({total})"),
-                    None => tr!("В облаке Steam", "In the Steam cloud").to_string(),
-                };
-                crate::theme::tab_value(ui, &mut w.tab, 1, cloud_label);
-            }
-            // Game filter: games that have screenshots on the PC, plus the current filter.
-            let mut games: Vec<(u32, String)> = w
-                .local
-                .iter()
-                .flatten()
-                .filter(|s| s.appid <= u32::MAX as u64)
-                .map(|s| s.appid as u32)
-                .chain(w.filter)
-                .chain(w.cloud_games.keys().copied())
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .map(|a| (a, w.cloud_games.get(&a).cloned().unwrap_or_else(|| self.game_name(a as u64, net))))
-                .collect();
-            games.sort_by_key(|a| a.1.to_lowercase());
-            let current = w
-                .filter
-                .map(|f| w.cloud_games.get(&f).cloned().unwrap_or_else(|| self.game_name(f as u64, net)))
-                .unwrap_or_else(|| tr!("Все игры", "All games").into());
-            egui::ComboBox::from_id_salt("shots_game").selected_text(trf!("Игра: {current}", "Game: {current}")).show_ui(ui, |ui| {
-                ui.selectable_value(&mut w.filter, None, tr!("Все игры", "All games"));
-                for (a, n) in &games {
-                    ui.selectable_value(&mut w.filter, Some(*a), n);
-                }
-            });
-        });
-        let status = w.status.lock().unwrap().clone();
+        self.shots_bar(ui, &mut w, &items);
+        let status = w.status.locked().clone();
         if !status.is_empty() {
-            ui.weak(status);
+            ui.label(egui::RichText::new(status).size(12.5).color(theme::WEAK));
+        }
+        if let Some(Err(e)) = &net.cloud_shots {
+            ui.label(egui::RichText::new(trf!("Облако Steam не ответило: {e}", "The Steam cloud did not answer: {e}")).size(12.5).color(theme::WARN));
         }
         ui.add_space(6.0);
-
-        if w.tab == 0 {
-            if scanning {
-                crate::spin::spinner(ui);
-            } else if local.is_empty() {
-                crate::theme::empty(
-                    ui,
-                    crate::theme::icon_picture,
-                    tr!("На этом ПК скриншотов нет", "No screenshots on this PC"),
-                    tr!("Нажмите F12 в игре, запущенной через Steam: снимок появится здесь. Загруженные раньше - на вкладке «В облаке Steam».", "Press F12 in a game launched through Steam: the picture appears here. Ones uploaded before are on the \"In the Steam cloud\" tab."),
-                );
-            } else {
-                let all: Vec<(String, String)> = local.iter().map(|s| (file_uri(&s.path), format!("{} · {}", s.game.clone().unwrap_or_else(|| self.game_name(s.appid, net)), crate::fmt_day(s.time)))).collect();
-                self.shots_grid(ui, local.len(), |app, ui, i, size| {
-                    let s = &local[i];
-                    let uri = file_uri(s.thumb.as_ref().unwrap_or(&s.path));
-                    let resp = shot_tile(ui, size, &uri);
-                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("Открыть в полном размере", "Open full size"));
-                    if resp.clicked() {
-                        crate::viewer::open(ui.ctx(), all.clone(), i);
-                    }
-                    resp.context_menu(|ui| {
-                        crate::theme::menu_style(ui);
-                        if ui.button(tr!("Открыть в просмотрщике Windows", "Open in the Windows viewer")).clicked() {
-                            open_file(&s.path);
-                            ui.close_menu();
-                        }
-                        if ui.button(tr!("Показать в папке", "Show in folder")).clicked() {
-                            show_in_folder(&s.path);
-                            ui.close_menu();
-                        }
-                        // As Steam's screenshot manager "Delete": here the file goes to the Recycle Bin.
-                        if ui.button(tr!("Удалить в Корзину", "Delete to the Recycle Bin")).clicked() {
-                            let mut paths: Vec<&std::path::Path> = vec![s.path.as_path()];
-                            if let Some(t) = &s.thumb {
-                                paths.push(t.as_path());
-                            }
-                            if let Err(e) = crate::storage::to_recycle_bin(&paths) {
-                                crate::popup::push(crate::popup::Kind::Info, tr!("Скриншоты", "Screenshots"), e);
-                            }
-                            app.shots_rescan();
-                            ui.close_menu();
-                        }
-                    });
-                    let name = s.game.clone().unwrap_or_else(|| app.game_name(s.appid, net));
-                    let from = if s.game.is_some() { tr!(" · скачан", " · downloaded") } else { "" };
-                    ui.add(egui::Label::new(egui::RichText::new(format!("{name} · {}{from}", crate::fmt_day(s.time))).small()).truncate());
-                });
-            }
+        let me = net.my_id.unwrap_or(0);
+        if items.is_empty() && waiting {
+            crate::spin::spinner(ui);
+        } else if items.is_empty() {
+            theme::empty(
+                ui,
+                theme::icon_picture,
+                tr!("Скриншотов пока нет", "No screenshots yet"),
+                tr!("Нажмите F12 в игре, запущенной через Steam: снимок появится здесь.", "Press F12 in a game launched through Steam: the picture appears here."),
+            );
         } else {
-            match (&net.cloud_shots, &cloud_all) {
-                (_, Some((total, list))) => {
-                    if list.is_empty() {
-                        crate::theme::empty(
-                            ui,
-                            crate::theme::icon_picture,
-                            tr!("Скриншотов нет", "No screenshots"),
-                            if uid != 0 {
-                                tr!("У друга нет скриншотов, которые он показывает вам.", "The friend has no screenshots shown to you.")
-                            } else {
-                                tr!("В облаке Steam нет загруженных скриншотов. Загрузить можно в самом Steam (менеджер скриншотов).", "The Steam cloud has no uploaded screenshots. You can upload them in Steam itself (the screenshot manager).")
-                            },
-                        );
-                    } else {
-                        let list = list.clone();
-                        let status = w.status.clone();
-                        let rescan = w.rescan.clone();
-                        let all: Vec<(String, String)> = list.iter().map(|s| (s.file_url.clone(), if s.caption.is_empty() { s.app_name.clone() } else { format!("{} · {}", s.caption, s.app_name) })).collect();
-                        self.shots_grid(ui, list.len(), |app, ui, i, size| {
-                            let s = &list[i];
-                            let resp = shot_tile(ui, size, if s.preview_url.is_empty() { &s.file_url } else { &s.preview_url });
-                            let resp = resp
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .on_hover_text(if s.caption.is_empty() { tr!("Открыть в полном размере", "Open full size").to_string() } else { s.caption.clone() });
-                            if resp.clicked() {
-                                crate::viewer::open(ui.ctx(), all.clone(), i);
-                            }
-                            resp.context_menu(|ui| {
-                                crate::theme::menu_style(ui);
-                                if ui.button(tr!("Скачать на компьютер", "Download to the computer")).clicked() {
-                                    download(s.clone(), status.clone(), rescan.clone(), ui.ctx().clone());
-                                    ui.close_menu();
-                                }
-                                if ui.button(tr!("Комментарии и оценка", "Comments and rating")).clicked() {
-                                    let owner = if uid != 0 { uid } else { net.my_id.unwrap_or(0) };
-                                    app.open_shot_comments(owner, s.id, s.caption.clone(), s.preview_url.clone());
-                                    ui.close_menu();
-                                }
-                                // Own uploaded screenshot: change its caption (shown on the profile; experimental).
-                                if uid == 0 && crate::exp::button(ui, tr!("Изменить подпись...", "Edit the caption...")).clicked() {
-                                    *SHOT_CAPTION.lock().unwrap() = Some((s.id, s.appid, s.caption.clone()));
-                                    ui.close_menu();
-                                }
-                                // Own uploaded screenshot: delete it from Steam (asked first; experimental).
-                                if uid == 0 && crate::exp::button(ui, tr!("Удалить из Steam...", "Delete from Steam...")).clicked() {
-                                    *SHOT_DELETE.lock().unwrap() = Some((s.id, s.appid, s.caption.clone()));
-                                    ui.close_menu();
-                                }
-                            });
-                            let name = if s.app_name.is_empty() { app.game_name(s.appid as u64, net) } else { s.app_name.clone() };
-                            let vis = match s.visibility {
-                                1 => tr!(" · для друзей", " · friends"),
-                                2 => tr!(" · только я", " · only me"),
-                                3 => tr!(" · скрыт", " · hidden"),
-                                _ => "",
-                            };
-                            let social = match (s.votes_up, s.comments) {
-                                (0, 0) => String::new(),
-                                (v, 0) => trf!(" · оценок {v}", " · {v} votes"),
-                                (0, c) => trf!(" · комм. {c}", " · {c} comm."),
-                                (v, c) => trf!(" · оценок {v}, комм. {c}", " · {v} votes, {c} comm."),
-                            };
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(format!("{name} · {}{vis}{social}", crate::fmt_day(s.time as u64))).small())
-                                    .truncate(),
-                            );
-                        });
-                        if (list.len() as u32) < *total {
-                            ui.horizontal(|ui| {
-                                if ui.add_enabled(!net.cloud_shots_busy, egui::Button::new(tr!("Показать еще", "Show more"))).clicked() {
-                                    let page = net.cloud_shots_page.max(1) + 1;
-                                    let _ = self.tx.send(Cmd::CloudShots { user: uid, appid: w.filter.unwrap_or(0), page });
-                                }
-                            });
+            let open = |ctx: &egui::Context, n: usize| crate::viewer::open_pics(ctx, items.iter().map(|i| pic(i, me)).collect(), n);
+            egui::ScrollArea::vertical().id_salt(("shots", app, w.source, w.rows)).auto_shrink([false, false]).show_viewport(ui, |ui, view| {
+                if w.rows {
+                    rows(ui, view, &items, &mut w, me, &open);
+                } else {
+                    grid(ui, view, &items, &mut w, me, &open);
+                }
+                // The next page comes when the end is close.
+                let more = (cloud.len() as u32) < total && w.source != 1;
+                if more {
+                    let r = ui.max_rect();
+                    if !net.cloud_shots_busy && view.bottom() + 900.0 > ui.min_rect().height() {
+                        let page = net.cloud_shots_page.max(1) + 1;
+                        if w.page_asked != (app, page) {
+                            w.page_asked = (app, page);
+                            let _ = self.tx.send(Cmd::CloudShots { appid: app, page });
                         }
                     }
+                    let _ = r;
                 }
-                (Some(Err(e)), _) => {
-                    ui.colored_label(crate::theme::ERROR, trf!("Не удалось получить список: {e}", "Could not get the list: {e}"));
-                }
-                _ if net.account.is_none() => {
-                    ui.weak(tr!("Нужен вход в аккаунт.", "An account login is needed."));
-                }
-                _ => {
-                    crate::spin::spinner(ui);
-                }
-            }
+            });
         }
+        drop(items);
+        w.local = local;
         self.shots_win = Some(w);
     }
 
-    /// Grid: as many pictures in a row as fit, stretched to the whole width; only visible ones are drawn.
-    fn shots_grid(&mut self, ui: &mut egui::Ui, n: usize, mut tile: impl FnMut(&mut LauncherApp, &mut egui::Ui, usize, egui::Vec2)) {
-        let gap = 10.0;
-        let all = ui.available_width() - 12.0;
-        let cols = ((all + gap) / (TILE.x + gap)).floor().max(1.0) as usize;
-        let w = (all + gap) / cols as f32 - gap;
-        let size = egui::vec2(w, w * TILE.y / TILE.x);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, size.y + ROW_H, n.div_ceil(cols), |ui, range| {
-            for r in range {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for i in (r * cols)..((r + 1) * cols).min(n) {
-                        ui.allocate_ui(egui::vec2(w, size.y + ROW_H), |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(w);
-                                ui.spacing_mut().item_spacing.y = 3.0;
-                                tile(self, ui, i, size);
-                            });
-                        });
+    /// The bar above the pictures: the look, the game and the order, where from; share, delete, select.
+    fn shots_bar(&mut self, ui: &mut egui::Ui, w: &mut ShotsWin, items: &[Item]) {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr!("Скриншоты", "Screenshots")).font(theme::semibold(20.0)).color(theme::LINK));
+            ui.add_space(10.0);
+            if theme::icon_button(ui, theme::icon_grid, !w.rows).on_hover_text(tr!("Плитка", "Grid")).clicked() {
+                w.rows = false;
+            }
+            if theme::icon_button(ui, icon_rows, w.rows).on_hover_text(tr!("Список", "List")).clicked() {
+                w.rows = true;
+            }
+            ui.add_space(6.0);
+            let game = w.filter.map_or(tr!("Все игры", "All Games").to_string(), |f| w.games.get(&f).cloned().unwrap_or_else(|| trf!("Игра {f}", "Game {f}")));
+            let order = if w.oldest { tr!("сначала старые", "Oldest") } else { tr!("сначала новые", "Most Recent") };
+            let title = theme::fit_line(ui, &format!("{game} - {order}"), egui::FontId::proportional(13.5), theme::TEXT, (ui.available_width() - 330.0).clamp(120.0, 300.0));
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(title.size().x + 34.0, 28.0), egui::Sense::click());
+            ui.painter().rect_filled(r, 2.0, if resp.hovered() { theme::BUTTON() } else { theme::CARD() });
+            ui.painter().galley(egui::pos2(r.left() + 10.0, r.center().y - title.size().y / 2.0), title, theme::TEXT);
+            theme::icon_caret(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.right() - 13.0, r.center().y + 1.0), egui::vec2(9.0, 9.0)), theme::TEXT);
+            let id = ui.make_persistent_id("shots_games");
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                ui.memory_mut(|m| m.toggle_popup(id));
+                w.find.clear();
+            }
+            egui::popup::popup_below_widget(ui, id, &ui.interact(r, id.with("at"), egui::Sense::hover()), egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                theme::menu_style(ui);
+                ui.set_width(260.0);
+                theme::search_field(ui, &mut w.find, tr!("Поиск игры", "Search by game name"), 250.0);
+                if theme::menu_check(ui, !w.oldest, tr!("Сначала новые", "Most recent")) {
+                    w.oldest = false;
+                }
+                if theme::menu_check(ui, w.oldest, tr!("Сначала старые", "Oldest")) {
+                    w.oldest = true;
+                }
+                theme::menu_sep(ui);
+                let q = w.find.trim().to_lowercase();
+                let mut games: Vec<(&u32, &String)> = w.games.iter().filter(|g| g.1.to_lowercase().contains(&q)).collect();
+                games.sort_by_key(|g| g.1.to_lowercase());
+                let mut to = None;
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    if q.is_empty() && theme::menu_check(ui, w.filter.is_none(), tr!("Все игры", "All Games")) {
+                        to = Some(None);
+                    }
+                    for (g, n) in games {
+                        if theme::menu_check(ui, w.filter == Some(*g), n) {
+                            to = Some(Some(*g));
+                        }
                     }
                 });
-            }
+                if let Some(t) = to {
+                    w.filter = t;
+                    w.picked.clear();
+                    ui.memory_mut(|m| m.close_popup());
+                }
+            });
+            egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::symmetric(10.0, 3.0)).show(ui, |ui| {
+                let all = [(0u8, tr!("Все", "All Media")), (1, tr!("На этом ПК", "On this PC")), (2, tr!("В облаке Steam", "In the Steam cloud"))];
+                if crate::pagekit::link_menu(ui, &mut w.source, &all) {
+                    w.picked.clear();
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if w.picking {
+                    if ui.button(tr!("Отмена", "Cancel")).clicked() {
+                        w.picking = false;
+                        w.picked.clear();
+                    }
+                    let all = w.picked.len() == items.len();
+                    if ui.button(if all { tr!("Снять выбор", "Deselect All") } else { tr!("Выбрать все", "Select All") }).clicked() {
+                        w.picked = if all { Default::default() } else { items.iter().map(Item::key).collect() };
+                    }
+                } else {
+                    let folder = items.iter().find_map(|i| match i.from {
+                        From::Pc(s) => Some(s.path.clone()),
+                        _ => None,
+                    });
+                    if ui.add_enabled(!items.is_empty(), egui::Button::new(tr!("Выбрать...", "Select..."))).clicked() {
+                        w.picking = true;
+                    }
+                    if theme::bare_icon(ui, theme::icon_folder, 17.0, folder.is_some(), false).on_hover_text(tr!("Папка скриншотов", "Screenshots folder")).clicked() {
+                        if let Some(p) = folder {
+                            show_in_folder(&p);
+                        }
+                    }
+                }
+                let chosen: Vec<&Item> = items.iter().filter(|i| w.picked.contains(&i.key())).collect();
+                if theme::bare_icon(ui, theme::icon_trash, 17.0, !chosen.is_empty(), false).on_hover_text(tr!("Удалить выбранные", "Delete")).clicked() {
+                    crate::viewer::act(Act::Delete(chosen.iter().map(|i| i.del()).collect()));
+                }
+                let links: Vec<String> = chosen.iter().filter_map(|i| match i.from {
+                    From::Cloud(s) => Some(link(s.id)),
+                    _ => None,
+                }).collect();
+                if theme::bare_icon(ui, theme::icon_share, 17.0, !links.is_empty(), false).on_hover_text(tr!("Скопировать ссылки на загруженные в Steam", "Copy links to the uploaded ones")).clicked() {
+                    crate::viewer::act(Act::Copy(links.join("\n")));
+                }
+                if !w.picked.is_empty() {
+                    ui.label(egui::RichText::new(trf!("выбрано: {}", "{} selected", w.picked.len())).size(12.5).color(theme::WEAK));
+                }
+            });
         });
+        ui.add_space(4.0);
+    }
+
+    /// Buttons of the viewer and of the screenshots page.
+    pub(crate) fn viewer_acts(&mut self, ctx: &egui::Context) {
+        for a in crate::viewer::take_acts() {
+            match a {
+                Act::Comments(owner, id, title, preview) => self.open_shot_comments(owner, id, title, preview),
+                Act::Copy(t) => {
+                    ctx.copy_text(t);
+                    crate::popup::push(crate::popup::Kind::Info, tr!("Скриншоты", "Screenshots"), tr!("Ссылка скопирована.", "The link is copied."));
+                }
+                Act::Delete(list) => *SHOT_DELETE.locked() = list,
+                Act::Folder(p) => show_in_folder(&p),
+                Act::Download(s) => {
+                    let (status, rescan) = self.shots_win.as_ref().map(|w| (w.status.clone(), w.rescan.clone())).unwrap_or_default();
+                    download(*s, status, rescan, ctx.clone());
+                }
+                Act::Caption(id, app, text) => {
+                    if crate::exp::on() {
+                        *SHOT_CAPTION.locked() = Some((id, app, text));
+                    } else {
+                        crate::exp::ask(tr!("Изменить подпись", "Edit the caption"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The question before deleting: files go to the Recycle Bin, those in the cloud are gone for good.
+    pub(crate) fn shot_delete_dialog(&mut self, ctx: &egui::Context) {
+        let list = SHOT_DELETE.locked().clone();
+        if list.is_empty() {
+            return;
+        }
+        let pc = list.iter().filter(|d| matches!(d, Del::Pc(..))).count();
+        let cloud = list.len() - pc;
+        let mut close = theme::esc(ctx);
+        theme::win(tr!("Удалить скриншоты?", "Delete screenshots?"), 440.0).show(ctx, |ui| {
+            if pc > 0 {
+                ui.label(trf!("С этого ПК в Корзину: {pc}.", "From this PC to the Recycle Bin: {pc}."));
+            }
+            if cloud > 0 {
+                ui.label(trf!("Из облака Steam и из профиля навсегда, вместе с оценками и комментариями: {cloud}.", "From the Steam cloud and the profile for good, with votes and comments: {cloud}."));
+            }
+            theme::dialog_buttons(ui, |ui| {
+                let go = if cloud > 0 { crate::exp::button(ui, tr!("Удалить", "Delete")) } else { theme::accent_button(ui, tr!("Удалить", "Delete")) };
+                if go.clicked() {
+                    let mut files: Vec<&Path> = Vec::new();
+                    for d in &list {
+                        match d {
+                            Del::Pc(p, t) => {
+                                files.push(p);
+                                files.extend(t.as_deref());
+                            }
+                            Del::Cloud(id, appid) => {
+                                let _ = self.tx.send(Cmd::DeleteShot { id: *id, appid: *appid });
+                            }
+                        }
+                    }
+                    if !files.is_empty() {
+                        if let Err(e) = crate::storage::to_recycle_bin(&files) {
+                            crate::popup::push(crate::popup::Kind::Info, tr!("Скриншоты", "Screenshots"), e);
+                        }
+                        self.shots_rescan();
+                    }
+                    if let Some(w) = self.shots_win.as_mut() {
+                        w.picked.clear();
+                        w.picking = false;
+                    }
+                    close = true;
+                }
+                if ui.button(tr!("Отмена", "Cancel")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            SHOT_DELETE.locked().clear();
+        }
     }
 }
 
-/// A screenshot in the grid: fills its plate, a light edge on hover.
-fn shot_tile(ui: &mut egui::Ui, size: egui::Vec2, url: &str) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    ui.painter().rect_filled(r, 0.0, crate::theme::CARD());
-    crate::newsfeed::cover_image(ui, r, url);
-    if resp.hovered() {
-        ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(2.0_f32, crate::theme::LIGHT_BLUE));
+/// The menu of a picture, as in Steam: view, share, delete.
+fn menu(ui: &mut egui::Ui, i: &Item, me: u64, view: &mut bool) {
+    theme::menu_style(ui);
+    if theme::menu_item(ui, tr!("Просмотр", "View")) {
+        *view = true;
     }
-    resp
+    theme::menu_sep(ui);
+    // The same actions as in the viewer.
+    for (_, name, a) in pic(i, me).acts.iter().rev() {
+        if theme::menu_item(ui, *name) {
+            crate::viewer::act(a.clone());
+        }
+    }
+}
+
+/// The little cloud with a check in the corner of an uploaded picture.
+fn cloud_mark(p: &egui::Painter, at: egui::Pos2) {
+    let c = egui::Color32::from_rgb(230, 235, 240);
+    p.circle_filled(at + egui::vec2(-5.0, 1.5), 4.0, c);
+    p.circle_filled(at + egui::vec2(0.5, -1.5), 5.5, c);
+    p.circle_filled(at + egui::vec2(6.0, 1.5), 4.0, c);
+    p.rect_filled(egui::Rect::from_min_max(at + egui::vec2(-5.0, 0.0), at + egui::vec2(6.0, 5.5)), 0.0, c);
+    p.add(egui::Shape::line(vec![at + egui::vec2(-2.5, 1.0), at + egui::vec2(-0.3, 3.2), at + egui::vec2(4.0, -1.6)], egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(20, 30, 42))));
+}
+
+/// The box of a picture that can be chosen.
+pub(crate) fn check_box(p: &egui::Painter, at: egui::Pos2, on: bool) {
+    let r = egui::Rect::from_min_size(at, egui::vec2(18.0, 18.0));
+    p.rect(r, 2.0, if on { theme::ACCENT() } else { egui::Color32::from_black_alpha(150) }, egui::Stroke::new(1.0_f32, egui::Color32::WHITE));
+    if on {
+        theme::icon_check(p, r.shrink(4.0), egui::Color32::WHITE);
+    }
+}
+
+/// The card under the mouse: the game, what it is, when.
+fn hover_card(ui: &mut egui::Ui, i: &Item) {
+    ui.set_max_width(260.0);
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(62.0, 23.0), egui::Sense::hover());
+        if i.app != 0 && i.app <= u32::MAX as u64 {
+            theme::game_pic(ui, r, &format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/capsule_184x69.jpg", i.app), "");
+        }
+        ui.label(egui::RichText::new(&i.name).font(theme::semibold(13.5)).color(egui::Color32::WHITE));
+    });
+    if let From::Cloud(s) = i.from {
+        if !s.caption.is_empty() {
+            ui.label(egui::RichText::new(&s.caption).italics());
+        }
+        let votes = if s.votes_up + s.comments > 0 { trf!("оценок {}, комментариев {}", "{} votes, {} comments", s.votes_up, s.comments) } else { String::new() };
+        ui.label(egui::RichText::new([who_sees(s.visibility), votes.as_str()].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" · ")).size(12.0).color(theme::WEAK));
+    } else {
+        ui.label(egui::RichText::new(tr!("На этом ПК", "On this PC")).size(12.0).color(theme::WEAK));
+    }
+    ui.label(egui::RichText::new(crate::fmt_time(i.time)).size(12.0).color(theme::WEAK));
+}
+
+/// A click: chooses while choosing, otherwise opens.
+fn clicked(w: &mut ShotsWin, i: &Item) -> bool {
+    if !w.picking {
+        return true;
+    }
+    let k = i.key();
+    if !w.picked.remove(&k) {
+        w.picked.insert(k);
+    }
+    false
+}
+
+/// Pictures side by side over the whole width; only the visible rows are drawn.
+fn grid(ui: &mut egui::Ui, view: egui::Rect, items: &[Item], w: &mut ShotsWin, me: u64, open: &dyn Fn(&egui::Context, usize)) {
+    let gap = 6.0;
+    let all = ui.available_width() - 8.0;
+    let cols = ((all + gap) / (210.0 + gap)).floor().max(1.0) as usize;
+    let tw = (all + gap) / cols as f32 - gap;
+    let th = (tw * 0.5625).floor();
+    let lines = items.len().div_ceil(cols);
+    let top = ui.max_rect().min;
+    ui.allocate_space(egui::vec2(all, lines as f32 * (th + gap)));
+    let from = (view.top() / (th + gap)).floor().max(0.0) as usize;
+    let to = ((view.bottom() / (th + gap)).ceil().max(0.0) as usize).min(lines);
+    let mut raised = None;
+    for n in from * cols..(to * cols).min(items.len()) {
+        let i = &items[n];
+        let r = egui::Rect::from_min_size(top + egui::vec2((n % cols) as f32 * (tw + gap), (n / cols) as f32 * (th + gap)), egui::vec2(tw, th));
+        let resp = ui.interact(r, ui.id().with(("shot", n)), egui::Sense::click());
+        let draw = |ui: &egui::Ui, r: egui::Rect| {
+            ui.painter().rect_filled(r, 0.0, theme::CARD());
+            crate::newsfeed::cover_image(ui, r, &i.thumb);
+            if matches!(i.from, From::Cloud(_)) {
+                cloud_mark(ui.painter(), r.right_bottom() - egui::vec2(16.0, 13.0));
+            }
+            if w.picking {
+                check_box(ui.painter(), r.min + egui::vec2(7.0, 7.0), w.picked.contains(&i.key()));
+            }
+        };
+        let up = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), if crate::imgload::animations() { 0.12 } else { 0.0 });
+        draw(ui, r);
+        if up > 0.0 {
+            raised = Some((n, r.expand2(egui::vec2(tw, th) * 0.04 * up), up));
+        }
+        let mut view = false;
+        resp.context_menu(|ui| menu(ui, i, me, &mut view));
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| hover_card(ui, i));
+        if view || (resp.clicked() && clicked(w, i)) {
+            open(ui.ctx(), n);
+        }
+    }
+    // The one under the mouse is drawn last: it grows over its neighbours.
+    if let Some((n, r, up)) = raised {
+        let i = &items[n];
+        for k in 1..5 {
+            ui.painter().rect_filled(r.expand(k as f32 * 3.0 * up), 4.0, egui::Color32::from_white_alpha((9.0 * up) as u8));
+        }
+        crate::newsfeed::cover_image(ui, r, &i.thumb);
+        ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha((150.0 * up) as u8)));
+        if matches!(i.from, From::Cloud(_)) {
+            cloud_mark(ui.painter(), r.right_bottom() - egui::vec2(16.0, 13.0));
+        }
+        if w.picking {
+            check_box(ui.painter(), r.min + egui::vec2(7.0, 7.0), w.picked.contains(&i.key()));
+        }
+    }
+}
+
+/// The list: a small picture, the game, where it is, when.
+fn rows(ui: &mut egui::Ui, view: egui::Rect, items: &[Item], w: &mut ShotsWin, me: u64, open: &dyn Fn(&egui::Context, usize)) {
+    let h = 52.0;
+    let all = ui.available_width() - 8.0;
+    let top = ui.max_rect().min;
+    ui.allocate_space(egui::vec2(all, items.len() as f32 * h));
+    let to = ((view.bottom() / h).ceil().max(0.0) as usize).min(items.len());
+    for (n, i) in items.iter().enumerate().take(to).skip((view.top() / h).floor().max(0.0) as usize) {
+        let r = egui::Rect::from_min_size(top + egui::vec2(0.0, n as f32 * h), egui::vec2(all, h - 2.0));
+        let resp = ui.interact(r, ui.id().with(("shot_row", n)), egui::Sense::click());
+        ui.painter().rect_filled(r, 2.0, if resp.hovered() || w.picked.contains(&i.key()) { theme::BUTTON() } else { theme::CARD() });
+        let mut x = r.left() + 5.0;
+        if w.picking {
+            check_box(ui.painter(), egui::pos2(x + 4.0, r.center().y - 9.0), w.picked.contains(&i.key()));
+            x += 32.0;
+        }
+        let p = egui::Rect::from_min_size(egui::pos2(x, r.top() + 4.0), egui::vec2(75.0, 42.0));
+        crate::newsfeed::cover_image(ui, p, &i.thumb);
+        let room = all - (p.right() - r.left()) - 24.0;
+        let title = theme::fit_line(ui, &i.name, theme::semibold(13.5), egui::Color32::WHITE, room * 0.5);
+        ui.painter().galley(egui::pos2(p.right() + 12.0, r.top() + 8.0), title, egui::Color32::WHITE);
+        let (what, side) = match i.from {
+            From::Pc(s) => (if s.game.is_some() { tr!("Скачан из облака", "Downloaded from the cloud") } else { tr!("Скриншот", "Screenshot") }, tr!("На этом ПК", "On this PC")),
+            From::Cloud(s) => (if s.caption.is_empty() { tr!("Скриншот", "Screenshot") } else { s.caption.as_str() }, who_sees(s.visibility)),
+        };
+        let g = theme::fit_line(ui, what, egui::FontId::proportional(12.0), theme::WEAK, room * 0.5);
+        ui.painter().galley(egui::pos2(p.right() + 12.0, r.top() + 27.0), g, theme::WEAK);
+        let g = theme::fit_line(ui, side, egui::FontId::proportional(12.5), theme::TEXT2, room * 0.22);
+        ui.painter().galley(egui::pos2(p.right() + 12.0 + room * 0.54, r.center().y - 8.0), g, theme::TEXT2);
+        ui.painter().text(egui::pos2(r.right() - 12.0, r.center().y), egui::Align2::RIGHT_CENTER, crate::fmt_time(i.time), egui::FontId::proportional(12.5), theme::TEXT2);
+        let mut view = false;
+        resp.context_menu(|ui| menu(ui, i, me, &mut view));
+        if view || (resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && clicked(w, i)) {
+            open(ui.ctx(), n);
+        }
+    }
+}
+
+fn icon_rows(p: &egui::Painter, r: egui::Rect, c: egui::Color32) {
+    for k in 0..3 {
+        let y = r.top() + r.height() * (0.2 + 0.3 * k as f32);
+        p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(), y - 1.0), egui::vec2(r.width() * 0.2, 2.5)), 0.0, c);
+        p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left() + r.width() * 0.32, y - 1.0), egui::vec2(r.width() * 0.68, 2.5)), 0.0, c);
+    }
 }
 
 /// Download a cloud screenshot to Pictures\Vaporust\<game>.
@@ -511,7 +763,7 @@ fn download(
     rescan: Arc<std::sync::atomic::AtomicBool>,
     ctx: egui::Context,
 ) {
-    *status.lock().unwrap() = tr!("Скачиваю...", "Downloading...").into();
+    *status.locked() = tr!("Скачиваю...", "Downloading...").into();
     std::thread::spawn(move || {
         let dir = download_dir(if s.app_name.is_empty() { "Steam" } else { &s.app_name });
         // <appid>_<id>.jpg - so the "On this PC" tab knows the game.
@@ -534,7 +786,7 @@ fn download(
             },
             Err(e) => trf!("Не удалось скачать: {e}", "Could not download: {e}"),
         };
-        *status.lock().unwrap() = msg;
+        *status.locked() = msg;
         rescan.store(true, std::sync::atomic::Ordering::Relaxed);
         ctx.request_repaint();
     });
@@ -587,14 +839,22 @@ mod friend_live {
     }
 }
 
-/// "Delete from Steam" waiting for confirmation: (file id, game, caption).
-static SHOT_DELETE: std::sync::Mutex<Option<(u64, u32, String)>> = std::sync::Mutex::new(None);
+/// Screenshots about to be deleted, waiting for the answer.
+static SHOT_DELETE: Mutex<Vec<Del>> = Mutex::new(Vec::new());
+
+/// One to delete: a file with its thumbnail, or one in the Steam cloud (file, game).
+#[derive(Clone, Debug)]
+pub enum Del {
+    Pc(PathBuf, Option<PathBuf>),
+    Cloud(u64, u32),
+}
+
 /// "Edit the caption" being typed: (file id, game, text).
 static SHOT_CAPTION: std::sync::Mutex<Option<(u64, u32, String)>> = std::sync::Mutex::new(None);
 /// Another account: questions about the previous one's screenshots are closed.
 pub fn forget_dialogs() {
-    *SHOT_DELETE.lock().unwrap() = None;
-    *SHOT_CAPTION.lock().unwrap() = None;
+    SHOT_DELETE.locked().clear();
+    *SHOT_CAPTION.locked() = None;
 }
 
 /// The local screenshots changed (deleted): read the folders again.
@@ -607,13 +867,13 @@ impl LauncherApp {
 
     /// The caption editor of an uploaded screenshot.
     pub(crate) fn shot_caption_dialog(&mut self, ctx: &egui::Context) {
-        let mut guard = SHOT_CAPTION.lock().unwrap();
+        let mut guard = SHOT_CAPTION.locked();
         let Some((id, appid, text)) = guard.as_mut() else { return };
         let mut close = crate::theme::esc(ctx);
         crate::theme::win(tr!("Подпись скриншота", "Screenshot caption"), 440.0)
             .show(ctx, |ui| {
                 ui.label(tr!("Подпись видна в вашем профиле и в облаке Steam.", "The caption is shown on your profile and in the Steam cloud."));
-                ui.add(egui::TextEdit::singleline(text).desired_width(360.0).char_limit(140));
+                ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)).char_limit(140));
                 crate::theme::dialog_buttons(ui, |ui| {
                     if crate::theme::accent_button(ui, tr!("Сохранить", "Save")).clicked() {
                         let _ = self.tx.send(Cmd::ShotCaption { id: *id, appid: *appid, caption: text.trim().to_string() });
@@ -626,34 +886,6 @@ impl LauncherApp {
             });
         if close {
             *guard = None;
-        }
-    }
-
-    /// The confirmation for deleting an uploaded screenshot from Steam (it cannot be undone).
-    pub(crate) fn shot_delete_dialog(&mut self, ctx: &egui::Context) {
-        let Some((id, appid, caption)) = SHOT_DELETE.lock().unwrap().clone() else { return };
-        let mut close = crate::theme::esc(ctx);
-        crate::theme::win(tr!("Удалить скриншот из Steam?", "Delete the screenshot from Steam?"), 440.0)
-            .show(ctx, |ui| {
-                if !caption.is_empty() {
-                    ui.label(egui::RichText::new(&caption).italics());
-                }
-                ui.label(tr!(
-                    "Скриншот пропадет из облака Steam и из вашего профиля вместе с оценками и комментариями. Отменить это нельзя. Файл на этом ПК (если есть) останется.",
-                    "The screenshot disappears from the Steam cloud and your profile with its votes and comments. This cannot be undone. The file on this PC (if any) stays."
-                ));
-                crate::theme::dialog_buttons(ui, |ui| {
-                    if crate::theme::accent_button(ui, tr!("Удалить", "Delete")).clicked() {
-                        let _ = self.tx.send(Cmd::DeleteShot { id, appid });
-                        close = true;
-                    }
-                    if ui.button(tr!("Отмена", "Cancel")).clicked() {
-                        close = true;
-                    }
-                });
-            });
-        if close {
-            *SHOT_DELETE.lock().unwrap() = None;
         }
     }
 }

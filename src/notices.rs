@@ -2,6 +2,7 @@
 //! a friend started a game / came online, a discount on a wishlisted game, a game is downloaded.
 //! Checked every 2 s from the main loop; enabled by checkboxes in "Settings" -> "Notifications".
 
+use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
 use crate::popup::{self, Kind};
 use crate::{store, LauncherApp};
@@ -33,7 +34,7 @@ pub struct Notices {
 impl LauncherApp {
     pub(crate) fn notices_tick(&mut self, net: &NetState) {
         let s = &self.settings;
-        crate::notify::set_messages(s.notify_on && s.notify_msg);
+        crate::notify::set_messages(s.notify_on && s.notify_msg && !s.dnd && s.persona != 0);
         popup::set_sound(s.notify_sound);
         popup::set_mute(s.notify_mute);
         if self.notices.check.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
@@ -59,7 +60,7 @@ impl LauncherApp {
         if !self.settings.notify_on || !self.settings.notify_free {
             return;
         }
-        let list = net.store.lock().unwrap().free_now.clone();
+        let list = net.store.locked().free_now.clone();
         for s in list {
             if net.owned.iter().any(|g| g.app_id == s.appid) || self.settings.notified_free.get(&s.appid) == Some(&s.end) {
                 continue;
@@ -142,7 +143,7 @@ impl LauncherApp {
             self.notices.sales_asked = Some(Instant::now());
             let _ = self.tx.send(Cmd::Store(store::StoreCmd::WishlistSales));
         }
-        let st = net.store.lock().unwrap();
+        let st = net.store.locked();
         if st.sales_gen == self.notices.sales_gen {
             return;
         }

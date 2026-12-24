@@ -215,7 +215,15 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.interact_size.y = 22.0;
         s.spacing.item_spacing = egui::vec2(8.0, 5.0);
         s.spacing.menu_margin = egui::Margin::same(4.0);
+        // Names on cards and buttons are not text to select: a label that can be selected takes the
+        // mouse from the card under it. Texts to read turn it on themselves ([`readable`]).
+        s.interaction.selectable_labels = false;
     });
+}
+
+/// The text of this part of the page can be selected and copied: articles, comments, guides.
+pub fn readable(ui: &mut egui::Ui) {
+    ui.style_mut().interaction.selectable_labels = true;
 }
 
 /// A column no wider than `max`, centered (like Steam pages on a large screen).
@@ -849,7 +857,7 @@ pub fn pager(ui: &mut egui::Ui, side: egui::Align, current: u32, pages: u32) -> 
         x = r.right() + side_gap(i);
         let here = n == Some(current);
         // The page being read is dim, the others lead somewhere.
-        let mut c = if here || n.is_none() { DIM } else { TEXT };
+        let mut c = if here || n.is_none() { WEAK } else { Color32::WHITE };
         let arrow = i == 0 || i == end;
         let mut fill = Color32::from_white_alpha(if n.is_some() { 32 } else { 10 });
         if let Some(n) = n.filter(|_| !here) {
@@ -1105,9 +1113,49 @@ pub const LIME_PLATE: Color32 = Color32::from_rgb(76, 107, 34);
 // ---------- More line icons (settings sections, menus, empty pages) ----------
 
 /// Check mark.
+pub fn icon_trash(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let s = egui::Stroke::new(1.5_f32, c);
+    let at = |x: f32, y: f32| r.min + egui::vec2(r.width() * x, r.height() * y);
+    p.line_segment([at(0.08, 0.2), at(0.92, 0.2)], s);
+    p.add(egui::Shape::line(vec![at(0.35, 0.2), at(0.35, 0.05), at(0.65, 0.05), at(0.65, 0.2)], s));
+    p.add(egui::Shape::line(vec![at(0.18, 0.2), at(0.25, 0.97), at(0.75, 0.97), at(0.82, 0.2)], s));
+    for x in [0.41, 0.59] {
+        p.line_segment([at(x, 0.38), at(x, 0.8)], egui::Stroke::new(1.2_f32, c));
+    }
+}
+
+/// An arrow out of a tray: share.
+pub fn icon_share(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let s = egui::Stroke::new(1.5_f32, c);
+    let at = |x: f32, y: f32| r.min + egui::vec2(r.width() * x, r.height() * y);
+    p.line_segment([at(0.5, 0.05), at(0.5, 0.62)], s);
+    p.add(egui::Shape::line(vec![at(0.27, 0.27), at(0.5, 0.05), at(0.73, 0.27)], s));
+    p.add(egui::Shape::line(vec![at(0.3, 0.42), at(0.12, 0.42), at(0.12, 0.95), at(0.88, 0.95), at(0.88, 0.42), at(0.7, 0.42)], s));
+}
+
+pub fn icon_folder(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let at = |x: f32, y: f32| r.min + egui::vec2(r.width() * x, r.height() * y);
+    p.add(egui::Shape::closed_line(vec![at(0.03, 0.15), at(0.38, 0.15), at(0.48, 0.29), at(0.97, 0.29), at(0.97, 0.87), at(0.03, 0.87)], egui::Stroke::new(1.5_f32, c)));
+}
+
 pub fn icon_check(p: &egui::Painter, r: egui::Rect, c: Color32) {
     let (m, k) = (r.center(), r.height() / 2.0);
     p.add(egui::Shape::line(vec![m + egui::vec2(-k * 0.8, 0.0), m + egui::vec2(-k * 0.2, k * 0.6), m + egui::vec2(k * 0.85, -k * 0.6)], egui::Stroke::new(1.8_f32, c)));
+}
+
+/// A spanner and a screwdriver crossed (small updates of a game).
+pub fn icon_tools(p: &egui::Painter, r: egui::Rect, c: Color32) {
+    let at = |x: f32, y: f32| r.min + egui::vec2(r.width() * x, r.height() * y);
+    let w = r.width();
+    // The spanner: a handle with an open ring.
+    p.line_segment([at(0.16, 0.86), at(0.66, 0.34)], egui::Stroke::new(w * 0.15, c));
+    p.add(egui::Shape::line(
+        (0..=10).map(|i| { let a = -0.2 + i as f32 * 0.46; at(0.76, 0.24) + egui::vec2(a.cos(), a.sin()) * w * 0.17 }).collect(),
+        egui::Stroke::new(w * 0.12, c),
+    ));
+    // The screwdriver: a thin blade and a thick grip.
+    p.line_segment([at(0.12, 0.12), at(0.52, 0.52)], egui::Stroke::new(w * 0.08, c));
+    p.line_segment([at(0.58, 0.58), at(0.86, 0.86)], egui::Stroke::new(w * 0.2, c));
 }
 
 /// One person (account).

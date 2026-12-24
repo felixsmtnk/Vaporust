@@ -1,14 +1,16 @@
 //! Market UI in the inventory: item orders and price chart, selling (own price,
 //! quick, instant), "Remove listing", "Cancel order", the "Trades" tab.
 
+use crate::util::Locked as _;
 use crate::trade::{MarketCmd, OfferItem};
-use eframe::egui;
+use crate::theme::{self, QuietImage};
+use eframe::egui::{self, Color32};
 
 /// Requests from the inventory UI to the network (sent by LauncherApp::drain_ui_req).
 pub static MARKET_REQ: std::sync::Mutex<Vec<MarketCmd>> = std::sync::Mutex::new(Vec::new());
 
 fn req(c: MarketCmd) {
-    MARKET_REQ.lock().unwrap().push(c);
+    MARKET_REQ.locked().push(c);
 }
 
 /// Sell window: what, how many, buyer price, where the price came from.
@@ -38,12 +40,17 @@ pub struct MarketUi {
     /// The pages of the market.
     pub pages: crate::marketui::Ui,
     /// The item page asks to leave it for the search or the home page.
+    /// A button of the market home: 1 - inventory, 2 - own listings, 3 - history.
+    pub go_tab: u8,
     pub to_search: bool,
     /// "Sell" on the page of an item: (game, hash) to find in the inventory.
     pub sell_from: Option<(u32, String)>,
     /// Waiting for a second click: remove listing / cancel order (id).
     pub confirm: Option<String>,
     pub offers_asked: bool,
+    /// 0 - incoming, 1 - their history, 2 - sent, 3 - their history.
+    pub offers_page: u8,
+    pub old_asked: bool,
     /// Trade: (id, action 0 accept / 1 decline / 2 cancel) - awaiting confirmation.
     pub offer_confirm: Option<(String, u8)>,
     /// How much cheaper quick sell is than the lowest listing (minimal units; 0 - by one
@@ -458,113 +465,191 @@ pub fn cancel_order_button(ui: &mut egui::Ui, mk: &mut MarketUi, id: &str, name:
 }
 
 fn offer_items(ui: &mut egui::Ui, title: &str, items: &[OfferItem]) {
-    ui.weak(format!("{title} ({})", items.len()));
-    if items.is_empty() {
-        ui.weak(tr!("ничего", "nothing"));
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        for it in items.iter().take(40) {
-            let r = match &it.icon {
-                Some(u) => ui.add(egui::Image::new(u.as_str()).fit_to_exact_size(egui::vec2(48.0, 48.0))),
-                None => ui.label("?"),
-            };
-            r.on_hover_text(if it.amount > 1 { format!("{} x{}", it.name, it.amount) } else { it.name.clone() });
+    let w = ui.available_width();
+    egui::Frame::none().fill(Color32::from_black_alpha(80)).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+        ui.set_width(w - 20.0);
+        ui.label(egui::RichText::new(title).size(12.5).color(theme::TEXT2));
+        if items.is_empty() {
+            ui.label(egui::RichText::new(tr!("ничего", "nothing")).size(12.5).color(theme::DIM));
+            return;
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+            for it in items.iter().take(60) {
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(60.0, 60.0), egui::Sense::hover());
+                ui.painter().rect(r, 0.0, Color32::from_rgb(38, 42, 49), egui::Stroke::new(1.0_f32, Color32::from_white_alpha(if resp.hovered() { 150 } else { 30 })));
+                if let Some(u) = &it.icon {
+                    egui::Image::new(u.as_str()).paint_quiet(ui, r.shrink(4.0));
+                }
+                if it.amount > 1 {
+                    ui.painter().text(r.left_bottom() + egui::vec2(4.0, -2.0), egui::Align2::LEFT_BOTTOM, it.amount.to_string(), theme::semibold(11.5), Color32::WHITE);
+                }
+                resp.on_hover_text(&it.name);
+            }
+        });
     });
 }
 
-/// "Trades" tab: active incoming and own offers.
+/// What became of an offer.
+fn offer_state(state: u32) -> &'static str {
+    match state {
+        2 => "",
+        3 => tr!("Принято", "Trade Accepted"),
+        4 => tr!("Встречное предложение", "Counter Offer Made"),
+        5 => tr!("Истекло", "Trade Offer Expired"),
+        6 => tr!("Отменено", "Trade Offer Canceled"),
+        7 => tr!("Отклонено", "Trade Declined"),
+        8 => tr!("Предметы больше недоступны", "Items Now Unavailable For Trade"),
+        9 => tr!("Ждет подтверждения в мобильном приложении", "Awaiting Mobile Confirmation"),
+        10 => tr!("Отменено на телефоне", "Canceled By Second Factor"),
+        11 => tr!("Удерживается Steam", "Trade On Hold"),
+        _ => tr!("Недействительно", "Invalid"),
+    }
+}
+
+/// "Trade Offers": the list on the left, the sections on the right, as on Steam.
 pub fn offers_tab(ui: &mut egui::Ui, st: &crate::invent::InvState, mk: &mut MarketUi) {
     if !mk.offers_asked {
         mk.offers_asked = true;
         req(MarketCmd::Offers);
     }
     crate::econui::offer_window(ui.ctx(), mk, st);
-    egui::CentralPanel::default().show_inside(ui, |ui| {
-        ui.horizontal(|ui| {
-            crate::econui::offer_button(ui, mk);
-            if ui.button(tr!("Обновить", "Refresh")).clicked() {
-                req(MarketCmd::Offers);
-            }
+    let old = mk.offers_page % 2 == 1;
+    if old && !mk.old_asked {
+        mk.old_asked = true;
+        req(MarketCmd::OldOffers);
+    }
+    egui::ScrollArea::vertical().id_salt(("offers", mk.offers_page)).auto_shrink([false, false]).show(ui, |ui| {
+        theme::centered(ui, 1000.0, |ui| {
+            let all = ui.available_width();
+            let side = if all > 700.0 { 240.0 } else { 180.0 };
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.vertical(|ui| {
+                    ui.set_width(all - side - 14.0);
+                    offers_list(ui, st, mk, old);
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(side);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    crate::econui::offer_button(ui, mk);
+                    ui.add_space(12.0);
+                    let n = |incoming: bool| st.trade.offers.as_ref().and_then(|o| o.as_ref().ok()).map_or(0, |o| o.iter().filter(|o| o.incoming == incoming).count());
+                    for (p, t, count) in [(0u8, tr!("Входящие предложения", "Incoming Offers"), n(true)), (1, tr!("История входящих", "Incoming Offer History"), 0), (2, tr!("Отправленные", "Sent Offers"), n(false)), (3, tr!("История отправленных", "Sent Offer History"), 0)] {
+                        let t = if p % 2 == 0 { trf!("{t} ({count})", "{t} ({count})") } else { t.to_string() };
+                        if theme::side_item(ui, mk.offers_page == p, &t, None).clicked() {
+                            mk.offers_page = p;
+                        }
+                    }
+                    ui.add_space(12.0);
+                    for (t, u) in [(tr!("Кто может предлагать мне обмен?", "Who can send me Trade Offers?"), "https://steamcommunity.com/my/tradeoffers/privacy"), (tr!("Вопросы и ответы об обмене", "Trading FAQ"), "https://help.steampowered.com/faqs/view/61F0-72B7-9A18-C70B")] {
+                        if theme::side_item(ui, false, t, None).clicked() {
+                            crate::storewin::ask(crate::storewin::UiReq::Link(u.into()));
+                        }
+                    }
+                });
+            });
+            ui.add_space(20.0);
         });
-        if let Some(msg) = &st.trade.msg {
-            ui.label(egui::RichText::new(msg).color(egui::Color32::from_rgb(240, 200, 80)));
-        }
-        ui.add_space(4.0);
-        let offers = match &st.trade.offers {
-            None => {
-                crate::spin::spinner(ui);
-                return;
-            }
-            Some(Err(e)) => {
-                ui.label(trf!("Не удалось загрузить обмены: {e}", "Could not load trades: {e}"));
-                return;
-            }
-            Some(Ok(o)) => o,
-        };
-        if offers.is_empty() {
-            ui.weak(tr!("Активных обменов нет.", "No active trades."));
+    });
+}
+
+fn offers_list(ui: &mut egui::Ui, st: &crate::invent::InvState, mk: &mut MarketUi, old: bool) {
+    if let Some(msg) = &st.trade.msg {
+        ui.label(egui::RichText::new(msg).color(theme::WARN));
+    }
+    let offers = match if old { &st.trade.old_offers } else { &st.trade.offers } {
+        None => {
+            crate::spin::spinner(ui);
             return;
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for o in offers {
-                egui::Frame::none().fill(crate::theme::CARD()).rounding(4.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.strong(if o.incoming { tr!("Вам предлагают обмен", "You are offered a trade") } else { tr!("Ваше предложение", "Your offer") });
-                        if crate::theme::text_link(ui, tr!("профиль участника", "partner's profile")).clicked() {
-                            crate::storewin::ask(crate::storewin::UiReq::Person(o.partner));
-                        }
-                        match o.state {
-                            9 => {
-                                ui.colored_label(egui::Color32::from_rgb(240, 200, 80), tr!("ждет подтверждения в мобильном приложении", "waiting for confirmation in the mobile app"));
-                            }
-                            11 => {
-                                ui.weak(tr!("удержание Steam", "Steam hold"));
-                            }
-                            _ => {}
-                        }
-                    });
-                    if !o.message.is_empty() {
-                        ui.label(format!("«{}»", o.message));
-                    }
-                    offer_items(ui, tr!("Вы отдаете", "You give"), &o.give);
-                    offer_items(ui, tr!("Вы получаете", "You get"), &o.get);
-                    ui.horizontal(|ui| match mk.offer_confirm.clone() {
-                        Some((id, act)) if id == o.id => {
-                            ui.label(match act {
-                                0 => tr!("Принять обмен? Предметы перейдут после подтверждения в мобильном приложении.", "Accept the trade? The items move after confirmation in the mobile app."),
-                                1 => tr!("Отклонить обмен?", "Decline the trade?"),
-                                _ => tr!("Отменить свое предложение?", "Cancel your offer?"),
-                            });
-                            if crate::theme::accent_button(ui, tr!("Да", "Yes")).clicked() {
-                                req(MarketCmd::Offer { id: o.id.clone(), partner: o.partner, act });
-                                mk.offer_confirm = None;
-                            }
-                            if ui.button(tr!("Нет", "No")).clicked() {
-                                mk.offer_confirm = None;
-                            }
-                        }
-                        _ => {
-                            if !crate::exp::on() {
-                                ui.weak(tr!("Принять или отклонить обмен: экспериментальная функция (Настройки -> Аккаунт).", "Accepting or declining a trade is an experimental feature (Settings -> Account)."));
-                            } else if o.incoming {
-                                if o.state == 2 && ui.button(tr!("Принять...", "Accept...")).clicked() {
-                                    mk.offer_confirm = Some((o.id.clone(), 0));
-                                }
-                                if ui.button(tr!("Отклонить...", "Decline...")).clicked() {
-                                    mk.offer_confirm = Some((o.id.clone(), 1));
-                                }
-                            } else if ui.button(tr!("Отменить...", "Cancel...")).clicked() {
-                                mk.offer_confirm = Some((o.id.clone(), 2));
-                            }
-                        }
-                    });
+        Some(Err(e)) => return theme::empty(ui, theme::icon_box, tr!("Не удалось загрузить обмены", "Could not load trades"), e),
+        Some(Ok(o)) => o,
+    };
+    let incoming = mk.offers_page < 2;
+    let list: Vec<_> = offers.iter().filter(|o| o.incoming == incoming).collect();
+    if list.is_empty() {
+        egui::Frame::none().fill(Color32::from_black_alpha(80)).inner_margin(egui::Margin::symmetric(20.0, 60.0)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                let (t, s) = match (incoming, old) {
+                    (true, false) => (tr!("Сейчас входящих предложений нет.", "You have no incoming trade offers at this time."), tr!("Друзья могут прислать предложение: его можно принять, отклонить или изменить.", "Friends can send you trade offers which you can accept, decline, or counter.")),
+                    (false, false) => (tr!("Вы ничего не предлагаете.", "You have not sent any active trade offers."), ""),
+                    _ => (tr!("История пуста.", "No past offers."), ""),
+                };
+                ui.label(egui::RichText::new(t).size(18.0).color(theme::TEXT));
+                if !s.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(s).size(13.0).color(theme::WEAK));
+                }
+            });
+        });
+    }
+    for o in list {
+        egui::Frame::none().fill(Color32::from_black_alpha(80)).inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.horizontal(|ui| {
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::click());
+                crate::looks::person(ui, r, o.partner, &o.avatar);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    crate::storewin::ask(crate::storewin::UiReq::Person(o.partner));
+                }
+                let name = if o.name.is_empty() { crate::social::unknown_name() } else { o.name.clone() };
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let t = if o.incoming { trf!("{name} предлагает вам обмен:", "{name} offered you a trade:") } else { trf!("Вы предложили обмен: {name}", "You offered {name} a trade:") };
+                    ui.label(egui::RichText::new(crate::richtext::fix(ui, &t)).font(theme::semibold(14.0)).color(Color32::WHITE));
+                    let when = if o.time > 0 { crate::comments::date(o.time) } else { String::new() };
+                    ui.label(egui::RichText::new([offer_state(o.state), &when].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("  ·  ")).size(12.0).color(if matches!(o.state, 9 | 11) { theme::WARN } else { theme::WEAK }));
                 });
-                ui.add_space(4.0);
+            });
+            if !o.message.is_empty() {
+                egui::Frame::none().fill(Color32::from_white_alpha(10)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &o.message)).size(13.0).color(theme::TEXT)).wrap()));
+            }
+            let (get, give) = if o.incoming { (tr!("Вы получите:", "You will receive:"), tr!("Взамен на:", "For your:")) } else { (tr!("Вы просите:", "For their:"), tr!("Вы отдаете:", "You offer:")) };
+            offer_items(ui, get, &o.get);
+            offer_items(ui, give, &o.give);
+            if !old {
+                offer_buttons(ui, mk, o);
             }
         });
+        ui.add_space(8.0);
+    }
+}
+
+fn offer_buttons(ui: &mut egui::Ui, mk: &mut MarketUi, o: &crate::trade::Offer) {
+    ui.horizontal(|ui| match mk.offer_confirm.clone() {
+        Some((id, act)) if id == o.id => {
+            ui.label(match act {
+                0 => tr!("Принять обмен? Предметы перейдут после подтверждения в мобильном приложении.", "Accept the trade? The items move after confirmation in the mobile app."),
+                1 => tr!("Отклонить обмен?", "Decline the trade?"),
+                _ => tr!("Отменить свое предложение?", "Cancel your offer?"),
+            });
+            if theme::accent_button(ui, tr!("Да", "Yes")).clicked() {
+                req(MarketCmd::Offer { id: o.id.clone(), partner: o.partner, act });
+                mk.offer_confirm = None;
+            }
+            if ui.button(tr!("Нет", "No")).clicked() {
+                mk.offer_confirm = None;
+            }
+        }
+        _ => {
+            // Each asks once more; without the experimental features - about them first.
+            let mut button = |ui: &mut egui::Ui, t: &str, act: u8| {
+                if crate::exp::clicked(&ui.button(t), t) {
+                    mk.offer_confirm = Some((o.id.clone(), act));
+                }
+            };
+            if o.incoming {
+                if o.state == 2 {
+                    button(ui, tr!("Принять обмен", "Accept Trade"), 0);
+                }
+                button(ui, tr!("Отклонить", "Decline Trade"), 1);
+            } else {
+                button(ui, tr!("Отменить предложение", "Cancel Trade Offer"), 2);
+            }
+        }
     });
 }
 

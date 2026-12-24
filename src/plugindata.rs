@@ -3,6 +3,7 @@
 //! pages, store search, market prices). Only the parts that some running plugin has a permission for
 //! are collected.
 
+use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
 use crate::{LauncherApp, Row};
 use plugins::{Achievement, DownloadInfo, InventoryItem, GameInfo, HostEvent, Permission, Snapshot, StoreApp, StoreHit, StorePrice};
@@ -79,7 +80,7 @@ impl Data {
     pub fn load_inventory(&mut self, tx: &tokio::sync::mpsc::UnboundedSender<Cmd>, net: &NetState, appid: u32, ctx: u64) {
         let Ok(ctx) = u32::try_from(ctx) else { return };
         if self.inv_asked.insert((appid, ctx)) {
-            let mut s = net.inv.lock().unwrap();
+            let mut s = net.inv.locked();
             if s.wallet.is_none() {
                 let _ = tx.send(Cmd::Inv(crate::invent::InvCmd::Wallet));
             }
@@ -226,7 +227,7 @@ pub fn collect(app: &mut LauncherApp, ctx: &eframe::egui::Context, net: &NetStat
 
     if has(Permission::StoreRead) {
         let country = {
-            let st = net.store.lock().unwrap();
+            let st = net.store.locked();
             if let Some(Ok(w)) = &st.wishlist {
                 if d.wishlist.as_ref() != Some(w) {
                     if let Some(before) = &d.wishlist {
@@ -235,7 +236,7 @@ pub fn collect(app: &mut LauncherApp, ctx: &eframe::egui::Context, net: &NetStat
                     d.wishlist = Some(w.clone());
                     changed = true;
                 }
-                let added = crate::store::WISH_ADDED.lock().unwrap();
+                let added = crate::store::WISH_ADDED.locked();
                 snap.wishlist = w.iter().map(|a| (*a, added.get(a).copied().unwrap_or(0))).collect();
                 snap.app_names = Arc::new(w.iter().filter_map(|a| Some((*a, st.apps.get(a).map(|x| &x.name).or_else(|| net.app_names.get(a))?.clone()))).collect());
             } else if st.wishlist.is_none() && net.account.is_some() && !d.wishlist_asked {
@@ -268,7 +269,7 @@ pub fn collect(app: &mut LauncherApp, ctx: &eframe::egui::Context, net: &NetStat
     }
 
     if has(Permission::InventoryRead) {
-        let s = net.inv.lock().unwrap();
+        let s = net.inv.locked();
         for key in &d.inv_asked {
             let to = (key.0, key.1 as u64);
             if d.inventory.contains_key(&to) || s.loading.contains(key) {

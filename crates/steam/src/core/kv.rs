@@ -12,10 +12,11 @@ const DEEPEST: usize = 64;
 pub fn parse(data: &[u8]) -> Result<Vdf<'static>> {
     if matches!(data.first(), Some(b'"' | b'{')) {
         let text = String::from_utf8_lossy(data);
+        // Not the words of the error: the parser cuts the text at byte 50 for them and panics in the middle of a letter.
         if !text_is_sound(&text) {
             bail!("a damaged answer from Steam");
         }
-        return steam_vdf_parser::parse_text(&text).map(Vdf::into_owned).map_err(|e| anyhow!("a damaged answer from Steam: {e}"));
+        return steam_vdf_parser::parse_text(&text).map(Vdf::into_owned).map_err(|_| anyhow!("a damaged answer from Steam"));
     }
     // The number of the package may stand before the binary form.
     [data.get(..), data.get(4..)]
@@ -46,7 +47,7 @@ fn text_is_sound(text: &str) -> bool {
 /// Walk through the whole tree without going into itself: every value has its end, every level is
 /// closed, there are not too many of them.
 fn binary_is_sound(data: &[u8]) -> bool {
-    fn skip_text<'a>(data: &'a [u8], width: usize) -> Option<&'a [u8]> {
+    fn skip_text(data: &[u8], width: usize) -> Option<&[u8]> {
         let end = data.chunks_exact(width).position(|c| c.iter().all(|&b| b == 0))?;
         data.get((end + 1) * width..)
     }
@@ -104,6 +105,13 @@ mod tests {
             assert!(parse(&TREE[..end]).is_err(), "{end}");
         }
         assert!(parse(br#""app" { "name" "Game" "#).is_err() && parse(br#""app" { } }"#).is_err());
+    }
+
+    #[test]
+    fn an_error_near_a_long_letter() {
+        for n in 0..60 {
+            let _ = parse(format!("\"a\" {{ {}\u{130}\u{44f}\u{1f600} = }}", "x".repeat(n)).as_bytes());
+        }
     }
 
     #[test]

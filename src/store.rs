@@ -5,6 +5,7 @@
 //! visible in the window, in batches of 50. Everything lives in a separate Arc<Mutex<StoreState>>, not in
 //! NetState, which is copied on every frame.
 
+use crate::util::Locked as _;
 use steam::steam_client::{SteamClient, StoreAppInfo};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
@@ -364,7 +365,7 @@ pub(crate) async fn wallet_country(client: &SteamClient) -> String {
 }
 
 async fn country(client: &SteamClient, st: &SharedStore) -> String {
-    let known = st.lock().unwrap().country.clone();
+    let known = st.locked().country.clone();
     if !known.is_empty() {
         return known;
     }
@@ -372,7 +373,7 @@ async fn country(client: &SteamClient, st: &SharedStore) -> String {
     if cc.is_empty() {
         cc = client.ip_country().unwrap_or("US").to_string();
     }
-    let mut s = st.lock().unwrap();
+    let mut s = st.locked();
     if s.country.is_empty() {
         s.country = cc;
     }
@@ -383,7 +384,7 @@ async fn country(client: &SteamClient, st: &SharedStore) -> String {
 async fn load_details(client: &SteamClient, ids: Vec<u32>, st: &SharedStore, ctx: &egui::Context) {
     let cc = country(client, st).await;
     let need: Vec<u32> = {
-        let mut s = st.lock().unwrap();
+        let mut s = st.locked();
         let need: Vec<u32> = ids
             .into_iter()
             .filter(|id| !s.apps.contains_key(id) && !s.requested.contains(id))
@@ -397,7 +398,7 @@ async fn load_details(client: &SteamClient, ids: Vec<u32>, st: &SharedStore, ctx
             if gen() != g {
                 return; // the language or region changed meanwhile: these are old
             }
-            let mut s = st.lock().unwrap();
+            let mut s = st.locked();
             for a in apps {
                 s.apps.insert(a.app_id, a);
             }
@@ -416,7 +417,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 if let Ok(ids) = &res {
                     load_details(&c, ids.iter().take(20).copied().collect(), &st, &ctx).await;
                 }
-                st.lock().unwrap().deals = Some(res);
+                st.locked().deals = Some(res);
             }
             StoreCmd::Charts(kind) => {
                 let cc = country(&c, &st).await;
@@ -426,7 +427,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     load_details(&c, v.iter().take(20).map(|e| e.0).collect(), &st, &ctx).await;
                 }
                 if gen() == g {
-                    st.lock().unwrap().charts.insert(kind, res);
+                    st.locked().charts.insert(kind, res);
                 }
             }
             StoreCmd::Discovery { rebuild, skip } => {
@@ -438,7 +439,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 if let Ok(v) = &res {
                     load_details(&c, v.clone(), &st, &ctx).await;
                 }
-                st.lock().unwrap().discovery = Some(res);
+                st.locked().discovery = Some(res);
             }
             StoreCmd::Events => {
                 let cc = country(&c, &st).await;
@@ -452,7 +453,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 if let Ok(v) = &res {
                     load_details(&c, v.iter().take(20).map(|e| e.0).collect(), &st, &ctx).await;
                 }
-                st.lock().unwrap().events = Some(res);
+                st.locked().events = Some(res);
             }
             StoreCmd::Wishlist => {
                 // Order as in Steam ("your preference"): first games with a position (priority 1, 2...),
@@ -464,7 +465,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     },
                     None => Err(tr!("нет входа в Steam", "not logged in to Steam").into()),
                 };
-                st.lock().unwrap().wishlist = Some(res);
+                st.locked().wishlist = Some(res);
             }
             StoreCmd::FreeNow => {
                 let cc = country(&c, &st).await;
@@ -476,7 +477,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     .filter(|a| a.discount_pct == 100 && !a.is_free)
                     .map(|a| Sale { appid: a.app_id, name: a.name.clone(), pct: 100, price: String::new(), end: a.discount_end.unwrap_or(0) })
                     .collect();
-                st.lock().unwrap().free_now = free;
+                st.locked().free_now = free;
                 ctx.request_repaint();
             }
             StoreCmd::WishlistSales => {
@@ -502,7 +503,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                         }
                     }
                 }
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 s.sales = sales;
                 s.wish_status = status;
                 s.sales_gen += 1;
@@ -517,7 +518,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 if let Ok(ids) = &res {
                     load_details(&c, ids.iter().take(30).copied().collect(), &st, &ctx).await;
                 }
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 if let Some(fw) = s.friend_wishlist.as_mut().filter(|f| f.0 == id) {
                     fw.2 = Some(res);
                 }
@@ -533,12 +534,12 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     return;
                 }
                 load_details(&c, ids.clone(), &st, &ctx).await;
-                st.lock().unwrap().similar.insert(appid, ids);
+                st.locked().similar.insert(appid, ids);
                 ctx.request_repaint();
             }
             StoreCmd::Page(appid) => {
                 let g = gen();
-                st.lock().unwrap().extras.entry(appid).or_default();
+                st.locked().extras.entry(appid).or_default();
                 ctx.request_repaint();
                 load_details(&c, vec![appid], &st, &ctx).await;
                 let cc = country(&c, &st).await;
@@ -551,7 +552,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                     return;
                 }
                 {
-                    let mut s = st.lock().unwrap();
+                    let mut s = st.locked();
                     let e = s.extras.entry(appid).or_default();
                     e.players = players.ok();
                     // The page has a longer list of similar games.
@@ -565,15 +566,15 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 // Reviews are not loaded separately: store.steampowered.com/appreviews currently answers
                 // with a redirect to the home page (checked 2026-11-12). The review summary comes
                 // in StoreAppInfo.review_summary, full reviews - via a link in the browser.
-                let name = st.lock().unwrap().apps.get(&appid).map(|a| a.name.clone()).unwrap_or_default();
+                let name = st.locked().apps.get(&appid).map(|a| a.name.clone()).unwrap_or_default();
                 let feed = crate::newsfeed::of_game(appid, &name, 6).await.unwrap_or_default();
                 if gen() != g {
                     return; // the language changed: the page is asked again in the new one
                 }
-                st.lock().unwrap().extras.entry(appid).or_default().feed = Some(feed);
+                st.locked().extras.entry(appid).or_default().feed = Some(feed);
                 // System requirements - from the public store API (api/appdetails), in Russian.
                 if let Some(d) = fetch_appdetails(appid).await.filter(|_| gen() == g) {
-                    let mut s = st.lock().unwrap();
+                    let mut s = st.locked();
                     let e = s.extras.entry(appid).or_default();
                     e.requirements = d.requirements;
                     e.trailer = d.trailer;
@@ -583,15 +584,15 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 }
                 ctx.request_repaint();
                 if let Some(f) = crate::libfacts::load(&c, &[appid], &cc).await.ok().and_then(|mut m| m.remove(&appid)) {
-                    st.lock().unwrap().extras.entry(appid).or_default().deck = f.deck;
+                    st.locked().extras.entry(appid).or_default().deck = f.deck;
                 }
                 // Friends who have the game, how much they played ("Is this game relevant to you?").
                 if let Ok(v) = crate::webapi::get(&c, "IPlayerService/GetFriendsGameplayInfo/v1", &[("appid", appid.to_string())]).await {
                     let f = parse_friends_play(&v);
-                    st.lock().unwrap().extras.entry(appid).or_default().friends = Some(f);
+                    st.locked().extras.entry(appid).or_default().friends = Some(f);
                 }
                 // The DLC of the page: names and prices.
-                let dlc: Vec<u32> = st.lock().unwrap().extras.get(&appid).map(|e| e.facts.dlc.iter().take(60).copied().collect()).unwrap_or_default();
+                let dlc: Vec<u32> = st.locked().extras.get(&appid).map(|e| e.facts.dlc.iter().take(60).copied().collect()).unwrap_or_default();
                 if !dlc.is_empty() {
                     load_details(&c, dlc, &st, &ctx).await;
                 }
@@ -599,7 +600,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             }
             StoreCmd::Reviews { appid, sort, kind, lang, mut page } => {
                 let (seq, cursor) = {
-                    let mut s = st.lock().unwrap();
+                    let mut s = st.locked();
                     let r = s.extras.entry(appid).or_default().reviews.get_or_insert_with(Default::default);
                     let Some((p, seq)) = r.begin(sort, kind, lang, page) else {
                         return;
@@ -609,7 +610,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 };
                 ctx.request_repaint();
                 let res = fetch_reviews(appid, sort, kind, lang, page, cursor).await;
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 let r = s.extras.entry(appid).or_default().reviews.get_or_insert_with(Default::default);
                 if r.seq != seq {
                     return; // another order, language or page was asked for while loading
@@ -632,33 +633,33 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 let g = gen();
                 let r = review_page(&c, &url).await;
                 if gen() == g {
-                    st.lock().unwrap().review_full.insert(url, r);
+                    st.locked().review_full.insert(url, r);
                 }
             }
             StoreCmd::ReviewVote { url, kind } => {
-                let known = st.lock().unwrap().review_full.get(&url).and_then(|r| r.as_ref().ok().map(|x| x.1));
+                let known = st.locked().review_full.get(&url).and_then(|r| r.as_ref().ok().map(|x| x.1));
                 let id = match known {
                     Some(id) => Ok(id),
                     None => review_page(&c, &url).await.map(|(t, id, at)| {
-                        st.lock().unwrap().review_full.insert(url.clone(), Ok((t, id, at)));
+                        st.locked().review_full.insert(url.clone(), Ok((t, id, at)));
                         id
                     }),
                 };
                 let msg = match id {
                     Ok(id) => match vote_review(&c, id, kind).await {
                         Ok(()) => {
-                            st.lock().unwrap().review_mine.insert(url.clone(), kind);
+                            st.locked().review_mine.insert(url.clone(), kind);
                             String::new()
                         }
                         Err(e) => e,
                     },
                     Err(e) => e,
                 };
-                st.lock().unwrap().review_vote.insert(url, msg);
+                st.locked().review_vote.insert(url, msg);
             }
             StoreCmd::WishlistSet(appid, add) => {
                 let res = c.wishlist_set(appid, add).await;
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 match res {
                     Ok(_) => {
                         s.error = None;
@@ -674,11 +675,11 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             }
             StoreCmd::Online(appid) => {
                 let n = c.current_players(appid).await.ok();
-                st.lock().unwrap().extras.entry(appid).or_default().players = n;
+                st.locked().extras.entry(appid).or_default().players = n;
             }
             StoreCmd::Follow(appid, on) => {
                 let res = crate::storepage::follow(&c, appid, on).await;
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 match res {
                     Ok(()) => {
                         s.error = None;
@@ -700,11 +701,11 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 // "Most recent" is the order number 1 of the community page or wherever the list has it.
                 let sort = REVIEW_SORTS().iter().position(|s| s.0 == "mostrecent").unwrap_or(0) as u8;
                 let list = fetch_reviews(appid, sort, 0, lang, 1, None).await.map(|r| r.0).unwrap_or_default();
-                st.lock().unwrap().extras.entry(appid).or_default().newest = Some(list);
+                st.locked().extras.entry(appid).or_default().newest = Some(list);
             }
             StoreCmd::Ignore { appid, on, elsewhere } => {
                 let res = ignore(&c, appid, on, elsewhere).await;
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 match res {
                     Ok(()) => {
                         s.error = None;
@@ -720,7 +721,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             }
             StoreCmd::FollowCurator(clan, on) => {
                 let res = crate::actions::follow_curator(&c, clan, on).await;
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 match res {
                     Ok(()) => {
                         s.error = None;
@@ -735,7 +736,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             }
             StoreCmd::IgnoredList => {
                 if let Ok((set, apps, followed, curations)) = ignored_list(&c).await {
-                    let mut s = st.lock().unwrap();
+                    let mut s = st.locked();
                     s.ignored = Some(set);
                     s.followed_apps = Some(apps);
                     s.followed.extend(followed.keys().copied());
@@ -749,7 +750,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 let n = LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 let cc = country(&c, &st).await;
                 if let Ok(list) = crate::storeextra::suggest(&term, &cc).await {
-                    let mut s = st.lock().unwrap();
+                    let mut s = st.locked();
                     if LAST.load(std::sync::atomic::Ordering::Relaxed) == n {
                         s.suggest = Some((term, list));
                     }
@@ -761,25 +762,25 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 if let Err(e) = &r {
                     crate::errlog::write("itad", e);
                 }
-                st.lock().unwrap().price_hist.insert(appid, r);
+                st.locked().price_hist.insert(appid, r);
             }
             StoreCmd::GiftCheck { appid, friend } => {
                 let cc = country(&c, &st).await;
                 let r = crate::storeextra::gift_check(appid, &cc, friend).await;
-                st.lock().unwrap().gift.insert((appid, friend), r);
+                st.locked().gift.insert((appid, friend), r);
             }
             StoreCmd::Curator(id) => {
                 let cc = country(&c, &st).await;
                 let info = crate::storeextra::curator(id, &cc).await;
-                st.lock().unwrap().curator_info.insert(id, info);
+                st.locked().curator_info.insert(id, info);
                 let picks = crate::storeextra::curator_picks(id, 0, &cc).await.unwrap_or_default();
-                st.lock().unwrap().curator_picks.insert(id, (picks.0, picks.1, false));
+                st.locked().curator_picks.insert(id, (picks.0, picks.1, false));
             }
             StoreCmd::CuratorPicks { id, start } => {
                 let cc = country(&c, &st).await;
-                st.lock().unwrap().curator_picks.entry(id).or_default().2 = true;
+                st.locked().curator_picks.entry(id).or_default().2 = true;
                 let r = crate::storeextra::curator_picks(id, start, &cc).await;
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 let e = s.curator_picks.entry(id).or_default();
                 e.2 = false;
                 if let Ok((more, total)) = r {
@@ -789,7 +790,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             }
             StoreCmd::Browse { query, start } => {
                 {
-                    let mut s = st.lock().unwrap();
+                    let mut s = st.locked();
                     let b = s.browse.entry(query.clone()).or_default();
                     if b.loading {
                         return;
@@ -807,7 +808,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 if gen() != g {
                     return;
                 }
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 let b = s.browse.entry(query).or_default();
                 b.loading = false;
                 match res {
@@ -826,7 +827,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             StoreCmd::Facts(ids) => {
                 let cc = country(&c, &st).await;
                 match crate::libfacts::load(&c, &ids, &cc).await {
-                    Ok(f) => st.lock().unwrap().facts = f,
+                    Ok(f) => st.locked().facts = f,
                     Err(e) => crate::errlog::write("store", &e),
                 }
             }
@@ -835,7 +836,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 let cc = country(&c, &st).await;
                 let r = crate::storesearch::load_filters(&cc).await;
                 if gen() == g {
-                    st.lock().unwrap().filters = Some(r);
+                    st.locked().filters = Some(r);
                 }
             }
             StoreCmd::Tags => {
@@ -845,22 +846,22 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
                 let Ok(r) = http.get(url).send().await else { return };
                 if let Ok(v) = r.json::<serde_json::Value>().await {
                     if gen() == g {
-                        st.lock().unwrap().tags = parse_tags(&v);
+                        st.locked().tags = parse_tags(&v);
                     }
                 }
             }
             StoreCmd::TopCurators => {
                 let cc = country(&c, &st).await;
                 let r = crate::storeextra::top_curators(&cc).await;
-                st.lock().unwrap().top_curators = Some(r);
+                st.locked().top_curators = Some(r);
             }
             StoreCmd::Offer { bundle, id } => {
                 let cc = country(&c, &st).await;
                 let r = crate::storeextra::offer(bundle, id, &cc).await;
-                st.lock().unwrap().offers.insert((bundle, id), r);
+                st.locked().offers.insert((bundle, id), r);
             }
             StoreCmd::Country(cc) => {
-                let mut s = st.lock().unwrap();
+                let mut s = st.locked();
                 s.country = cc;
                 s.forget_texts();
             }
@@ -870,7 +871,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
 }
 
 /// A piece of the game description for display.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     Heading(String),
     Para(String),
@@ -1834,7 +1835,7 @@ pub async fn wishlist_ranked(c: &SteamClient, me: u64) -> Result<Vec<u32>, Strin
         .map(|i| (num(&i["priority"]), num(&i["date_added"]), num(&i["appid"]) as u32))
         .collect();
     items.sort_by_key(|(p, d, _)| (*p == 0, *p, *d));
-    *WISH_ADDED.lock().unwrap() = items.iter().map(|(_, d, a)| (*a, *d)).collect();
+    *WISH_ADDED.locked() = items.iter().map(|(_, d, a)| (*a, *d)).collect();
     Ok(items.into_iter().map(|(_, _, a)| a).collect())
 }
 

@@ -6,6 +6,7 @@
 //!
 //! Can be added from any thread (`push`), drawn by the main loop (`LauncherApp::popups_ui`).
 
+use crate::util::{Locked as _, Shared as _};
 use crate::LauncherApp;
 use crate::theme::QuietImage;
 use eframe::egui;
@@ -120,7 +121,7 @@ fn add(p: Popup) {
     }
     let kind = p.kind;
     {
-        let mut q = QUEUE.lock().unwrap();
+        let mut q = QUEUE.locked();
         // As in Steam: each notification separately, new ones at the bottom, old ones move up.
         // Only an exact repeat is removed.
         q.retain(|x| !(x.kind == p.kind && x.title == p.title && x.body == p.body));
@@ -148,7 +149,7 @@ fn add(p: Popup) {
 
 /// Clicks on notifications from the previous frame.
 pub fn take_clicks() -> Vec<Kind> {
-    std::mem::take(&mut *CLICKED.lock().unwrap())
+    std::mem::take(&mut *CLICKED.locked())
 }
 
 /// Work area of the primary monitor (without the taskbar), physical pixels.
@@ -156,6 +157,7 @@ pub fn take_clicks() -> Vec<Kind> {
 fn work_area() -> Option<egui::Rect> {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
+    // SAFETY: the parameter fills exactly one RECT.
     unsafe {
         let mut r: RECT = std::mem::zeroed();
         if SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as _, 0) == 0 {
@@ -178,6 +180,7 @@ fn work_area() -> Option<egui::Rect> {
 fn place(p: egui::Pos2, size: egui::Vec2) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
     let title: Vec<u16> = window_title().encode_utf16().chain([0]).collect();
+    // SAFETY: the title ends with a zero; the window is checked.
     unsafe {
         let h = FindWindowW(std::ptr::null(), title.as_ptr());
         if !h.is_null() {
@@ -219,7 +222,7 @@ impl LauncherApp {
     /// Draw notifications (a separate frameless window in the screen corner).
     pub(crate) fn popups_ui(&mut self, ctx: &egui::Context) {
         let (height, moving, people) = {
-            let mut q = QUEUE.lock().unwrap();
+            let mut q = QUEUE.locked();
             for p in q.iter_mut().filter(|p| p.leaving.is_none() && p.shown.elapsed() >= LIFE) {
                 p.leaving = Some(Instant::now());
             }
@@ -240,8 +243,8 @@ impl LauncherApp {
         ctx.request_repaint_after(Duration::from_millis(if moving { 15 } else { 250 }));
         // Friend avatars in notifications - from the friend list.
         let avatars: std::collections::HashMap<u64, String> = {
-            let net = self.net.lock().unwrap();
-            let roster = net.roster.read().unwrap();
+            let net = self.net.locked();
+            let roster = net.roster.reading();
             // Somebody who is not in the list (a stranger's request) may have an open profile.
             let profile = |id: &u64| net.profiles.get(id).and_then(|p| p.as_ref().ok()).and_then(|p| p.avatar_url.clone());
             people
@@ -273,14 +276,14 @@ impl LauncherApp {
             if let Some(p) = at(height) {
                 // Only when it changes: the same call again would wake the window for nothing.
                 static LAST: Mutex<Option<(egui::Pos2, egui::Vec2)>> = Mutex::new(None);
-                let mut last = LAST.lock().unwrap();
+                let mut last = LAST.locked();
                 if ctx.cumulative_pass_nr() == 0 || *last != Some((p, want)) || (ctx.screen_rect().height() * ppp - want.y).abs() > 1.5 {
                     *last = Some((p, want));
                     place(p, want);
                 }
             }
             egui::CentralPanel::default().frame(egui::Frame::none().fill(BACK)).show(ctx, |ui| {
-                let mut q = QUEUE.lock().unwrap();
+                let mut q = QUEUE.locked();
                 // The cards from the top: the one that slides in or out shows its upper part.
                 let origin = ui.max_rect().min;
                 let mut y = origin.y;
@@ -297,7 +300,7 @@ impl LauncherApp {
                     let on_cross = card(&mut inside, p, avatars_of(p.kind, &avatars), resp.hovered(), i > 0, covers);
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && p.leaving.is_none() {
                         if !on_cross {
-                            CLICKED.lock().unwrap().push(p.kind);
+                            CLICKED.locked().push(p.kind);
                         }
                         p.leaving = Some(Instant::now());
                     }
@@ -435,6 +438,7 @@ fn color(k: Kind) -> egui::Color32 {
 /// fade in a quarter of a second - but the notes, their direction and the colour are our own, so that
 /// nobody takes them for Steam's when both programs are open.
 pub mod sound {
+    use crate::util::Locked as _;
     use super::Kind;
     use std::f32::consts::PI;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -665,7 +669,8 @@ pub mod sound {
         }
         static NOW: Mutex<Vec<u8>> = Mutex::new(Vec::new());
         let new = wav(SET.load(Ordering::Relaxed), k);
-        let mut now = NOW.lock().unwrap();
+        let mut now = NOW.locked();
+        // SAFETY: the sound plays from `NOW`, which changes only after the old one was stopped.
         unsafe {
             // The old sound stops before its memory goes away.
             PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0);

@@ -2,6 +2,7 @@
 //! genre, owner); the games are picked by the rules every time. Kept in Vaporust settings only:
 //! the Steam cloud collections are not touched, so nothing can break there.
 
+use crate::util::Locked as _;
 use crate::{theme, LauncherApp, Row};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -157,7 +158,7 @@ mod tests {
 impl LauncherApp {
     /// Genres (store tags) found among the library games, the most common first.
     pub(crate) fn known_genres(&self, net: &crate::net::NetState) -> Vec<String> {
-        let st = net.store.lock().unwrap();
+        let st = net.store.locked();
         let mut count: std::collections::HashMap<String, usize> = Default::default();
         for id in self.row_map(net).keys() {
             if let Some(a) = st.apps.get(id) {

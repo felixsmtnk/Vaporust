@@ -8,7 +8,7 @@ already shipped - in [CHANGELOG.md](CHANGELOG.md).
 Icons: 📋 planned · ⏸ postponed · ⛔ not possible for now · 💭 idea for the future.
 
 **Contents**
-- [Plans](#plans): [measurements](#-next-measurements-on-a-weak-laptop), [new design](#-now-new-design)
+- [Plans](#plans): [measurements](#-next-measurements-on-a-weak-laptop), [checking the new design](#-now-checking-the-new-design), [remaining features](#-later-remaining-features), [last](#-last)
 - [Postponed](#-postponed), [Not possible for now](#-not-possible-for-now), [Ideas for the future](#-ideas-for-the-future)
 
 ---
@@ -28,48 +28,34 @@ benefit with numbers.
 - A launch check on real games: a game with its own launcher, a slow update, cancelling, a lost
   connection, closing Vaporust during a game. After each case Steam must be unfrozen and usable.
 
-## 🚧 Now: new design
+## 🚧 Now: checking the new design
 
-A redesign of the interface: buttons and sections in the same places as in the Steam client, but
-compact. Done (see the CHANGELOG): the window frame and menus, the library, the game page, the store,
-cart, news, Points Shop, inventory, friends, badges, family, group chats, settings, game properties,
-downloads, chat, Workshop, community pages, achievements. Still to do - these problems:
+Every page, menu and small window has been rebuilt after the Steam client (see the CHANGELOG). What is left:
 
-- Readability at 1366x768 and 125-150% scale: cut-off names in the left game list, small pale
-  secondary text.
-- Long names of games, friends and groups in all lists.
-- Pages do not "jump" while images load: space for the cover and screenshots is reserved in
-  advance, placeholders are shown.
-- Common text sizes: captions and explanations (reviews, dates, award names, Points Shop) are
-  readable at 100% without zooming.
-- Common interface parts with rules for a narrow window and 100-200% scale: a search and filter
-  row, a settings row, a table, a page header, an empty state and an error, a dialog (Esc -
-  cancel). Inventory in a narrow window: "grid <-> item" instead of two columns.
-- Feature readiness in this roadmap - by levels: "in the interface", "tested by hand", "failures
-  tested", "tested on a second PC".
-- Along the way - order in the code: modules in folders (interface, network, Steam files,
-  Windows), screen state in separate structures, parsing Steam pages with an HTML parser where
-  possible instead of substring search.
+- Trying everything by hand on two PCs: readability at 1366x768 and 125-150% scale, long names of games, friends
+  and groups.
+- What changes an account (buying, selling, trading, crafting badges, writing showcases) is checked only in part:
+  such features are marked "Experimental".
+- Order in the code: modules in folders (interface, network, Steam files, Windows), an HTML parser instead of
+  searching for pieces of text.
+- Signed releases, so that Windows and the updater can tell our file from someone else's.
 
 ## 📋 Later: remaining features
 
 **Library and games**
-- Steam Cloud on/off per game.
+- Steam Cloud on/off per game: where Steam keeps this switch is not known yet.
 - The full list of download regions, as in Steam (Steam keeps it only inside its client).
-
-- A shelf with what friends play, grouping the list, sorting by Metacritic and friends.
+- Grouping the list, sorting by Metacritic and by friends playing.
 
 **Store and market**
 - Your own game tags.
-- The personal calendar of releases, a preview when hovering a game, shelves by price, weekly and monthly charts,
-  pages of events.
-- Reviews by the kind of purchase and hours played, the review graph: Steam gives them only to its own site.
+- The personal calendar of releases, weekly and monthly charts, sale pages with their storefronts.
 - The wishlist: filters by kind and platform, the public link.
 
 **Profile and community**
-- Likes and comments in the activity feed; Steam Family restrictions.
-- Workshop: discussions of an item, the required DLC. Forums: editing your own posts, "mark as answer".
-- Groups: events and the tools of administrators.
+- Groups: events, inviting friends, the tools of administrators.
+- Forums: editing your own posts, "mark as answer".
+- Steam Family: restrictions and the children's PIN.
 
 **Program**
 - A light theme.
@@ -78,15 +64,12 @@ downloads, chat, Workshop, community pages, achievements. Still to do - these pr
 
 Hard things: a week or more each.
 
+- **Voice calls.** Steam's voice goes over WebRTC: its own encryption, sound codec and echo removal. Possible, but
+  it is the largest single piece of work here, and the program would get heavier.
 - Remote install of a game on another of your PCs.
 - Uploading your screenshots to the Steam cloud.
-
-- Sale pages with their storefronts.
-- Broadcasts (watching friends' streams).
-- Setting up profile showcases.
-- Writing guides.
-- Gameplay recording. Possible without injecting into the game (window capture by Windows), but
-  it is a lot of work and not a priority.
+- Writing guides, uploading artwork and Workshop items.
+- Gameplay recording: by capturing the window through Windows, without getting into the game.
 
 ---
 
@@ -94,10 +77,6 @@ Hard things: a week or more each.
 
 - **A portable version** (data next to the program, for a USB stick). For the login to work on
   any PC it would have to be stored unencrypted. We will come back when there is a safe solution.
-- **Private betas with a password.** Steam does not show private branches until they are unlocked
-  with a password; for now such betas are turned on in Steam itself.
-- **Inviting to a game from the chat.** Impossible from a separate session: Steam takes the game
-  from the session that sent the invitation. Invite from the game itself or the Steam overlay.
 
 ## ⛔ Not possible for now
 
@@ -108,6 +87,7 @@ We will come back if a way is found.
 - **Steam Input (gamepad layouts).** It works only inside Steam itself: games launched through
   Vaporust get it, but layouts have to be set up in Steam.
 - **Remote Play, Remote Play Together, Steam Link.** Video streaming over a closed protocol.
+- **Filters of reviews by the kind of purchase and hours, the graph of reviews.** Steam gives them only to its own site.
 - **Buying a gift and adding funds to the wallet.** Only on the Steam website: Vaporust does not
   enter payment details.
 - **Changing the password and email, Steam Guard, the mobile authenticator.** Account security -
@@ -115,7 +95,6 @@ We will come back if a way is found.
 
 ## 💭 Ideas for the future
 
-- **Steam voice chat.** A closed protocol over WebRTC: a lot of work, and the program would get heavier.
 - **Windows 7.** Steam itself has not worked on Windows 7 since January 1, 2024, so only launching
   without Steam is left there; plus a special Rust build is needed.
 - **Fixes in Aurelia and SteamInRust.** Follow them and check our own code for the same problems

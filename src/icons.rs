@@ -1,5 +1,6 @@
 //! Window icons drawn in code (no image files): 64x64 RGBA.
 
+use crate::util::Locked as _;
 use eframe::egui;
 use std::sync::Arc;
 
@@ -57,7 +58,7 @@ pub fn icon(kind: Kind) -> Arc<egui::IconData> {
         return icon_sized(kind, 64);
     }
     let look = style_id();
-    let mut drawn = DRAWN.lock().unwrap();
+    let mut drawn = DRAWN.locked();
     if let Some((_, _, i)) = drawn.iter().find(|(k, l, _)| *k == kind && *l == look) {
         return i.clone();
     }
@@ -616,6 +617,7 @@ pub fn set_taskbar_icon(hwnd: isize) {
         SM_CYICON, SM_CYSMICON, WM_SETICON,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIcon, DestroyIcon};
+    // SAFETY: numbers of resources instead of names, the size of the masks fits the icon, and the window is our own.
     unsafe {
         let module = GetModuleHandleW(std::ptr::null());
         // Icon resource #1 (see build.rs).
@@ -641,7 +643,7 @@ pub fn set_taskbar_icon(hwnd: isize) {
                 SendMessageW(hwnd as _, WM_SETICON, kind as usize, icon as isize);
                 // Ours from the previous look is free now (the first one belongs to the window library).
                 static MINE: std::sync::Mutex<[isize; 2]> = std::sync::Mutex::new([0; 2]);
-                let old = std::mem::replace(&mut MINE.lock().unwrap()[(kind != ICON_BIG) as usize], icon as isize);
+                let old = std::mem::replace(&mut MINE.locked()[(kind != ICON_BIG) as usize], icon as isize);
                 if old != 0 {
                     DestroyIcon(old as _);
                 }

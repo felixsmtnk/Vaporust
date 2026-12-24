@@ -18,14 +18,21 @@ pub enum Tab {
     Reviews,
     Friends,
     Groups,
+    Screenshots,
     Artwork,
     Videos,
     Workshop,
+    Collections,
     Guides,
     Inventory,
 }
 
 impl Tab {
+    /// Something the person published: one page with tabs ("Content" in Steam).
+    pub fn is_content(self) -> bool {
+        matches!(self, Tab::Screenshots | Tab::Artwork | Tab::Videos | Tab::Workshop | Tab::Collections | Tab::Guides)
+    }
+
     /// By the section of a profile address (".../id/<name>/badges/").
     pub fn from_section(s: &str) -> Option<Tab> {
         Some(match s {
@@ -34,6 +41,7 @@ impl Tab {
             "recommended" | "reviews" => Tab::Reviews,
             "friends" => Tab::Friends,
             "groups" => Tab::Groups,
+            "screenshots" => Tab::Screenshots,
             "images" => Tab::Artwork,
             "videos" => Tab::Videos,
             "myworkshopfiles" => Tab::Workshop,
@@ -43,16 +51,18 @@ impl Tab {
         })
     }
 
-    fn all() -> [(Tab, &'static str); 10] {
+    fn all() -> [(Tab, &'static str); 12] {
         [
             (Tab::Badges, tr!("Значки", "Badges")),
             (Tab::Inventory, tr!("Инвентарь", "Inventory")),
             (Tab::Friends, tr!("Друзья", "Friends")),
             (Tab::Groups, tr!("Группы", "Groups")),
             (Tab::Reviews, tr!("Обзоры", "Reviews")),
+            (Tab::Screenshots, tr!("Скриншоты", "Screenshots")),
             (Tab::Artwork, tr!("Иллюстрации", "Artwork")),
             (Tab::Videos, tr!("Видео", "Videos")),
             (Tab::Workshop, tr!("Мастерская", "Workshop")),
+            (Tab::Collections, tr!("Коллекции", "Collections")),
             (Tab::Guides, tr!("Руководства", "Guides")),
             (Tab::Awards, tr!("Награды", "Awards")),
         ]
@@ -64,6 +74,11 @@ impl Tab {
         format!("https://steamcommunity.com/profiles/{id}/{}", path.split('?').next().unwrap_or(path))
     }
 
+    /// Pages with the filter by game and "Favorites".
+    fn has_filter(self) -> bool {
+        self.is_content()
+    }
+
     /// The address of the page (its number is added after).
     fn address(self) -> &'static str {
         match self {
@@ -72,9 +87,11 @@ impl Tab {
             Tab::Reviews => "recommended/?",
             Tab::Friends => "friends/?",
             Tab::Groups => "groups/?",
+            Tab::Screenshots => "screenshots/?view=grid&",
             Tab::Artwork => "images/?view=grid&",
             Tab::Videos => "videos/?",
             Tab::Workshop => "myworkshopfiles/?",
+            Tab::Collections => "myworkshopfiles/?section=collections&",
             Tab::Guides => "myworkshopfiles/?section=guides&",
             Tab::Inventory => "inventory/?",
         }
@@ -122,6 +139,34 @@ pub struct Work {
     pub info: String,
 }
 
+/// What to show on a page of published things: one game, the oldest first, the favourites.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Opt {
+    pub app: u32,
+    pub oldest: bool,
+    pub favorites: bool,
+}
+
+impl Opt {
+    fn query(self, tab: Tab) -> String {
+        if !tab.has_filter() {
+            return String::new();
+        }
+        let sort = if self.oldest { "oldestfirst" } else { "newestfirst" };
+        let list = if self.favorites { "myfavorites" } else { "myfiles" };
+        format!("appid={}&sort={sort}&browsefilter={list}&", self.app)
+    }
+}
+
+/// The games of the filter: Steam lists those the person published something for.
+fn parse_games(html: &str) -> Vec<(u32, String)> {
+    html.split("({ 'appid': '")
+        .skip(1)
+        .filter_map(|b| Some((b.split('\'').next()?.parse().ok()?, text(between(b, ">", "<")?))))
+        .filter(|g: &(u32, String)| g.0 != 0 && !g.1.is_empty())
+        .collect()
+}
+
 /// Awards: the picture and "Name (x3)".
 pub type AwardList = Vec<(String, String)>;
 
@@ -142,6 +187,8 @@ pub enum Data {
 #[derive(Clone, Debug)]
 pub struct Loaded {
     pub data: Data,
+    /// Games of the filter.
+    pub games: Vec<(u32, String)>,
     pub page: u32,
     pub more: bool,
 }
@@ -240,7 +287,7 @@ pub async fn find_groups(client: &SteamClient, q: &str, page: u32) -> Result<(Ve
 pub fn parse_works(html: &str, tab: Tab) -> Vec<Work> {
     match tab {
         // The picture is the background of the tile, or an <img> of the video.
-        Tab::Artwork | Tab::Videos => html
+        Tab::Screenshots | Tab::Artwork | Tab::Videos => html
             .split("sharedfiles/filedetails/?id=")
             .skip(1)
             .filter_map(|b| {
@@ -257,7 +304,7 @@ pub fn parse_works(html: &str, tab: Tab) -> Vec<Work> {
                 })
             })
             .collect(),
-        Tab::Guides => html
+        Tab::Guides | Tab::Collections => html
             .split("class=\"workshopItemCollectionContainer")
             .skip(1)
             .filter_map(|b| {
@@ -301,12 +348,12 @@ pub fn parse_awards(html: &str) -> (AwardList, AwardList) {
     (parts.next().unwrap_or_default(), parts.next().unwrap_or_default())
 }
 
-pub async fn load(client: &SteamClient, id: u64, tab: Tab, page: u32) -> Result<Loaded, String> {
+pub async fn load(client: &SteamClient, id: u64, tab: Tab, page: u32, opt: Opt) -> Result<Loaded, String> {
     if tab == Tab::Badges {
-        return Ok(Loaded { data: Data::Badges(crate::badges::load(client, id).await?), page: 1, more: false });
+        return Ok(Loaded { data: Data::Badges(crate::badges::load(client, id).await?), games: Vec::new(), page: 1, more: false });
     }
     let web = webapi::web_session(client).await?;
-    let url = format!("https://steamcommunity.com/profiles/{id}/{}l={}&p={page}", tab.address(), crate::lang::steam());
+    let url = format!("https://steamcommunity.com/profiles/{id}/{}{}l={}&p={page}", tab.address(), opt.query(tab), crate::lang::steam());
     let html = web.get_text(&url).await.map_err(|e| format!("{e:#}"))?;
     if html.contains("profile_private_info") {
         return Err(tr!("Эта страница скрыта настройками приватности.", "This page is hidden by privacy settings.").into());
@@ -323,7 +370,7 @@ pub async fn load(client: &SteamClient, id: u64, tab: Tab, page: u32) -> Result<
         _ => Data::Works(parse_works(&html, tab)),
     };
     let more = html.contains(&format!("p={}&", page + 1)) || html.contains(&format!("p={}\"", page + 1));
-    Ok(Loaded { data, page, more })
+    Ok(Loaded { data, games: if tab.has_filter() { parse_games(&html) } else { Vec::new() }, page, more })
 }
 
 /// All items of a game in a person's inventory (every section of it).
@@ -342,6 +389,9 @@ pub type Items = Result<Arc<Vec<InventoryItem>>, String>;
 pub struct PersonUi {
     pub who: Option<(u64, String, Tab)>,
     page: u32,
+    opt: Opt,
+    /// Pictures as a grid (otherwise the wall: large ones first).
+    grid: bool,
     /// Friends, groups and items: a part of the name.
     filter: String,
     badges: u8,
@@ -371,35 +421,88 @@ impl LauncherApp {
             name = crate::social::unknown_name();
         }
         let page = self.person_ui.page;
-        let key = (id, tab, page);
+        let opt = if tab.has_filter() { self.person_ui.opt } else { Opt::default() };
+        let key = (id, tab, page, opt);
         if !net.person.contains_key(&key) && net.account.is_some() {
-            let mut s = self.net.lock().unwrap();
+            let mut s = self.net.locked();
             if let std::collections::hash_map::Entry::Vacant(e) = s.person.entry(key) {
                 e.insert(None);
                 drop(s);
-                let _ = self.tx.send(Cmd::Person { id, tab, page });
+                let _ = self.tx.send(Cmd::Person { id, tab, page, opt });
             }
         }
         let mut to_profile = false;
         let mut to_tab = None;
+        let mut manage = false;
         egui::ScrollArea::vertical().id_salt(("person", id, tab as u8, page)).auto_shrink([false, false]).show(ui, |ui| {
             theme::centered(ui, 1000.0, |ui| {
-                // The head as on Steam: the avatar, "Name > Section", the sections under it.
-                ui.horizontal(|ui| {
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::click());
-                    crate::looks::person(ui, r.shrink(2.0), id, profile.and_then(|p| p.avatar_url.as_deref()).unwrap_or(""));
-                    ui.add_space(4.0);
-                    let n = ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &name)).size(21.0).color(Color32::WHITE)).truncate().sense(egui::Sense::click()));
-                    to_profile = resp.union(n).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr!("К профилю", "To the profile")).clicked();
-                });
                 ui.add_space(8.0);
+                let section = Tab::all().iter().find(|t| t.0 == tab).map_or("", |t| t.1);
+                let known = net.person.get(&key).and_then(|l| l.as_ref()).and_then(|l| l.as_ref().ok());
+                let mut next = opt;
+                to_profile = crate::pagekit::owner_head(ui, id, &name, profile.and_then(|p| p.avatar_url.as_deref()).unwrap_or(""), section, |ui| {
+                    if !tab.has_filter() {
+                        return;
+                    }
+                    // "Filter by game" and "Show: by me / favorites" stand in the head, as on Steam.
+                    let w = (ui.available_width() * 0.45).min(300.0);
+                    ui.allocate_ui_with_layout(egui::vec2(w, 48.0), egui::Layout::top_down(egui::Align::Max), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.scope(|ui| {
+                            ui.allocate_ui_with_layout(egui::vec2(w, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let mut games = vec![(0u32, tr!("Все игры", "All games"))];
+                                games.extend(known.iter().flat_map(|l| &l.games).map(|g| (g.0, g.1.as_str())));
+                                crate::pagekit::link_menu(ui, &mut next.app, &games);
+                                ui.label(egui::RichText::new(tr!("Игра:", "Filter by game:")).size(12.5).color(theme::TEXT2));
+                            });
+                            ui.allocate_ui_with_layout(egui::vec2(w, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                crate::pagekit::link_menu(ui, &mut next.favorites, &[(false, tr!("свои", "By this person")), (true, tr!("избранное", "Favorites"))]);
+                                ui.label(egui::RichText::new(tr!("Показать:", "Show:")).size(12.5).color(theme::TEXT2));
+                            });
+                        });
+                    });
+                });
+                // Sections of the person; what they published has a row of its own.
                 ui.horizontal_wrapped(|ui| {
-                    for (t, label) in Tab::all() {
-                        if theme::tab(ui, t == tab, label).clicked() {
+                    for (t, label) in Tab::all().into_iter().filter(|t| t.0 == Tab::Screenshots || !t.0.is_content()) {
+                        let (on, label) = if t.is_content() { (tab.is_content(), tr!("Контент", "Content")) } else { (t == tab, label) };
+                        if theme::tab(ui, on, label).clicked() {
                             to_tab = Some(t);
                         }
                     }
                 });
+                if tab.is_content() {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                        for (t, label) in Tab::all().into_iter().filter(|t| t.0.is_content()) {
+                            if chip(ui, t == tab, label) {
+                                to_tab = Some(t);
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    let bar = egui::Frame::none().fill(Color32::from_black_alpha(80)).inner_margin(egui::Margin::symmetric(10.0, 4.0));
+                    bar.show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(tr!("ВИД", "VIEWING")).size(11.0).color(theme::WEAK));
+                            if matches!(tab, Tab::Screenshots | Tab::Artwork) {
+                                crate::pagekit::link_menu(ui, &mut self.person_ui.grid, &[(false, tr!("Стена картинок", "Image wall")), (true, tr!("Сетка", "Grid"))]);
+                            }
+                            crate::pagekit::link_menu(ui, &mut next.oldest, &[(false, tr!("Сначала новые", "Newest first")), (true, tr!("Сначала старые", "Oldest first"))]);
+                            if tab == Tab::Screenshots && net.my_id == Some(id) {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    manage = ui.button(tr!("Управление скриншотами", "Manage screenshots")).clicked();
+                                });
+                            }
+                        });
+                    });
+                }
+                if next != opt {
+                    self.person_ui.opt = next;
+                    self.person_ui.page = 1;
+                }
                 ui.add_space(12.0);
                 match net.person.get(&key) {
                     None | Some(None) => {
@@ -409,7 +512,7 @@ impl LauncherApp {
                         theme::empty(ui, theme::icon_person, tr!("Не удалось показать", "Could not show this"), e);
                         ui.vertical_centered(|ui| {
                             if ui.button(tr!("Повторить", "Try again")).clicked() {
-                                self.net.lock().unwrap().person.remove(&key);
+                                self.net.locked().person.remove(&key);
                             }
                         });
                     }
@@ -421,7 +524,9 @@ impl LauncherApp {
                 ui.add_space(20.0);
             });
         });
-        if to_profile {
+        if manage {
+            self.open_shots(None);
+        } else if to_profile {
             self.open_profile(id, net);
         } else if let Some(t) = to_tab {
             let me = net.my_id == Some(id);
@@ -457,8 +562,10 @@ impl LauncherApp {
             Data::Badges(b) => {
                 let mut act = None;
                 crate::badges::badges_list(ui, b, false, &mut st.badges, &mut None, &mut act);
-                if let Some(crate::badges::Act::Game(id)) = act {
-                    ask(UiReq::Store(id));
+                match act {
+                    Some(crate::badges::Act::Cards(app, foil)) => ask(UiReq::Cards(id, app, foil)),
+                    Some(crate::badges::Act::Game(app)) => ask(UiReq::Store(app)),
+                    _ => {}
                 }
             }
             Data::Awards(got, given) => {
@@ -503,7 +610,7 @@ impl LauncherApp {
                 if list.is_empty() {
                     nothing(ui, theme::icon_picture);
                 }
-                works(ui, list, tab);
+                works(ui, list, tab, st.grid);
             }
             Data::Inventory(apps) => self.person_inventory(ui, net, id, apps),
         }
@@ -536,7 +643,7 @@ impl LauncherApp {
         let key = (id, app.appid);
         let items = match net.person_items.get(&key) {
             None => {
-                let mut s = self.net.lock().unwrap();
+                let mut s = self.net.locked();
                 if let std::collections::hash_map::Entry::Vacant(e) = s.person_items.entry(key) {
                     e.insert(None);
                     drop(s);
@@ -739,10 +846,57 @@ pub fn groups(ui: &mut egui::Ui, list: &[Group]) {
     }
 }
 
+/// A flat button of a row of kinds: filled when chosen.
+fn chip(ui: &mut egui::Ui, on: bool, text: &str) -> bool {
+    let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(13.0), theme::TEXT);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 24.0, 28.0), egui::Sense::click());
+    ui.painter().rect_filled(r, 2.0, if on { theme::SELECTED() } else if resp.hovered() { theme::BUTTON() } else { Color32::from_black_alpha(70) });
+    let c = if on || resp.hovered() { Color32::WHITE } else { theme::TEXT2 };
+    ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, c);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// "Image wall": the newest one over the whole width, then two, then three in a row.
+fn wall(ui: &mut egui::Ui, list: &[Work], open: &dyn Fn(&egui::Ui, usize, &Work)) {
+    let gap = 6.0;
+    let all = ui.available_width();
+    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+    let most = if all > 700.0 { 4 } else { 3 };
+    let (mut at, mut row) = (0, 1);
+    while at < list.len() {
+        let n = row.min(list.len() - at);
+        let w = (all + gap) / n as f32 - gap;
+        let h = (w * 0.5625).min(430.0);
+        ui.horizontal(|ui| {
+            for (i, it) in list.iter().enumerate().skip(at).take(n) {
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+                if !ui.is_rect_visible(r) {
+                    continue;
+                }
+                let url = crate::richtext::ugc_small(it.image.split('?').next().unwrap_or(""), if n == 1 { 1200 } else { 640 });
+                crate::newsfeed::cover_image(ui, r, &url);
+                if resp.hovered() {
+                    if !it.title.is_empty() {
+                        let low = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 34.0), r.max);
+                        ui.painter().rect_filled(low, 0.0, Color32::from_black_alpha(190));
+                        line(ui, low.min + egui::vec2(10.0, 9.0), w - 20.0, &it.title, egui::FontId::proportional(13.0), Color32::WHITE);
+                    }
+                    ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(1.5_f32, Color32::from_white_alpha(150)));
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    open(ui, i, it);
+                }
+            }
+        });
+        at += n;
+        row = if row < most { row + 1 } else { 2 };
+    }
+}
+
 /// Artwork, videos and mods as a grid, guides as a list.
-fn works(ui: &mut egui::Ui, list: &[Work], tab: Tab) {
+fn works(ui: &mut egui::Ui, list: &[Work], tab: Tab, grid: bool) {
     let open = |ui: &egui::Ui, n: usize, w: &Work| match tab {
-        Tab::Artwork => crate::viewer::open(ui.ctx(), list.iter().map(|w| (w.image.split('?').next().unwrap_or("").to_string(), w.title.clone())).collect(), n),
+        Tab::Screenshots | Tab::Artwork => crate::viewer::open(ui.ctx(), list.iter().map(|w| (w.image.split('?').next().unwrap_or("").to_string(), w.title.clone())).collect(), n),
         Tab::Videos => {
             if let Some(v) = between(&w.image, "/vi/", "/") {
                 crate::util::open_url(ui.ctx(), format!("https://www.youtube.com/watch?v={}", crate::util::urlencode(v)));
@@ -750,7 +904,7 @@ fn works(ui: &mut egui::Ui, list: &[Work], tab: Tab) {
         }
         _ => ask(UiReq::Link(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={}", w.id))),
     };
-    if tab == Tab::Guides {
+    if matches!(tab, Tab::Guides | Tab::Collections) {
         for (n, w) in list.iter().enumerate() {
             let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 76.0), egui::Sense::click());
             ui.painter().rect_filled(r, 2.0, if resp.hovered() { theme::BUTTON() } else { theme::CARD() });
@@ -762,6 +916,10 @@ fn works(ui: &mut egui::Ui, list: &[Work], tab: Tab) {
                 open(ui, n, w);
             }
         }
+        return;
+    }
+    if matches!(tab, Tab::Screenshots | Tab::Artwork) && !grid {
+        wall(ui, list, &open);
         return;
     }
     let gap = 10.0;

@@ -1,6 +1,7 @@
 //! Steam addresses opened by the program's own pages: a link to a store page, a profile, a group, a
 //! mod or a guide leads there. Only what has no page here goes to the browser.
 
+use crate::util::Shared as _;
 use crate::net::Cmd;
 use crate::person::Tab;
 use crate::storewin::UiReq;
@@ -28,11 +29,18 @@ pub enum Goto {
     Review(String),
     Points,
     Cart,
+    /// The live broadcast of a person.
+    Broadcast(u64),
+    /// A page of Steam Support.
+    Support(String),
 }
 
 /// The page of the program for an address; None - only a browser can show it.
 pub fn goto(url: &str) -> Option<Goto> {
     let u = url::Url::parse(url.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https"))?;
+    if u.host_str() == Some("help.steampowered.com") {
+        return crate::support::page_address(u.as_str()).map(Goto::Support);
+    }
     let parts: Vec<&str> = u.path_segments()?.filter(|p| !p.is_empty()).collect();
     let num = |i: usize| parts.get(i).and_then(|p| p.parse::<u64>().ok());
     let app = |i: usize| num(i).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
@@ -49,16 +57,27 @@ pub fn goto(url: &str) -> Option<Goto> {
         ("steamcommunity.com", "discussions") => Some(Goto::Forum(u[..url::Position::AfterPath].to_string(), None, parts.len() > 3)),
         ("steamcommunity.com", "groups") if parts.get(2) == Some(&"discussions") => Some(Goto::Forum(u[..url::Position::AfterPath].to_string(), None, parts.len() > 4)),
         ("steamcommunity.com", "app") => Some(Goto::Hub(app(1)?)),
+        ("steamcommunity.com", "broadcast") if parts.get(1) == Some(&"watch") => Some(Goto::Broadcast(num(2)?)),
         ("steamcommunity.com", "profiles" | "id") if crate::reviewpage::address(u.as_str()).is_some() => Some(Goto::Review(crate::reviewpage::address(u.as_str())?.0)),
         ("steamcommunity.com", "profiles") if parts.get(2) == Some(&"posthistory") => Some(Goto::Forum(format!("https://steamcommunity.com/profiles/{}/posthistory/", num(1)?), None, false)),
         ("steamcommunity.com", "profiles") => Some(Goto::Person(num(1)?, person_tab(&u, &parts)?)),
         ("steamcommunity.com", "id") => Some(Goto::Vanity(parts.get(1)?.to_string(), person_tab(&u, &parts)?)),
         ("steamcommunity.com", "groups") if parts.len() == 2 => Some(Goto::Group(format!("https://steamcommunity.com/groups/{}", parts[1]))),
+        // Discussions of a mod: "/filedetails/discussions/<id>", a topic - "/filedetails/discussion/<id>/<topic>/".
+        ("steamcommunity.com", "sharedfiles" | "workshop") if matches!(parts.get(2), Some(&"discussions" | &"discussion")) => {
+            num(3)?;
+            Some(Goto::Forum(u[..url::Position::AfterPath].to_string(), None, parts.len() > 4))
+        }
         ("steamcommunity.com", "sharedfiles" | "workshop") if parts.get(1) == Some(&"filedetails") => {
             u.query_pairs().find(|q| q.0 == "id").and_then(|q| q.1.parse().ok()).map(Goto::File)
         }
         _ => None,
     }
+}
+
+/// The discussions of a mod.
+pub fn mod_forum(id: u64) -> String {
+    format!("https://steamcommunity.com/sharedfiles/filedetails/discussions/{id}")
 }
 
 /// The section of a person's address. None - a section the program has no page for.
@@ -109,17 +128,22 @@ impl LauncherApp {
             Some(Goto::Offer(bundle, id)) => self.open_store_offer(bundle, id),
             Some(Goto::Curator(id)) => self.open_curator(id),
             Some(Goto::Hub(id)) => {
-                let net = self.net.lock().unwrap().clone();
+                let net = self.net.locked().clone();
                 let name = self.game_name(id as u64, &net);
                 self.open_community(id, name);
             }
             Some(Goto::Forum(url, app, topic)) => {
                 match app {
                     Some(id) => {
-                        let net = self.net.lock().unwrap().clone();
+                        let net = self.net.locked().clone();
                         let name = self.game_name(id as u64, &net);
                         self.open_community(id, name);
                         self.community_ui.tab = 0;
+                    }
+                    // A topic of a mod: the forum behind it is the list of that mod.
+                    None if url.contains("/filedetails/discussion/") => {
+                        let id = url.split("/discussion/").nth(1).and_then(|x| x.split('/').next()).unwrap_or("");
+                        self.open_forums(Some(&mod_forum(id.parse().unwrap_or(0))));
                     }
                     None if url.trim_end_matches('/').ends_with("/discussions") && !url.contains("/groups/") => self.open_forums(None),
                     None => self.open_forums(Some(&url)),
@@ -142,20 +166,22 @@ impl LauncherApp {
                 let _ = self.tx.send(Cmd::ReviewPage(u));
             }
             Some(Goto::Points) => self.open_points(),
+            Some(Goto::Broadcast(id)) => self.open_broadcast(id, ""),
             Some(Goto::Cart) => self.open_cart(),
+            Some(Goto::Support(u)) => self.open_support(Some(&u)),
             None => crate::util::open_url(ctx, url),
         }
     }
 
     pub(crate) fn open_person_link(&mut self, id: u64, tab: Option<Tab>) {
-        let net = self.net.lock().unwrap().clone();
+        let net = self.net.locked().clone();
         let me = net.my_id == Some(id);
         match tab {
             None => self.open_profile(id, &net),
             Some(Tab::Badges) if me => self.open_badges(),
             Some(Tab::Inventory) if me => self.open_inventory(false),
             Some(t) => {
-                let name = net.roster.read().unwrap().get(&id).and_then(|f| f.persona_name.clone()).unwrap_or_default();
+                let name = net.roster.reading().get(&id).and_then(|f| f.persona_name.clone()).unwrap_or_default();
                 self.open_person(id, name, t);
             }
         }
@@ -201,12 +227,16 @@ mod tests {
         assert_eq!(g("https://steamcommunity.com/app/70/discussions/0/123/?ctp=2"), Some(Goto::Forum("https://steamcommunity.com/app/70/discussions/0/123/".into(), Some(70), true)));
         assert_eq!(g("https://steamcommunity.com/discussions/forum/1/"), Some(Goto::Forum("https://steamcommunity.com/discussions/forum/1/".into(), None, false)));
         assert_eq!(g("https://steamcommunity.com/app/70/"), Some(Goto::Hub(70)));
+        assert_eq!(g("https://steamcommunity.com/broadcast/watch/76561198000000000"), Some(Goto::Broadcast(76561198000000000)));
         assert_eq!(g("https://steamcommunity.com/profiles/76561198000000000"), Some(Goto::Person(76561198000000000, None)));
         assert_eq!(g("https://steamcommunity.com/profiles/76561198000000000/badges/"), Some(Goto::Person(76561198000000000, Some(Tab::Badges))));
         assert_eq!(g("https://steamcommunity.com/id/some/recommended/70/"), Some(Goto::Review("https://steamcommunity.com/id/some/recommended/70".into())));
         assert_eq!(g("https://steamcommunity.com/id/some/recommended/"), Some(Goto::Vanity("some".into(), Some(Tab::Reviews))));
         assert_eq!(g("https://steamcommunity.com/id/some/myworkshopfiles/?section=guides"), Some(Goto::Vanity("some".into(), Some(Tab::Guides))));
         assert_eq!(g("https://steamcommunity.com/sharedfiles/filedetails/?id=123"), Some(Goto::File(123)));
+        assert_eq!(g(&mod_forum(5)), Some(Goto::Forum(mod_forum(5), None, false)));
+        let topic = "https://steamcommunity.com/workshop/filedetails/discussion/5/77/";
+        assert_eq!(g(topic), Some(Goto::Forum(topic.into(), None, true)));
         assert_eq!(g("http://steamcommunity.com/groups/some/?x=1"), Some(Goto::Group("https://steamcommunity.com/groups/some".into())));
         // Foreign, dangerous or unknown addresses are not taken for our pages.
         for u in ["https://store.steampowered.com.evil.com/app/220", "javascript:alert(1)", "https://steamcommunity.com/login/home", "https://store.steampowered.com/app/abc", "file:///c:/x", ""] {

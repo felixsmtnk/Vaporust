@@ -28,6 +28,8 @@ pub struct InventoryItem {
     pub can_grind: bool,
     pub is_booster: bool,
     pub context_id: u32,
+    /// (group, tag) as Steam names them: ("Rarity", "Common").
+    pub tags: Vec<(String, String)>,
 }
 
 /// Prices as Steam writes them.
@@ -148,6 +150,7 @@ fn items_of(page: &Value, context: u32) -> Result<Vec<InventoryItem>> {
             can_grind: action("GetGooValue"),
             is_booster: action("UnpackBooster"),
             context_id: context,
+            tags: d["tags"].as_array().into_iter().flatten().filter_map(|t| Some((text(&t["localized_category_name"])?, text(&t["localized_tag_name"])?))).collect(),
         }
     };
     Ok(list(&page["assets"]).into_iter().map(item).collect())

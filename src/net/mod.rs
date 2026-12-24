@@ -1,6 +1,7 @@
 //! Working with the Steam network.
 //! A separate thread with tokio: the UI sends commands, the thread updates the shared state.
 
+use crate::util::Locked as _;
 use steam::core::models::{OwnedGame, QrEvent, SessionState};
 use steam::core::secret::Secret;
 use steam::steam_client::{CloudRules, Depot, GameAchievement, InstallOptions, Job, OnConflict, Roster, SavePaths, SteamClient, SyncDirection, SyncReport};
@@ -75,7 +76,7 @@ pub enum Cmd {
     LoadChatEffects,
     /// Own screenshots in the Steam cloud: game (0 - all), page (from 1).
     /// Screenshots in the Steam cloud: whose (0 - own), game (0 - all), page.
-    CloudShots { user: u64, appid: u32, page: u32 },
+    CloudShots { appid: u32, page: u32 },
     /// Delete an own uploaded screenshot from Steam (experimental).
     DeleteShot { id: u64, appid: u32 },
     /// A new caption for an own uploaded screenshot.
@@ -86,6 +87,18 @@ pub enum Cmd {
     /// That game closed: stop "playing".
     DllGameClosed(Vec<u32>),
     SupportMessages(String),
+    /// A page of Steam Support by its address, or "search:words".
+    SupportPage(String),
+    /// What does this account play now (for invitations).
+    OwnGame,
+    /// Invite a friend into the game this account plays: friend, game, lobby, words for joining.
+    InviteToGame(u64, u32, u64, String),
+    /// Check a code of a closed beta: the game, the code.
+    BetaCode(u32, String),
+    /// Follow a live broadcast: the turn of its page, whose it is.
+    BroadcastWatch(u64, u64),
+    /// Write into the chat of a broadcast.
+    BroadcastSay(String, String),
     /// Someone's games (public profile): appid, name, minutes played.
     UserGames(u64),
     /// Account info (country by IP, SteamID).
@@ -97,6 +110,10 @@ pub enum Cmd {
     NotifIcons(Vec<(u32, u32)>),
     /// Level, badges, cards; craft a badge from a set.
     Badges,
+    /// Cards of a game in the badges of a person: whose, game, foil.
+    GameCards(u64, u32, bool),
+    /// "Rate up" for an event of the friends feed.
+    EventVote(crate::comments::Key),
     CraftBadge { appid: u32, foil: bool },
     /// Steam Points: balance, catalog page, purchase.
     PointsBalance,
@@ -146,7 +163,7 @@ pub enum Cmd {
     NewsVote { gid: u64, clan: u32, up: Option<bool> },
     CommGuides { appid: u32, query: crate::guides::Query },
     /// A page of a person (person.rs): badges, reviews, friends...
-    Person { id: u64, tab: crate::person::Tab, page: u32 },
+    Person { id: u64, tab: crate::person::Tab, page: u32, opt: crate::person::Opt },
     PersonItems { id: u64, app: u32, contexts: Vec<u32> },
     /// The community feed (hub.rs): its beginning or the next part.
     Hub { key: crate::hub::Key, more: bool },
@@ -218,7 +235,10 @@ pub enum Cmd {
     AddFree(u32, String, bool),
     /// The look of the own profile: what is owned and worn; a change.
     LookLoad,
-    LookSet(crate::profilelook::Set),
+    LookSet(Vec<crate::profilelook::Set>),
+    /// Showcases of the own profile: load, save.
+    ShowcasesLoad,
+    ShowcasesSave(Box<crate::showcases::Form>),
     /// Workshop: game collections, collection contents, mod vote and favorite.
     /// Lists of the Workshop.
     Ws(crate::workshop::WsCmd),
@@ -352,8 +372,10 @@ pub struct Conversation {
 #[derive(Clone, Default)]
 pub struct PropsData {
     pub languages: Option<Result<Vec<String>, String>>,
-    /// Public branches: (name, developer description).
+    /// Public branches and those opened with a code: (name, developer description).
     pub branches: Option<Result<Vec<(String, Option<String>)>, String>>,
+    /// What a code of a closed beta opened (nothing - the code is wrong).
+    pub beta_code: Option<Result<Vec<steam::steam_client::OpenedBeta>, String>>,
     pub dlc: Option<Result<Vec<DlcRow>, String>>,
     pub cloud: Option<Result<Vec<CloudFile>, String>>,
     /// Cloud space of the game: files, bytes, most files, most bytes.
@@ -463,8 +485,6 @@ pub struct NetState {
     pub eula_texts: HashMap<(String, String), Result<crate::installask::EulaText, String>>,
     /// Bytes on the disk a new game needs (its usual language).
     pub install_sizes: HashMap<u32, u64>,
-    /// Whose screenshots are in cloud_shots (0 - own).
-    pub cloud_shots_user: u64,
     /// The country Steam sees the connection from.
     pub ip_country: Option<String>,
     /// Key activation: in progress / result.
@@ -477,7 +497,10 @@ pub struct NetState {
     /// A free game was added: refresh the library and, if asked, download it.
     pub free_added: Option<(u32, String, bool)>,
     pub profile_look: Option<Result<crate::profilelook::Look, String>>,
+    pub showcases: Option<Result<crate::showcases::Form, String>>,
     pub badges_msg: Option<String>,
+    /// None inside - being loaded.
+    pub game_cards: HashMap<(u64, u32, bool), Option<Result<crate::badges::GameCards, String>>>,
     pub points_balance: Option<u64>,
     pub points_page: Option<Result<crate::points::Page, String>>,
     pub points_busy: bool,
@@ -507,7 +530,7 @@ pub struct NetState {
     pub comm_topic: Option<Result<crate::community::TopicView, String>>,
     pub comm_guides: Option<(u32, crate::guides::Query, Result<Arc<crate::guides::GuideList>, String>)>,
     /// Pages of people (None - being loaded) and items of their inventories by game.
-    pub person: HashMap<(u64, crate::person::Tab, u32), Option<Result<Arc<crate::person::Loaded>, String>>>,
+    pub person: HashMap<(u64, crate::person::Tab, u32, crate::person::Opt), Option<Result<Arc<crate::person::Loaded>, String>>>,
     pub person_items: HashMap<(u64, u32), Option<crate::person::Items>>,
     pub hub: Arc<crate::hub::Feed>,
     pub hub_popular: Vec<crate::hub::Shortcut>,
@@ -591,6 +614,9 @@ pub struct NetState {
     /// Steam Support requests and their messages (by request address).
     pub support_tickets: Option<Result<Vec<crate::support::Ticket>, String>>,
     pub support_messages: HashMap<String, Result<Vec<crate::support::Message>, String>>,
+    /// Its pages by address, and those already asked for.
+    pub support_pages: Arc<HashMap<String, Result<crate::support::Page, String>>>,
+    pub support_asked: std::collections::HashSet<String>,
     /// Profiles found by name: (text, page, (results, total)).
     pub user_search: Option<(String, u32, Result<(Vec<crate::friendinvite::FoundUser>, u32), String>)>,
     /// Who was blocked in this session (Steam reports a block with a delay).
@@ -652,9 +678,9 @@ impl std::ops::DerefMut for NetGuard<'_> {
 }
 
 impl SharedNet {
-    /// Like a Mutex: `.lock().unwrap()` (it never fails - a poisoned lock is simply taken).
-    pub fn lock(&self) -> Result<NetGuard<'_>, std::convert::Infallible> {
-        Ok(NetGuard { g: self.inner.lock().unwrap_or_else(|e| e.into_inner()), gen: &self.gen })
+    /// Like a Mutex: `.locked()` (it never fails - a poisoned lock is simply taken).
+    pub fn locked(&self) -> NetGuard<'_> {
+        NetGuard { g: self.inner.locked(), gen: &self.gen }
     }
 
     /// Change number: changes on every write.
@@ -879,7 +905,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             library,
             language,
         } => {
-            if st.lock().unwrap().install.as_ref().is_some_and(|i| i.active()) {
+            if st.locked().install.as_ref().is_some_and(|i| i.active()) {
                 return;
             }
             let abort = Arc::new(AtomicBool::new(false));
@@ -986,7 +1012,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 let ids: Vec<u32> = list.as_ref().map(|l| l.iter().map(|d| d.app_id).collect()).unwrap_or_default();
                 upd(&st, &ctx, |s| s.props.entry(appid).or_default().dlc = Some(list));
                 // DLC names: at most 40 on the page.
-                let known: Vec<u32> = st.lock().unwrap().app_names.keys().copied().collect();
+                let known: Vec<u32> = st.locked().app_names.keys().copied().collect();
                 add_names(&client, ids.into_iter().filter(|i| !known.contains(i)).take(40).collect(), &st, &ctx).await;
             });
         }
@@ -1046,7 +1072,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                     }
                 }
             });
-            let refresh = st.lock().unwrap().chats.get(&to).is_some_and(|c| c.status.is_some());
+            let refresh = st.locked().chats.get(&to).is_some_and(|c| c.status.is_some());
             if refresh {
                 reload_history(client, to, st, ctx).await;
                 upd(st, ctx, |s| {
@@ -1068,15 +1094,15 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         }
         Cmd::Social(cmd) => crate::social::handle(client, cmd, st, ctx),
         Cmd::Store(cmd) => {
-            let store = st.lock().unwrap().store.clone();
+            let store = st.locked().store.clone();
             crate::store::handle(client, cmd, &store, ctx);
         }
         Cmd::Inv(cmd) => {
-            let inv = st.lock().unwrap().inv.clone();
+            let inv = st.locked().inv.clone();
             crate::invent::handle(client, cmd, &inv, ctx);
         }
         Cmd::Market(cmd) => {
-            let inv = st.lock().unwrap().inv.clone();
+            let inv = st.locked().inv.clone();
             crate::trade::handle(client, cmd, &inv, ctx);
         }
         Cmd::SetPersona(state) => {
@@ -1464,6 +1490,15 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 upd(&st, &ctx, |s| s.badges = Some(r));
             });
         }
+        Cmd::GameCards(id, app, foil) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::badges::load_cards(&client, id, app, foil).await;
+                upd(&st, &ctx, |s| {
+                    s.game_cards.insert((id, app, foil), Some(r));
+                });
+            });
+        }
         Cmd::CraftBadge { appid, foil } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
@@ -1476,6 +1511,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 let fresh = crate::badges::load(&client, me).await;
                 upd(&st, &ctx, |s| {
                     s.badges_msg = Some(msg);
+                    s.game_cards.clear();
                     s.badges = Some(fresh);
                 });
             });
@@ -1932,7 +1968,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         Cmd::Hub { key, more } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
-                let next = if more { st.lock().unwrap().hub.next.clone() } else { Vec::new() };
+                let next = if more { st.locked().hub.next.clone() } else { Vec::new() };
                 let r = crate::hub::load(&client, &key, &next).await;
                 upd(&st, &ctx, |s| {
                     // Another section was opened meanwhile.
@@ -1955,17 +1991,17 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 });
             });
         }
-        Cmd::Person { id, tab, page } => {
+        Cmd::Person { id, tab, page, opt } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
-                let r = crate::person::load(&client, id, tab, page).await.map(Arc::new);
+                let r = crate::person::load(&client, id, tab, page, opt).await.map(Arc::new);
                 upd(&st, &ctx, |s| {
                     // A few people at a time: the pages are large.
                     if s.person.len() > 24 {
                         s.person.retain(|k, v| k.0 == id || v.is_none());
                         s.person_items.retain(|k, _| k.0 == id);
                     }
-                    s.person.insert((id, tab, page), Some(r));
+                    s.person.insert((id, tab, page, opt), Some(r));
                 });
             });
         }
@@ -2001,6 +2037,14 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 upd(&st, &ctx, |s| s.comm_guides = Some((appid, query, r)));
             });
         }
+        Cmd::EventVote(key) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                if let Err(e) = crate::comments::vote_up(&client, key).await {
+                    upd(&st, &ctx, |s| s.action_msg = Some(trf!("Оценка не отправлена: {e}", "Vote not sent: {e}")));
+                }
+            });
+        }
         Cmd::Feed { start } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             upd(&st, &ctx, |s| s.feed_busy = true);
@@ -2022,7 +2066,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             });
         }
         Cmd::OlderChat(friend) => {
-            let before = st.lock().unwrap().chats.get(&friend).and_then(|c| c.oldest);
+            let before = st.locked().chats.get(&friend).and_then(|c| c.oldest);
             let Some(before) = before else { return };
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             upd(&st, &ctx, |s| Arc::make_mut(&mut s.chats).entry(friend).or_default().loading_older = true);
@@ -2099,6 +2143,8 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         | Cmd::AddFree(..)
         | Cmd::LookLoad
         | Cmd::LookSet(_)
+        | Cmd::ShowcasesLoad
+        | Cmd::ShowcasesSave(_)
         | Cmd::WsVote { .. }
         | Cmd::WsFavorite { .. }) => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
@@ -2255,6 +2301,52 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 upd(&st, &ctx, |s| s.support_tickets = Some(r));
             });
         }
+        Cmd::OwnGame => {
+            let client = client.clone();
+            spawn_session(async move {
+                let _ = client.ask_own_game().await;
+            });
+        }
+        Cmd::InviteToGame(friend, app, lobby, connect) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = client.invite_to_game(friend, app, lobby, &connect).await;
+                upd(&st, &ctx, |s| {
+                    s.action_msg = Some(match r {
+                        Ok(()) => tr!("Приглашение отправлено.", "Invitation sent.").into(),
+                        Err(e) => trf!("Не получилось: {}", "It did not work: {}", es(e)),
+                    })
+                });
+            });
+        }
+        Cmd::BetaCode(appid, code) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = client.check_beta_code(appid, &code).await.map_err(es);
+                upd(&st, &ctx, |s| s.props.entry(appid).or_default().beta_code = Some(r));
+            });
+        }
+        Cmd::BroadcastWatch(turn, id) => {
+            spawn_session(crate::broadcast::watch(client.clone(), ctx.clone(), turn, id));
+        }
+        Cmd::BroadcastSay(chat, message) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let instance = SESSION_GEN.load(Ordering::Relaxed) as u32 ^ std::process::id();
+                if let Err(e) = crate::broadcast::say(&client, chat, message, instance).await {
+                    upd(&st, &ctx, |s| s.action_msg = Some(e));
+                }
+            });
+        }
+        Cmd::SupportPage(url) => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::support::load_page(&client, &url).await;
+                upd(&st, &ctx, |s| {
+                    Arc::make_mut(&mut s.support_pages).insert(url, r);
+                });
+            });
+        }
         Cmd::SupportMessages(url) => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
@@ -2281,24 +2373,17 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 });
             });
         }
-        Cmd::CloudShots { user, appid, page } => {
+        Cmd::CloudShots { appid, page } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             upd(&st, &ctx, |s| s.cloud_shots_busy = true);
             spawn_session(async move {
-                let whose = if user == 0 { client.steam_id().unwrap_or(0) } else { user };
-                let r = client.user_screenshots(whose, appid, page, 50).await.map_err(|e| {
-                    let t = es(e);
-                    // A private Steam profile answers InvalidParam.
-                    if user != 0 && t.contains("InvalidParam") { tr!("профиль или скриншоты скрыты настройками приватности", "the profile or screenshots are hidden by privacy settings").to_string() } else { t }
-                });
+                let r = client.user_screenshots(client.steam_id().unwrap_or(0), appid, page, 50).await.map_err(es);
                 upd(&st, &ctx, |s| {
                     s.cloud_shots_busy = false;
-                    let same_user = s.cloud_shots_user == user;
-                    s.cloud_shots_user = user;
                     s.cloud_shots = Some(match r {
                         // Next page of the same filter - append.
                         Ok((total, v)) => match s.cloud_shots.take() {
-                            Some(Ok((a, _, mut old))) if a == appid && page > 1 && same_user => {
+                            Some(Ok((a, _, mut old))) if a == appid && page > 1 => {
                                 // An empty page: there is nothing more, whatever the total says.
                                 let total = if v.is_empty() { old.len() as u32 } else { total };
                                 old.extend(v);
@@ -2509,7 +2594,7 @@ where
 /// The check is under the lock: a new login changes the login number before writing its state, and the write
 /// waits for the same lock, so a stale response cannot land on top of a new one.
 pub(crate) fn lock_current(st: &Shared) -> Option<NetGuard<'_>> {
-    let g = st.lock().unwrap();
+    let g = st.locked();
     (!stale_task()).then_some(g)
 }
 

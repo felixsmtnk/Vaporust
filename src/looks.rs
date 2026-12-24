@@ -5,6 +5,7 @@
 //! are asked from Steam once, a few people at a time. With "Animations" off in the settings (or in the
 //! light mode) everything stands still and no video is loaded.
 
+use crate::util::Locked as _;
 use crate::theme::{self, QuietImage};
 use eframe::egui::{self, Color32};
 use std::cell::RefCell;
@@ -47,7 +48,7 @@ static PEOPLE: Mutex<Option<People>> = Mutex::new(None);
 static VIDEOS: AtomicBool = AtomicBool::new(true);
 
 fn people<R>(f: impl FnOnce(&mut People) -> R) -> R {
-    f(PEOPLE.lock().unwrap().get_or_insert_with(People::default))
+    f(PEOPLE.locked().get_or_insert_with(People::default))
 }
 
 /// Another account or a change of the own look: everything is asked again.

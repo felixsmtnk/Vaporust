@@ -3,6 +3,8 @@
 //! And own nickname for a friend. All actions go through the community site with our web session.
 
 use crate::net::{Cmd, NetState};
+use crate::pagekit;
+use crate::theme;
 use crate::LauncherApp;
 use steam::steam_client::SteamClient;
 use eframe::egui;
@@ -80,7 +82,7 @@ pub async fn load(c: &SteamClient) -> Result<ProfileEdit, String> {
     parse(&t).ok_or_else(|| tr!("Steam не отдал данные профиля.", "Steam did not return the profile data.").to_string())
 }
 
-fn check(status: u16, body: &str) -> Result<(), String> {
+pub(crate) fn check(status: u16, body: &str) -> Result<(), String> {
     if status >= 400 {
         return Err(trf!("Steam ответил {status}", "Steam answered {status}"));
     }
@@ -338,8 +340,25 @@ pub struct EditUi {
     pub data: Option<ProfileEdit>,
     pub original: Option<ProfileEdit>,
     pub asked: bool,
+    /// 0 general, 1 avatar, 2 privacy, 3 background, 4 mini profile, 5 theme, 6 game profile,
+    /// 7 featured badge, 8 showcases.
     pub tab: u8,
     pub look_asked: bool,
+    /// Chosen on the look pages and not saved yet.
+    pub pick: crate::profilelook::Pick,
+    pub filter: String,
+    /// "See all" of the avatars and of the frames.
+    pub all: [bool; 2],
+    /// The look was sent to Steam: the choice goes away when it answers.
+    pub look_saving: bool,
+    /// Games whose names were asked for.
+    pub names: std::collections::HashSet<u32>,
+    pub show: Option<crate::showcases::Form>,
+    pub show_old: Option<crate::showcases::Form>,
+    pub show_asked: bool,
+    pub show_slot: usize,
+    /// The list of own games is open to choose the favourite one.
+    pub show_games: bool,
     /// Sent to Steam: which part (0 profile, 1 avatar, 2 privacy); the form waits for the answer.
     saving: Option<u8>,
 }
@@ -360,14 +379,26 @@ fn LEVELS() -> [(u8, &'static str); 3] {
     [(3, tr!("Все", "All")), (2, tr!("Только друзья", "Friends only")), (1, tr!("Скрыто (только я)", "Private (only me)"))]
 }
 
-fn level(ui: &mut egui::Ui, label: &str, v: &mut u8) {
-    ui.label(label);
-    egui::ComboBox::from_id_salt(label).selected_text(LEVELS().iter().find(|(n, _)| n == v).map_or("?", |(_, l)| l)).show_ui(ui, |ui| {
-        for (n, l) in LEVELS() {
-            ui.selectable_value(v, n, l);
-        }
+/// A privacy setting as Steam draws it: the blue name with its value on one line, the text under it.
+fn level(ui: &mut egui::Ui, label: &str, v: &mut u8, text: &str) {
+    level_row(ui, label, v, &LEVELS(), text);
+}
+
+fn level_row(ui: &mut egui::Ui, label: &str, v: &mut u8, options: &[(u8, &'static str)], text: &str) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("{label}:")).size(14.0).color(theme::LINK));
+        egui::Frame::none().fill(theme::CARD()).rounding(2.0).inner_margin(egui::Margin::symmetric(8.0, 1.0)).show(ui, |ui| {
+            pagekit::link_menu(ui, v, options);
+        });
     });
-    ui.end_row();
+    ui.add(egui::Label::new(egui::RichText::new(text).size(12.5).color(theme::TEXT2)).wrap());
+}
+
+fn sep(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(18));
+    ui.add_space(8.0);
 }
 
 impl LauncherApp {
@@ -377,7 +408,14 @@ impl LauncherApp {
         self.edit_ui = EditUi::default();
     }
 
+    /// "Edit Profile" on its privacy page.
+    pub(crate) fn open_profile_privacy(&mut self) {
+        self.open_profile_edit();
+        self.edit_ui.tab = 2;
+    }
+
     pub(crate) fn profile_edit_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        pagekit::community_bg(ui, false);
         if !self.edit_ui.asked {
             self.edit_ui.asked = true;
             let _ = self.tx.send(Cmd::ProfileEditLoad);
@@ -389,11 +427,13 @@ impl LauncherApp {
                     self.edit_ui.original = Some(e.clone());
                 }
                 Some(Err(e)) => {
-                    ui.label(trf!("Не удалось загрузить профиль: {e}", "Could not load the profile: {e}"));
-                    if ui.button(tr!("Повторить", "Try again")).clicked() {
-                        self.net.lock().unwrap().profile_edit = None;
-                        let _ = self.tx.send(Cmd::ProfileEditLoad);
-                    }
+                    theme::empty(ui, theme::icon_person, tr!("Не удалось загрузить профиль", "Could not load the profile"), e);
+                    ui.vertical_centered(|ui| {
+                        if ui.button(tr!("Повторить", "Try again")).clicked() {
+                            self.net.locked().profile_edit = None;
+                            let _ = self.tx.send(Cmd::ProfileEditLoad);
+                        }
+                    });
                     return;
                 }
                 None => {
@@ -411,149 +451,45 @@ impl LauncherApp {
                 self.edit_ui.original = Some(fresh.clone());
             }
         }
-        let saving = self.edit_ui.saving.is_some();
-        let orig = self.edit_ui.original.clone().unwrap_or_default();
         let mut cmd = None;
-        crate::theme::page_head(ui, None, tr!("Редактирование профиля", "Edit profile"), |_| {});
-        // The section menu on the left, as on the Steam profile edit page.
-        egui::SidePanel::left("pe_menu").resizable(false).show_separator_line(false).exact_width(200.0).frame(egui::Frame::none().inner_margin(egui::Margin { left: 0.0, right: 14.0, top: 0.0, bottom: 0.0 })).show_inside(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let mut group = |ui: &mut egui::Ui, title: &str, items: &[(u8, &str)]| {
-                crate::theme::caps_title(ui, title, None);
-                for (i, t) in items {
-                    if crate::theme::side_item(ui, self.edit_ui.tab == *i, t, None).clicked() {
-                        self.edit_ui.tab = *i;
-                        self.net.lock().unwrap().profile_edit_msg = None;
-                    }
-                }
-                ui.add_space(12.0);
-            };
-            group(ui, tr!("Профиль", "Profile"), &[(0, tr!("Основное", "General")), (1, tr!("Аватар", "Avatar")), (2, tr!("Приватность", "Privacy Settings"))]);
-            group(ui, tr!("Оформление", "Look"), &[
-                (3, tr!("Фон профиля", "Profile background")),
-                (4, tr!("Мини-профиль", "Mini profile")),
-                (5, tr!("Рамка аватара", "Avatar frame")),
-                (6, tr!("Анимированный аватар", "Animated avatar")),
-                (7, tr!("Тема", "Theme")),
-                (8, tr!("Избранный значок", "Featured badge")),
-            ]);
-        });
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_width(ui.available_width().min(760.0));
-            if saving {
-                crate::spin::spinner(ui);
-                ui.disable();
-            }
-            match self.edit_ui.tab {
-                0 => {
-                    egui::Grid::new("pe_main").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                        ui.label(tr!("Имя профиля", "Profile name"));
-                        ui.add(egui::TextEdit::singleline(&mut d.persona).desired_width(360.0));
-                        ui.end_row();
-                        ui.label(tr!("Настоящее имя", "Real name"));
-                        ui.add(egui::TextEdit::singleline(&mut d.real_name).desired_width(360.0).hint_text(tr!("необязательно", "optional")));
-                        ui.end_row();
-                        ui.label(tr!("Свой адрес", "Custom URL"));
-                        ui.horizontal(|ui| {
-                            ui.weak("steamcommunity.com/id/");
-                            ui.add(egui::TextEdit::singleline(&mut d.custom_url).desired_width(200.0).hint_text(tr!("необязательно", "optional")));
-                        });
-                        ui.end_row();
-                        ui.label(tr!("Страна", "Country"));
-                        ui.horizontal(|ui| {
-                            let all = countries();
-                            let name = |c: &str| all.iter().find(|(k, _)| *k == c).map(|c| c.1);
-                            let now = if d.country.is_empty() { tr!("Не показывать", "Do not show").to_string() } else { name(&d.country).map_or_else(|| if d.country_name.is_empty() { d.country.clone() } else { d.country_name.clone() }, str::to_string) };
-                            egui::ComboBox::from_id_salt("pe_country").selected_text(now).width(240.0).height(320.0).show_ui(ui, |ui| {
-                                ui.selectable_value(&mut d.country, String::new(), tr!("Не показывать", "Do not show"));
-                                for (k, n) in &all {
-                                    ui.selectable_value(&mut d.country, k.to_string(), *n);
-                                }
-                            });
-                        });
-                        ui.end_row();
-                        ui.label(tr!("О себе", "Summary"));
-                        ui.add(egui::TextEdit::multiline(&mut d.summary).desired_width(460.0).desired_rows(6));
-                        ui.end_row();
+        let me = net.my_id.unwrap_or(0);
+        egui::ScrollArea::vertical().id_salt(("profile_edit", self.edit_ui.tab)).auto_shrink([false, false]).show(ui, |ui| {
+            theme::centered(ui, 860.0, |ui| {
+                ui.add_space(8.0);
+                let avatar = format!("https://avatars.fastly.steamstatic.com/{}_full.jpg", d.avatar_hash);
+                let mut back = pagekit::owner_head(ui, me, &d.persona, if d.avatar_hash.is_empty() { "" } else { &avatar }, tr!("Редактирование профиля", "Edit Profile"), |_| {});
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 24.0;
+                    let side = if ui.available_width() < 640.0 { 150.0 } else { 186.0 };
+                    ui.allocate_ui_with_layout(egui::vec2(side, 380.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(side);
+                        back |= self.profile_edit_menu(ui);
                     });
-                    ui.add_space(8.0);
-                    let changed = d.persona != orig.persona
-                        || d.real_name != orig.real_name
-                        || d.custom_url != orig.custom_url
-                        || d.summary != orig.summary
-                        || d.country != orig.country;
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(changed && !d.persona.trim().is_empty(), egui::Button::new(tr!("Сохранить", "Save"))).clicked() {
-                            if d.country != orig.country {
-                                d.state.clear();
-                                d.city.clear();
-                            }
-                            cmd = Some(Cmd::ProfileEditSave(d.clone()));
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        if self.edit_ui.saving.is_some() || self.edit_ui.look_saving {
+                            crate::spin::spinner(ui);
+                            ui.disable();
                         }
-                        if changed && ui.button(tr!("Вернуть как было", "Revert")).clicked() {
-                            d = orig.clone();
+                        if let Some(m) = &net.profile_edit_msg {
+                            let c = if net.profile_edit_ok { theme::GOOD } else { theme::ERROR };
+                            ui.add(egui::Label::new(egui::RichText::new(m).color(c)).wrap());
+                            ui.add_space(8.0);
                         }
+                        let orig = self.edit_ui.original.clone().unwrap_or_default();
+                        match self.edit_ui.tab {
+                            0 => cmd = general_page(ui, &mut d, &orig),
+                            2 => cmd = privacy_page(ui, &mut d, &orig),
+                            8 => self.showcases_page(ui, net),
+                            _ => cmd = self.profile_look_page(ui, net, &d),
+                        }
+                        ui.add_space(24.0);
                     });
-                    ui.weak(tr!("Изменения увидят все, кто открывает ваш профиль.", "Everyone who opens your profile sees the changes."));
+                });
+                if back && me != 0 {
+                    self.open_profile(me, net);
                 }
-                1 => {
-                    if !d.avatar_hash.is_empty() {
-                        ui.add(
-                            egui::Image::new(format!("https://avatars.fastly.steamstatic.com/{}_full.jpg", d.avatar_hash))
-                                .fit_to_exact_size(egui::vec2(184.0, 184.0))
-                                .rounding(4.0),
-                        );
-                    }
-                    ui.add_space(6.0);
-                    ui.label(tr!("Картинка JPG или PNG до 1 МБ; Steam сам сделает ее квадратной 184 x 184.", "A JPG or PNG image up to 1 MB; Steam makes it a 184 x 184 square itself."));
-                    if ui.button(tr!("Выбрать картинку и загрузить...", "Choose an image and upload...")).clicked() {
-                        if let Some(p) = rfd::FileDialog::new().add_filter(tr!("Картинка", "Image"), &["jpg", "jpeg", "png"]).pick_file() {
-                            cmd = Some(Cmd::AvatarUpload(p));
-                        }
-                    }
-                    ui.weak(tr!("Анимированные аватары и рамки покупаются в магазине очков.", "Animated avatars and frames are bought in the Points Shop."));
-                }
-                2 => {
-                    egui::Grid::new("pe_priv").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                        level(ui, tr!("Мой профиль", "My profile"), &mut d.privacy.profile);
-                        level(ui, tr!("Список игр", "Game list"), &mut d.privacy.games);
-                        level(ui, tr!("Время в играх", "Playtime"), &mut d.privacy.playtime);
-                        level(ui, tr!("Список друзей", "Friend list"), &mut d.privacy.friends);
-                        level(ui, tr!("Инвентарь", "Inventory"), &mut d.privacy.inventory);
-                        level(ui, tr!("Подарки в инвентаре", "Gifts in the inventory"), &mut d.privacy.gifts);
-                        ui.label(tr!("Комментарии в профиле", "Profile comments"));
-                        let names = [(1u8, tr!("Все", "All")), (0, tr!("Только друзья", "Friends only")), (2, tr!("Никто", "Nobody"))];
-                        egui::ComboBox::from_id_salt("pe_comments")
-                            .selected_text(names.iter().find(|(n, _)| *n == d.privacy.comments).map_or("?", |(_, l)| l))
-                            .show_ui(ui, |ui| {
-                                for (n, l) in names {
-                                    ui.selectable_value(&mut d.privacy.comments, n, l);
-                                }
-                            });
-                        ui.end_row();
-                    });
-                    ui.add_space(8.0);
-                    let changed = d.privacy != orig.privacy;
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(changed, egui::Button::new(tr!("Сохранить", "Save"))).clicked() {
-                            cmd = Some(Cmd::PrivacySave(d.privacy.clone()));
-                        }
-                        if changed && ui.button(tr!("Вернуть как было", "Revert")).clicked() {
-                            d.privacy = orig.privacy.clone();
-                        }
-                    });
-                    ui.weak(tr!("«Скрыто» у профиля прячет почти все: игры, друзей, комментарии.", "\"Private\" on the profile hides almost everything: games, friends, comments."));
-                }
-                _ => {}
-            }
-            if self.edit_ui.tab > 2 {
-                let tab = self.edit_ui.tab - 3;
-                self.profile_look_tab(ui, tab, net);
-            }
-            if let Some(m) = &net.profile_edit_msg {
-                ui.add_space(6.0);
-                ui.label(m);
-            }
+            });
         });
         if let Some(c) = cmd {
             // The network task saves and reads the profile again; the form waits for that answer.
@@ -562,7 +498,7 @@ impl LauncherApp {
                 Cmd::PrivacySave(_) => 2,
                 _ => 0,
             });
-            let mut n = self.net.lock().unwrap();
+            let mut n = self.net.locked();
             n.profile_edit = None;
             n.profile_edit_msg = None;
             drop(n);
@@ -570,6 +506,278 @@ impl LauncherApp {
         }
         self.edit_ui.data = Some(d);
     }
+
+    /// The menu on the left; true - "Back to your profile".
+    fn profile_edit_menu(&mut self, ui: &mut egui::Ui) -> bool {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let back = theme::text_link(ui, tr!("Вернуться в профиль", "Back to Your Profile")).clicked();
+        sep(ui);
+        let mut to = None;
+        let mut item = |ui: &mut egui::Ui, i: u8, t: &str| {
+            if theme::side_item(ui, self.edit_ui.tab == i, t, None).clicked() {
+                to = Some(i);
+            }
+        };
+        item(ui, 0, tr!("Основное", "General"));
+        item(ui, 1, tr!("Аватар", "Avatar"));
+        item(ui, 3, tr!("Фон профиля", "Profile Background"));
+        item(ui, 4, tr!("Мини-профиль", "Mini Profile"));
+        item(ui, 5, tr!("Тема", "Theme"));
+        item(ui, 6, tr!("Игровой профиль", "Game Profile"));
+        item(ui, 7, tr!("Избранный значок", "Featured Badge"));
+        item(ui, 8, tr!("Витрины", "Showcase Manager"));
+        sep(ui);
+        item(ui, 2, tr!("Приватность", "Privacy Settings"));
+        if let Some(i) = to {
+            self.edit_ui.tab = i;
+            self.edit_ui.filter.clear();
+            self.edit_ui.pick = Default::default();
+            self.net.locked().profile_edit_msg = None;
+        }
+        ui.add_space(16.0);
+        let shop = egui::Button::new(egui::RichText::new(tr!("Магазин очков Steam", "Steam Points Shop")).color(theme::LINK)).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::new(1.0_f32, theme::LINK));
+        if ui.add(shop).clicked() {
+            self.open_points();
+        }
+        back
+    }
+
+    /// "Showcase Manager": what stands in each slot, the order and the settings.
+    fn showcases_page(&mut self, ui: &mut egui::Ui, net: &NetState) {
+        pagekit::form_title(ui, tr!("Витрины", "Showcase Manager"), tr!("Выберите, какие витрины показывать в профиле и в каком порядке. Новые места дают уровни Steam и магазин очков.", "Choose and customize which showcases appear on your profile page. More slots come with Steam levels and from the Points Shop."));
+        let st = &mut self.edit_ui;
+        if !st.show_asked {
+            st.show_asked = true;
+            st.show = None;
+            self.net.locked().showcases = None;
+            let _ = self.tx.send(Cmd::ShowcasesLoad);
+            crate::spin::spinner(ui);
+            return;
+        }
+        if st.look_saving && net.showcases.is_some() {
+            st.look_saving = false;
+            if net.profile_edit_ok {
+                st.show = None;
+            }
+        }
+        if st.show.is_none() {
+            match &net.showcases {
+                None => {
+                    crate::spin::spinner(ui);
+                    return;
+                }
+                Some(Err(e)) => {
+                    theme::empty(ui, theme::icon_picture, tr!("Витрин пока нет", "No showcases yet"), e);
+                    return;
+                }
+                Some(Ok(f)) => {
+                    st.show = Some(f.clone());
+                    st.show_old = Some(f.clone());
+                }
+            }
+        }
+        let Some(f) = st.show.as_mut() else { return };
+        let mut swap = None;
+        let n = f.slots.len();
+        for i in 0..n {
+            pagekit::card(ui, "", |ui| {
+                ui.horizontal(|ui| {
+                    // Up and down: the place of the showcase on the page.
+                    if ui.add_enabled(i > 0, egui::Button::new(tr!("Выше", "Up"))).clicked() {
+                        swap = Some((i, i - 1));
+                    }
+                    if ui.add_enabled(i + 1 < n, egui::Button::new(tr!("Ниже", "Down"))).clicked() {
+                        swap = Some((i, i + 1));
+                    }
+                    let now = f.kind(&f.slots[i]).map_or(tr!("Не выбрано", "None selected").to_string(), |k| k.name.clone());
+                    let taken: Vec<(u32, String)> = f.slots.clone();
+                    egui::ComboBox::from_id_salt(("showcase", i)).selected_text(now).width(ui.available_width().min(320.0) - 10.0).height(340.0).show_ui(ui, |ui| {
+                        if ui.selectable_label(f.slots[i].0 == 0, tr!("Не выбрано", "None selected")).clicked() {
+                            f.slots[i] = (0, "0".into());
+                        }
+                        for k in &f.kinds {
+                            let key = (k.id, k.purchase.clone());
+                            let free = k.enabled && (taken[i] == key || !taken.contains(&key));
+                            if ui.add_enabled(free, egui::SelectableLabel::new(taken[i] == key, &k.name)).clicked() {
+                                f.slots[i] = key;
+                                st.show_slot = i;
+                            }
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                let (id, purchase) = f.slots[i].clone();
+                if id == 0 {
+                    ui.label(egui::RichText::new(tr!("Место свободно: выберите витрину из списка.", "You've earned a slot for a showcase on your profile. Select one from the list.")).color(theme::TEXT2));
+                    return;
+                }
+                let style = format!("profile_showcase_style_{id}_{purchase}");
+                if let Some((_, list)) = f.styles.iter().find(|s| s.0 == style) {
+                    let mut now = f.field(&style).to_string();
+                    let list: Vec<(String, &str)> = list.iter().map(|(v, t)| (v.clone(), t.as_str())).collect();
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(tr!("Вид витрины:", "Showcase style:")).color(theme::TEXT2));
+                        changed = pagekit::link_menu(ui, &mut now, &list);
+                    });
+                    if changed {
+                        f.set(&style, now);
+                    }
+                }
+                match id {
+                    8 => {
+                        let (title, notes) = (format!("rgShowcaseConfig[8_{purchase}][0][title]"), format!("rgShowcaseConfig[8_{purchase}][0][notes]"));
+                        let mut t = f.field(&title).to_string();
+                        pagekit::field_label(ui, tr!("Заголовок", "Title"));
+                        if pagekit::field(ui, &mut t, "").changed() {
+                            f.set(&title, t);
+                        }
+                        let mut t = f.field(&notes).to_string();
+                        pagekit::field_label(ui, tr!("Текст", "Text"));
+                        if ui.add(egui::TextEdit::multiline(&mut t).desired_rows(5).desired_width(f32::INFINITY)).changed() {
+                            f.set(&notes, t);
+                        }
+                    }
+                    6 => {
+                        let key = format!("rgShowcaseConfig[6_{purchase}][0][appid]");
+                        let app: u32 = f.field(&key).parse().unwrap_or(0);
+                        let name = net.owned.iter().find(|g| g.app_id == app).map(|g| g.name.clone()).unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            if app != 0 {
+                                theme::game_tile(ui, egui::vec2(184.0, 69.0), &format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app}/capsule_184x69.jpg"), &name);
+                            }
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new(&name).font(theme::semibold(14.0)).color(egui::Color32::WHITE));
+                                if ui.button(tr!("Выбрать игру...", "Choose a game...")).clicked() {
+                                    st.show_games = !st.show_games;
+                                    st.filter.clear();
+                                }
+                            });
+                        });
+                        if st.show_games {
+                            ui.add_space(6.0);
+                            theme::search_field(ui, &mut st.filter, tr!("Поиск по названию", "Search by name"), 260.0);
+                            let q = st.filter.trim().to_lowercase();
+                            egui::ScrollArea::vertical().id_salt("showcase_games").max_height(220.0).show(ui, |ui| {
+                                for g in net.owned.iter().filter(|g| q.is_empty() || g.name.to_lowercase().contains(&q)) {
+                                    if theme::side_item(ui, g.app_id == app, &g.name, None).clicked() {
+                                        f.set(&key, g.app_id.to_string());
+                                        st.show_games = false;
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    _ => {
+                        ui.add(egui::Label::new(egui::RichText::new(tr!("Предметы этой витрины остаются такими, какими вы выбрали их в Steam.", "The items of this showcase stay as you chose them in Steam.")).size(12.5).color(theme::WEAK)).wrap());
+                    }
+                }
+            });
+            ui.add_space(8.0);
+        }
+        if let Some((a, b)) = swap {
+            f.slots.swap(a, b);
+        }
+        let changed = Some(&*f) != st.show_old.as_ref();
+        let (cancel, save) = pagekit::form_buttons(ui, changed, true);
+        if cancel {
+            st.show = st.show_old.clone();
+        } else if save {
+            st.look_saving = true;
+            let form = Box::new(f.clone());
+            let mut n = self.net.locked();
+            n.showcases = None;
+            n.profile_edit_msg = None;
+            drop(n);
+            let _ = self.tx.send(Cmd::ShowcasesSave(form));
+        }
+    }
+}
+
+fn general_page(ui: &mut egui::Ui, d: &mut ProfileEdit, orig: &ProfileEdit) -> Option<Cmd> {
+    pagekit::form_title(ui, tr!("О себе", "About"), tr!("Имя и сведения профиля. Настоящее имя помогает друзьям найти вас в сообществе Steam. Имя и аватар видят все.", "Set your profile name and details. Providing additional information like your real name can help friends find you on the Steam Community. Your name and avatar are seen by everyone."));
+    pagekit::form_section(ui, tr!("Основное", "General"));
+    pagekit::field_label(ui, tr!("Имя профиля", "Profile name"));
+    pagekit::field(ui, &mut d.persona, "");
+    pagekit::field_label(ui, tr!("Настоящее имя", "Real name"));
+    pagekit::field(ui, &mut d.real_name, "");
+    pagekit::field_label(ui, tr!("Свой адрес", "Custom URL"));
+    pagekit::field(ui, &mut d.custom_url, "");
+    ui.label(egui::RichText::new(trf!("Профиль будет доступен по адресу: {}", "Your profile will be available at: {}", if d.custom_url.trim().is_empty() { "https://steamcommunity.com/profiles/...".to_string() } else { format!("https://steamcommunity.com/id/{}/", d.custom_url.trim()) })).size(12.0).color(theme::WEAK));
+    pagekit::form_section(ui, tr!("Местоположение", "Location"));
+    pagekit::field_label(ui, tr!("Страна", "Country"));
+    let all = countries();
+    let none = tr!("(не показывать)", "(Do not display)");
+    let now = if d.country.is_empty() { none.to_string() } else { all.iter().find(|(k, _)| *k == d.country).map_or_else(|| if d.country_name.is_empty() { d.country.clone() } else { d.country_name.clone() }, |c| c.1.to_string()) };
+    egui::ComboBox::from_id_salt("pe_country").selected_text(now).width(ui.available_width()).height(320.0).show_ui(ui, |ui| {
+        ui.selectable_value(&mut d.country, String::new(), none);
+        for (k, n) in &all {
+            ui.selectable_value(&mut d.country, k.to_string(), *n);
+        }
+    });
+    pagekit::form_section(ui, tr!("Описание", "Summary"));
+    ui.add(egui::TextEdit::multiline(&mut d.summary).margin(egui::Margin::symmetric(8.0, 6.0)).desired_width(f32::INFINITY).desired_rows(6));
+    pagekit::form_section(ui, tr!("Настройки профиля", "Profile preferences"));
+    theme::switch(ui, true, &mut d.hide_awards, tr!("Скрыть награды сообщества в профиле", "Hide Community Awards on my profile"));
+    let part = |p: &ProfileEdit| ProfileEdit { privacy: Privacy::default(), avatar_hash: String::new(), ..p.clone() };
+    let (cancel, save) = pagekit::form_buttons(ui, part(d) != part(orig), !d.persona.trim().is_empty());
+    if cancel {
+        *d = ProfileEdit { privacy: d.privacy.clone(), ..orig.clone() };
+    }
+    save.then(|| {
+        if d.country != orig.country {
+            d.state.clear();
+            d.city.clear();
+        }
+        Cmd::ProfileEditSave(d.clone())
+    })
+}
+
+fn privacy_page(ui: &mut egui::Ui, d: &mut ProfileEdit, orig: &ProfileEdit) -> Option<Cmd> {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(tr!("Основные сведения:", "My basic details:")).size(14.0).color(theme::LINK));
+        ui.label(egui::RichText::new(tr!("Открытый", "Public")).size(13.0).color(egui::Color32::WHITE));
+    });
+    let text = |ui: &mut egui::Ui, t: &str| ui.add(egui::Label::new(egui::RichText::new(t).size(12.5).color(theme::TEXT2)).wrap());
+    text(ui, tr!("Имя и аватар видят все, кто открывает ваш профиль: по ним вас узнают в сетевых играх. Фон и мини-профиль тоже могут быть видны, даже если профиль скрыт.", "Your profile name and avatar are visible to anyone who visits your profile and are used to represent you in multiplayer games. The profile background image and miniprofile elements you choose may also be visible, even if your profile is private."));
+    sep(ui);
+    let p = &mut d.privacy;
+    level(ui, tr!("Мой профиль", "My profile"), &mut p.profile, tr!("Описание, список друзей, значки, уровень Steam, витрины, комментарии и группы. Отдельно настраивается следующее:", "Your community profile includes your profile summary, friends list, badges, Steam Level, showcases, comments, and group membership. It also includes the following elements you can control individually:"));
+    // The other settings cannot be more open than the profile itself.
+    ui.horizontal_top(|ui| {
+        ui.add_space(26.0);
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            sep(ui);
+            level(ui, tr!("Доступ к информации об игре", "Game details"), &mut p.games, tr!("Список игр, список желаемого, достижения и часы. Здесь же решается, видно ли, что вы в игре и в какой.", "This category includes the list of all games on your Steam account, games you've wishlisted, your achievements and your playtime. This setting also controls whether you're seen as \"in-game\" and the title of the game you are playing."));
+            let mut hide = p.playtime == 1;
+            if p.games > 1 && theme::switch(ui, true, &mut hide, tr!("Всегда скрывать общее время в играх", "Always keep my total playtime private even if users can see my game details")).changed() {
+                p.playtime = if hide { 1 } else { p.games };
+            }
+            sep(ui);
+            level(ui, tr!("Список друзей", "Friends List"), &mut p.friends, tr!("Кто видит список друзей в вашем профиле.", "This controls who can see your list of friends on your Steam Community profile."));
+            sep(ui);
+            level(ui, tr!("Инвентарь", "Inventory"), &mut p.inventory, tr!("Предметы игр с обменом Steam, карточки, лишние копии игр и подарки.", "Your inventory includes items you've received in games that use Steam Trading. It also includes any Steam Trading Cards you've collected and extra copies or Steam Gifts."));
+            let mut gifts = p.gifts == 1;
+            if p.inventory > 1 && theme::switch(ui, true, &mut gifts, tr!("Всегда скрывать подарки Steam", "Always keep Steam Gifts private even if users can see my inventory")).changed() {
+                p.gifts = if gifts { 1 } else { p.inventory };
+            }
+            sep(ui);
+            let who = [(1u8, tr!("Все", "Anyone can leave comments")), (0, tr!("Только друзья", "Only friends can leave comments")), (2, tr!("Только я", "Only I can leave comments"))];
+            level_row(ui, tr!("Кто может писать комментарии", "Can post comments on my profile"), &mut p.comments, &who, "");
+            sep(ui);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(tr!("Скриншоты и предметы Мастерской:", "Screenshots & workshop items:")).size(14.0).color(theme::LINK));
+                ui.label(egui::RichText::new(tr!("у каждого свое", "Per-item")).size(13.0).color(egui::Color32::WHITE));
+            });
+            text(ui, tr!("Доступ к ним настраивается на странице каждого предмета.", "Your screenshots and Workshop items have privacy settings per item. Visit an item's page to change its privacy settings."));
+        });
+    });
+    let (cancel, save) = pagekit::form_buttons(ui, *p != orig.privacy, true);
+    if cancel {
+        *p = orig.privacy.clone();
+    }
+    save.then(|| Cmd::PrivacySave(p.clone()))
 }
 
 #[cfg(test)]

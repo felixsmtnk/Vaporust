@@ -144,6 +144,10 @@ impl Content {
         request.set_app_id(app);
         request.set_depot_id(depot);
         request.set_manifest_id(manifest);
+        if let Some((branch, key)) = super::private_beta::branch_of(manifest) {
+            request.set_app_branch(branch);
+            request.set_branch_password_hash(key);
+        }
         let reply = self.client.require_connection().ok()?.service_method(request).await.ok()?;
         Some(reply.manifest_request_code()).filter(|&code| code != 0)
     }

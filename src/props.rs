@@ -5,6 +5,7 @@
 //! are downloaded by Steam itself on the next "Play" (the launcher shows progress). Steam files can be edited
 //! only while Steam is closed - otherwise it overwrites them on exit.
 
+use crate::util::Locked as _;
 use crate::net::{self, Cmd, NetState};
 use crate::{launchopts, local, LauncherApp};
 use eframe::egui;
@@ -37,6 +38,9 @@ pub struct PropsWin {
     // Choice in the drop-down lists (None - as in the game file)
     lang_choice: Option<String>,
     beta_choice: Option<String>,
+    /// The code of a closed beta being typed; whether it is being checked.
+    beta_code: String,
+    beta_asked: bool,
     move_idx: usize,
     confirm_uninstall: bool,
     /// Game folder size if appmanifest does not have it (an unfinished game).
@@ -164,6 +168,8 @@ impl LauncherApp {
             overlay: None,
             lang_choice: None,
             beta_choice: None,
+            beta_code: String::new(),
+            beta_asked: false,
             move_idx: 0,
             confirm_uninstall: false,
             dir_size: None,
@@ -512,13 +518,13 @@ impl LauncherApp {
                             let (s, dir, ctx2) = (slot.clone(), game.dir.clone(), ui.ctx().clone());
                             std::thread::spawn(move || {
                                 let r = crate::direct::check_drm(appid, &dir);
-                                *s.lock().unwrap() = Some(r);
+                                *s.locked() = Some(r);
                                 ctx2.request_repaint();
                             });
                             slot
                         })
                         .clone();
-                    let report = slot.lock().unwrap().clone();
+                    let report = slot.locked().clone();
                     crate::theme::block(ui, |ui| match report {
                         None => {
                             ui.horizontal(|ui| {
@@ -664,18 +670,66 @@ impl LauncherApp {
                                     }
                                 });
                             }
-                            ui.weak(tr!("Закрытые беты с паролем пока включаются только в самом Steam (Свойства игры -> Бета-версии).", "Private betas with a password can only be turned on in Steam itself for now (game Properties -> Betas)."));
                             if ui
                                 .add_enabled(!locked && *choice != current, egui::Button::new(tr!("Переключить", "Switch")))
                                 .clicked()
                             {
                                 let key = if choice == "public" { "" } else { choice.as_str() };
+                                // Steam itself has to know the key of a closed branch too.
+                                if let (Some(b), Some(lc)) = (self.settings.opened_betas.iter().find(|o| o.0 == launchopts::account() && o.1 == appid && o.2.branch == *choice), &w.lc_path) {
+                                    if let Err(e) = launchopts::write_beta(lc, appid, &b.2) {
+                                        crate::errlog::write("beta", &e);
+                                    }
+                                }
                                 w.note = said(&mut touched, local::set_user_config(&acf_path, "BetaKey", key).map(|_| trf!(
                                     "Выбрана {}. Нажмите «Обновить сейчас» (или Steam скачает ее при следующем «Играть»).", "{} selected. Press \"Update now\" (or Steam downloads it at the next \"Play\").",
                                     branch_name(choice)
                                 )));
                             }
                         }
+                    }
+
+                    // ---------- A code of a closed beta, as under the list of Steam ----------
+                    ui.add_space(12.0);
+                    crate::theme::caps_title(ui, tr!("Закрытая бета", "Private betas"), None);
+                    ui.weak(tr!("Введите код доступа, чтобы открыть закрытую бета-версию.", "Enter an access code to unlock a private beta."));
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let q = ui.add(egui::TextEdit::singleline(&mut w.beta_code).margin(egui::Margin::symmetric(8.0, 6.0)).desired_width((ui.available_width() - 150.0).clamp(80.0, 260.0)));
+                        if q.changed() {
+                            w.note = None;
+                        }
+                        let ready = logged_in && !w.beta_asked && !w.beta_code.trim().is_empty();
+                        let enter = q.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if (ui.add_enabled(ready, egui::Button::new(tr!("Проверить код", "Check Code"))).clicked() || (enter && ready)) && ready {
+                            w.beta_asked = true;
+                            cmds.push(Cmd::BetaCode(appid, w.beta_code.trim().to_string()));
+                        }
+                        if w.beta_asked {
+                            crate::spin::spinner(ui);
+                        }
+                    });
+                    if let Some(r) = data.beta_code.clone() {
+                        w.beta_asked = false;
+                        self.net.locked().props.entry(appid).or_default().beta_code = None;
+                        w.note = said(&mut touched, match r {
+                            Ok(list) if list.is_empty() => Err(tr!("Код не подходит ни к одной бете этой игры.", "The code opens no beta of this game.").into()),
+                            Ok(list) => {
+                                let names = list.iter().map(|b| b.branch.clone()).collect::<Vec<_>>().join(", ");
+                                w.beta_choice = list.first().map(|b| b.branch.clone());
+                                w.beta_code.clear();
+                                let me = launchopts::account();
+                                for b in list {
+                                    self.settings.opened_betas.retain(|o| (o.0, o.1, &o.2.branch) != (me, appid, &b.branch));
+                                    self.settings.opened_betas.push((me, appid, b));
+                                }
+                                launchopts::betas_tick(&[]);
+                                launchopts::betas_tick(&self.settings.opened_betas);
+                                cmds.push(Cmd::LoadProps(appid));
+                                Ok(trf!("Код принят. Открыта бета: {names}. Нажмите «Переключить».", "The code is right. Unlocked: {names}. Press \"Switch\"."))
+                            }
+                            Err(e) => Err(trf!("Код не проверен: {e}", "The code was not checked: {e}")),
+                        });
                     }
 
                     // ---------- Pinning and rollback ----------
@@ -926,7 +980,7 @@ impl LauncherApp {
                                     }
                                 } else {
                                     if crate::theme::text_link(ui, tr!("Не куплено", "Not owned")).on_hover_text(tr!("Страница в магазине", "Store page")).clicked() {
-                                        crate::storewin::UI_REQ.lock().unwrap().push(crate::storewin::UiReq::Store(d.app_id));
+                                        crate::storewin::UI_REQ.locked().push(crate::storewin::UiReq::Store(d.app_id));
                                     }
                                 }
                             });
@@ -947,7 +1001,7 @@ impl LauncherApp {
                         w.ws_loaded = true;
                         cmds.push(Cmd::Social(crate::social::SocialCmd::WorkshopSubscribed(w.appid)));
                     }
-                    let ws = net.workshop.lock().unwrap();
+                    let ws = net.workshop.locked();
                     crate::workshopui::subscriptions(ui, w.appid, &ws, &mut cmds);
                 }
 

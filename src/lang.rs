@@ -373,6 +373,7 @@ fn windows_primary() -> u16 {
             fn GetUserDefaultUILanguage() -> u16;
         }
         // Primary language id: lower 10 bits. 0x19 Russian, 0x22 Ukrainian, 0x23 Belarusian, 0x3F Kazakh, 0x0A Spanish.
+        // SAFETY: takes nothing, only reads a setting of Windows.
         unsafe { GetUserDefaultUILanguage() & 0x3ff }
     }
     #[cfg(not(windows))]

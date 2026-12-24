@@ -25,6 +25,8 @@ pub enum Seg {
     Quote { author: Option<String>, text: String },
     /// Third-person action: "/me waves".
     Me(String),
+    /// An invitation into a game: its lobby (0 - none) or the words the game joins with.
+    Invite { app: u32, lobby: u64, connect: String },
 }
 
 const CDN: &str = "https://community.fastly.steamstatic.com/economy";
@@ -276,11 +278,18 @@ fn parse_at(msg: &str, depth: u32) -> Vec<Seg> {
                         continue;
                     }
                 }
-                "gameinvite" => {
+                "gameinvite" | "lobbyinvite" => {
                     // Game invite from Steam chat.
                     flush(&mut text, &mut segs);
-                    segs.push(Seg::Text(tr!("[приглашение в игру]", "[game invite]").into()));
-                    rest = inner("gameinvite").map(|(_, t)| t).unwrap_or(body);
+                    let num = |k: &str| attr(tag, k).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+                    // "remoteplay" is a stream of the friend's screen, not a game to start.
+                    segs.push(match u32::try_from(num("appid")) {
+                        Ok(app) if app > 0 && attr(tag, "remoteplay").is_none_or(|r| r.is_empty()) => {
+                            Seg::Invite { app, lobby: num("lobbyid"), connect: attr(tag, "connect").unwrap_or_default() }
+                        }
+                        _ => Seg::Text(tr!("[приглашение в игру]", "[game invite]").into()),
+                    });
+                    rest = inner(name.as_str()).map(|(_, t)| t).unwrap_or(body);
                     continue;
                 }
                 "roomeffect" => {
@@ -355,6 +364,7 @@ fn plain_at(s: &str, depth: u32) -> String {
             Seg::Sticker(n) => trf!("[стикер {n}]", "[sticker {n}]"),
             Seg::Image { .. } => tr!("[картинка]", "[image]").into(),
             Seg::RoomEffect(_) => String::new(),
+            Seg::Invite { .. } => tr!("[приглашение в игру]", "[game invite]").into(),
         })
         .collect()
 }
@@ -426,6 +436,11 @@ mod tests {
             parse("[gameinvite appid=\"0\" connect=\"\"][/gameinvite]"),
             vec![t("[приглашение в игру]")]
         );
+        assert_eq!(
+            parse("[gameinvite appid=\"550\" connect=\"+connect 1.2.3.4\"][/gameinvite]"),
+            vec![Seg::Invite { app: 550, lobby: 0, connect: "+connect 1.2.3.4".into() }]
+        );
+        assert_eq!(parse("[lobbyinvite appid=\"550\" lobbyid=\"109775240000000001\"][/lobbyinvite]"), vec![Seg::Invite { app: 550, lobby: 109775240000000001, connect: String::new() }]);
         let u = "https://images.steamusercontent.com/ugc/10327085474773862713/497ABEAE997110E3CCB65049B2A23780E3104118/";
         let img = format!(
             "[img src={u} thumbnail_src={u} srcset=\"\" width=275 height=212][url={u}]{u}[/url][/img]"
@@ -483,6 +498,7 @@ pub fn copy_text(msg: &str) -> String {
             Seg::Emoticon(n) => format!(":{n}:"),
             Seg::Sticker(n) => format!("[{n}]"),
             Seg::RoomEffect(n) => format!("[{n}]"),
+            Seg::Invite { .. } => tr!("[приглашение в игру]", "[game invite]").into(),
             Seg::Quote { author, text } => match author {
                 Some(a) => format!("{a}: \"{text}\"\n"),
                 None => format!("\"{text}\"\n"),
@@ -514,6 +530,10 @@ pub fn preview(msg: &str) -> (String, Option<String>) {
             Seg::Spoiler(_) => text.push_str(tr!("[спойлер]", "[spoiler]")),
             Seg::Link { label, .. } => text.push_str(&label),
             Seg::Image { .. } => what = tr!("картинка", "image"),
+            Seg::Invite { app, .. } => {
+                image.get_or_insert_with(|| format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app}/header.jpg"));
+                what = tr!("приглашает вас в игру", "invites you to a game");
+            }
             Seg::Emoticon(n) => {
                 image.get_or_insert_with(|| emoticon_url(&n));
                 if what.is_empty() {

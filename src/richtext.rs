@@ -145,6 +145,7 @@ pub fn fix(ui: &egui::Ui, s: &str) -> String {
 
 /// Show pieces: wrapped text, larger headings, images fit to width (up to 640).
 pub fn show(ui: &mut egui::Ui, items: &[Item]) {
+    crate::theme::readable(ui);
     for it in items {
         match it {
             Item::Text(t) => {
@@ -161,9 +162,23 @@ pub fn show(ui: &mut egui::Ui, items: &[Item]) {
                 let w = ui.available_width().min(640.0);
                 // Community images can be huge - ask Steam for a reduced copy.
                 let url = ugc_small(u, 640);
-                ui.add(egui::Image::new(url).max_width(w).max_height(420.0));
+                picture(ui, egui::Image::new(url), w, 420.0);
                 ui.add_space(4.0);
             }
+        }
+    }
+}
+
+/// A picture in a text: its own size, reduced to fit, never blown up.
+fn picture(ui: &mut egui::Ui, img: egui::Image, w: f32, h: f32) {
+    let own = img.load_and_calc_size(ui, egui::vec2(f32::INFINITY, f32::INFINITY)).filter(|s| s.x > 0.0 && s.y > 0.0 && s.is_finite());
+    match own {
+        Some(s) => {
+            let k = (w / s.x).min(h / s.y).min(1.0);
+            ui.add(img.fit_to_exact_size(s * k));
+        }
+        None => {
+            ui.add(img.max_width(w).max_height(h));
         }
     }
 }
@@ -171,6 +186,7 @@ pub fn show(ui: &mut egui::Ui, items: &[Item]) {
 /// A store description or a news item: headings, text, lists and pictures.
 pub fn show_blocks(ui: &mut egui::Ui, blocks: &[crate::store::Block]) {
     use crate::store::Block;
+    crate::theme::readable(ui);
     for b in blocks {
         match b {
             Block::Heading(t) => {
@@ -194,7 +210,7 @@ pub fn show_blocks(ui: &mut egui::Ui, blocks: &[crate::store::Block]) {
             }
             Block::Image(u) => {
                 let w = ui.available_width().min(720.0);
-                ui.add(egui::Image::new(crate::imgload::still_if_needed(&ugc_small(u, 800))).max_width(w).max_height(460.0));
+                picture(ui, egui::Image::new(crate::imgload::still_if_needed(&ugc_small(u, 800))), w, 460.0);
                 ui.add_space(6.0);
             }
         }

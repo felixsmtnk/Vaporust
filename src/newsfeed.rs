@@ -357,7 +357,7 @@ impl LauncherApp {
         if self.news_ui.opened != Some(key) {
             self.news_ui.opened = Some(key);
             self.news_ui.draft.clear();
-            self.net.lock().unwrap().news_msg = None;
+            self.net.locked().news_msg = None;
             if let Some(url) = &url {
                 let _ = self.tx.send(Cmd::NewsTalk { url: url.clone(), page: 0 });
             }
@@ -600,6 +600,60 @@ fn counters(ui: &mut egui::Ui, n: &FeedItem) {
         num(ui, theme::icon_heart, n.likes);
         num(ui, theme::icon_chat, n.comments);
     });
+}
+
+/// A line of the activity on the game page, as in the Steam library: a small update is a thin row with
+/// tools, a major one is blue, the rest have the picture on the left.
+pub fn activity_row(ui: &mut egui::Ui, n: &FeedItem) -> CardClick {
+    let w = ui.available_width();
+    let small = n.kind == 12 || (n.kind == 13 && n.image.is_none());
+    let major = n.kind == 14;
+    let h = if small { 58.0 } else { 128.0 };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return CardClick::None;
+    }
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter_at(rect);
+    let hot = resp.hovered();
+    if major {
+        let (a, b) = (egui::Color32::from_rgb(26, 71, 110), egui::Color32::from_rgb(22, 46, 72));
+        let up = if hot { 0.12 } else { 0.0 };
+        theme::gradient_rect(&p, rect, theme::lerp_color(a, egui::Color32::WHITE, up), theme::lerp_color(b, egui::Color32::WHITE, up));
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.right() - 4.0, rect.top()), rect.max), 0.0, theme::ACCENT());
+    } else {
+        p.rect_filled(rect, 3.0, if hot { theme::BUTTON() } else { theme::CARD() });
+    }
+    let mut x = rect.left() + 14.0;
+    if small {
+        theme::icon_tools(&p, egui::Rect::from_center_size(egui::pos2(rect.left() + 30.0, rect.center().y), egui::vec2(24.0, 24.0)), if hot { theme::TEXT } else { theme::WEAK });
+        x = rect.left() + 58.0;
+    } else if w >= 380.0 {
+        let pr = egui::Rect::from_min_size(rect.min, egui::vec2((w * 0.36).min(h * 16.0 / 9.0), h));
+        match &n.image {
+            Some(u) => cover_image(ui, pr, u),
+            None => theme::game_pic(ui, pr, &format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg", n.appid), &n.game),
+        }
+        x = pr.right() + 14.0;
+    }
+    let inner = egui::Rect::from_min_max(egui::pos2(x, rect.top() + if small { 9.0 } else { 11.0 }), egui::pos2(rect.right() - 14.0, rect.bottom() - 9.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
+    let ui = &mut child;
+    ui.set_clip_rect(inner.expand(3.0).intersect(ui.clip_rect()));
+    ui.spacing_mut().item_spacing.y = 3.0;
+    let label = |ui: &mut egui::Ui, job: egui::text::LayoutJob| ui.add(egui::Label::new(job).selectable(false));
+    label(ui, theme::spaced(&n.kind_name().to_uppercase(), theme::semibold(10.5), if small { theme::WEAK } else { theme::LIGHT_BLUE }, 0.4));
+    let mut title = egui::text::LayoutJob::simple_singleline(crate::richtext::fix(ui, &n.title), theme::semibold(if small { 14.0 } else { 16.0 }), if small && !hot { theme::TEXT } else { egui::Color32::WHITE });
+    title.wrap = egui::text::TextWrapping::truncate_at_width(inner.width());
+    label(ui, title);
+    if !small {
+        let left = inner.bottom() - ui.cursor().top() - if n.likes + n.comments > 0 { 18.0 } else { 0.0 };
+        let mut job = egui::text::LayoutJob::simple(crate::richtext::fix(ui, &n.excerpt), egui::FontId::proportional(12.5), if major { theme::TEXT2 } else { theme::WEAK }, inner.width());
+        job.wrap.max_rows = (left / 17.0).floor().max(1.0) as usize;
+        label(ui, job);
+        counters(ui, n);
+    }
+    if resp.clicked() { CardClick::Read } else { CardClick::None }
 }
 
 /// A news card, as in Steam: the kind, the title, the start of the text, the picture on the right.

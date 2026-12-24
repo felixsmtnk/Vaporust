@@ -1,5 +1,6 @@
 //! The "Help" menu of Steam: legal documents (read inside the program) and "System Information".
 
+use crate::util::Locked as _;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, RichText};
@@ -139,15 +140,15 @@ impl LauncherApp {
             }
             let Some((name, url, start)) = docs.get(doc).copied() else { return };
             let key = (doc, crate::lang::steam());
-            let known = self.help_ui.loaded.lock().unwrap().contains_key(&key);
+            let known = self.help_ui.loaded.locked().contains_key(&key);
             if !known {
-                self.help_ui.loaded.lock().unwrap().insert(key, None);
+                self.help_ui.loaded.locked().insert(key, None);
                 let (slot, ctx) = (self.help_ui.loaded.clone(), ui.ctx().clone());
                 std::thread::spawn(move || {
                     let r = crate::http::get(&format!("{url}?l={}", key.1), 4 << 20, &|| true)
                         .map(|b| parse(&String::from_utf8_lossy(&b.0), start))
                         .and_then(|v| if v.is_empty() { Err(tr!("Steam прислал страницу другого вида.", "Steam sent a page of another kind.").to_string()) } else { Ok(v) });
-                    slot.lock().unwrap().insert(key, Some(r));
+                    slot.locked().insert(key, Some(r));
                     ctx.request_repaint();
                 });
             }
@@ -157,7 +158,7 @@ impl LauncherApp {
                 }
             });
             let slot = self.help_ui.loaded.clone();
-            let slot = slot.lock().unwrap();
+            let slot = slot.locked();
             egui::ScrollArea::vertical().id_salt(("help_doc", doc)).auto_shrink([false, false]).show(ui, |ui| {
                 theme::centered(ui, 860.0, |ui| {
                     match slot.get(&key) {
@@ -185,11 +186,11 @@ impl LauncherApp {
             let (gpu, slot, ctx) = (self.gpu_name.clone(), slot.clone(), ui.ctx().clone());
             std::thread::spawn(move || {
                 let v = system_info(gpu, screen);
-                *slot.lock().unwrap() = Some(v);
+                *slot.locked() = Some(v);
                 ctx.request_repaint();
             });
         }
-        let info = slot.lock().unwrap().clone();
+        let info = slot.locked().clone();
         theme::page_head(ui, None, tr!("Сведения о системе", "System Information"), |ui| {
             if let Some(i) = &info {
                 if ui.button(tr!("Копировать", "Copy")).clicked() {
@@ -197,7 +198,7 @@ impl LauncherApp {
                 }
             }
             if theme::text_link(ui, tr!("Обновить", "Refresh")).clicked() {
-                *slot.lock().unwrap() = None;
+                *slot.locked() = None;
                 ui.data_mut(|d| d.remove::<bool>(id));
             }
         });
@@ -213,7 +214,10 @@ impl LauncherApp {
                     ui.set_width(ui.available_width());
                     egui::Grid::new(("sysinfo", head)).num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
                         for (k, v) in rows {
-                            ui.add_sized([170.0, 16.0], egui::Label::new(RichText::new(k).color(theme::WEAK)).halign(egui::Align::Min));
+                            ui.scope(|ui| {
+                                ui.set_min_width(170.0);
+                                ui.label(RichText::new(k).color(theme::WEAK));
+                            });
                             ui.label(v);
                             ui.end_row();
                         }

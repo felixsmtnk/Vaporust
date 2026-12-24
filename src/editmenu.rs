@@ -5,6 +5,7 @@
 //! keyboard focus: the commands are sent to it as the same input events the keyboard would make
 //! (Copy, Cut, Paste with the clipboard text, Ctrl+A), at the start of the next frame.
 
+use crate::util::Locked as _;
 use eframe::egui;
 use std::sync::Mutex;
 
@@ -49,7 +50,7 @@ pub fn tick(ctx: &egui::Context) {
             crate::theme::menu_style(ui);
             let mut item = |ui: &mut egui::Ui, text: &str, enabled: bool, ev: &dyn Fn() -> Option<egui::Event>| {
                 if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
-                    PENDING.lock().unwrap().extend(ev());
+                    PENDING.locked().extend(ev());
                     keep = false;
                 }
             };
@@ -84,7 +85,7 @@ fn clipboard() -> Option<String> {
 
 /// At the start of a frame: hand the chosen command to the focused field.
 pub fn inject(raw: &mut egui::RawInput) {
-    let mut p = PENDING.lock().unwrap();
+    let mut p = PENDING.locked();
     if !p.is_empty() {
         raw.events.append(&mut p);
     }

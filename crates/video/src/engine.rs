@@ -11,8 +11,8 @@ use std::sync::Arc;
 const FRAMES: usize = 4;
 
 /// Samples of a downloaded piece.
-fn samples(track: &Track, plan: &Plan, data: &[u8], from: f64) -> Vec<Sample> {
-    if plan.whole { track.from(from).to_vec() } else { track.piece(data) }
+fn samples(track: &Track, whole: bool, data: &[u8], from: f64) -> Vec<Sample> {
+    if whole { track.from(from).to_vec() } else { track.piece(data) }
 }
 
 // ---------- Pictures ----------
@@ -50,13 +50,13 @@ fn play_video(sh: &Shared) -> Result<(), String> {
         if plan.whole {
             sh.lock().duration = v.track.duration;
         }
-        turn(sh, v, &plan, epoch, from)?;
+        turn(sh, v, plan.whole, epoch, from)?;
     }
     Ok(())
 }
 
 /// From one seek to the next one, or to the end of the video.
-fn turn(sh: &Shared, v: &mut Video, plan: &Plan, epoch: u64, from: f64) -> Result<(), String> {
+fn turn(sh: &Shared, v: &mut Video, whole: bool, epoch: u64, from: f64) -> Result<(), String> {
     let Codec::Video { nal_len, sets, width, height } = &v.track.codec else { return Ok(()) };
     let size = (*width as usize, *height as usize);
     let (mut unit, mut bad) = (Vec::new(), 0);
@@ -70,9 +70,11 @@ fn turn(sh: &Shared, v: &mut Video, plan: &Plan, epoch: u64, from: f64) -> Resul
         last = pts;
         push(sh, epoch, picture(f, pts, data, size));
     };
-    for piece in &plan.pieces[plan.at(from)..] {
-        let Some(data) = sh.data(&piece.url, epoch) else { return Ok(()) };
-        for s in samples(&v.track, plan, &data, from) {
+    let mut played = None;
+    while let Some((seq, url)) = sh.next_piece(epoch, played, from) {
+        played = Some(seq);
+        let Some(data) = sh.data(&url, epoch) else { return Ok(()) };
+        for s in samples(&v.track, whole, &data, from) {
             {
                 let st = sh.lock();
                 if st.stop || st.epoch != epoch {
@@ -88,6 +90,9 @@ fn turn(sh: &Shared, v: &mut Video, plan: &Plan, epoch: u64, from: f64) -> Resul
                 Err(_) => bad + 1,
             };
         }
+    }
+    if sh.lock().epoch != epoch {
+        return Ok(());
     }
     let _ = v.decoder.finish(&mut show);
     let mut st = sh.lock();
@@ -222,7 +227,7 @@ fn play_plan(sh: &Shared, mut plan: Arc<Plan>) -> Result<(), String> {
 
     let mut epoch = None;
     let mut from = 0.0;
-    let mut piece = 0;
+    let mut played: Option<u64> = None;
     let mut data = Arc::new(Vec::new());
     let mut queue = VecDeque::new();
     let mut waiting = Waiting::default();
@@ -240,7 +245,7 @@ fn play_plan(sh: &Shared, mut plan: Arc<Plan>) -> Result<(), String> {
                     Some(p) if p.head == plan.head => plan = p.clone(),
                     _ => return Ok(()),
                 }
-                (epoch, from, piece, first, end, running) = (Some(st.epoch), st.from, plan.at(st.from), None, false, false);
+                (epoch, from, played, first, end, running) = (Some(st.epoch), st.from, None, None, false, false);
                 queue.clear();
                 waiting.sound.clear();
                 decoder.flush();
@@ -259,13 +264,23 @@ fn play_plan(sh: &Shared, mut plan: Arc<Plan>) -> Result<(), String> {
                     // One broken bit of sound is only a click.
                     let _ = decoder.feed(b, s.pts, s.dur, &mut got);
                 }
-            } else if let Some(p) = plan.pieces.get(piece) {
-                let Some(d) = sh.lock().data.get(&p.url).cloned() else { break };
-                queue = samples(&track, &plan, &d, from).into();
-                (data, piece) = (d, piece + 1);
-            } else {
-                let _ = decoder.finish(&mut got);
-                end = true;
+                continue;
+            }
+            let st = sh.lock();
+            match st.sound.as_ref().map(|p| (p.next(played, from), p.live)) {
+                Some((Some(p), _)) => {
+                    let Some(d) = st.data.get(&p.url).cloned() else { break };
+                    played = Some(p.seq);
+                    queue = samples(&track, plan.whole, &d, from).into();
+                    data = d;
+                }
+                // The next piece of a live stream is not there yet.
+                Some((None, true)) => break,
+                _ => {
+                    drop(st);
+                    let _ = decoder.finish(&mut got);
+                    end = true;
+                }
             }
         }
 

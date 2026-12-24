@@ -1,6 +1,7 @@
 //! Steam "Group chats": groups and their channels on the left, channel messages and input on the right.
 //! While the tab is open, the channel refreshes every 4 seconds.
 
+use crate::util::Shared as _;
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
 use steam::steam_client::GroupMessage;
@@ -39,7 +40,7 @@ impl LauncherApp {
         if Some(id) == net.my_id {
             return tr!("Вы", "You").into();
         }
-        if let Some(n) = net.roster.read().unwrap().get(&id).and_then(|f| f.persona_name.clone()) {
+        if let Some(n) = net.roster.reading().get(&id).and_then(|f| f.persona_name.clone()) {
             return n;
         }
         if let Some(Ok(p)) = net.profiles.get(&id) {
@@ -73,7 +74,7 @@ impl LauncherApp {
             crate::theme::empty(ui, crate::theme::icon_chat, tr!("Групповых чатов нет", "No group chats"), tr!("Соберите друзей в один чат: у него будут свое название и каналы.", "Gather friends in one chat: it has its own name and channels."));
             ui.vertical_centered(|ui| {
                 if crate::theme::accent_button(ui, tr!("Создать групповой чат", "Create a group chat")).clicked() {
-                    self.net.lock().unwrap().action_msg = None;
+                    self.net.locked().action_msg = None;
                     self.social_ui.group_create = Some((String::new(), Default::default()));
                 }
             });
@@ -103,7 +104,7 @@ impl LauncherApp {
                 }
                 ui.add_space(8.0);
                 if crate::theme::text_link(ui, tr!("Создать...", "Create...")).clicked() {
-                    self.net.lock().unwrap().action_msg = None;
+                    self.net.locked().action_msg = None;
                     self.social_ui.group_create = Some((String::new(), Default::default()));
                 }
             });
@@ -219,7 +220,7 @@ impl LauncherApp {
             msgs.iter().filter_map(|m| m.event.as_ref()).map(|e| e.account).filter(|a| *a != 0).map(|a| (a, self.group_sender(a, net))).collect();
         // Pictures of the senders: from the friend list or from their profiles.
         let face = |id: u64| -> String {
-            let hash = net.roster.read().unwrap().get(&id).and_then(|f| f.avatar_hash.clone());
+            let hash = net.roster.reading().get(&id).and_then(|f| f.avatar_hash.clone());
             match hash {
                 Some(h) => format!("https://avatars.fastly.steamstatic.com/{h}_medium.jpg"),
                 None => net.profiles.get(&id).and_then(|p| p.as_ref().ok()).and_then(|p| p.avatar_url.clone()).unwrap_or_default(),
@@ -289,7 +290,7 @@ impl LauncherApp {
         if let Some(t) = send {
             self.groups_ui.draft.clear();
             self.groups_ui.sent = Some(t.clone());
-            self.net.lock().unwrap().group_error = None;
+            self.net.locked().group_error = None;
             let t = crate::emoticons_to_bbcode(&t, net);
             self.groups_ui.polled = Some(Instant::now());
             let _ = self.tx.send(Cmd::GroupSend { group: gid, chat: cid, text: t });

@@ -1,6 +1,7 @@
 //! One review as on its Steam page: who wrote it, the verdict, the hours, the whole text, the votes and
 //! the comments. Opens over the page it was found on.
 
+use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
 use crate::store::{strip_html, StoreCmd};
 use crate::storewin::{ask, UiReq};
@@ -88,7 +89,7 @@ impl LauncherApp {
         let Some((url, page)) = &net.review_page else { return };
         let mut close = theme::esc(ctx);
         let mut cmds = Vec::new();
-        let mine = net.store.lock().unwrap().review_mine.get(url).copied();
+        let mine = net.store.locked().review_mine.get(url).copied();
         theme::dialog(ctx, "review_page", tr!("Обзор", "Review"), 760.0, |ui| {
             let room = (ui.ctx().screen_rect().height() - 220.0).max(200.0);
             match page {
@@ -123,7 +124,7 @@ impl LauncherApp {
             let _ = self.tx.send(c);
         }
         if close {
-            self.net.lock().unwrap().review_page = None;
+            self.net.locked().review_page = None;
         }
     }
 }

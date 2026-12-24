@@ -2,8 +2,8 @@
 //! joined to the names of their methods here.
 
 use std::io::{Read, Write};
-use steam_vent_proto::enums_clientserver::EMsg;
-use steam_vent_proto_common::{RpcMessage, RpcMessageWithKind, RpcMethod};
+use steam_vent_core::{EncodableMessage, NetMessageHeader, SendableMessage};
+use steam_vent_proto_common::{MsgKindEnum, RpcMessage, RpcMessageWithKind, RpcMethod};
 
 include!(concat!(env!("OUT_DIR"), "/rpc/mod.rs"));
 
@@ -48,6 +48,53 @@ methods! {
     }
 }
 
+/// The number of a message; not all are in the list of steam-vent-proto.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(super) struct Kind(pub i32);
+
+impl protobuf::Enum for Kind {
+    const NAME: &'static str = "Kind";
+    const VALUES: &'static [Self] = &[];
+    fn value(&self) -> i32 {
+        self.0
+    }
+    fn from_i32(v: i32) -> Option<Self> {
+        Some(Self(v))
+    }
+    fn from_str(_: &str) -> Option<Self> {
+        None
+    }
+}
+
+impl MsgKindEnum for Kind {}
+
+/// A message about one game: Steam reads the number of the game from its header.
+#[derive(Debug)]
+pub(super) struct OfGame<M>(pub u32, pub M);
+
+impl<M: SendableMessage> EncodableMessage for OfGame<M> {
+    fn write_body<W: Write>(&self, writer: W) -> std::io::Result<()> {
+        self.1.write_body(writer)
+    }
+    fn encode_size(&self) -> usize {
+        self.1.encode_size()
+    }
+    fn process_header(&self, header: &mut NetMessageHeader) {
+        self.1.process_header(header);
+        header.source_app_id = Some(self.0);
+    }
+}
+
+impl<M: SendableMessage> SendableMessage for OfGame<M> {
+    type KindEnum = M::KindEnum;
+    fn kind(&self) -> Self::KindEnum {
+        self.1.kind()
+    }
+    fn is_protobuf(&self) -> bool {
+        self.1.is_protobuf()
+    }
+}
+
 /// A message steam-vent-proto has without its number; `KIND` is the value of the EMsg.
 #[derive(Debug)]
 pub(super) struct Numbered<T, const KIND: i32>(pub T);
@@ -65,12 +112,6 @@ impl<T: protobuf::Message + std::fmt::Debug, const KIND: i32> RpcMessage for Num
 }
 
 impl<T: protobuf::Message + std::fmt::Debug, const KIND: i32> RpcMessageWithKind for Numbered<T, KIND> {
-    type KindEnum = EMsg;
-    const KIND: EMsg = match KIND {
-        5573 => EMsg::k_EMsgClientRequestFreeLicenseResponse,
-        5592 => EMsg::k_EMsgClientGetNumberOfCurrentPlayersDP,
-        5593 => EMsg::k_EMsgClientGetNumberOfCurrentPlayersDPResponse,
-        8904 => EMsg::k_EMsgClientPICSProductInfoResponse,
-        _ => panic!("no such message"),
-    };
+    type KindEnum = Kind;
+    const KIND: Kind = Kind(KIND);
 }

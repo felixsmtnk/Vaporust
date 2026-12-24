@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/tag/v0.13.1-alpha"><b>Descargar para Windows</b></a> ·
+  <a href="../../releases/tag/v0.14.0-alpha"><b>Descargar para Windows</b></a> ·
   <a href="#funciones">Funciones</a> ·
   <a href="#contraseña-y-seguridad">Seguridad</a> ·
   <a href="#preguntas">Preguntas</a> ·
@@ -98,7 +98,7 @@ Steam sin que se note, solo mientras juegas.
 ## Instalación
 
 1. Necesitas **Windows 10 u 11** y **Steam**, donde hayas iniciado sesión al menos una vez con "Recordar contraseña".
-2. Descarga `Vaporust-0.13.1-alpha-windows-x64.zip` de la [página del lanzamiento](../../releases/tag/v0.13.1-alpha)
+2. Descarga `Vaporust-0.14.0-alpha-windows-x64.zip` de la [página del lanzamiento](../../releases/tag/v0.14.0-alpha)
    (`windows-x86` para Windows de 32 bits).
 3. Descomprímelo en cualquier carpeta y ejecuta `vaporust.exe`.
 4. Inicia sesión con un código QR de la aplicación de Steam o con contraseña. O pulsa "Sin iniciar sesión": verás los
@@ -126,7 +126,7 @@ en cada compilación se ejecutan más de 400 pruebas automáticas ([TESTING.md](
 
 - **Poco probado:** comprar, vender e intercambiar, volver a versiones anteriores, enviar partidas a la nube y las acciones
   públicas en la comunidad. La mayor parte está desactivada hasta que la actives en la sección experimental.
-- **No hay:** betas privadas con contraseña, chat de voz, configuración de Steam Input, Remote Play ni retransmisiones.
+- **No hay:** chat de voz, configuración de Steam Input, Remote Play ni retransmisiones propias.
   Eso sigue en el propio Steam; los planes están en la [hoja de ruta](ROADMAP.md).
 - **¿Has encontrado un error?** Copia el diagnóstico en "Acerca de" y abre una [incidencia](../../issues). No contiene tu
   usuario ni claves.

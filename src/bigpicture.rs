@@ -5,6 +5,7 @@
 //! The controller is read with Windows XInput (Xbox-style pads, as Steam's own Big Picture does
 //! by default); other pads work through the keyboard or Steam Input's keyboard mapping.
 
+use crate::util::Locked as _;
 use crate::net::NetState;
 use crate::{theme, LauncherApp, Row};
 use eframe::egui;
@@ -53,7 +54,9 @@ impl BigPicture {
 fn pad() -> u16 {
     use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
     for i in 0..4 {
+        // SAFETY: a plain C structure: all zeros is a valid value of it.
         let mut s: XINPUT_STATE = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid place for the answer; a pad that is not there gives an error code.
         if unsafe { XInputGetState(i, &mut s) } == 0 {
             let g = s.Gamepad;
             let mut b = g.wButtons;
@@ -193,7 +196,19 @@ impl LauncherApp {
 
         let hint = tr!("A / Enter - играть    Y / Tab - все игры    B / Esc - выйти", "A / Enter - play    Y / Tab - all games    B / Esc - exit");
         hints(ctx, &if pages.is_empty() { hint.to_string() } else { format!("{}    {hint}", tr!("X / P - плагины", "X / P - plugins")) });
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin { left: 40.0, right: 40.0, top: 24.0, bottom: 0.0 })).show(ctx, |ui| {
+        // The background is the picture of the chosen game under a dark veil, as in Steam's Big Picture.
+        let back = ctx.layer_painter(egui::LayerId::background());
+        back.rect_filled(screen, 0.0, theme::TOP());
+        if let Some(crate::covers::Cover::Ready(t)) = chosen.as_ref().map(|r| self.covers.hero(r.appid)) {
+            let s = t.size_vec2();
+            let h = (screen.width() * s.y / s.x).max(screen.height() * 0.55);
+            let part = (screen.width() / (h * s.x / s.y)).min(1.0);
+            let top = egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), h));
+            back.image(t.id(), top, egui::Rect::from_min_max(egui::pos2(0.5 - part / 2.0, 0.0), egui::pos2(0.5 + part / 2.0, 1.0)), egui::Color32::from_gray(150));
+            let c = theme::TOP();
+            theme::vgradient_rect(&back, top.expand(1.0), egui::Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 90), c);
+        }
+        egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 40.0, right: 40.0, top: 24.0, bottom: 0.0 })).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("VAPORUST").font(theme::semibold(28.0)).color(egui::Color32::WHITE));
                 ui.add_space(16.0);
@@ -209,7 +224,7 @@ impl LauncherApp {
                 ui.label(egui::RichText::new(crate::richtext::fix(ui, &r.name)).font(theme::semibold(30.0)).color(egui::Color32::WHITE));
                 let hours = r.playtime_min.map(|m| trf!("{:.1} ч в игре", "{:.1} h played", m as f32 / 60.0)).unwrap_or_default();
                 let action = if self.launching.load(std::sync::atomic::Ordering::Relaxed) {
-                    self.launch_status.lock().unwrap().clone()
+                    self.launch_status.locked().clone()
                 } else if r.ready {
                     tr!("A - Играть", "A - Play").to_string()
                 } else if r.installed {
@@ -306,7 +321,16 @@ impl LauncherApp {
 fn hints(ctx: &egui::Context, text: &str) {
     egui::TopBottomPanel::bottom("bp_hints").show_separator_line(false).frame(egui::Frame::none().fill(theme::TOP()).inner_margin(egui::Margin::symmetric(40.0, 12.0))).show(ctx, |ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(text).size(16.0).color(theme::TEXT2));
+            ui.spacing_mut().item_spacing.x = 8.0;
+            // "A / Enter - play": the button in a white circle, then the key and what it does.
+            for part in text.split("    ").collect::<Vec<_>>().into_iter().rev() {
+                let Some((button, rest)) = part.split_once(" / ") else { continue };
+                ui.label(egui::RichText::new(rest).size(16.0).color(theme::TEXT2));
+                let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 11.5, theme::TEXT);
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, button, theme::semibold(14.0), theme::TOP());
+                ui.add_space(16.0);
+            }
         });
     });
 }

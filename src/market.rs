@@ -3,6 +3,7 @@
 //! POST /market/actions {"m": action, "mp": [arguments]}. Both wrap the answer in {"data": ...}.
 //! Adapted from SteamInRust (MIT, see THIRD_PARTY.md).
 
+use crate::util::Locked as _;
 use steam::web::WebSession;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -546,7 +547,7 @@ fn parse_watch(v: &Value) -> Result<Vec<Watch>, String> {
 
 /// Runs a request for the pages of the market. Returns the message about a change that did not work.
 pub async fn browse(web: &WebSession, cmd: BrowseCmd, currency: u32, st: &crate::invent::SharedInv) -> Option<String> {
-    let put = |f: &mut dyn FnMut(&mut Browse)| f(&mut st.lock().unwrap().trade.browse);
+    let put = |f: &mut dyn FnMut(&mut Browse)| f(&mut st.locked().trade.browse);
     match cmd {
         BrowseCmd::Games => {
             let r = match web.get_raw(&format!("https://steamcommunity.com/market/advancedsearchdata?q=Load&qp=[]&l={}", crate::lang::steam()), &[("x-valve-request-type", "queryAction"), ("Referer", REFERER)]).await {
@@ -606,7 +607,7 @@ pub const UNITS: u32 = 20;
 
 async fn watchlist(web: &WebSession, st: &crate::invent::SharedInv) {
     let r = query(web, "QueryMyWatchlist", &[]).await.and_then(|v| parse_watch(&v));
-    st.lock().unwrap().trade.browse.watch = Some(Some(r.map(Arc::new)));
+    st.locked().trade.browse.watch = Some(Some(r.map(Arc::new)));
 }
 
 #[cfg(test)]

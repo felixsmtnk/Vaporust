@@ -1,6 +1,7 @@
 //! Windows for second-tier actions: friend nickname, points award, new group chat, own game
 //! review, new discussion topic. All public actions happen only via a button with an explanation.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::actions::MyReview;
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
@@ -25,7 +26,7 @@ fn window(title: &str) -> crate::theme::Win {
 impl LauncherApp {
     pub(crate) fn open_review(&mut self, appid: u32, name: String) {
         let _ = self.tx.send(Cmd::ReviewLoad(appid));
-        let mut n = self.net.lock().unwrap();
+        let mut n = self.net.locked();
         n.action_msg = None;
         // The form fills from the fresh answer, not from the one loaded last time.
         n.my_reviews.remove(&appid);
@@ -34,7 +35,7 @@ impl LauncherApp {
     }
 
     pub(crate) fn open_topic(&mut self, forum: String, name: String) {
-        self.net.lock().unwrap().action_msg = None;
+        self.net.locked().action_msg = None;
         self.dialogs.topic = Some((forum, name, String::new(), String::new()));
     }
 
@@ -58,7 +59,7 @@ impl LauncherApp {
             let mut keep = !crate::theme::esc(ctx); // Esc - cancel
             window(&trf!("Ник: {name}", "Nickname: {name}")).show(ctx, |ui| {
                 ui.weak(tr!("Ваш ник для друга: виден только вам (в Steam и в Vaporust). Пусто - убрать.", "Your nickname for the friend: only you see it (in Steam and in Vaporust). Empty - remove."));
-                ui.add(egui::TextEdit::singleline(&mut nick).desired_width(280.0));
+                ui.add(egui::TextEdit::singleline(&mut nick).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
                 crate::theme::dialog_buttons(ui, |ui| {
                     if crate::theme::accent_button(ui, tr!("Сохранить", "Save")).clicked() {
                         let _ = self.tx.send(Cmd::SetNickname(id, nick.trim().to_string()));
@@ -97,12 +98,18 @@ impl LauncherApp {
                     }
                     Some(Ok(list)) => {
                         ui.horizontal_wrapped(|ui| {
-                            ui.set_max_width(420.0);
+                            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                             for (id, cost) in list {
                                 let url = format!("https://store.fastly.steamstatic.com/public/images/loyalty/reactions/still/{id}.png");
-                                let r = ui
-                                    .add(egui::ImageButton::new(egui::Image::new(url).fit_to_exact_size(egui::vec2(40.0, 40.0))))
-                                    .on_hover_text(trf!("{cost} очков", "{cost} points"));
+                                let (rect, r) = ui.allocate_exact_size(egui::vec2(58.0, 60.0), egui::Sense::click());
+                                let on = self.award_pick == Some((*id, *cost));
+                                if on || r.hovered() {
+                                    ui.painter().rect_filled(rect, 3.0, if on { crate::theme::SELECTED() } else { crate::theme::BUTTON() });
+                                }
+                                let pic = egui::Rect::from_center_size(rect.center_top() + egui::vec2(0.0, 24.0), egui::vec2(36.0, 36.0));
+                                crate::theme::game_pic(ui, pic, &url, "");
+                                ui.painter().text(rect.center_bottom() - egui::vec2(0.0, 9.0), egui::Align2::CENTER_CENTER, crate::store::group_digits(*cost as u64), egui::FontId::proportional(11.5), crate::theme::WEAK);
+                                let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(trf!("{cost} очков", "{cost} points"));
                                 if r.clicked() {
                                     self.award_pick = Some((*id, *cost));
                                 }
@@ -126,8 +133,12 @@ impl LauncherApp {
                 if let Some(m) = &net.action_msg {
                     ui.label(m);
                 }
-                if ui.button(tr!("Закрыть", "Close")).clicked() {
-                    keep = false;
+                if self.award_pick.is_none() {
+                    crate::theme::dialog_buttons(ui, |ui| {
+                        if ui.button(tr!("Закрыть", "Close")).clicked() {
+                            keep = false;
+                        }
+                    });
                 }
             });
             if !keep {
@@ -141,32 +152,38 @@ impl LauncherApp {
             let mut keep = !crate::theme::esc(ctx); // Esc - cancel
             let mut friends: Vec<(u64, String)> = net
                 .roster
-                .read()
-                .unwrap()
+                .reading()
                 .values()
                 .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
                 .map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_else(crate::social::unknown_name)))
                 .collect();
             friends.sort_by_key(|a| a.1.to_lowercase());
             window(tr!("Новый групповой чат", "New group chat")).show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(tr!("Название", "Name"));
-                    ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0).hint_text(tr!("необязательно", "optional")));
-                });
-                ui.label(tr!("Пригласить друзей:", "Invite friends:"));
-                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)).hint_text(tr!("Название (необязательно)", "Name (optional)")));
+                ui.add_space(6.0);
+                crate::theme::caps_title(ui, tr!("Пригласить друзей", "Invite friends"), Some(picked.len()));
+                egui::ScrollArea::vertical().max_height(270.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     for (id, n) in &friends {
-                        let mut on = picked.contains(id);
+                        let on = picked.contains(id);
+                        let (row, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+                        if !ui.is_rect_visible(row) {
+                            continue;
+                        }
+                        if on || resp.hovered() {
+                            ui.painter().rect_filled(row, 2.0, if on { crate::theme::SELECTED() } else { crate::theme::CARD() });
+                        }
+                        let (_, avatar) = crate::pagekit::who(net, *id, n);
+                        crate::theme::game_pic(ui, egui::Rect::from_min_size(row.min + egui::vec2(4.0, 2.0), egui::vec2(32.0, 32.0)), &avatar, "");
                         let t = crate::richtext::fix(ui, n);
-                        if crate::theme::switch(ui, true, &mut on, t).changed() {
-                            if on {
-                                picked.insert(*id);
-                            } else {
-                                picked.remove(id);
-                            }
+                        ui.painter().text(egui::pos2(row.left() + 46.0, row.center().y), egui::Align2::LEFT_CENTER, t, egui::FontId::proportional(13.5), egui::Color32::WHITE);
+                        crate::shots::check_box(ui.painter(), egui::pos2(row.right() - 28.0, row.center().y - 9.0), on);
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !picked.remove(id) {
+                            picked.insert(*id);
                         }
                     }
                 });
+                ui.add_space(6.0);
                 ui.weak(tr!("Друзьям придут приглашения; чат появится в «Групповых чатах».", "Friends get invitations; the chat appears in \"Group chats\"."));
                 crate::theme::dialog_buttons(ui, |ui| {
                     if ui.add_enabled(!picked.is_empty(), crate::theme::main_button(tr!("Создать", "Create"))).clicked() {
@@ -216,7 +233,7 @@ impl LauncherApp {
                 ui.weak(tr!("Обзор появится на странице игры в магазине и в вашем профиле.", "The review appears on the game's store page and in your profile."));
                 crate::theme::dialog_buttons(ui, |ui| {
                     if ui.add_enabled(!self.dialogs.sending && !r.text.trim().is_empty(), crate::theme::main_button(tr!("Опубликовать", "Publish"))).clicked() {
-                        self.net.lock().unwrap().action_msg = None;
+                        self.net.locked().action_msg = None;
                         self.dialogs.sending = true;
                         let _ = self.tx.send(Cmd::ReviewSave { appid, review: MyReview { text: r.text.trim().to_string(), ..r.clone() } });
                     }
@@ -243,7 +260,7 @@ impl LauncherApp {
                 crate::theme::dialog_buttons(ui, |ui| {
                     let ok = !title.trim().is_empty() && !text.trim().is_empty();
                     if ui.add_enabled(ok && !self.dialogs.sending, crate::theme::main_button(tr!("Создать тему", "Create topic"))).clicked() {
-                        self.net.lock().unwrap().action_msg = None;
+                        self.net.locked().action_msg = None;
                         self.dialogs.sending = true;
                         let _ = self.tx.send(Cmd::CreateTopic { forum: forum.clone(), title: title.trim().to_string(), text: text.trim().to_string() });
                     }
@@ -265,10 +282,10 @@ impl LauncherApp {
 impl LauncherApp {
     /// Requests from store and Workshop pages (award, review, cart).
     pub(crate) fn drain_ui_req(&mut self, ctx: &egui::Context) {
-        for c in std::mem::take(&mut *crate::trade::MARKET_REQ.lock().unwrap()) {
+        for c in std::mem::take(&mut *crate::trade::MARKET_REQ.locked()) {
             if let crate::trade::MarketCmd::Sell { appid, hash, .. } = &c {
-                let inv = self.net.lock().unwrap().inv.clone();
-                let mut s = inv.lock().unwrap();
+                let inv = self.net.locked().inv.clone();
+                let mut s = inv.locked();
                 s.trade.busy = true;
                 s.trade.msg = Some(tr!("Выставляю на продажу...", "Listing for sale...").into());
                 s.trade.msg_item = Some((*appid, hash.clone()));
@@ -277,10 +294,10 @@ impl LauncherApp {
             let _ = self.tx.send(Cmd::Market(c));
         }
         use crate::storewin::UiReq;
-        for r in std::mem::take(&mut *crate::storewin::UI_REQ.lock().unwrap()) {
+        for r in std::mem::take(&mut *crate::storewin::UI_REQ.locked()) {
             match r {
                 UiReq::Award(kind, target, what) => {
-                    self.net.lock().unwrap().action_msg = None;
+                    self.net.locked().action_msg = None;
                     self.social_ui.award = Some((kind, target, what));
                 }
                 UiReq::Review(appid, name) => self.open_review(appid, name),
@@ -292,8 +309,15 @@ impl LauncherApp {
                     let _ = self.tx.send(c);
                 }
 
+                UiReq::Cards(id, app, foil) => self.open_cards(id, app, foil),
                 UiReq::PersonPage(id, tab) => self.open_person_link(id, tab),
                 UiReq::Shared(id, what) => self.open_shared(ctx, id, what),
+                UiReq::OwnGame => crate::joingame::ask_own_game(&self.tx),
+                UiReq::Join(appid, url) => {
+                    crate::tray::show_main();
+                    let net = self.net.locked().clone();
+                    self.friend_action(crate::socialwin::FriendAction::Join(appid, url), &net, ctx);
+                }
                 UiReq::Store(appid) => self.open_store(Some(appid), false),
                 UiReq::Library(appid) => {
                     self.close_extras(crate::View::Library);
@@ -302,12 +326,12 @@ impl LauncherApp {
                     self.lib_page = Some(appid);
                 }
                 UiReq::Person(id) => {
-                    let net = self.net.lock().unwrap().clone();
+                    let net = self.net.locked().clone();
                     self.open_profile(id, &net);
                 }
                 UiReq::Points(class) => self.open_points_class(class),
                 UiReq::GroupWith(id) => {
-                    self.net.lock().unwrap().action_msg = None;
+                    self.net.locked().action_msg = None;
                     self.social_ui.group_create = Some((String::new(), std::collections::BTreeSet::from([id])));
                 }
                 UiReq::News(item) => self.open_news_item(item),
@@ -316,13 +340,13 @@ impl LauncherApp {
                     self.community_ui.tab = crate::community::NEWS;
                 }
                 UiReq::Cart(appid) => {
-                    self.net.lock().unwrap().action_msg = None;
+                    self.net.locked().action_msg = None;
                     let _ = self.tx.send(Cmd::AppPackages(appid));
                     self.cart_ui.pick = Some(appid);
                     self.cart_ui.gift = None;
                 }
                 UiReq::CartGift(appid, friend, name) => {
-                    self.net.lock().unwrap().action_msg = None;
+                    self.net.locked().action_msg = None;
                     let _ = self.tx.send(Cmd::AppPackages(appid));
                     self.cart_ui.pick = Some(appid);
                     self.cart_ui.gift = Some((friend, name));

@@ -23,6 +23,38 @@ pub fn join_url(appid: u32, friend: u64, j: &JoinInfo) -> Option<String> {
     None
 }
 
+/// The Steam command that accepts an invitation from the chat, as Steam's own card does.
+pub fn accept_url(app: u32, friend: u64, lobby: u64, connect: &str) -> String {
+    if lobby != 0 {
+        format!("steam://joinlobby/{app}/{lobby}/{friend}")
+    } else if connect.is_empty() {
+        format!("steam://rungame/{app}/{friend}")
+    } else {
+        format!("steam://rungame/{app}/{friend}/{}", crate::util::urlencode(connect))
+    }
+}
+
+/// Where this account plays and how a friend can join, if the game allows it: the game, its name, the lobby,
+/// the words for joining.
+pub fn own_game(net: &crate::net::NetState) -> Option<(u32, String, u64, String)> {
+    use crate::util::Shared as _;
+    let me = net.roster.reading().get(&net.my_id?).cloned()?;
+    let app = me.game_app_id.filter(|a| *a != 0)?;
+    let j = me.join.clone()?;
+    (j.lobby != 0 || !j.connect.trim().is_empty()).then(|| (app, net.friend_game(&me).unwrap_or_default(), j.lobby, j.connect.trim().to_string()))
+}
+
+/// Steam tells what the account itself plays only when asked: at most twice a minute.
+pub fn ask_own_game(tx: &tokio::sync::mpsc::UnboundedSender<crate::net::Cmd>) {
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    use crate::util::Locked as _;
+    let mut last = LAST.locked();
+    if last.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+        *last = Some(Instant::now());
+        let _ = tx.send(crate::net::Cmd::OwnGame);
+    }
+}
+
 /// The address for the server query: the query port if the server has one, else the game port.
 pub fn query_addr(j: &JoinInfo) -> Option<String> {
     if j.server_ip == 0 {
@@ -122,6 +154,13 @@ mod tests {
         assert_eq!((i.name.as_str(), i.map.as_str(), i.game.as_str()), ("My Server", "rp_bangclaw", "DarkRP"));
         assert_eq!((i.players, i.max_players, i.bots, i.password, i.vac), (37, 64, 2, false, true));
         assert!(parse(b"garbage").is_err());
+    }
+
+    #[test]
+    fn accepting() {
+        assert_eq!(accept_url(550, 7, 9, ""), "steam://joinlobby/550/9/7");
+        assert_eq!(accept_url(550, 7, 0, ""), "steam://rungame/550/7");
+        assert_eq!(accept_url(550, 7, 0, "+connect a/b"), "steam://rungame/550/7/%2Bconnect%20a%2Fb");
     }
 
     #[test]

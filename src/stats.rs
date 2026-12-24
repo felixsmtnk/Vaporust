@@ -2,6 +2,7 @@
 //! %TEMP%\vaporust_stats.log how many frames there were, how long they took and how many times
 //! the process list was polled. For measurements on an old PC; does nothing without the variable.
 
+use crate::util::Locked as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -23,7 +24,7 @@ pub fn frame(started: Instant) {
     }
     FRAMES.fetch_add(1, Ordering::Relaxed);
     FRAME_US.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST.locked();
     let t = *last.get_or_insert_with(Instant::now);
     if t.elapsed().as_secs() >= 10 {
         *last = Some(Instant::now());
@@ -59,14 +60,18 @@ pub fn proc_scan(started: Instant) {
 pub fn memory() -> (u64, u64) {
     use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut c: PROCESS_MEMORY_COUNTERS_EX2 = unsafe { std::mem::zeroed() };
     c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+    // SAFETY: the size given is that of the structure; the handle of this very process is always valid.
     let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) };
     if ok != 0 {
         return (c.PrivateWorkingSetSize as u64, c.PrivateUsage as u64);
     }
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut c: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
     c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    // SAFETY: the size given is that of the structure; the handle of this very process is always valid.
     let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) };
     if ok == 0 {
         return (0, 0);
@@ -77,7 +82,9 @@ pub fn memory() -> (u64, u64) {
 /// How much this program has written to disks since it started (Windows counts it for every process).
 pub fn bytes_written() -> u64 {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessIoCounters, IO_COUNTERS};
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut c: IO_COUNTERS = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle of this very process is always valid.
     if unsafe { GetProcessIoCounters(GetCurrentProcess(), &mut c) } == 0 {
         return 0;
     }

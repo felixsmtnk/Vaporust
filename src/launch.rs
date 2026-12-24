@@ -1,12 +1,13 @@
 //! Launching games through Steam, updating them, stopping a game, closing Steam.
 
+use crate::util::Locked as _;
 use crate::*;
 
 impl LauncherApp {
     /// Result messages (uninstalled, closed, launch error) - as a popup notification:
     /// the status bar at the bottom is gone, and launch progress is shown on the game page.
     pub(crate) fn status_popup(&mut self) {
-        let st = self.launch_status.lock().unwrap().clone();
+        let st = self.launch_status.locked().clone();
         if st == self.status_seen {
             return;
         }
@@ -40,12 +41,12 @@ impl LauncherApp {
 
     /// Close the running game: gently (like the window's close button) or forcefully.
     pub(crate) fn stop_running(&mut self, appid: u32, force: bool) {
-        let Some((id, name, dir)) = local::RUNNING.lock().unwrap().clone() else { return };
+        let Some((id, name, dir)) = local::RUNNING.locked().clone() else { return };
         if id != appid {
             return;
         }
         // A non-Steam game: only its own process tree; a Steam game: the processes from its folder.
-        let root = (*local::RUNNING_ROOT.lock().unwrap()).filter(|(a, _)| *a == appid).map(|(_, p)| p);
+        let root = (*local::RUNNING_ROOT.locked()).filter(|(a, _)| *a == appid).map(|(_, p)| p);
         let n = match root {
             Some(pid) => local::stop_tree(pid, force),
             None if crate::custom::is_custom(appid) => 0,
@@ -57,7 +58,7 @@ impl LauncherApp {
         match (force, n > 0) {
             // Results are said right away: while the game runs the status line is launch progress.
             (true, _) => popup::push(popup::Kind::Info, "Vaporust", trf!("«{name}» закрыта принудительно.", "\"{name}\" was force-closed.")),
-            (false, true) => *self.launch_status.lock().unwrap() = trf!("Прошу «{name}» закрыться...", "Asking \"{name}\" to close..."),
+            (false, true) => *self.launch_status.locked() = trf!("Прошу «{name}» закрыться...", "Asking \"{name}\" to close..."),
             (false, false) => popup::push(popup::Kind::Info, "Vaporust", tr!("Процессы игры не найдены.", "Game processes not found.")),
         }
     }
@@ -100,7 +101,7 @@ impl LauncherApp {
 
     /// "Go online" after "Go offline".
     pub(crate) fn go_online(&mut self) {
-        self.net.lock().unwrap().stay_offline = false;
+        self.net.locked().stay_offline = false;
         self.offline_retry = Some(std::time::Instant::now());
         let _ = self.tx.send(Cmd::Restore);
     }
@@ -113,7 +114,7 @@ impl LauncherApp {
         let (status, closing, ctx) = (self.launch_status.clone(), self.closing.clone(), ctx.clone());
         thread::spawn(move || {
             let set = |s: &str| {
-                *status.lock().unwrap() = s.to_string();
+                *status.locked() = s.to_string();
                 ctx.request_repaint();
             };
             local::close_steam(&steam, &set);
@@ -124,6 +125,10 @@ impl LauncherApp {
     }
 
     pub(crate) fn start(&mut self, appid: u32, ctx: &egui::Context) {
+        // The section tour only looks: its clicks must not start, download or remove anything.
+        if crate::tour::hidden() {
+            return;
+        }
         self.status_app = Some(appid);
         if custom::is_custom(appid) {
             self.launch_custom(appid);
@@ -131,14 +136,14 @@ impl LauncherApp {
         }
         // The library greys the button out, but a game is also started from the store, a desktop shortcut,
         // the gamepad mode, a plugin: files that are being written must not be played.
-        if self.net.lock().unwrap().install.as_ref().is_some_and(|i| i.active()) {
+        if self.net.locked().install.as_ref().is_some_and(|i| i.active()) {
             popup::push(popup::Kind::Game(appid), "Vaporust", tr!("Недоступно, пока идет запуск или установка", "Unavailable while a launch or installation is in progress"));
             return;
         }
         // A shared game whose copies are all taken: the hidden Steam would show its message where nobody
         // sees it. The second press starts anyway (the list may be late).
         let busy = {
-            let n = self.net.lock().unwrap();
+            let n = self.net.locked();
             family_busy(&n, appid).map(|ids| member_names(&n, &ids))
         };
         if let Some(who) = busy {
@@ -158,6 +163,10 @@ impl LauncherApp {
 
     /// "Update" in the library: without Steam when possible; otherwise via the hidden Steam.
     pub(crate) fn start_update(&mut self, appid: u32, ctx: &egui::Context) {
+        // The section tour only looks: its clicks must not start, download or remove anything.
+        if crate::tour::hidden() {
+            return;
+        }
         if self.launching.load(Ordering::Relaxed) || self.closing.load(Ordering::Relaxed) {
             return; // Steam may be about to start: its files are not touched
         }
@@ -168,7 +177,7 @@ impl LauncherApp {
         let switching = info.language_pending();
         // Beta change - without Steam: the versions of the chosen branch for the installed depots.
         let beta = (info.user_beta != info.mounted_beta).then(|| info.user_beta.clone());
-        let logged_in = self.net.lock().unwrap().account.is_some();
+        let logged_in = self.net.locked().account.is_some();
         if self.settings.update_via_steam || !logged_in || self.settings.pinned.contains_key(&appid) {
             self.steam_task(appid, ctx, true);
             return;
@@ -177,7 +186,7 @@ impl LauncherApp {
             popup::push(popup::Kind::Game(appid), "Vaporust", tr!("Сначала закройте Steam (меню «Vaporust» - «Закрыть Steam»), потом нажмите «Обновить» еще раз.", "Close Steam first (\"Vaporust\" menu - \"Close Steam\"), then press \"Update\" again."));
             return;
         }
-        if self.net.lock().unwrap().install.as_ref().is_some_and(|i| i.active()) {
+        if self.net.locked().install.as_ref().is_some_and(|i| i.active()) {
             popup::push(popup::Kind::Game(appid), "Vaporust", tr!("Сейчас идет другая загрузка - обновите игру, когда она закончится.", "Another download is running - update the game when it finishes."));
             return;
         }
@@ -202,7 +211,7 @@ impl LauncherApp {
         }
         self.steam_closed_tick(true);
         // A game without Steam protection - launch directly (checkbox in "Properties").
-        let family = is_family_only(&self.net.lock().unwrap(), appid);
+        let family = is_family_only(&self.net.locked(), appid);
         // Joining a friend goes through Steam even for such a game: only Steam passes the lobby on. A
         // request that did not lead to a launch is forgotten, so the next game is not sent there.
         let join = self.join_url.as_ref().is_some_and(|(a, _, at)| *a == appid && at.elapsed().as_secs() < 90);
@@ -210,17 +219,17 @@ impl LauncherApp {
             self.join_url = None;
         }
         if !update && !join && self.settings.no_steam.contains(&appid) && !family {
-            let net = self.net.lock().unwrap().clone();
+            let net = self.net.locked().clone();
             self.direct_launch(appid, &net);
             return;
         }
         // A pinned version cannot be updated, and it must be prepared before launch.
         if self.settings.pinned.contains_key(&appid) {
             if update {
-                *self.launch_status.lock().unwrap() = tr!("Версия игры закреплена - открепите ее в «Свойствах», чтобы обновить.", "The game version is pinned - unpin it in \"Properties\" to update.").into();
+                *self.launch_status.locked() = tr!("Версия игры закреплена - открепите ее в «Свойствах», чтобы обновить.", "The game version is pinned - unpin it in \"Properties\" to update.").into();
                 return;
             }
-            let net = self.net.lock().unwrap().clone();
+            let net = self.net.locked().clone();
             if !self.pin_gate(appid, &net) {
                 return;
             }
@@ -233,10 +242,10 @@ impl LauncherApp {
         };
         // No connection to Steam: let the hidden Steam start offline right away (without a question window).
         // The flag is cleared when Steam is closed again (offline_tick).
-        if self.net.lock().unwrap().offline && !self.steam_running() {
+        if self.net.locked().offline && !self.steam_running() {
             match local::set_steam_offline(&steam.dir, true) {
                 Ok(_) => self.settings.steam_offline_set = true,
-                Err(e) => *self.launch_status.lock().unwrap() = trf!("Автономный режим Steam не включен: {e}", "Steam offline mode was not turned on: {e}"),
+                Err(e) => *self.launch_status.locked() = trf!("Автономный режим Steam не включен: {e}", "Steam offline mode was not turned on: {e}"),
             }
         }
         let opts = local::LaunchOptions {
@@ -256,7 +265,7 @@ impl LauncherApp {
         let ctx = ctx.clone();
         thread::spawn(move || {
             let set = |s: &str| {
-                *status.lock().unwrap() = s.to_string();
+                *status.locked() = s.to_string();
                 ctx.request_repaint();
             };
             let res = if update {

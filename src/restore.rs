@@ -5,6 +5,7 @@
 //! - pinned versions are unpinned (appmanifest gets the real versions again);
 //! - the offline mode flag in loginusers.vdf is cleared if Vaporust set it;
 //! - VaporustStaging temporary download folders (unfinished data) go to the Recycle Bin.
+//!
 //! Launch options, game language and beta, collections and non-Steam games in Steam stay: these are
 //! the user's own settings.
 

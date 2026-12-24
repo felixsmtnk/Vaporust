@@ -4,6 +4,7 @@
 //! - the list of effects and the sales their images belong to (winter2019 / lny2020);
 //! - images - from the same CDN Steam uses: assets/<sale>/roomeffects/<effect>/<file>;
 //! - trajectories (CSS keyframes), durations, particle counts and spread - the same numbers.
+//!
 //! In Steam each effect is separate code in the client: a new effect appears only with
 //! a client update. An effect unknown to us is shown as an icon and caption without animation.
 //!
@@ -12,6 +13,7 @@
 //! Images are cached on disk (Vaporust data folder\roomeffects), textures live only while
 //! the effect runs. At most 30 frames per second and only during the effect.
 
+use crate::util::Locked as _;
 use eframe::egui::{self, Color32, Pos2, Rect, TextureHandle};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -82,11 +84,11 @@ pub fn short_name(name: &str) -> String {
 static REPLAY: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn request_replay(kind: &str) {
-    *REPLAY.lock().unwrap() = Some(kind.to_string());
+    *REPLAY.locked() = Some(kind.to_string());
 }
 
 pub fn take_replay() -> Option<String> {
-    REPLAY.lock().unwrap().take()
+    REPLAY.locked().take()
 }
 
 // ---------- Images ----------
@@ -135,10 +137,10 @@ impl Assets {
                 Some(img) => {
                     let size = [img.width() as usize, img.height() as usize];
                     let ci = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-                    ready.lock().unwrap().push((rel, ci));
+                    ready.locked().push((rel, ci));
                 }
                 None => {
-                    failed.lock().unwrap().insert(rel);
+                    failed.locked().insert(rel);
                 }
             }
             ctx.request_repaint();
@@ -146,7 +148,7 @@ impl Assets {
     }
 
     fn pump(&mut self, ctx: &egui::Context) {
-        for (rel, ci) in self.ready.lock().unwrap().drain(..) {
+        for (rel, ci) in self.ready.locked().drain(..) {
             let t = ctx.load_texture(format!("fx:{rel}"), ci, egui::TextureOptions::LINEAR);
             self.tex.insert(rel, t);
         }
@@ -154,7 +156,7 @@ impl Assets {
 
     /// All requested images are ready (or failed to load).
     fn all_done(&self) -> bool {
-        let failed = self.failed.lock().unwrap();
+        let failed = self.failed.locked();
         self.requested.iter().all(|r| self.tex.contains_key(r) || failed.contains(r))
     }
 

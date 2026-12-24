@@ -17,6 +17,7 @@
 //! inventory - games that need them hear "no" at once.
 //! The idea and the first version came from SteamInRust (MIT).
 
+use crate::util::Locked as _;
 #[path = "../crates/steamclient/src/protocol.rs"]
 #[allow(dead_code)]
 pub mod protocol;
@@ -79,7 +80,7 @@ static TX: Mutex<Option<tokio::sync::mpsc::UnboundedSender<crate::net::Cmd>>> = 
 pub const DLL_NAME: &str = "vaporust_steamclient64.dll";
 
 pub fn init(tx: tokio::sync::mpsc::UnboundedSender<crate::net::Cmd>) {
-    *TX.lock().unwrap() = Some(tx);
+    *TX.locked() = Some(tx);
 }
 
 pub fn dll_path() -> Option<PathBuf> {
@@ -137,7 +138,7 @@ pub fn unsuitable(dir: &Path, exe: &Path) -> Option<String> {
 
 /// Register a launch: the pipe and token for the game's environment (VAPORUST_IPC).
 pub fn register(appid: u32, install_dir: &Path) -> (String, String) {
-    let mut g = SERVER.lock().unwrap();
+    let mut g = SERVER.locked();
     let s = g.get_or_insert_with(|| {
         let pipe = format!(r"\\.\pipe\vaporust-{}-{}", std::process::id(), random_hex());
         let tokens: Arc<Mutex<HashMap<String, Slot>>> = Default::default();
@@ -145,26 +146,26 @@ pub fn register(appid: u32, install_dir: &Path) -> (String, String) {
         Server { pipe, tokens }
     });
     let token = random_hex();
-    s.tokens.lock().unwrap().insert(token.clone(), Slot { appid, install_dir: install_dir.to_path_buf(), connected: false, procs: HashMap::new(), last_new: Instant::now() });
+    s.tokens.locked().insert(token.clone(), Slot { appid, install_dir: install_dir.to_path_buf(), connected: false, procs: HashMap::new(), last_new: Instant::now() });
     (format!("{}|{}", s.pipe, token), token)
 }
 
 /// The game closed: forget its token, put the registry back, stop "playing" it.
 fn finished(token: &str) {
-    if let Some(s) = SERVER.lock().unwrap().as_ref() {
-        s.tokens.lock().unwrap().remove(token);
+    if let Some(s) = SERVER.locked().as_ref() {
+        s.tokens.locked().remove(token);
     }
     swap_exited(token);
-    if let Some(tx) = TX.lock().unwrap().as_ref() {
+    if let Some(tx) = TX.locked().as_ref() {
         let _ = tx.send(crate::net::Cmd::DllGameClosed(playing()));
     }
 }
 
 /// The running games that connected to us.
 fn playing() -> Vec<u32> {
-    let server = SERVER.lock().unwrap();
+    let server = SERVER.locked();
     let Some(s) = server.as_ref() else { return Vec::new() };
-    let mut ids: Vec<u32> = s.tokens.lock().unwrap().values().filter(|s| s.connected).map(|s| s.appid).collect();
+    let mut ids: Vec<u32> = s.tokens.locked().values().filter(|s| s.connected).map(|s| s.appid).collect();
     ids.sort_unstable();
     ids.dedup();
     ids
@@ -200,7 +201,7 @@ async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, token
     let reply = match (read, serde_json::from_str::<protocol::Envelope>(line.trim())) {
         (Ok(Ok(_)), Ok(env)) => {
             let slot = {
-                let mut t = tokens.lock().unwrap();
+                let mut t = tokens.locked();
                 t.get_mut(&env.token).map(|s| {
                     s.connected = true;
                     // Children come and go: a sane limit for what is remembered.
@@ -223,7 +224,7 @@ async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, token
                         poll(&env.token, env.pid, &tokens).await
                     } else {
                         let (rtx, rrx) = tokio::sync::oneshot::channel();
-                        let sent = TX.lock().unwrap().as_ref().is_some_and(|tx| tx.send(crate::net::Cmd::DllCall(Box::new(Call { appid, pid: env.pid, install_dir: dir, req: env.req, reply: rtx }))).is_ok());
+                        let sent = TX.locked().as_ref().is_some_and(|tx| tx.send(crate::net::Cmd::DllCall(Box::new(Call { appid, pid: env.pid, install_dir: dir, req: env.req, reply: rtx }))).is_ok());
                         if !sent {
                             Reply::Err { message: "Vaporust is closing".into() }
                         } else {
@@ -248,7 +249,7 @@ async fn serve_one(pipe: tokio::net::windows::named_pipe::NamedPipeServer, token
 async fn settle_later(token: String, tokens: Arc<Mutex<HashMap<String, Slot>>>) {
     for wait in [NEXT_GRACE, LOADED_GRACE - NEXT_GRACE] {
         tokio::time::sleep(wait).await;
-        let done = tokens.lock().unwrap().get(&token).is_some_and(|s| settled(s.procs.len(), s.last_new.elapsed()));
+        let done = tokens.locked().get(&token).is_some_and(|s| settled(s.procs.len(), s.last_new.elapsed()));
         if done {
             swap_loaded(&token);
             return;
@@ -261,10 +262,10 @@ async fn settle_later(token: String, tokens: Arc<Mutex<HashMap<String, Slot>>>) 
 async fn poll(token: &str, pid: u32, tokens: &Mutex<HashMap<String, Slot>>) -> Reply {
     for _ in 0..10 {
         {
-            let mut t = tokens.lock().unwrap();
+            let mut t = tokens.locked();
             let Some(slot) = t.get_mut(token) else { break };
             let appid = slot.appid;
-            let roster = ROSTER.lock().unwrap().clone();
+            let roster = ROSTER.locked().clone();
             if let (Some(p), Some(roster)) = (slot.procs.get_mut(&pid), roster) {
                 let changed = roster.read().map(|r| news(&mut p.told, appid, &r)).unwrap_or_default();
                 if !changed.is_empty() {
@@ -338,13 +339,13 @@ pub async fn answer(c: &SteamClient, st: &crate::net::SharedNet, call: Call) {
             Reply::Ok
         }
         Request::CurrentPlayers => match c.current_players(appid).await {
-            Ok(n) => Reply::Players { count: n as i32 },
+            Ok(n) => Reply::Players { count: n },
             Err(e) => failed(e.to_string()),
         },
         Request::GlobalPercentages => Reply::Percentages { list: global_percentages(c, appid).await },
         Request::Avatar { steam_id, size } => {
             let hash = {
-                let n = st.lock().unwrap();
+                let n = st.locked();
                 let friend = n.roster.read().ok().and_then(|r| r.get(&steam_id).and_then(|f| f.avatar_hash.clone()));
                 // The player is not in the friends list: from the profile.
                 friend.or_else(|| match n.profiles.get(&steam_id) {
@@ -379,7 +380,7 @@ pub async fn answer(c: &SteamClient, st: &crate::net::SharedNet, call: Call) {
 async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Path) -> Reply {
     let Some(me) = c.steam_id() else { return failed("not signed in") };
     let (persona, level, owned, friends) = {
-        let n = st.lock().unwrap();
+        let n = st.locked();
         let persona = match n.profiles.get(&me) {
             Some(Ok(p)) => p.persona_name.clone().unwrap_or_default(),
             _ => String::new(),
@@ -389,7 +390,7 @@ async fn hello(c: &SteamClient, st: &crate::net::SharedNet, appid: u32, dir: &Pa
             _ => 0,
         };
         let owned: Vec<u32> = n.owned.iter().map(|g| g.app_id).collect();
-        *ROSTER.lock().unwrap() = Some(n.roster.clone());
+        *ROSTER.locked() = Some(n.roster.clone());
         let friends = n.roster.read().map(|r| r.values().filter(|f| is_person(f)).map(friend_info).collect()).unwrap_or_default();
         (persona, level, owned, friends)
     };
@@ -735,7 +736,7 @@ fn put_dword(name: &str, v: Option<u32>) {
 
 /// Point steam_api at our DLL for one launch.
 pub fn swap_begin(token: &str, dll: &Path, account_id: u32) -> Result<(), String> {
-    let mut swap = SWAP.lock().unwrap();
+    let mut swap = SWAP.locked();
     let pid = std::process::id();
     let ours = Saved { pid: Some(pid), user: Some(account_id), dll64: Some(dll.to_string_lossy().into_owned()) };
     let fresh = swap.is_none();
@@ -772,7 +773,7 @@ pub fn swap_begin(token: &str, dll: &Path, account_id: u32) -> Result<(), String
 /// The game loaded our DLL (or never will): Valve's DLL path goes back at once, so nothing else
 /// picks up ours. The process id stays ours while our games run.
 pub fn swap_loaded(token: &str) {
-    let mut swap = SWAP.lock().unwrap();
+    let mut swap = SWAP.locked();
     let Some(s) = swap.as_mut() else { return };
     if !s.pending.remove(token) || !s.pending.is_empty() {
         return;
@@ -781,7 +782,7 @@ pub fn swap_loaded(token: &str) {
 }
 
 fn swap_exited(token: &str) {
-    let mut swap = SWAP.lock().unwrap();
+    let mut swap = SWAP.locked();
     let Some(s) = swap.as_mut() else { return };
     s.pending.remove(token);
     s.running.remove(token);
@@ -796,7 +797,7 @@ fn swap_exited(token: &str) {
 
 /// Vaporust closes: everything goes back, also while a game still runs (nobody answers it any more).
 pub fn restore_all() {
-    if let Some(s) = SWAP.lock().unwrap().take() {
+    if let Some(s) = SWAP.locked().take() {
         restore(&s);
     }
 }
@@ -833,7 +834,7 @@ fn put_user_back(saved: &Saved, ours: &Saved) {
 
 /// At start: after a crash the registry may still point at our DLL - put Valve's back.
 pub fn repair_registry() {
-    if SWAP.lock().unwrap().is_some() {
+    if SWAP.locked().is_some() {
         return;
     }
     if let Some(p) = note_path().filter(|p| p.exists()) {

@@ -2,6 +2,7 @@
 //! of uninstalled games (folders without an install record, unfinished downloads, shader cache
 //! and Workshop mods of uninstalled games). Leftovers go to the Recycle Bin and only while Steam is closed.
 
+use crate::util::Locked as _;
 use crate::{local, net, LauncherApp};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
@@ -80,6 +81,7 @@ pub fn disk_space(dir: &Path) -> (Option<u64>, Option<u64>) {
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
     let (mut free, mut total) = (0u64, 0u64);
+    // SAFETY: the path ends with a zero; the place not needed may be null.
     let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
     if ok != 0 {
         (Some(free), Some(total))
@@ -124,7 +126,9 @@ fn manifests(lib: &Path) -> (HashMap<u32, (String, String, u32, u64)>, bool) {
         // file (appid present, installdir cut off) would make the game's folder look like a leftover.
         let opens = text.matches('{').count();
         let whole = text.trim_start().starts_with("\"AppState\"") && opens > 0 && opens == text.matches('}').count();
-        let dir_ok = !dir.trim().is_empty() && !dir.contains(['\\', '/']) && dir != "." && dir != "..";
+        let dir_ok = local::game_folder(&dir).is_some();
+        // As the folder is called on the disk.
+        let dir = local::game_folder(&dir).unwrap_or(dir);
         if !whole || !dir_ok {
             unreadable = true;
         }
@@ -248,11 +252,13 @@ pub fn to_recycle_bin(paths: &[&Path]) -> Result<(), String> {
         from.push(0);
     }
     from.push(0);
+    // SAFETY: a plain C structure: all zeros is a valid value of it.
     let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
     op.wFunc = FO_DELETE;
     op.pFrom = from.as_ptr();
     // WANTNUKEWARNING: a folder too large for the Recycle Bin would otherwise be deleted for good without a question.
     op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING) as u16;
+    // SAFETY: the list of paths ends with two zeros and outlives the call.
     let r = unsafe { SHFileOperationW(&mut op) };
     if r != 0 || op.fAnyOperationsAborted != 0 {
         return Err(trf!("Windows не удалил (код {r}).", "Windows did not delete it (code {r})."));
@@ -297,7 +303,7 @@ impl LauncherApp {
         let (r, ctx) = (result.clone(), self.egui_ctx.clone());
         std::thread::spawn(move || {
             let v = scan(&steam.dir, &busy);
-            *r.lock().unwrap() = Some(v);
+            *r.locked() = Some(v);
             ctx.request_repaint();
         });
         let note = self.storage_win.take().and_then(|w| w.note);
@@ -313,7 +319,7 @@ impl LauncherApp {
             w.note = Some(t);
             return self.open_storage();
         }
-        let data = w.result.lock().unwrap().clone();
+        let data = w.result.locked().clone();
         let mut rescan = false;
         let mut open_game: Option<u32> = None;
         let mut uninstall: Option<(u32, String)> = None;
@@ -358,7 +364,7 @@ impl LauncherApp {
                     let max = lib.games.first().map_or(1, |g| g.size).max(1);
                     for g in &lib.games[..n] {
                         let marks = &mut self.bulk.marked;
-                        let row = ui.horizontal(|ui| {
+                        let row = ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             let mut on = marks.contains(&g.appid);
                             if ui.checkbox(&mut on, "").changed() && !marks.remove(&g.appid) {
                                 marks.insert(g.appid);

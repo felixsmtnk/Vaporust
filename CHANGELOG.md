@@ -5,6 +5,33 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## ✅ 0.14.0-alpha: every page as in Steam, broadcasts, invites, private betas
+
+**Every page as in Steam**
+- All the remaining pages, menus and small windows are rebuilt after the Steam client: profile editing, friends and
+  adding a friend, friend activity, screenshots, badges, inventory with trades and gifts, Workshop, guides, community
+  hubs, discussions, broadcasts, market, downloads, help, groups, the bars about a lost connection and playing without
+  an account.
+- A news item on the game page opens on a click. "Screenshots" of a friend opens inside the program.
+- Library: a "Friends Playing" shelf. Store: a shelf of games under a price in your currency. Community reviews: a choice
+  of language. Workshop items: their discussions, with new topics and replies.
+
+**New**
+- **Live broadcasts**: watching with sound and the chat of the broadcast, in the community and by "Watch Game" in the
+  menu of a friend.
+- **Game invites in the chat**: a card with "Play" while the friend is in the game. "Invite to..." in the menu of a friend
+  appears when the game you are in takes guests.
+- **Private betas**: an access code in the properties of a game, as in Steam. The files of an unlocked branch are
+  downloaded by Vaporust too.
+- Little tested so far: sending an invite, writing in the chat of a broadcast, and downloading a whole private beta.
+
+**Safer**
+- The saved login has a new format that opens faster. After going back to 0.13.1 or older you will have to sign in again.
+- Folder names from the files of Steam are checked before anything is measured, moved or deleted.
+- Spoiled files and pages of Steam no longer stop the program; tests spoil them at random at every build.
+- Libraries are updated and checked for known holes at every build. The list of what was found and closed is in
+  [docs/security-log.md](docs/security-log.md).
+
 ## ✅ 0.13.1-alpha: installing games as in Steam, profiles, chats
 
 **Profiles as in Steam**

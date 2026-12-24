@@ -4,6 +4,7 @@
 //! Version 0.3: Steam and the game are detected by processes, not by the registry
 //! (ActiveUser and RunningAppID in the registry turned out to be unreliable).
 
+use crate::util::Locked as _;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -163,13 +164,13 @@ pub fn kv_pub(line: &str) -> Option<(String, String)> {
 static PENDING_LIBRARIES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 pub fn set_pending_libraries(dirs: &[String]) {
-    *PENDING_LIBRARIES.lock().unwrap() = dirs.iter().map(PathBuf::from).collect();
+    *PENDING_LIBRARIES.locked() = dirs.iter().map(PathBuf::from).collect();
 }
 
 /// Steam libraries without duplicates (the main Steam folder first), with those Steam does not know yet.
 pub fn library_dirs(steam_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = listed_libraries(steam_dir);
-    for p in PENDING_LIBRARIES.lock().unwrap().iter() {
+    for p in PENDING_LIBRARIES.locked().iter() {
         let n = with_slash(p);
         if p.is_dir() && !dirs.iter().any(|d| with_slash(d) == n) {
             dirs.push(p.clone());
@@ -230,7 +231,7 @@ fn drive_label(root: &Path) -> (String, bool) {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
     static SEEN: Mutex<Vec<(PathBuf, std::time::Instant, (String, bool))>> = Mutex::new(Vec::new());
-    if let Some((_, _, v)) = SEEN.lock().unwrap().iter().find(|(p, t, _)| p == root && t.elapsed().as_secs() < 60) {
+    if let Some((_, _, v)) = SEEN.locked().iter().find(|(p, t, _)| p == root && t.elapsed().as_secs() < 60) {
         return v.clone();
     }
     let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -241,7 +242,7 @@ fn drive_label(root: &Path) -> (String, bool) {
     };
     let end = name.iter().position(|c| *c == 0).unwrap_or(0);
     let v = (if ok != 0 { String::from_utf16_lossy(&name[..end]) } else { String::new() }, kind == DRIVE_REMOVABLE);
-    let mut seen = SEEN.lock().unwrap();
+    let mut seen = SEEN.locked();
     seen.retain(|(p, _, _)| p != root);
     seen.push((root.to_path_buf(), std::time::Instant::now(), v.clone()));
     v
@@ -304,16 +305,17 @@ pub fn free_space(dir: &Path) -> Option<u64> {
     // Shown on pages that are drawn every frame: a sleeping disk or a network drive must not be
     // asked each time.
     static SEEN: Mutex<Vec<(PathBuf, std::time::Instant, Option<u64>)>> = Mutex::new(Vec::new());
-    if let Some((_, _, v)) = SEEN.lock().unwrap().iter().find(|(p, t, _)| p == dir && t.elapsed().as_secs() < 3) {
+    if let Some((_, _, v)) = SEEN.locked().iter().find(|(p, t, _)| p == dir && t.elapsed().as_secs() < 3) {
         return *v;
     }
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut free = 0u64;
+    // SAFETY: the path ends with a zero; the places not needed may be null.
     let ok = unsafe {
         GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut())
     };
     let v = (ok != 0).then_some(free);
-    let mut seen = SEEN.lock().unwrap();
+    let mut seen = SEEN.locked();
     seen.retain(|(p, _, _)| p != dir);
     seen.push((dir.to_path_buf(), std::time::Instant::now(), v));
     v
@@ -337,7 +339,7 @@ pub fn can_write_library(library: &Path) -> bool {
 /// The same for a window that is drawn every frame: an answer is kept for 30 seconds.
 pub fn can_write_library_cached(library: &Path) -> bool {
     static SEEN: Mutex<Option<(PathBuf, std::time::Instant, bool)>> = Mutex::new(None);
-    let mut seen = SEEN.lock().unwrap();
+    let mut seen = SEEN.locked();
     if let Some((_, _, ok)) = seen.as_ref().filter(|(p, t, _)| p == library && t.elapsed().as_secs() < 30) {
         return *ok;
     }
@@ -395,6 +397,7 @@ pub fn installed_size(library: &Path, appid: u32) -> u64 {
         .filter_map(kv)
         .find(|(k, _)| k == "installdir")
         .map(|(_, v)| v)
+        .and_then(|d| game_folder(&d))
     else {
         return 0;
     };
@@ -427,6 +430,7 @@ pub fn process_named(name: &str) -> bool {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
+    // SAFETY: the snapshot is checked and closed here, and the size of the entry is set before the first call.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE {
@@ -452,6 +456,13 @@ pub fn process_named(name: &str) -> bool {
 #[cfg(not(windows))]
 pub fn process_named(name: &str) -> bool {
     Procs::new().named_exists(name)
+}
+
+/// The name of a game folder as Windows has it on the disk (it drops dots and spaces at the end:
+/// "F.E.A.R."). None - not a name of one folder.
+pub fn game_folder(installdir: &str) -> Option<String> {
+    let name = installdir.trim_end_matches(['.', ' ']);
+    steam::core::paths::is_safe_dir_name(name).then(|| name.to_string())
 }
 
 pub fn scan_games(steam_dir: &Path) -> Vec<Game> {
@@ -487,6 +498,9 @@ pub fn scan_games(steam_dir: &Path) -> Vec<Game> {
                     }
                 }
             }
+            // A name that leads out of steamapps\common: the folder is measured, moved, deleted, and the
+            // programs in it are closed - never outside of the library.
+            let installdir = installdir.and_then(|d| game_folder(&d));
             if let (Some(appid), Some(name), Some(installdir)) = (appid, name, installdir) {
                 // 228980 = Steamworks Common Redistributables, not a game
                 if appid != 228980 && !games.iter().any(|g| g.appid == appid) {
@@ -1016,6 +1030,7 @@ mod freeze {
     /// Process start time (100 ns units): together with the number it tells one process from
     /// another that later got the same number.
     pub fn started(pid: u32) -> u64 {
+        // SAFETY: `h` is open for the time of the call, the places for the answers are ours.
         with_process(pid, |h| unsafe {
             let z = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
             let (mut c, mut e, mut k, mut u) = (z, z, z, z);
@@ -1027,6 +1042,7 @@ mod freeze {
     }
 
     pub fn suspend(pid: u32) -> bool {
+        // SAFETY: `h` is open for the time of the call.
         with_process(pid, |h| unsafe {
             let ok = NtSuspendProcess(h) >= 0;
             if ok {
@@ -1037,10 +1053,12 @@ mod freeze {
     }
 
     pub fn resume(pid: u32) -> bool {
+        // SAFETY: `h` is open for the time of the call.
         with_process(pid, |h| unsafe { NtResumeProcess(h) >= 0 })
     }
 
     fn set_soft(h: HANDLE, on: bool) -> bool {
+        // SAFETY: `h` is open for the time of the call; the sizes are those of the structures given.
         unsafe {
             let ok = SetPriorityClass(h, if on { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS }) != 0;
             // Efficiency mode and memory priority: Windows 10 and newer; on older systems simply not applied.
@@ -1069,6 +1087,7 @@ mod freeze {
 
     /// Move the memory of a softened process to the page file again (it grows back while it works).
     pub fn trim(pid: u32) {
+        // SAFETY: `h` is open for the time of the call.
         with_process(pid, |h| unsafe { K32EmptyWorkingSet(h) });
     }
 }
@@ -1562,7 +1581,7 @@ pub fn run_chain(
     // The result of freezing for "Settings": what the browser took before and while frozen.
     if web_before > 0 {
         let during = frozen.list.iter().filter_map(|(p, _, _)| crate::stats::memory_of(*p)).sum::<u64>();
-        *LAST_FREEZE.lock().unwrap() = Some(FreezeResult { before: web_before, during, processes: frozen.len(), soft: opts.freeze_soft });
+        *LAST_FREEZE.locked() = Some(FreezeResult { before: web_before, during, processes: frozen.len(), soft: opts.freeze_soft });
     }
     // Unfreeze before closing Steam, otherwise it cannot shut down properly.
     frozen.resume_all();
@@ -1941,14 +1960,14 @@ pub struct RunningGuard;
 
 impl RunningGuard {
     pub fn set(appid: u32, name: &str, dir: &Path) -> Self {
-        *RUNNING.lock().unwrap() = Some((appid, name.to_string(), dir.to_path_buf()));
+        *RUNNING.locked() = Some((appid, name.to_string(), dir.to_path_buf()));
         RunningGuard
     }
 }
 
 impl Drop for RunningGuard {
     fn drop(&mut self) {
-        *RUNNING.lock().unwrap() = None;
+        *RUNNING.locked() = None;
     }
 }
 
@@ -2064,6 +2083,7 @@ fn close_windows_of(pids: &[u32]) {
         1
     }
     let v: Vec<u32> = pids.to_vec();
+    // SAFETY: `v` outlives the call; `each` only reads it.
     unsafe {
         EnumWindows(Some(each), &v as *const Vec<u32> as LPARAM);
     }
@@ -2356,6 +2376,20 @@ fn other_owner(steamapps: &Path, appid: u32, installdir: &str) -> Option<String>
 #[cfg(test)]
 mod uninstall_tests {
     use super::*;
+
+    /// A manifest that names a folder outside of the library shows no game: its folder would be measured,
+    /// moved or deleted, and the programs in it closed.
+    #[test]
+    fn a_manifest_cannot_lead_out_of_the_library() {
+        for (dir, ok) in [("Half-Life", true), ("F.E.A.R.", true), ("..", false), ("..\\\\..", false), ("C:\\\\Windows", false), ("a/b", false), ("", false), (".", false), ("nul", false)] {
+            let root = std::env::temp_dir().join(format!("vaporust_scan_{}_{}", std::process::id(), dir.len()));
+            fs::create_dir_all(root.join("steamapps")).unwrap();
+            fs::write(root.join("steamapps").join("appmanifest_70.acf"), format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"70\"\n\t\"name\"\t\t\"X\"\n\t\"installdir\"\t\t\"{dir}\"\n\t\"StateFlags\"\t\t\"4\"\n}}\n")).unwrap();
+            let found: Vec<Game> = scan_games(&root).into_iter().filter(|g| g.dir.starts_with(&root) || !ok).collect();
+            assert_eq!(found.iter().any(|g| g.appid == 70 && g.name == "X"), ok, "{dir}");
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
 
     #[test]
     fn uninstall_partial_stashed() {
@@ -2690,7 +2724,7 @@ pub fn unstage(library: &Path, appid: u32) -> Result<(), String> {
         fs::rename(&hidden, &acf).map_err(|e| trf!("возврат appmanifest: {e}", "restoring appmanifest: {e}"))?;
     }
     let installdir = acf_top(&acf, "installdir").ok_or(tr!("во временной папке нет appmanifest", "the temporary folder has no appmanifest"))?;
-    if installdir.is_empty() || installdir.contains("..") || installdir.contains(['\\', '/']) {
+    if !steam::core::paths::is_safe_dir_name(&installdir) {
         return Err(tr!("странное имя папки игры", "strange game folder name").into());
     }
     let from = staging.join("steamapps").join("common").join(&installdir);
@@ -2754,7 +2788,7 @@ pub fn to_staging(library: &Path, appid: u32) -> Result<(), String> {
     let paused = apps.join(format!("appmanifest_{appid}.acf.vaporust-paused"));
     let src = if acf.exists() { acf } else if paused.exists() { paused } else { return Err(tr!("нет appmanifest игры", "the game has no appmanifest").into()) };
     let installdir = acf_top(&src, "installdir").unwrap_or_default();
-    if installdir.is_empty() || installdir.contains("..") || installdir.contains(['\\', '/']) {
+    if !steam::core::paths::is_safe_dir_name(&installdir) {
         return Err(tr!("странное имя папки игры", "strange game folder name").into());
     }
     // Several games in one folder (Half-Life and its expansions): the others would lose their files.

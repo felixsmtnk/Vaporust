@@ -2,6 +2,7 @@
 //! It repaints on its own without touching the main window: sticker animations and image
 //! loading do not force the library to repaint.
 
+use crate::util::{Locked as _, Shared as _};
 use crate::net::{Cmd, NetState, Shared};
 use crate::{anim, chatfmt};
 use eframe::egui;
@@ -114,7 +115,7 @@ pub type SharedChat = Arc<Mutex<Option<ChatWin>>>;
 
 /// Called from the main window's frame while the chat is open.
 pub fn show(ctx: &egui::Context, chat: &SharedChat, net: &Shared, tx: &UnboundedSender<Cmd>) {
-    let title = match chat.lock().unwrap().as_ref() {
+    let title = match chat.locked().as_ref() {
         Some(c) => trf!("Чат: {}", "Chat: {}", c.name),
         None => return,
     };
@@ -130,12 +131,12 @@ pub fn show(ctx: &egui::Context, chat: &SharedChat, net: &Shared, tx: &Unbounded
             .with_decorations(crate::winframe::system()),
         move |ctx, _class| {
             crate::winframe::title_bar_auto(ctx);
-            let mut guard = chat.lock().unwrap();
+            let mut guard = chat.locked();
             let Some(win) = guard.as_mut() else { return };
             // Network state snapshot: copied again only when it changed.
             let gen = net.gen();
             if win.snap.is_none() || win.snap_gen != gen {
-                let mut s = net.lock().unwrap().clone();
+                let mut s = net.locked().clone();
                 crate::demo::clean(&mut s);
                 win.snap = Some(s);
                 win.snap_gen = gen;
@@ -169,7 +170,7 @@ pub static PICTURES: AtomicBool = AtomicBool::new(true);
 pub static RECENT: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 fn used(what: String) {
-    let mut g = RECENT.lock().unwrap();
+    let mut g = RECENT.locked();
     let list = g.get_or_insert_with(Vec::new);
     list.retain(|x| *x != what);
     list.insert(0, what);
@@ -204,6 +205,11 @@ pub fn open_link(ctx: &egui::Context, url: &str) {
 }
 
 /// "You are leaving Steam" window over the chat.
+/// Section tour: show the question about a link.
+pub fn tour_link(url: Option<String>) {
+    *PENDING_LINK.locked() = url;
+}
+
 pub(crate) fn link_warning(ctx: &egui::Context) {
     let Some(url) = PENDING_LINK.lock().ok().and_then(|p| p.clone()) else { return };
     let host = chatfmt::host_of(&url);
@@ -247,13 +253,13 @@ impl ChatWin {
         crate::notify::set_open_chat(id);
         // The window is open and active - so everything is read.
         if ctx.input(|i| i.focused) && net.chats.get(&id).is_some_and(|c| c.unread > 0) {
-            if let Some(c) = std::sync::Arc::make_mut(&mut shared.lock().unwrap().chats).get_mut(&id) {
+            if let Some(c) = std::sync::Arc::make_mut(&mut shared.locked().chats).get_mut(&id) {
                 c.unread = 0;
             }
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
         if self.input.is_empty() && net.chats.get(&id).is_some_and(|c| c.unsent.is_some()) {
-            if let Some(text) = std::sync::Arc::make_mut(&mut shared.lock().unwrap().chats).get_mut(&id).and_then(|c| c.unsent.take()) {
+            if let Some(text) = std::sync::Arc::make_mut(&mut shared.locked().chats).get_mut(&id).and_then(|c| c.unsent.take()) {
                 self.input = text;
             }
         }
@@ -339,7 +345,7 @@ impl ChatWin {
                     if smile.clicked() {
                         self.picker_open = !self.picker_open;
                         self.picker_find.clear();
-                        if self.picker_open && RECENT.lock().unwrap().as_ref().is_some_and(|r| !r.is_empty()) {
+                        if self.picker_open && RECENT.locked().as_ref().is_some_and(|r| !r.is_empty()) {
                             self.picker_tab = 0;
                         }
                         if self.picker_open && net.emoticons.is_none() && !self.emoticons_requested {
@@ -394,11 +400,11 @@ impl ChatWin {
         });
 
         // Header, as in Steam: friend's avatar, name and status; on the right - magnifier (search, Ctrl+F).
-        let friend = net.roster.read().unwrap().get(&id).cloned();
+        let friend = net.roster.reading().get(&id).cloned();
         // A chat opened right after login has no name yet: fill it in when Steam sends the friend list.
         let unnamed = |n: &str| n.is_empty() || n == crate::social::unknown_name();
         if self.tabs.iter().any(|(_, n)| unnamed(n)) {
-            let roster = net.roster.read().unwrap();
+            let roster = net.roster.reading();
             for (tid, name) in self.tabs.iter_mut().filter(|(_, n)| unnamed(n)) {
                 if let Some(n) = roster.get(tid).and_then(|f| f.nickname.clone().or_else(|| f.persona_name.clone())).filter(|n| !n.is_empty()) {
                     *name = n;
@@ -470,7 +476,7 @@ impl ChatWin {
                 egui::ScrollArea::horizontal().id_salt("chat_tabs_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
-                        let roster = net.roster.read().unwrap();
+                        let roster = net.roster.reading();
                         let w = (strip.width() / self.tabs.len().max(1) as f32 - 2.0).clamp(130.0, 230.0);
                         for (tid, tname) in &self.tabs {
                             let who = roster.get(tid);
@@ -689,6 +695,10 @@ impl ChatWin {
                                     let segs = self.parsed.entry(l.text.clone()).or_insert_with(|| chatfmt::parse(&l.text)).clone();
                                     let emote = chatfmt::emote_size(&segs);
                                     for seg in segs {
+                                        if let chatfmt::Seg::Invite { app, lobby, connect } = &seg {
+                                            invite_card(ui, net, self.id, who, l.from_self, *app, *lobby, connect);
+                                            continue;
+                                        }
                                         crate::draw_seg(ui, seg, &mut self.anims, who, emote);
                                     }
                                 });
@@ -762,7 +772,7 @@ impl ChatWin {
                 Ok(Some(path)) => send_image = Some(path),
                 Ok(None) => {} // the clipboard has text - the input field pastes it itself
                 Err(e) => {
-                    if let Some(c) = std::sync::Arc::make_mut(&mut shared.lock().unwrap().chats).get_mut(&id) {
+                    if let Some(c) = std::sync::Arc::make_mut(&mut shared.locked().chats).get_mut(&id) {
                         c.error = Some(e);
                     }
                 }
@@ -865,7 +875,7 @@ impl ChatWin {
                 match self.picker_tab {
                     0 => {
                         // Only what this account has: the list is common for all accounts.
-                        let recent = RECENT.lock().unwrap().clone().unwrap_or_default();
+                        let recent = RECENT.locked().clone().unwrap_or_default();
                         let mut any = false;
                         for (kind, name) in recent.iter().filter_map(|x| x.split_once(':')) {
                             if kind == "e" && emoticons.iter().any(|e| e == name) {
@@ -986,6 +996,40 @@ mod history_live {
             }
             println!("no conversation longer than 50 messages");
         });
+    }
+}
+
+/// An invitation into a game, as the card of Steam's chat: the picture, who invites where, "Play". It works
+/// while the friend is in that game; later only the words stay.
+#[allow(clippy::too_many_arguments)]
+fn invite_card(ui: &mut egui::Ui, net: &NetState, friend: u64, who: &str, own: bool, app: u32, lobby: u64, connect: &str) {
+    use crate::util::Shared as _;
+    let there = net.roster.reading().get(&friend).and_then(|f| f.game_app_id) == Some(app);
+    let name = net.app_names.get(&app).cloned().or_else(|| net.owned.iter().find(|g| g.app_id == app).map(|g| g.name.clone())).unwrap_or_else(|| trf!("игра {app}", "game {app}"));
+    let name = crate::richtext::fix(ui, &name);
+    if own || !there {
+        let t = if own { trf!("Вы приглашаете в игру «{name}»", "You invited your friend to play {name}") } else { trf!("{who}: приглашение в игру «{name}»", "{who} invited you to play {name}") };
+        ui.label(egui::RichText::new(t).size(12.5).italics().color(crate::theme::WEAK));
+        return;
+    }
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(330.0), 66.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 4.0, crate::theme::CARD());
+    ui.painter().rect_filled(r.with_max_x(r.left() + 3.0), 2.0, crate::theme::PLAY);
+    let pic = egui::Rect::from_min_size(r.min + egui::vec2(11.0, 10.0), egui::vec2(99.0, 46.0));
+    crate::theme::game_pic(ui, pic, &format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app}/header.jpg"), &name);
+    let button = egui::Rect::from_min_size(egui::pos2(r.right() - 78.0, r.center().y - 14.0), egui::vec2(68.0, 28.0));
+    let x = pic.right() + 10.0;
+    let w = button.left() - x - 8.0;
+    let top = crate::theme::fit_line(ui, tr!("Зовет вас в игру", "Invites you to play"), egui::FontId::proportional(11.5), crate::theme::WEAK, w);
+    let line = crate::theme::fit_line(ui, &name, crate::theme::semibold(13.5), crate::theme::PLAY_TEXT, w);
+    ui.painter().galley(egui::pos2(x, r.top() + 15.0), top, crate::theme::WEAK);
+    ui.painter().galley(egui::pos2(x, r.top() + 31.0), line, crate::theme::PLAY_TEXT);
+    let q = ui.interact(button, ui.id().with(("invite", app, lobby, connect)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let c = if q.hovered() { crate::theme::lerp_color(crate::theme::PLAY, egui::Color32::WHITE, 0.15) } else { crate::theme::PLAY };
+    ui.painter().rect_filled(button, 3.0, c);
+    ui.painter().text(button.center(), egui::Align2::CENTER_CENTER, tr!("Играть", "Play"), crate::theme::semibold(13.0), egui::Color32::WHITE);
+    if q.clicked() {
+        crate::storewin::ask(crate::storewin::UiReq::Join(app, crate::joingame::accept_url(app, friend, lobby, connect)));
     }
 }
 

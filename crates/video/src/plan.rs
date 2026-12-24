@@ -23,6 +23,8 @@ pub struct Variant {
 pub struct Piece {
     pub url: String,
     pub start: f64,
+    /// The number in the stream: a live list drops old pieces and gets new ones, the numbers go on.
+    pub seq: u64,
 }
 
 /// The pieces of one stream.
@@ -36,16 +38,32 @@ pub struct Plan {
     pub length: f64,
     /// One MP4 file with everything in it.
     pub whole: bool,
+    /// More pieces will come.
+    pub live: bool,
 }
 
 impl Plan {
     pub fn file(url: &str) -> Plan {
-        Plan { head: url.into(), pieces: vec![Piece { url: url.into(), start: 0.0 }], length: 0.0, whole: true }
+        Plan { head: url.into(), pieces: vec![Piece { url: url.into(), start: 0.0, seq: 0 }], length: 0.0, whole: true, live: false }
     }
 
     /// The piece playing at `t`.
     pub fn at(&self, t: f64) -> usize {
         self.pieces.partition_point(|p| p.start <= t + 1e-3).saturating_sub(1)
+    }
+
+    /// The piece to play after number `last`; the first one is that at `from`.
+    pub fn next(&self, last: Option<u64>, from: f64) -> Option<&Piece> {
+        match last {
+            None => self.pieces.get(self.at(from)),
+            Some(n) => self.pieces.get(self.pieces.partition_point(|p| p.seq <= n)),
+        }
+    }
+
+    /// Moves the whole list so that piece `seq` starts at `start`.
+    pub fn move_to(&mut self, seq: u64, start: f64) {
+        let Some(by) = self.pieces.iter().find(|p| p.seq == seq).map(|p| start - p.start) else { return };
+        self.pieces.iter_mut().for_each(|p| p.start += by);
     }
 
     /// What is needed around `t`: the description, the piece before `t`, and the pieces up to `ahead`
@@ -115,10 +133,12 @@ pub fn parse_master(text: &str, base: &str) -> Result<Vec<Variant>, String> {
 /// The pieces of one quality or of the sound.
 pub fn parse_media(text: &str, base: &str) -> Result<Plan, String> {
     let base = url::Url::parse(base).map_err(|e| e.to_string())?;
-    let (mut head, mut pieces, mut t, mut length) = (None, Vec::new(), 0.0, MIN_PIECE);
+    let (mut head, mut pieces, mut t, mut length, mut seq) = (None, Vec::new(), 0.0, MIN_PIECE, 0u64);
     for line in text.lines().map(str::trim) {
         if let Some(a) = line.strip_prefix("#EXT-X-MAP:") {
             head = attr(a, "URI").and_then(|u| join(&base, u));
+        } else if let Some(n) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            seq = n.trim().parse().unwrap_or(0);
         } else if let Some(d) = line.strip_prefix("#EXTINF:") {
             // NaN and infinity do not pass the clamp: they become the shortest piece.
             length = d.split(',').next().and_then(|d| d.trim().parse::<f64>().ok()).filter(|d| d.is_finite()).map_or(MIN_PIECE, |d| d.clamp(MIN_PIECE, MAX_PIECE));
@@ -126,7 +146,8 @@ pub fn parse_media(text: &str, base: &str) -> Result<Plan, String> {
             return Err("this kind of list is not supported".into());
         } else if !line.is_empty() && !line.starts_with('#') {
             let url = join(&base, line).ok_or("a piece with a wrong address")?;
-            pieces.push(Piece { url, start: t });
+            pieces.push(Piece { url, start: t, seq });
+            seq = seq.saturating_add(1);
             t += std::mem::replace(&mut length, MIN_PIECE);
             if pieces.len() == MAX_PIECES {
                 break;
@@ -134,7 +155,7 @@ pub fn parse_media(text: &str, base: &str) -> Result<Plan, String> {
         }
     }
     let head = head.or_else(|| pieces.first().map(|p| p.url.clone())).filter(|_| !pieces.is_empty()).ok_or("the list has no pieces")?;
-    Ok(Plan { head, pieces, length: t, whole: false })
+    Ok(Plan { head, pieces, length: t, whole: false, live: false })
 }
 
 #[cfg(test)]
@@ -168,10 +189,23 @@ http://192.168.0.1/admin
     fn media() {
         let p = parse_media("#EXTM3U\n#EXT-X-MAP:URI=\"d/init.m4s\"\n#EXTINF:3,\nd/a.m4s\n#EXTINF:1.5\nd/b.m4s\n#EXT-X-ENDLIST\n", "https://cdn/x/v.m3u8").unwrap();
         assert_eq!(p.head, "https://cdn/x/d/init.m4s");
-        assert_eq!(p.pieces, [Piece { url: "https://cdn/x/d/a.m4s".into(), start: 0.0 }, Piece { url: "https://cdn/x/d/b.m4s".into(), start: 3.0 }]);
+        assert_eq!(p.pieces, [Piece { url: "https://cdn/x/d/a.m4s".into(), start: 0.0, seq: 0 }, Piece { url: "https://cdn/x/d/b.m4s".into(), start: 3.0, seq: 1 }]);
         assert_eq!((p.length, p.at(-1.0), p.at(2.9), p.at(3.0), p.at(100.0)), (4.5, 0, 0, 1, 1));
         assert_eq!(p.around(3.2, 30.0).count(), 3);
         assert_eq!(p.around(0.0, 1.0).count(), 2);
+    }
+
+    #[test]
+    fn live_lists_go_on() {
+        let list = |first: u64| format!("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:{first}\n#EXT-X-MAP:URI=\"i\"\n#EXTINF:2,\ns{first}\n#EXTINF:2,\ns{}\n#EXTINF:2,\ns{}\n", first + 1, first + 2);
+        let mut p = parse_media(&list(10), "https://cdn/x/v.m3u8").unwrap();
+        p.move_to(12, 500.0);
+        assert_eq!((p.pieces[0].start, p.at(499.0), p.next(None, 499.0).unwrap().seq), (496.0, 1, 11));
+        assert_eq!((p.next(Some(11), 0.0).unwrap().seq, p.next(Some(12), 0.0).is_none()), (12, true));
+        // Two lists later: the pieces between are gone, the first there is follows.
+        let p = parse_media(&list(20), "https://cdn/x/v.m3u8").unwrap();
+        assert_eq!(p.next(Some(12), 0.0).unwrap().seq, 20);
+        assert_eq!(parse_media("#EXT-X-MEDIA-SEQUENCE:18446744073709551615\n#EXTINF:2,\na\n#EXTINF:2,\nb\n", "https://cdn/x").unwrap().pieces.len(), 2);
     }
 
     #[test]

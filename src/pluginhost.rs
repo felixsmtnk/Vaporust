@@ -8,6 +8,7 @@
 //! user turned it on, which approves exactly the permissions its plugin.toml lists. Scripts are
 //! sandboxed (no files, processes or modules; limited time and memory), see crates/plugins.
 
+use crate::util::Locked as _;
 use crate::net::NetState;
 use crate::LauncherApp;
 use eframe::egui;
@@ -26,7 +27,7 @@ static HTTP_NOW: AtomicUsize = AtomicUsize::new(0);
 const HTTP_MAX: usize = 8;
 
 pub fn emit(e: HostEvent) {
-    let mut q = EVENTS.lock().unwrap();
+    let mut q = EVENTS.locked();
     if q.len() < 200 {
         q.push(e);
     }
@@ -47,8 +48,8 @@ enum Click {
 
 /// Plugin items for the "More..." menu of this game (empty while they are asked).
 pub fn game_menu(ui: &mut egui::Ui, appid: u32) {
-    *WANT_GAME.lock().unwrap() = Some(appid);
-    let items = match &*GAME_MENU.lock().unwrap() {
+    *WANT_GAME.locked() = Some(appid);
+    let items = match &*GAME_MENU.locked() {
         Some((a, items)) if *a == appid => items.clone(),
         _ => return,
     };
@@ -58,7 +59,7 @@ pub fn game_menu(ui: &mut egui::Ui, appid: u32) {
     crate::theme::menu_sep(ui);
     for (plugin, it) in items {
         if ui.button(&it.text).clicked() {
-            CLICKS.lock().unwrap().push(Click::Game(plugin, it.id.clone(), appid));
+            CLICKS.locked().push(Click::Game(plugin, it.id.clone(), appid));
             ui.close_menu();
         }
     }
@@ -66,8 +67,8 @@ pub fn game_menu(ui: &mut egui::Ui, appid: u32) {
 
 /// Plugin items for a friend's right-click menu.
 pub fn friend_menu(ui: &mut egui::Ui, steam_id: u64) {
-    *WANT_FRIEND.lock().unwrap() = Some(steam_id);
-    let items = match &*FRIEND_MENU.lock().unwrap() {
+    *WANT_FRIEND.locked() = Some(steam_id);
+    let items = match &*FRIEND_MENU.locked() {
         Some((s, items)) if *s == steam_id => items.clone(),
         _ => return,
     };
@@ -77,7 +78,7 @@ pub fn friend_menu(ui: &mut egui::Ui, steam_id: u64) {
     crate::theme::menu_sep(ui);
     for (plugin, it) in items {
         if ui.button(&it.text).clicked() {
-            CLICKS.lock().unwrap().push(Click::Friend(plugin, it.id.clone(), steam_id));
+            CLICKS.locked().push(Click::Friend(plugin, it.id.clone(), steam_id));
             ui.close_menu();
         }
     }
@@ -128,8 +129,8 @@ fn approval(m: &plugins::Manifest) -> Vec<String> {
 
 /// Plugin items in menus are asked again (a plugin started, stopped or did something).
 fn forget_menus() {
-    *GAME_MENU.lock().unwrap() = None;
-    *FRIEND_MENU.lock().unwrap() = None;
+    *GAME_MENU.locked() = None;
+    *FRIEND_MENU.locked() = None;
 }
 
 fn storage_path(p: &Plugin) -> PathBuf {
@@ -188,7 +189,7 @@ impl LauncherApp {
                 host.stop_all();
                 forget_menus();
             }
-            EVENTS.lock().unwrap().clear();
+            EVENTS.locked().clear();
             return;
         }
         if !host.scanned {
@@ -249,13 +250,13 @@ impl LauncherApp {
         }
         let host = &mut self.plugin_host;
         // Events: logged in, a game started/stopped, and those from other places.
-        let mut events = std::mem::take(&mut *EVENTS.lock().unwrap());
+        let mut events = std::mem::take(&mut *EVENTS.locked());
         events.append(&mut found);
         if net.account.is_some() && !host.logged_in {
             events.push(HostEvent::LoggedIn);
         }
         host.logged_in = net.account.is_some();
-        let running = crate::local::RUNNING.lock().unwrap().as_ref().map(|r| r.0);
+        let running = crate::local::RUNNING.locked().as_ref().map(|r| r.0);
         if running != host.running_game {
             // Achievements are read before and after playing, so new ones can be told.
             let watch = net.account.is_some() && host.list.iter().any(|l| l.plugin.is_running() && l.plugin.manifest.permissions.contains(&Permission::AchievementsRead));
@@ -300,8 +301,8 @@ impl LauncherApp {
             }
         }
         // Menus asked by the game page / friend menu.
-        if let Some(appid) = WANT_GAME.lock().unwrap().take() {
-            let fresh = !matches!(&*GAME_MENU.lock().unwrap(), Some((a, _)) if *a == appid);
+        if let Some(appid) = WANT_GAME.locked().take() {
+            let fresh = !matches!(&*GAME_MENU.locked(), Some((a, _)) if *a == appid);
             if fresh {
                 let mut items = Vec::new();
                 for l in &mut host.list {
@@ -309,11 +310,11 @@ impl LauncherApp {
                         items.extend(l.plugin.game_actions(appid).into_iter().map(|i| (l.plugin.manifest.id.clone(), i)));
                     }
                 }
-                *GAME_MENU.lock().unwrap() = Some((appid, items));
+                *GAME_MENU.locked() = Some((appid, items));
             }
         }
-        if let Some(sid) = WANT_FRIEND.lock().unwrap().take() {
-            let fresh = !matches!(&*FRIEND_MENU.lock().unwrap(), Some((s, _)) if *s == sid);
+        if let Some(sid) = WANT_FRIEND.locked().take() {
+            let fresh = !matches!(&*FRIEND_MENU.locked(), Some((s, _)) if *s == sid);
             if fresh {
                 let mut items = Vec::new();
                 for l in &mut host.list {
@@ -321,24 +322,24 @@ impl LauncherApp {
                         items.extend(l.plugin.friend_menu(sid).into_iter().map(|i| (l.plugin.manifest.id.clone(), i)));
                     }
                 }
-                *FRIEND_MENU.lock().unwrap() = Some((sid, items));
+                *FRIEND_MENU.locked() = Some((sid, items));
             }
         }
-        for c in std::mem::take(&mut *CLICKS.lock().unwrap()) {
+        for c in std::mem::take(&mut *CLICKS.locked()) {
             match c {
                 Click::Game(pid, id, appid) => {
                     if let Some(l) = host.find(&pid) {
                         l.plugin.game_action(&id, appid);
                         l.page_dirty = true;
                     }
-                    *GAME_MENU.lock().unwrap() = None;
+                    *GAME_MENU.locked() = None;
                 }
                 Click::Friend(pid, id, sid) => {
                     if let Some(l) = host.find(&pid) {
                         l.plugin.friend_menu_click(&id, sid);
                         l.page_dirty = true;
                     }
-                    *FRIEND_MENU.lock().unwrap() = None;
+                    *FRIEND_MENU.locked() = None;
                 }
             }
         }

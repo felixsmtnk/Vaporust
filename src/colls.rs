@@ -87,7 +87,7 @@ pub fn handle(client: &SteamClient, cmd: CollCmd, st: &crate::net::Shared, ctx: 
         if crate::net::stale_task() {
             return;
         }
-        let mut s = st.lock().unwrap();
+        let mut s = st.locked();
         match res {
             Ok(list) => {
                 s.collections = Some(list);

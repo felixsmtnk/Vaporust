@@ -367,7 +367,7 @@ impl LauncherApp {
         if more {
             if let Some(Ok(page)) = &net.points_page {
                 let g = if page.class == MY_GAMES { games } else { Vec::new() };
-                self.net.lock().unwrap().points_busy = true;
+                self.net.locked().points_busy = true;
                 let _ = self.tx.send(Cmd::PointsQuery { class: page.class, search: page.search.clone(), cursor: page.cursor.clone(), games: g });
             }
         }
@@ -424,7 +424,7 @@ impl LauncherApp {
         });
         if close {
             self.points_ui.item = None;
-            self.net.lock().unwrap().points_msg = None;
+            self.net.locked().points_msg = None;
         }
     }
 }

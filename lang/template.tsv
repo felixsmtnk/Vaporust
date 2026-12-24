@@ -16,19 +16,11 @@
  DOWNLOADED	 СКАЧАНО
  and {} more	 и еще {}
  · bundle discount {}%	 · скидка за набор {}%
- · downloaded	 · скачан
- · friends	 · для друзей
- · hidden	 · скрыт
- · only me	 · только я
  · reviews: {}	 · обзоров: {}
  · until {}	 · до {}
- · {c} comm.	 · комм. {c}
  · {hidden} excluded based on your preferences	 · скрыто по вашим предпочтениям: {hidden}
- · {v} votes	 · оценок {v}
- · {v} votes, {c} comm.	 · оценок {v}, комм. {c}
 "Download from cloud" - replace the files on the PC with the cloud ones (for example after reinstalling Windows or the game). "Upload to cloud" - the other way. "Sync" - new files in both directions.	«Скачать из облака» - заменить файлы на ПК облачными (например, после переустановки Windows или игры). «Отправить в облако» - наоборот. «Синхронизировать» - новые файлы в обе стороны.
 "Follow" is on the store page of a game and in its community hub.	Кнопка «Подписаться» есть на странице игры в магазине и в ее центре сообщества.
-"Private" on the profile hides almost everything: games, friends, comments.	«Скрыто» у профиля прячет почти все: игры, друзей, комментарии.
 "{name}" closed.	«{name}» закрыта.
 "{name}" is downloading now. If you quit, the download stops and continues the next time Vaporust starts.	Сейчас скачивается «{name}». Если выйти, загрузка остановится и продолжится при следующем запуске Vaporust.
 "{name}" is in the Recycle Bin ({}).	«{name}» в Корзине ({}).
@@ -51,12 +43,17 @@
 "{}" is downloaded but not moved to the library: {e}	«{}» скачана, но не перенесена в библиотеку: {e}
 "{}": the download stopped by schedule, it continues at {}.	«{}»: загрузка остановлена по расписанию, продолжится в {}.
 ( smart )	( умная )
+(Do not display)	(не показывать)
 (empty)\n	(пусто)\n
 (it is these hours now)	(сейчас эти часы)
+(tradable {}, untradable {})	(для обмена {}, без обмена {})
 (untitled)	(без названия)
 + Add shelf	+ Добавить полку
++ Show more	+ Показать еще
++ Subscribe	+ Подписаться
 , {fam} more in the family library	, еще {fam} в семейной библиотеке
 , {} installed	, установлено {}
+- Show less	- Свернуть
 - pinned versions ({}) are unpinned, Steam can update these games	- закрепленные версии ({}) открепятся, Steam сможет обновлять эти игры
 - the Steam offline mode set by Vaporust is removed	- снимется автономный режим Steam, который ставил Vaporust
 - the temporary download folder {} ({}) goes to the Recycle Bin	- временная папка загрузок {} ({}) уйдет в Корзину
@@ -73,21 +70,18 @@
 < All games	< Все игры
 < Back	< Назад
 < Back to game	< К игре
-< Back to guides	< К руководствам
 < Back to the game	< К игре
-< Back to the list	< К списку
-< Back to topics	< К списку тем
 < Discussions	< Обсуждения
 < Previous	< Назад
-< Workshops	< Мастерские
 <hidden>	<скрыт>
 <key>	<ключ>
 > Your shopping cart	> Корзина
 A - Install	A - Установить
 A - Play	A - Играть
+A - Z	По названию
 A / Enter - play    Y / Tab - all games    B / Esc - exit	A / Enter - играть    Y / Tab - все игры    B / Esc - выйти
 A / Enter - press    X / P - next page    B / Esc - back to the games	A / Enter - нажать    X / P - следующая страница    B / Esc - к играм
-A JPG or PNG image up to 1 MB; Steam makes it a 184 x 184 square itself.	Картинка JPG или PNG до 1 МБ; Steam сам сделает ее квадратной 184 x 184.
+A Game Profile overrides any profile theme setting.	Игровой профиль задает свою тему: эта не действует.
 A Steam key has only Latin letters, digits and dashes.	В ключе Steam только латинские буквы, цифры и дефисы.
 A Steam sale started	Началась распродажа Steam
 A SteamLibrary folder appears on the chosen drive, and games can be installed there.	На выбранном диске появится папка SteamLibrary, и туда можно будет ставить игры.
@@ -104,38 +98,34 @@ A friend came online	Друг появился в сети
 A friend started a game	Друг зашел в игру
 A game from the family library: it is launched only through Steam so that family sharing rules are followed.	Игра из семейной библиотеки: запускается только через Steam, чтобы соблюдались правила семейного доступа.
 A game or program not from Steam	Игра или программа не из Steam
-A game problem	Проблемы с игрой
 A game started without Steam gets your account, owned DLC, achievements and stats from Vaporust (saved to Steam), friends see you playing, playtime is counted. Only 64-bit games without anti-cheat and only while Steam is closed. Online play, lobbies and auth tickets do not work yet. Based on SteamInRust.	Игра, запущенная без Steam, получает от Vaporust ваш аккаунт, купленные DLC, достижения и статистику (сохраняются в Steam), друзья видят, что вы играете, время в игре считается. Только 64-битные игры без античита и только при закрытом Steam. Сетевая игра, лобби и билеты входа пока не работают. Основано на SteamInRust.
 A gift for: {name}	Подарок для: {name}
 A listing {} cheaper than the cheapest one on the market: usually sells fast. The step is changed in "Settings -> Account".	Лот на {} дешевле самого дешевого на площадке: обычно продается быстро. Шаг меняется в «Настройки -> Аккаунт».
-A moving avatar instead of the usual picture.	Движущийся аватар вместо обычной картинки.
 A new folder for games, for example on another drive (like "Storage -> Add Drive" in Steam)	Новая папка для игр, например на другом диске (как «Хранилище -> Добавить диск» в Steam)
 A new non-Steam game also appears in the real Steam (if Steam is open - after it closes).	Новая сторонняя игра появится и в настоящем Steam (если Steam открыт - после его закрытия).
 A paid game is given away	Раздача платной игры
 A piece of an earlier copy is in the way: {}. Delete that folder.	Мешает остаток прошлой копии: {}. Удалите эту папку.
 A piece of an earlier restore is in the way: {}. Delete that folder.	Мешает остаток прошлого восстановления: {}. Удалите эту папку.
 A purchase of a digital product grants a license for the product on Steam. The cart is shared with the Steam website and client.	Покупка цифрового товара дает лицензию на него в Steam. Корзина общая с сайтом и клиентом Steam.
-A request is written on the Steam Support site (opens in the browser): it asks its own questions for each problem. Help with a game - the "Support" button on the game page.	Обращение пишется на сайте поддержки Steam (откроется в браузере): там свои вопросы для каждой проблемы. Помощь по игре - кнопка «Поддержка» на странице игры.
 A separate friends window, as in Steam, can be moved and kept on another monitor; on the right the list takes part of the main window. The chat opens in its own window or, if ticked below, in the friends window.	Отдельное окно друзей, как в Steam, можно двигать и держать на другом мониторе; справа список занимает часть главного окна. Чат открывается отдельным окном или, если отмечено ниже, в окне друзей.
 A separate speed during these hours	Своя скорость в эти часы
 A version number has digits only.	Номер версии - это только цифры.
-About	О программе
-About a game:	Об игре:
+About	О себе
+About Vaporust	О Vaporust
 About a message - unless the chat with exactly this friend is open. Discounts are checked at login and every 6 hours, about each discount - once.	О сообщении - если не открыт чат именно с этим другом. Скидки проверяются при входе и раз в 6 часов, о каждой скидке - один раз.
 About messages, friends' games and friends coming online	О сообщениях, играх друзей и их появлении в сети
 About this game	Об этой игре
 About {}	О группе {}
 Accent	Акцент
 Accept	Принять
+Accept Trade	Принять обмен
 Accept and keep it in the inventory?	Принять и оставить в инвентаре?
 Accept invite	Принять приглашение
 Accept the trade? The items move after confirmation in the mobile app.	Принять обмен? Предметы перейдут после подтверждения в мобильном приложении.
-Accept...	Принять...
-Accepting or declining a trade is an experimental feature (Settings -> Account).	Принять или отклонить обмен: экспериментальная функция (Настройки -> Аккаунт).
 Account	Аккаунт
-Account and security	Аккаунт и безопасность
+Account Details	Об аккаунте
+Account Details: {login}	Об аккаунте: {login}
 Account data	Данные аккаунта
-Account details	Об аккаунте
 Account not found: {e}	Аккаунт не найден: {e}
 Accounts	Аккаунты
 Achievement unlocked	Получено достижение
@@ -143,6 +133,7 @@ Achievements	Достижения
 Achievements unlocked: {}	Получено достижений: {}
 Acquired {when} ({how})	Получена {when} ({how})
 Activate	Активировать
+Activate a Product on Steam...	Активировать в Steam...
 Activate a key - Vaporust	Активировать ключ - Vaporust
 Activate a product	Активировать продукт
 Activate on Steam...	Активировать в Steam...
@@ -152,7 +143,10 @@ Activity feed	Лента событий
 Activity feed and what they played in two weeks	Лента событий и во что играли за две недели
 Add	Еще
 Add Friend	Добавить в друзья
+Add a Friend	Добавить друга
+Add a Friend...	Добавить друга...
 Add a Game	Добавить игру
+Add a Non-Steam Game to My Library...	Добавить стороннюю игру в библиотеку...
 Add a comment	Оставить комментарий
 Add a drive or folder...	Добавить диск или папку...
 Add a friend	Добавить друга
@@ -163,11 +157,13 @@ Add a server	Добавить сервер
 Add a server by its address or with a right click in the list.	Добавьте сервер по адресу или правым щелчком в списке.
 Add account...	Добавить аккаунт...
 Add all DLC to Cart ({})	Все дополнения в корзину ({})
+Add as Friend	Добавить в друзья
+Add by a code or a link	Добавить по коду или ссылке
 Add desktop shortcut	Ярлык на рабочий стол
 Add folder...	Добавить папку...
 Add friend	Добавить в друзья
-Add friend - Vaporust	Добавить друга - Vaporust
 Add friend...	Добавить друга...
+Add friends	Добавить друга
 Add funds to the wallet	Пополнить кошелек
 Add it to the library?	Добавить в библиотеку?
 Add non-Steam games to Steam too	Добавлять сторонние игры и в Steam
@@ -200,11 +196,14 @@ Algeria	Алжир
 All	Все
 All\n({n})	Все\n({n})
 All Games	Все игры
+All Media	Все
+All badges	Все значки
 All badges and cards	Все значки и карточки
-All categories	Все категории
+All broadcasts	Все трансляции
 All curators ({})	Все кураторы ({})
 All friends	Все друзья
 All games	Все игры
+All games ({})	Все игры ({})
 All games: installed or not, size, hours, collections - for Excel	Все игры: установлена ли, размер, часы, коллекции - для Excel
 All languages	На всех языках
 All news	Все новости
@@ -213,12 +212,13 @@ All reviews:	Все обзоры:
 All screenshots: {}	Все скриншоты: {}
 All tags	Все метки
 All time	За все время
-All topics	Все темы
 All transactions	Все операции
 All units are the same, so there are no single listings: buy at the best price or place an order.	Все экземпляры одинаковы, поэтому отдельных лотов нет: купить можно по лучшей цене или заявкой.
 Almost there	Осталось немного
 Alphabetical	По алфавиту
 Already downloaded...	Уже скачана...
+Always keep Steam Gifts private even if users can see my inventory	Всегда скрывать подарки Steam
+Always keep my total playtime private even if users can see my game details	Всегда скрывать общее время в играх
 Always keep this game updated	Всегда обновлять эту игру
 An account login is needed.	Нужен вход в аккаунт.
 An account login is needed; the game is already queued or downloading	Нужен вход в аккаунт; игра уже в очереди или качается
@@ -230,13 +230,11 @@ An unofficial project, not affiliated with Valve. The program changes Steam file
 An update is available. Steam opens unnoticed, downloads it and closes.	Есть обновление. Steam откроется незаметно, скачает его и закроется.
 An update is available. Vaporust downloads it itself, Steam is not started.	Есть обновление. Vaporust скачает его сам, Steam не запускается.
 Angola	Ангола
-Animated avatar	Анимированный аватар
 Animated avatars	Анимированные аватары
-Animated avatars and frames are bought in the Points Shop.	Анимированные аватары и рамки покупаются в магазине очков.
 Animated banners	Анимированные баннеры
 Animations	Анимации
+Announcement	Новость
 Announcements	Объявления
-Another account...	Другой аккаунт...
 Another download is running - the game will be queued	Сейчас идет другая загрузка - игра встанет в очередь
 Another download is running - update the game when it finishes.	Сейчас идет другая загрузка - обновите игру, когда она закончится.
 Another file operation is running: see "Downloads".	Идет другая операция с файлами: ход виден в «Загрузках».
@@ -247,6 +245,7 @@ Answer about playtime	Ответ о времени
 Answer to a purchase request	Ответ на просьбу купить
 Any	Любой
 Any program or game not from Steam. It appears in the Vaporust library and is launched directly.	Любая программа или игра не из Steam. Она появится в библиотеке Vaporust и будет запускаться напрямую.
+Anyone can leave comments	Все
 Apply	Применить
 Approve the purchase in the Steam Mobile app (Confirmations).	Подтвердите покупку в мобильном приложении Steam (Подтверждения).
 Apr	апр
@@ -273,16 +272,17 @@ Aug	авг
 August	Август
 Australia	Австралия
 Austria	Австрия
+Author's Workshop	Мастерская автора
 Auto	Авто
 Automatic	Автоматически
 Automatic updates	Автоматические обновления
 Autoplay videos	Автовоспроизведение
 Available	Свободно
 Avatar	Аватар
-Avatar frame	Рамка аватара
 Avatar frames	Рамки аватара
 Avatar updated (friend lists show it with a delay).	Аватар обновлен (в списках друзей появится не сразу).
 Avatars, frames, stickers, GIFs, chat effects, loading icons	Аватары, рамки, стикеры, GIF, эффекты в чате, значки загрузки
+Awaiting Mobile Confirmation	Ждет подтверждения в мобильном приложении
 Award	Наградить
 Award for {cost} points selected. Send?	Выбрана награда за {cost} очков. Отправить?
 Award sent.	Награда отправлена.
@@ -298,6 +298,7 @@ Azerbaijan	Азербайджан
 BALANCE	БАЛАНС
 BUNDLE	НАБОР
 Back	Назад
+Back to Your Profile	Вернуться в профиль
 Back up	Сохранить копию
 Back up game files...	Резервная копия файлов игры...
 Back up...	Копировать...
@@ -308,8 +309,8 @@ Backup made: {} (files: {n}).	Копия сделана: {} (файлов: {n}).
 Backup: {name}	Копия: {name}
 Backups	Резервные копии
 Badge crafted.	Значок создан.
-Badges	Значки и карточки
-Badges and cards	Значки и карточки
+Badges	Значки
+Badges  »  {g}	Значки  »  {g}
 Bahrain	Бахрейн
 Balloons, snow, fireworks and others. If off, an effect starts only by a click in the conversation.	Шарики, снег, салют и другие. Если выключить, эффект запускается только щелчком в переписке.
 Bangladesh	Бангладеш
@@ -318,8 +319,10 @@ Before every launch Vaporust tells Steam that the game is already up to date. Fi
 Before launch	Перед запуском
 Belarus	Беларусь
 Belgium	Бельгия
+Best rated in the past three months	Лучшие по оценкам за три месяца
 Beta participation	Участие в бета-версиях
 Better uncheck it: the game will be launched through Steam.	Галочку лучше снять: игра будет запускаться через Steam.
+Big Picture Mode	Режим Big Picture
 Black (OLED)	Черная (OLED)
 Block "{name}"?	Заблокировать «{name}»?
 Block...	Заблокировать...
@@ -327,8 +330,8 @@ Block?	Заблокировать?
 Blocked	Заблокированные
 Bold	Жирный
 Bolivia	Боливия
+Booster Pack Creator	Создание наборов карточек
 Booster pack "{name}" made, it is in the Steam inventory.	Набор карточек «{name}» создан, он в инвентаре Steam.
-Booster pack creator	Создание наборов карточек
 Bosnia & Herzegovina	Босния и Герцеговина
 Bottom-left	Слева внизу
 Bottom-right	Справа внизу
@@ -337,13 +340,17 @@ Bought: "{}". The item will appear in the inventory.	Куплено: «{}». П�
 Brazil	Бразилия
 Bring it back - Settings, "Library" section	Вернуть - Настройки, раздел «Библиотека»
 Broadcasts	Трансляции
+Broadcasts are watched while signed in.	Трансляции смотрят, когда есть вход в аккаунт.
 Browse	Обзор
-Browse all workshops	Все мастерские
+Browse All Workshops	Все мастерские
+Browse and rate player created guides for this game. Or create your own and share your tips with the community.	Руководства, написанные игроками. Напишите свое и поделитесь советами с сообществом.
+Browse by	Показать
 Browse by category	По категориям
 Browse local files	Открыть папку игры
 Browse the store	Перейти в магазин
 Browse...	Обзор...
 Browser	Браузер
+Browsing: {}	Просмотр: {}
 Bug in Vaporust	Ошибка в Vaporust
 Build	Сборка
 Bulgaria	Болгария
@@ -351,6 +358,7 @@ Bulgarian	Болгарский
 Bundle info	Информация о наборе
 Bundle {}	Набор {}
 Bundle · items: {}	Набор · товаров: {}
+Busy	Занят
 Buy and sell items with community members for Steam Wallet funds.	Предметы продают и покупают за деньги кошелька Steam.
 Buy and sell orders (cumulative)	Заявки и лоты с накоплением
 Buy for {}	Купить за {}
@@ -371,30 +379,36 @@ Buyer pays (with the Steam fee)	Цена для покупателя (с ком�
 By day (last 30)	По дням (последние 30)
 By friend	По друзьям
 By schedule from {from} to {to}	По расписанию с {from} до {to}
+By this person	свои
+By {}	от {}
 COMPLETED: {day}	ЗАВЕРШЕНО: {day}
 CREATE A COLLECTION	СОЗДАТЬ КОЛЛЕКЦИЮ
-CREATED BY	АВТОР
 CSV table	Таблица CSV
 Cambodia	Камбоджа
 Can be changed while Steam is closed.	Менять можно, когда Steam закрыт.
 Can be switched later too, right above the game list.	Переключается и потом, прямо над списком игр.
+Can post comments on my profile	Кто может писать комментарии
 Canada	Канада
 Cancel	Отмена
+Cancel Trade Offer	Отменить предложение
 Cancel invite	Отменить заявку
 Cancel reply	Не отвечать
 Cancel request	Отменить заявку
 Cancel the buy order? The money goes back to the wallet.	Отменить заявку? Деньги вернутся в кошелек.
 Cancel your offer?	Отменить свое предложение?
-Cancel...	Отменить...
+Canceled By Second Factor	Отменено на телефоне
+Caption	Подпись
 Card drops remaining: {drops}	Еще выпадет карточек: {drops}
 Card drops remaining: {}	Еще выпадет карточек: {}
-Cards drop while the game runs through Steam (the normal "Play" in Vaporust). When launched without Steam they do not drop.	Карточки выпадают, пока игра запущена через Steam (обычное «Играть» в Vaporust). При запуске без Steam они не выпадают.
+Cards drop for the time in a game launched through Steam (the normal "Play"). Get the others on the Market or from friends.	Карточки выпадают за время в игре, запущенной через Steam (обычное «Играть»). Остальные можно купить на площадке или обменять с друзьями.
+Cards drop while the game runs through Steam	Карточки выпадают, пока игра запущена через Steam
 Cards from the pack	Из набора выпали
 Cart	Корзина
 Categories	Категории
+Change Account...	Сменить аккаунт...
 Change Nickname...	Задать ник...
+Change Notes	Изменения
 Change account...	Сменить аккаунт...
-Change notes	Изменения
 Change status. "Invisible": you see friends, they do not see you.	Сменить статус. «Невидимка»: вы видите друзей, они вас - нет.
 Change the key	Сменить ключ
 Change your online status	Менять ваш статус в сети
@@ -411,15 +425,15 @@ Chat, downloads and notifications keep working; exit through the icon near the c
 Chat: {}	Чат: {}
 Cheapest listing	Дешевле всех лот
 Cheapest listing: {} (the seller gets {}, fee {})	Самый дешевый лот: {} (продавец получит {}, комиссия {})
+Check Code	Проверить код
 Check again	Проверить еще раз
-Check for updates	Проверить обновления
+Check for Vaporust Updates	Проверить обновления Vaporust
 Check for updates at startup	Проверять обновления при запуске
 Check now	Проверить сейчас
 Checking buy orders...	Узнаю заявки...
 Checking the game protection...	Проверяю защиту игры...
 Checking the game size...	Узнаю размер игры...
 Checking the pinned game version...	Проверяю закрепленную версию игры...
-Checking the price...	Узнаю цену...
 Checking the wallet...	Узнаю кошелек...
 Checking whether you already reviewed this game...	Проверяю, писали ли вы уже обзор...
 Child	Ребенок
@@ -428,19 +442,27 @@ China	Китай
 Chinese	Китайский
 Chinese (Simplified)	Китайский (упрощенный)
 Chinese (Traditional)	Китайский (традиционный)
+Choose a background to appear in your miniprofile hover.	Фон карточки, которую друзья видят при наведении на ваше имя.
+Choose a background to show on your profile page.	Картинка за вашей страницей профиля.
+Choose a badge to feature at the top of your profile and miniprofile hover.	Значок вверху профиля и в мини-профиле.
+Choose a color theme for your profile page.	Цвета вашей страницы профиля.
 Choose a friend	Выберите друга
 Choose a game	Выберите игру
 Choose a game to see its categories here.	Выберите игру, и здесь появятся ее категории.
-Choose an image and upload...	Выбрать картинку и загрузить...
+Choose a game...	Выбрать игру...
+Choose a special Game Profile item that will set a theme, background, miniprofile hover, and avatar frame.	Особый предмет: тема, фон, мини-профиль и рамка сразу.
+Choose and customize which showcases appear on your profile page. More slots come with Steam levels and from the Points Shop.	Выберите, какие витрины показывать в профиле и в каком порядке. Новые места дают уровни Steam и магазин очков.
 Choose another folder...	Выбрать другую папку...
 Choose folder...	Выбрать папку...
 Choose the folder of a copy...	Выбрать папку с копией...
+Choose your avatar image and frame.	Картинка профиля и рамка вокруг нее.
 Choose...	Выбрать...
+Chosen file: {}	Выбран файл: {}
 Chosen listing: {} (the seller gets {}, fee {})	Выбранный лот: {} (продавец получит {}, комиссия {})
 Circle	Круг
 Clear	Очистить
 Clear all	Сбросить все
-Clear filters	Сбросить отбор
+Clear search	Сбросить отбор
 Clear selection	Снять выбор
 Clear the list	Очистить список
 Click to open it in the browser	Щелкните, чтобы открыть его в браузере
@@ -466,6 +488,7 @@ Co-op	Кооператив
 Co-operative	Кооператив
 Code	Код
 Collapse	Свернуть
+Collapse all	Свернуть все
 Collection	Коллекция
 Collections	Коллекции
 Collections are stored in the Steam account: sign in to see them.	Коллекции хранятся в аккаунте Steam: войдите, чтобы их увидеть.
@@ -481,7 +504,6 @@ Comment not deleted: {why}	Комментарий не удален: {why}
 Comment not sent: {why}	Комментарий не отправлен: {why}
 Comment posted.	Комментарий опубликован.
 Comments	Комментарии
-Comments and rating	Комментарии и оценка
 Comments and replies	Комментарии и ответы
 Comments are disabled for this review.	Комментарии к этому обзору закрыты.
 Comments are shown after signing in.	Комментарии видны после входа в аккаунт.
@@ -498,12 +520,15 @@ Compact friends list	Компактный список друзей
 Compare the files with Steam servers and re-download damaged ones. The progress is at the bottom of the main window.	Сравнить файлы с серверами Steam и докачать испорченные. Ход проверки - внизу главного окна.
 Compare with a friend	Сравнить с другом
 Compare with: {}	Сравнить с: {}
-Completed	Завершено
+Completed	Полученные
 Computer	Компьютер
 Confirmation needed in the mobile app	Нужно подтверждение в мобильном приложении
 Connect	Подключиться
 Connect to server	Подключиться
 Connect to the websites it lists	Обращаться к сайтам из своего списка
+Connecting...	Подключение...
+Contains {kids} items	Работ внутри: {kids}
+Content	Контент
 Content for this game	Контент для этой игры
 Content warning	Предупреждение о содержимом
 Continue from where it stopped	Докачать с того места, где остановилась
@@ -522,6 +547,7 @@ Copy address	Копировать адрес
 Copy diagnostics	Скопировать диагностику
 Copy game title	Копировать название
 Copy link	Копировать ссылку
+Copy links to the uploaded ones	Скопировать ссылки на загруженные в Steam
 Copy page URL	Копировать ссылку на страницу
 Copy text	Копировать текст
 Copy text to the clipboard	Копировать текст в буфер обмена
@@ -559,13 +585,13 @@ Could not get the price history: {e}	Не удалось получить ист
 Could not load	Не удалось загрузить
 Could not load awards: {e}	Не удалось загрузить награды: {e}
 Could not load group chats: {e}	Не удалось загрузить групповые чаты: {e}
-Could not load items: {e}	Не удалось загрузить предметы: {e}
+Could not load items	Не удалось загрузить предметы
 Could not load reviews: {e}	Не удалось загрузить отзывы: {e}
 Could not load the agreement.	Не удалось загрузить соглашение.
 Could not load the cart: {e}	Не удалось загрузить корзину: {e}
 Could not load the history: {e:#}	Не удалось загрузить историю: {e:#}
-Could not load the profile: {e}	Не удалось загрузить профиль: {e}
-Could not load trades: {e}	Не удалось загрузить обмены: {e}
+Could not load the profile	Не удалось загрузить профиль
+Could not load trades	Не удалось загрузить обмены
 Could not load: {e:#}	Не удалось загрузить: {e:#}
 Could not load: {e}	Не удалось загрузить: {e}
 Could not log in: {e:#}	Не удалось войти: {e:#}
@@ -591,6 +617,7 @@ Could not restore the game file: {e}	Не удалось вернуть файл
 Could not save the image from the clipboard: {e}	Не удалось сохранить картинку из буфера: {e}
 Could not save: {e}	Не удалось сохранить: {e}
 Could not send the launch command: {e}	Не удалось отправить команду запуска: {e}
+Could not show the page	Не удалось показать страницу
 Could not show this	Не удалось показать
 Could not start "{}": {e}	Не удалось запустить «{}»: {e}
 Could not start Steam: {e}	Не удалось запустить Steam: {e}
@@ -605,6 +632,7 @@ Could not write loginusers.vdf: {e}	Не удалось записать loginus
 Could not write the game file: {err}	Не удалось записать файл игры: {err}
 Could not write the game file: {e}	Не удалось записать файл игры: {e}
 Could not write the settings: {e}	Не удалось записать настройки: {e}
+Counter Offer Made	Встречное предложение
 Counter details	Подробность счетчика
 Counting how much space games take...	Считаю, сколько занимают игры...
 Country	Страна
@@ -613,6 +641,7 @@ Cover	Обложка
 Cover size	Размер обложек
 Covers, backgrounds and game icons in the library	Обложки, фоны и значки игр в библиотеке
 Craft	Создать
+Craft a badge	Создать значок
 Craft badge...	Создать значок...
 Create	Создать
 Create a family...	Создать семью...
@@ -622,8 +651,10 @@ Create desktop shortcut	Создать ярлык на рабочем столе
 Create start menu shortcut	Создать ярлык в меню «Пуск»
 Create the family	Создать семью
 Create topic	Создать тему
-Create, discover, and download player-created content for your game.	Моды, карты и предметы, сделанные игроками, для ваших игр.
+Create your own...	Создать свое...
+Create, discover, and download content for your game	Создавайте, находите и скачивайте моды для своих игр
 Create...	Создать...
+Created by	Автор
 Created by followed authors	От авторов, на которых вы подписаны
 Created by friends	Сделаны друзьями
 Credits	Благодарности
@@ -632,8 +663,8 @@ Cross-Platform Multiplayer	Между платформами
 Cuba	Куба
 Curator follow not changed: {e}	Подписка на куратора не изменена: {e}
 Curator reviews	Обзоры куратора
-Current favorites	В избранном
-Current subscribers	Подписчиков сейчас
+Current Favorites	В избранном
+Current Subscribers	Подписчиков сейчас
 Current version	Версия сейчас
 Currently In-Game	Сейчас играет
 Currently Offline	Не в сети
@@ -657,34 +688,35 @@ DLC release	Новое дополнение
 DLC without a name (No. {})	Дополнение без названия (№ {})
 Daily, midweek and weekend deals, free weekends, new releases and updates.	Скидка дня, скидки недели и выходных, бесплатные выходные, новинки и обновления.
 Danish	Датский
+Dark Mode	Темная
 Dark blue	Темно-синяя
-Dark mode	Темная
 Data: IsThereAnyDeal	Данные: IsThereAnyDeal
+Date Posted	Дата создания
 Dec	дек
 December	Декабрь
 Decline	Отклонить
+Decline Trade	Отклонить
 Decline the gift? The sender gets a refund.	Отклонить подарок? Отправитель получит деньги обратно.
 Decline the trade?	Отклонить обмен?
-Decline...	Отклонить...
-Default	Обычная
+Default	Обычный
+Default Theme	Обычная
 Delete	Удалить
 Delete "{}"? The games stay in the library.	Удалить «{}»? Игры останутся в библиотеке.
 Delete collection...	Удалить коллекцию...
 Delete downloaded files...	Удалить скачанное...
 Delete forever	Удалить навсегда
-Delete from Steam...	Удалить из Steam...
+Delete screenshots?	Удалить скриншоты?
 Delete the Steam account	Удалить аккаунт Steam
 Delete the comment	Удалить комментарий
 Delete the downloaded files	Удалить скачанные файлы
-Delete the screenshot from Steam?	Удалить скриншот из Steam?
 Delete the smart collection	Удалить умную коллекцию
-Delete to the Recycle Bin	Удалить в Корзину
 Deleted.	Удалено.
 Deleting works while Steam is closed.	Удаление - при закрытом Steam.
 Deleting...	Удаляю...
 Demos	Демоверсии
 Denmark	Дания
 Description	Описание
+Deselect All	Снять выбор
 Details	Подробнее
 Developer	Разработчик
 Developer support	Поддержка разработчика
@@ -692,16 +724,17 @@ Developer:	Разработчик:
 Diagnostics	Диагностика
 Did not work: {e}	Не получилось: {e}
 Differ (changed both on your PC and in the cloud): {}. Which copy to keep?	Расходятся (изменены и у вас, и в облаке): {}. Какую копию оставить?
+Disables all chat notifications	Без уведомлений о сообщениях
 Discounted only	Только со скидкой
 Discussion	Обсуждение
 Discussions	Обсуждения
+Discussions Rules and Guidelines	Правила обсуждений
 Discussions and guides	Обсуждения и руководства
 Disk space	На диске
 Dislike	Не нравится
 Display	Показывать
-Do not disturb	Не беспокоить
+Do Not Disturb	Не беспокоить
 Do not filter friends	Не фильтровать друзей
-Do not show	Не показывать
 Do not show news of this game	Не показывать новости этой игры
 Do not start the next queued games (the current download continues).	Не начинать следующие игры из очереди (текущая загрузка продолжится).
 DoctorMcKay: how to send images and stickers to the chat	DoctorMcKay: как отправлять картинки и стикеры в чат
@@ -731,7 +764,7 @@ Download the files of the selected version. Steam is not started (unless updates
 Download the game	Скачать игру
 Download the queued games in order again.	Снова качать игры из очереди по порядку.
 Download the selected version	Скачать выбранную версию
-Download to the computer	Скачать на компьютер
+Downloaded from the cloud	Скачан из облака
 Downloaded {n} of {}	Скачано {n} из {}
 Downloaded {}	Скачано {}
 Downloading	Загружается
@@ -749,15 +782,15 @@ Duplicate installs	Дубли установок
 Dutch	Нидерландский
 Dynamic collection (by filter) - changes only in Steam	Динамическая коллекция (по фильтру) - меняется только в Steam
 Early Access	Ранний доступ
-Earned	Полученные
 Ecuador	Эквадор
 Edit	Изменить
-Edit Profile	Редактировать профиль
+Edit Profile	Редактирование профиля
+Edit Profile Name...	Изменить имя в профиле...
+Edit Profile Name/Avatar...	Изменить имя и аватар...
+Edit my Profile	Редактировать профиль
 Edit or remove...	Изменить или убрать...
-Edit profile	Редактировать профиль
-Edit profile name and avatar...	Изменить имя и аватар...
 Edit review	Изменить обзор
-Edit the caption...	Изменить подпись...
+Edit the caption	Изменить подпись
 Effects	Эффекты
 Egypt	Египет
 El Salvador	Сальвадор
@@ -768,9 +801,11 @@ Empty for now: the chart fills up as you play	Пока пусто: график 
 Empty or 0 - no limit. Applies right away, even to a running download. Only for downloads through Vaporust (install, rollback); Steam downloads game updates by its own settings.	Пусто или 0 - без ограничения. Действует сразу, даже на идущую загрузку. Только для загрузок через Vaporust (установка, откат); Steam при обновлении игр качает по своим настройкам.
 Enable the Steam Overlay while in-game	Оверлей Steam в этой игре
 Enable, disable or install DLC in "Properties"	Включить, выключить или установить DLC - в «Свойствах»
+End of Activity	Конец активности
 English	Английский
 Enter Chat Room	Войти в чат
 Enter a SteamID, a profile link or a friend code.	Введите SteamID, ссылку на профиль или код друга.
+Enter an access code to unlock a private beta.	Введите код доступа, чтобы открыть закрытую бета-версию.
 Entries: {total}	Записей: {total}
 Error log	Журнал ошибок
 Error. {e}	Ошибка. {e}
@@ -784,17 +819,19 @@ Ethiopia	Эфиопия
 Every drive of this PC already has a place for Steam games. You can choose a separate folder, or make a new one in the window that opens.	На каждом диске этого ПК уже есть место для игр Steam. Можно выбрать отдельную папку или создать новую в окне выбора.
 Every kind of notification has its own short tune. A click on a set plays it	У каждого вида уведомлений своя короткая мелодия. Щелчок по набору сразу дает его послушать
 Everyone can see the topic.	Тему увидят все.
-Everyone who opens your profile sees the changes.	Изменения увидят все, кто открывает ваш профиль.
 Everything matches already: the saves on the PC and in the cloud are the same.	Все уже совпадает: сохранения на ПК и в облаке одинаковые.
 Exclude games with this tag	Исключить игры с этой меткой
 Exclude this tag	Без этой метки
 Exit	Выход
 Exit full screen	Выйти из полноэкранного режима
 Exit theater mode	Выйти из режима кинотеатра
+Expand	Развернуть
+Expand all	Развернуть все
 Experimental	Эксперименты
 Experimental feature	Экспериментальная функция
 Experimental features	Экспериментальные функции
 FEED	ЛЕНТА
+FILTER BY CATEGORY	ФИЛЬТР ПО КАТЕГОРИЯМ
 FPS details	Подробно о кадрах
 FPS, CPU and GPU	Кадры, процессор и видеокарта
 Failed: {e}	Не получилось: {e}
@@ -814,25 +851,28 @@ Favorites	Избранное
 Feature access request	Просьба открыть доступ
 Featured	Витрина
 Featured & Recommended	Рекомендуем вам
+Featured Badge	Избранный значок
 Featured Games	Любимые игры
-Featured badge	Избранный значок
 Features	Возможности
 Feb	фев
 February	Февраль
 Fewest listings	Меньше лотов
-File size	Размер
+File Size	Размер
 Files downloaded: {}, uploaded: {}.	Скачано файлов: {}, отправлено: {}.
 Files in the cloud: {}, total {}	Файлов в облаке: {}, всего {}
 Files restored: {n}.	Восстановлено файлов: {n}.
 Files restored: {n}. The previous saves are in the new backup at the top.	Восстановлено файлов: {n}. Прежние сохранения - в новой копии сверху.
+Filter	Поиск
 Filter by game	Предметы одной игры
+Filter by game:	Игра:
 Filters	Фильтры
 Filters ({active})	Фильтры ({active})
 Find	Найти
+Find Games to Play Together	Найти общие игры
+Find a Group	Найти группу
 Find a game	Поиск игры
 Find a game's hub	Найти центр сообщества игры
 Find a game's workshop	Найти мастерскую игры
-Find a group	Найти группу
 Find a tag	Найти метку
 Find an item	Поиск предмета
 Find people	Найти людей
@@ -847,7 +887,7 @@ Folder with the files of "{name}" (inside steamapps\\common)	Папка с фа�
 Folder {} moved to the Recycle Bin.	Папка {} перемещена в Корзину.
 Follow	Подписаться
 Follow the creators	Следить за авторами
-Followed games	Игры
+Followed Games	Игры
 Following	Вы подписаны
 Following - unfollow	Вы подписаны - отписаться
 For a weak PC: the library, launching, downloads and settings stay, light mode turns on. Friends' messages still arrive as notifications. Settings are in the "Vaporust" menu.	Для слабого ПК: остаются библиотека, запуск, загрузки и настройки, включается легкий режим. Сообщения друзей по-прежнему приходят уведомлениями. Настройки - в меню «Vaporust».
@@ -859,7 +899,9 @@ For my account: private	Для моего аккаунта: скрыто
 For sale at {v} or less: {}	Продается по {v} и дешевле: {}
 For store, download and community requests. Empty - no proxy. The connection to Steam itself (login, friends, chat) does not go through the proxy.	Для запросов магазина, загрузок и сообщества. Пусто - без прокси. Подключение к самому Steam (вход, друзья, чат) через прокси не идет.
 For the grid view	Для вида плиткой
+For their:	Вы просите:
 For you	Для вас
+For your:	Взамен на:
 Force-close the game	Закрыть игру принудительно
 Forums	Форумы
 Forward	Вперед
@@ -887,10 +929,10 @@ French	Французский
 Frequent nudity or sexual content	Частая нагота
 Frequent violence or gore	Частое насилие или жестокость
 Friend	Друг
+Friend Activity	Активность друзей
 Friend code	Код друга
-Friend code, SteamID64 or profile link (…/profiles/… or …/id/name)	Код друга, SteamID64 или ссылка на профиль (…/profiles/… или …/id/имя)
+Friend code, SteamID or profile link	Код друга, SteamID или ссылка на профиль
 Friend invite	Приглашение дружить
-Friend list	Список друзей
 Friend request	Заявка в друзья
 Friend requests	Заявки в друзья
 Friend requests ({})	Заявки в друзья ({})
@@ -901,24 +943,34 @@ Friends & Chat	Друзья и чат
 Friends & Chat ({unread})	Друзья и чат ({unread})
 Friends & Chat - Vaporust	Друзья и чат - Vaporust
 Friends - Vaporust	Друзья - Vaporust
+Friends In-Game	Друзья в игре
+Friends List	Список друзей
+Friends Playing	Играют друзья
 Friends activity	Активность друзей
 Friends and chat over a game	Друзья и чат поверх игры
+Friends can send you trade offers which you can accept, decline, or counter.	Друзья могут прислать предложение: его можно принять, отклонить или изменить.
 Friends get invitations; the chat appears in "Group chats".	Друзьям придут приглашения; чат появится в «Групповых чатах».
 Friends list	Список друзей
-Friends list ({online} online)	Список друзей (в сети: {online})
 Friends only	Только друзья
+Friends playing now:	Сейчас играют друзья:
+Friends see you as offline, messages do not arrive.	Друзья видят вас не в сети, сообщения не приходят.
+Friends who have this card: {}	Есть у друзей: {}
 Friends who own this game: {}	Друзей с этой игрой: {}
 Friends who play	Друзья, которые играют
 Friends who want it: {}	Хотят купить: {}
 Friends will not see this game: neither in your library nor in your activity	Друзья не увидят эту игру у вас: ни в библиотеке, ни в активности
+Friends' Favorites	Избранное друзей
 Friends' favorites	В избранном у друзей
 From a full card set: a badge, Steam XP, a background and an emoticon of the game	Из полного набора карточек: значок, опыт Steam, фон и смайлик игры
+From the Steam cloud and the profile for good, with votes and comments: {cloud}.	Из облака Steam и из профиля навсегда, вместе с оценками и комментариями: {cloud}.
+From this PC to the Recycle Bin: {pc}.	С этого ПК в Корзину: {pc}.
 From your games	Из ваших игр
 From your wishlist.	Из вашего списка желаемого.
 From your wishlist. Now {}.	Из вашего списка желаемого. Сейчас {}.
 From: {}	От: {}
 Full Audio	Озвучка
 Full Controller Support	Контроллер полностью
+Full Screen	Во весь экран
 Full review	Полный обзор
 Full screen	Полноэкранный режим
 Full: FPS, CPU, GPU and RAM	Все: кадры, процессор, видеокарта, память
@@ -926,20 +978,19 @@ Fully	Полностью
 Fully - the Steam browser is suspended, almost all its memory is freed. Softly - the browser keeps working at low priority and in Windows efficiency mode, its memory is moved out every 10 s: the Steam overlay opens, but less memory is freed (the way NoSteamWebHelper-Reloaded does it).	Полностью - браузер Steam приостановлен, память почти вся освобождается. Мягко - браузер работает с низким приоритетом и в режиме эффективности Windows, память выгружается раз в 10 с: оверлей Steam открывается, но памяти освобождается меньше (способ из NoSteamWebHelper-Reloaded).
 Funny	Забавный
 GAME UPDATES	ОБНОВЛЕНИЕ ИГР
-GUIDE INDEX	СОДЕРЖАНИЕ
 Game	Игра
 Game Forums	Форумы игр
+Game Profile	Игровой профиль
 Game Servers	Игровые серверы
 Game covers, as in Steam	Обложки игр, как в Steam
+Game details	Доступ к информации об игре
 Game downloaded	Игра скачана
 Game file	Файл игры
 Game file not found: {}	Не найден файл игры: {}
 Game files	Файлы игры
 Game folder without an installation	Папка игры без установки
-Game in the library	Игра в библиотеке
 Game information	Сведения об игре
 Game language	Язык игры
-Game list	Список игр
 Game name	Название игры
 Game news is shown after signing in.	Новости игры видны после входа в аккаунт.
 Game page	Страница игры
@@ -954,15 +1005,18 @@ Game tags from the Steam store	Метки игр из магазина Steam
 Game updates	Обновление игр
 Game version	Версия игры
 Game {appid}	Игра {appid}
+Game {f}	Игра {f}
 Game {id}: could not return the game file (maybe appmanifest_{id}.acf is already there).	Игра {id}: не удалось вернуть файл игры (возможно, рядом уже есть appmanifest_{id}.acf).
 Game {id}: the game file is returned to Steam, it finishes the download itself.	Игра {id}: файл игры возвращен Steam, он докачает ее сам.
 Game {}	Игра {}
-Game: {current}	Игра: {current}
 Games	Игры
 Games Steam picked by your games and wishlist.	Игры, которые Steam подобрал по вашим играм и списку желаемого.
 Games added to the real Steam as non-Steam games also appear in Vaporust	Игры, добавленные в настоящий Steam как сторонние, появятся и в Vaporust
+Games and items your friends have sent you.	Игры и предметы, которые вам прислали друзья.
 Games are picked by the rules, like Steam dynamic collections.	Игры подбираются сами по правилам, как динамические коллекции Steam.
 Games found	Найденные игры
+Games from the Steam files on this PC. The store, friends and downloads appear after signing in.	Игры из файлов Steam на этом ПК. Магазин, друзья и загрузки появятся после входа.
+Games from the saved list. Vaporust reconnects by itself when the network is back.\n{}	Игры из сохраненного списка. Vaporust подключится сам, когда появится сеть.\n{}
 Games go here if you press "Install" while another one is downloading.	Игры встают сюда, если нажать «Установить», пока качается другая.
 Games in the list: {}	Игр в списке: {}
 Games launched without Steam	Игр с запуском без Steam
@@ -978,10 +1032,11 @@ Games without my language	Игры без моего языка
 Games: {uname}	Игры: {uname}
 Games: {} · shared with you: {shared}	Игр: {} · общих с вами: {shared}
 Gather friends in one chat: it has its own name and channels.	Соберите друзей в один чат: у него будут свое название и каналы.
-Gems and gifts	Самоцветы и подарки
-Gems: {} (tradable {}, untradable {})	Самоцветов: {} (для обмена {}, без обмена {})
+Gems	самоцветов
+Gems and Gifts	Самоцветы и подарки
 General	Общий
 General mature content	Общий контент для взрослых
+Generate new link	Новая ссылка
 Genre	Жанр
 Genre:	Жанр:
 Genre: any	Жанр: любой
@@ -1005,21 +1060,22 @@ Gift declined, the sender gets a refund.	Подарок отклонен, отп
 Gift to a friend	Подарить другу
 Gift: {}	Подарок: {}
 Gifts	Подарки
-Gifts in the inventory	Подарки в инвентаре
 GitHub answered {}	GitHub ответил {}
 GitHub page: describe what happened and attach the log	Страница GitHub: опишите, что случилось, и приложите журнал
 Give memory back to the system in the tray and during games	Отдавать память системе в трее и во время игры
 Glass	Стекло
+Go Offline	Перейти в автономный режим
+Go Online	Войти в сеть
 Go back to the previous version	Вернуть прошлую версию
-Go offline	Перейти в автономный режим
-Go online	Выйти в сеть
+Go online	Войти в сеть
 Go to	Перейти
 Graphics card	Видеокарта
 Great on Deck	Для Steam Deck
 Greece	Греция
 Greek	Греческий
-Grid	Плитка
+Grid	Сетка
 Grid - game covers, table - compact rows.	Плитка - обложки игр, таблица - компактные строки.
+Group Chats	Групповые чаты
 Group by collection	Делить по коллекциям
 Group chat	Групповой чат
 Group chat "{name}" created, invitations sent.	Групповой чат «{name}» создан, приглашения отправлены.
@@ -1028,17 +1084,23 @@ Group name	Название группы
 Group not found.	Группа не найдена.
 Groups	Группы
 Guatemala	Гватемала
+Guide index	Содержание
 Guides	Руководства
+Guides you've made	Написанные вами
 Handy for notifications and the download schedule. If you move vaporust.exe to another folder, turn the checkbox on again.	Удобно для уведомлений и расписания загрузок. Если перенесете vaporust.exe в другую папку - включите галочку заново.
 Has users playing	Не пустые
 Help	Справка
 Helps if downloads in Steam get stuck. Games and unfinished downloads are not touched.	Помогает, если загрузки в Steam зависают. Игры и недокачанные загрузки не трогаются.
 Hidden	Скрытые
+Hidden Games	Скрытые игры
 Hidden Steam flags	Флаги скрытого Steam
 Hidden achievement	Скрытое достижение
-Hidden games	Скрытые игры
 Hidden news of games	Скрытые новости игр
 Hide	Скрыть
+Hide Community Awards on my profile	Скрыть награды сообщества в профиле
+Hide advanced filters...	Скрыть фильтры
+Hide chat	Скрыть чат
+Hide comments	Свернуть комментарии
 Hide free to play items	Скрыть бесплатные игры
 Hide ignored items	Скрывать неинтересные игры
 Hide in library	Скрыть в библиотеке
@@ -1074,7 +1136,6 @@ Icon	Значок
 If Steam is closed and remembers the login of the same account, Steam switches to it too.	Если Steam закрыт и в нем сохранен вход того же аккаунта, Steam тоже переключится на него.
 If Steam is open, it sees the game after a restart.	Если Steam открыт, он увидит игру после перезапуска.
 If Vaporust was closed mid-download, it continues from the same place at the next start (unchecked - it is queued and paused). A download cut off by a lost connection continues when Steam is available again.	Если Vaporust закрыли посреди загрузки, при следующем запуске она продолжится с того же места (без галочки - встанет в очередь на паузе). Загрузка, оборванная пропажей связи, продолжится, когда Steam снова будет доступен.
-If it is not the network: sign in with login and password or a QR code	Если дело не в сети: войти в аккаунт логином и паролем или QR-кодом
 If off, a picture appears after a click on it.	Если выключить, картинка появится после щелчка по ней.
 If the PC has several Steam library folders (for example on drives C: and D:), the same game may have been installed twice and take space. The button finds such copies; the extra one can be deleted. With a single library there are no duplicates.	Если на ПК несколько папок библиотек Steam (например, на дисках C: и D:), одна и та же игра могла оказаться установленной дважды и занимать место. Кнопка ищет такие копии; лишнюю можно удалить. Если библиотека одна, дублей не бывает.
 If you moved the game files manually: Steam and Vaporust will take the game\nfrom there. Files are not copied or deleted, only the installation record\nis moved. You can delete the old folder manually later.	Если вы перенесли файлы игры вручную: Steam и Vaporust будут брать игру\nоттуда. Файлы не копируются и не удаляются, переносится только запись\nоб установке. Старую папку потом можно удалить вручную.
@@ -1086,27 +1147,33 @@ Image from {host}	Картинка с сайта {host}
 Image not sent: {e:#}	Картинка не отправлена: {e:#}
 Image to send	Картинка для отправки
 Image uploaded but not sent: {e:#}	Картинка загружена, но не отправлена: {e:#}
+Image wall	Стена картинок
 Images	Картинки
 Images in the store, Workshop and profiles are kept smaller and unloaded from memory more often.	Картинки в магазине, Мастерской и профилях хранятся уменьшенными и чаще выгружаются из памяти.
+Import Non-Steam Games from Steam	Взять сторонние игры из Steam
 Import non-Steam games from Steam	Взять сторонние игры из Steam
 In Game	В игре
+In Progress	В процессе
 In a separate window	Отдельным окном
 In collections	Есть в коллекциях
 In game	В игре
-In game: {g}	В игре: {g}
 In library	В библиотеке
 In progress	В процессе
 In the Steam cloud	В облаке Steam
-In the Steam cloud ({total})	В облаке Steam ({total})
 In the browser	В браузере
 In the last game	В последней игре
+In the last two weeks friends did not play or hide their game details.	За последние две недели друзья не играли или скрыли данные об играх.
 In the main window	В главном окне
+In the past week	За последнюю неделю
 In the same window, beside the friends list (as in Steam)	В том же окне, рядом со списком друзей (как в Steam)
 In the wallet: {}	В кошельке: {}
+In this game now	Сейчас в этой игре
 In-Game	В игре
 In-game FPS counter	Счетчик кадров
 In-game event	Событие в игре
 Includes {} Steam Achievements	Достижений в Steam: {}
+Incoming Offer History	История входящих
+Incoming Offers	Входящие предложения
 India	Индия
 Indonesia	Индонезия
 Indonesian	Индонезийский
@@ -1120,9 +1187,8 @@ Installation	Установка
 Installation cancelled. What was downloaded is kept, it can be resumed.	Установка отменена. Скачанное сохранено, ее можно продолжить.
 Installed	Установленные
 Installed files	Установленные файлы
-Installed games from Steam files, launched through Steam. The Steam password is not entered in Vaporust.	Установленные игры из файлов Steam, запуск через Steam. Пароль Steam в Vaporust не вводится.
 Installed games only, launched through Steam: no Steam password needed. You can log in later.	Только установленные игры и запуск через Steam: пароль Steam вводить не нужно. Войти можно позже.
-Installed games start without the network. Friends, the store and downloads wait until you go online.	Установленные игры запускаются без сети. Друзья, магазин и загрузки ждут выхода в сеть.
+Installed games start without a connection. Friends, the store and downloads wait until you go online.	Установленные игры запускаются без сети. Друзья, магазин и загрузки ждут входа в сеть.
 Installed games that need no update	Установленные игры, которым не нужно обновление
 Installed games with an update available	Установленные игры, для которых вышло обновление
 Installed now: {}. The switch waits for a download through Steam.	Сейчас установлен: {}. Переключение ждет загрузки через Steam.
@@ -1138,17 +1204,23 @@ Interface language	Язык интерфейса
 Interface scale	Масштаб интерфейса
 Internet	Интернет
 Into %LOCALAPPDATA%\\Programs\\Vaporust, a Start menu shortcut, removal through "Settings -> Apps". No administrator rights.	В %LOCALAPPDATA%\\Programs\\Vaporust, ярлык в меню «Пуск», удаление через «Параметры -> Приложения». Без прав администратора.
+Invalid	Недействительно
 Invalid code: check that it was entered without mistakes.	Неверный код: проверьте, что он введен без ошибок.
 Invalid key: check that it was entered without mistakes.	Неверный ключ: проверьте, что он введен без ошибок.
 Inventory	Инвентарь
 Inventory - Vaporust	Инвентарь - Vaporust
+Inventory History	История инвентаря
+Inventory Privacy Settings	Приватность инвентаря
 Invisible	Невидимка
 Invitation cancelled.	Приглашение отменено.
+Invitation sent.	Приглашение отправлено.
 Invitation to a family	Приглашение в семью
-Invite friends:	Пригласить друзей:
+Invite friends	Пригласить друзей
 Invite link	Ссылка-приглашение
+Invite to "{title}"	Пригласить в «{title}»
 Invite...	Пригласить...
 Invite:	Пригласить:
+Invites you to play	Зовет вас в игру
 Iran	Иран
 Iraq	Ирак
 Ireland	Ирландия
@@ -1157,19 +1229,26 @@ IsThereAnyDeal does not know this game	IsThereAnyDeal не знает эту и�
 IsThereAnyDeal key	ключ IsThereAnyDeal
 Israel	Израиль
 It did not work: {e}	Не получилось: {e}
+It did not work: {}	Не получилось: {}
 It is not mine	Это не моя
 Italian	Итальянский
 Italic	Курсив
 Italy	Италия
 Item	Предмет
+Item Inventory	Инвентарь
+Item Inventory  »  Gems and Gifts	Инвентарь  »  Самоцветы и подарки
+Item Inventory  »  Inventory History	Инвентарь  »  История инвентаря
+Item Inventory  »  Trade History	Инвентарь  »  История обменов
+Item Inventory  »  Trade Offers	Инвентарь  »  Предложения обмена
+Item discussions	Обсуждения мода
 Items	Предметы
 Items ({})	Предметы в коллекции ({})
-Items in the past week	Моды за последнюю неделю
+Items Now Unavailable For Trade	Предметы больше недоступны
 Items included	Что входит
 Items included in this bundle: {}	Включенные товары: {}
+Items marked as favorites by your friends	Моды, которые добавили в избранное ваши друзья
 Items of this game you add will show up here.	Работы этой игры, которые вы добавите, появятся здесь.
 Items you've posted	Ваши работы
-Items: {}	Предметов: {}
 Jamaica	Ямайка
 Jan	янв
 Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec	янв. фев. мар. апр. мая июн. июл. авг. сен. окт. ноя. дек.
@@ -1178,6 +1257,7 @@ January February March April May June July August September October November Dec
 Japan	Япония
 Japanese	Японский
 Join	Вступить
+Join Game	Присоединиться к игре
 Join Group	Вступить в группу
 Join by invitation (on the Steam website)	Вступить по приглашению (на сайте Steam)
 Join game	Присоединиться к игре
@@ -1200,29 +1280,36 @@ Korean	Корейский
 Kuwait	Кувейт
 Kyrgyzstan	Киргизия
 LAST PLAYED	ЗАПУЩЕНА
-LIBRARY	БИБЛИОТЕКА
+LIVE	В ЭФИРЕ
+LOCKED:	ЗАКРЫТА:
 Language	Язык
 Language change cancelled.	Смена языка отменена.
 Language change: {name}	Смена языка: {name}
 Language depot {d} was not downloaded	Языковое хранилище {d} не скачалось
+Language: default	Язык: обычный
 Language: {}	Язык: {}
 Language: {}. Press "Update now" (or Steam downloads the files at the next "Play").	Язык: {}. Нажмите «Обновить сейчас» (или Steam докачает файлы при следующем «Играть»).
+Languages	Язык
 Languages:	Языки:
 Laos	Лаос
 Large	Крупные
 Large Mode	Большой режим
+Last Updated	Обновленные
+Last online {}	В сети: {}
 Last played	Последний запуск
 Last two weeks (Steam data)	Последние две недели (по данным Steam)
 Last updated	Последнее обновление
 Later	Позже
 Latvia	Латвия
 Launch	Запуск
+Launch Game	Запустить игру
 Launch cancelled.	Запуск отменен.
 Launch options	Параметры запуска
 Launch options saved.	Параметры запуска сохранены.
 Launch scripts	Скрипты запуска
 Launch without Steam	Запускать без Steam
 Launching games	Запуск игр
+Learn More	Подробнее
 Leave	Покинуть
 Leave Group	Выйти из группы
 Leave the group...	Покинуть группу...
@@ -1234,7 +1321,6 @@ Leftovers were not searched: some appmanifest file in this library could not be 
 Legal Information	Правовая информация
 Less background work and no animations - for old and weak PCs.	Меньше фоновой работы и без анимаций - для старых и слабых ПК.
 Level	Уровень
-Level {}	Уровень {}
 Library	Библиотека
 Library as a table	Библиотека таблицей
 Library as covers	Библиотека плиткой
@@ -1250,7 +1336,7 @@ Limit speed to	Ограничить скорость до
 Link the game to this library	Привязать игру к этой библиотеке
 Link to another site	Ссылка на другой сайт
 Linux files	Файлы для Linux
-List	Выставить
+List	Список
 List for {}	Выставить за {}
 Listed for sale: {}	Выставлено на продажу: {}
 Listing "{name}" removed, the item is back in the inventory.	Лот «{name}» снят, предмет вернулся в инвентарь.
@@ -1271,7 +1357,8 @@ Loading your emoticons and stickers...	Загружаю ваши смайлик�
 Local area network	По локальной сети
 Local drive	Локальный диск
 Local multiplayer & party	Общий экран и вечеринки
-Locked	Закрыта
+Location	Местоположение
+Locked	Не полученные
 Locked achievements	Еще не получены
 Log	Журнал
 Log in to your Steam account to see its details.	Войдите в аккаунт Steam, чтобы увидеть сведения о нем.
@@ -1282,9 +1369,6 @@ Login encrypted	Вход зашифрован
 Login not saved	Вход не сохранен
 Login: {}	Логин: {}
 Logo	Логотип
-Look	Оформление
-Looking for profile "{name}"...	Ищу профиль «{name}»...
-Lowest	Самая низкая
 Lowest Steam price: {low:.2} {} ({})	Самая низкая цена в Steam: {low:.2} {} ({})
 Lowest price	Сначала дешевые
 Luxembourg	Люксембург
@@ -1302,7 +1386,6 @@ Major sales	Большие распродажи
 Major update	Крупное обновление
 Make a backup	Сделать копию
 Make a booster pack	Создать набор карточек
-Make a new link	Сделать новую ссылку
 Make for {} gems	Создать за {} самоцветов
 Make...	Создать...
 Malaysia	Малайзия
@@ -1310,10 +1393,13 @@ Malta	Мальта
 Manage	Управление
 Manage DLC	Управление
 Manage Downloads	Управление загрузками
+Manage Friends List	Управление списком
 Manage Gifts and Guest Passes...	Подарки и гостевые пропуска...
 Manage downloads: pause, reorder, cancel	Управлять загрузками: пауза, порядок, отмена
+Manage my screenshots	Все скриншоты
 Manage on the website	Управление на сайте
 Manage plugins...	Управление плагинами...
+Manage screenshots	Управление скриншотами
 Manage storage	Управление хранилищем
 Manage the family on the website	Управление семьей на сайте
 Manual sync	Синхронизация вручную
@@ -1325,29 +1411,29 @@ Mark as private	Отметить как личную
 Mark these games as viewed (like "Next" in Steam) and pick new ones	Отметить эти игры просмотренными (как «Далее» в Steam) и подобрать новые
 Market	Торговая площадка
 Market FAQ	Вопросы и ответы
-Market page	Страница на площадке
-Marketable	Можно продать на площадке
+Marketable	Можно продать
 Massively multiplayer	Массовые многопользовательские
 Mature content	Деликатный контент
 Mature content description	Описание содержимого для взрослых
 Maximize	Развернуть
 May	мая
 Measure	Замерить
-Median	Средняя
+Median price	Средняя цена
 Median sale prices	Средняя цена продаж
 Members	Участники
 Memory	Память
 Memory (Task Manager)	Память (Диспетчер задач)
 Memory now	Память сейчас
-Message	Написать
+Message	Сообщение
 Message (optional)	Сообщение (не обязательно)
 Message...	Сообщение...
 Messages did not load: {e}	Сообщения не загрузились: {e}
 Messages, friends in game, wishlist sales, downloaded games.	Сообщения, друзья в игре, скидки из списка желаемого, скачанные игры.
 Mexico	Мексика
 Midnight	Полночь
-Mini profile	Мини-профиль
+Mini Profile	Мини-профиль
 Mini profile backgrounds	Мини-фоны профиля
+Misc	Разное
 Mixed	Смешанные
 Mobile authenticator	Мобильный аутентификатор
 Mod page	Страница мода
@@ -1359,12 +1445,18 @@ Mongolia	Монголия
 Montenegro	Черногория
 Month	Месяц
 More	Подробнее
+More discussions	Другие обсуждения
 More from {d}	Другие игры: {d}
 More in the Points Shop	Больше - в магазине очков
 More like {}	Похожие на {}
 More...	Еще...
 Morocco	Марокко
 Most Played	Больше всего часов
+Most Playtime	По времени в игре
+Most Popular	Популярные
+Most Recent	сначала новые
+Most Required by Other Items	Чаще всего нужны другим модам
+Most Subscribed	По подпискам
 Most common first	Сначала частые
 Most helpful in 3 months	Полезные за 3 месяца
 Most helpful in 6 months	Полезные за полгода
@@ -1377,9 +1469,11 @@ Most hours	Больше всего часов
 Most listings	Больше лотов
 Most played	Больше всего игроков
 Most popular	Популярные
+Most popular items that other items require in order to function properly	Без них не работают другие моды
 Most recent	Новые
-Most required by other items	Чаще всего нужны другим модам
 Most subscribed	По подпискам
+Most subscribers of all time	Больше всего подписчиков за все время
+Most time played	Больше всего времени в игре
 Mostly Negative	В основном отрицательные
 Mostly Positive	В основном положительные
 Move	Перенести
@@ -1393,36 +1487,40 @@ Multi-player	Для нескольких игроков
 Multiplayer	Для нескольких игроков
 Music bought on Steam and "Soundtrack" folders of installed games appear here.	Здесь появится музыка, купленная в Steam, и папки «Soundtrack» установленных игр.
 Mute	Выключить звук
+My Workshop	Моя Мастерская
+My basic details:	Основные сведения:
 My licenses	Мои лицензии
 My licenses ({})	Мои лицензии ({})
 My listings	Мои лоты
 My market history	История
 My profile	Мой профиль
 My requests	Мои обращения
-My wallet: {w}	Мой кошелек: {w}
 My watchlist	Отслеживаемое
 My wishlist	Мой список
 Myanmar (Burma)	Мьянма (Бирма)
 NAME	НАЗВАНИЕ
 NETWORK	СЕТЬ
+NEW	НОВАЯ
 NEXT	СЛЕДУЮЩАЯ
 Name	Название
+Name (optional)	Название (необязательно)
 Name or game	Название или игра
 Name, backwards	По названию, с конца
 Name:	Название:
-Need help?	Нужна помощь?
 Needed for the list of all games, playtime, friends, the store and downloads.	Нужен для списка всех игр, времени в игре, друзей, магазина и загрузок.
+Needs a connection	Нужна сеть
+Needs a signed-in account	Нужен вход в аккаунт
 Negative	Отрицательные
 Nepal	Непал
 Netherlands	Нидерланды
 Network	Сеть
 Never launched	Ни разу не запускались
 Never launched ({unplayed_n})	Ни разу не запускались ({unplayed_n})
-New	Новая
+New	Новые
 New & Trending	Популярные новинки
 New Steam notifications: {}	Новых уведомлений Steam: {}
 New Zealand	Новая Зеландия
-New account (not logged in yet)	Новый аккаунт (вход еще не выполнен)
+New account	Новый аккаунт
 New collection	Новая коллекция
 New comment	Новый комментарий
 New folder for games	Новая папка для игр
@@ -1431,6 +1529,7 @@ New group chat	Новый групповой чат
 New inventory items	Новые предметы в инвентаре
 New item in the inventory	Новый предмет в инвентаре
 New message	Новое сообщение
+New note	Новая заметка
 New smart collection	Новая умная коллекция
 New smart collection...	Новая умная коллекция...
 New topic: {game}	Новая тема: {game}
@@ -1440,7 +1539,7 @@ New versions come from the Releases page on GitHub; installing is one button wit
 Newer news	Более новая новость
 Newest	Новые
 Newest first	Сначала новые
-News	Новости
+News	Новость
 Next	Следующий
 Next - three short steps with settings. Everything can be changed later: the "Vaporust" menu -> "Settings".	Дальше - три коротких шага с настройками. Все можно поменять потом: меню «Vaporust» -> «Настройки».
 Next >	Дальше >
@@ -1452,6 +1551,7 @@ Nickname: {name}	Ник: {name}
 Nigeria	Нигерия
 No	Нет
 No DLC	Дополнений нет
+No Game Profiles	Игровых профилей нет
 No LOCALAPPDATA folder	Нет папки LOCALAPPDATA
 No Steam protection, but the game talks to Steam (steam_api.dll): it may restart through Steam, run without achievements or not start. Try it.	Защиты Steam нет, но игра обращается к Steam (steam_api.dll): может перезапуститься через Steam, запуститься без достижений или не запуститься. Попробуйте.
 No access to the Steam website: {e}	Нет доступа к сайту Steam: {e}
@@ -1459,7 +1559,6 @@ No access to the Steam website: {}	Нет доступа к сайту Steam: {}
 No achievements	Достижений нет
 No achievements yet	Достижений пока нет
 No active listings.	Нет активных лотов.
-No active trades.	Активных обменов нет.
 No announcements	Объявлений нет
 No badges	Значков нет
 No card drops remaining	Все карточки этой игры уже выпали
@@ -1469,6 +1568,7 @@ No connection to Steam	Нет связи со Steam
 No connection to Steam: {e:#}	Нет связи со Steam: {e:#}
 No events	Событий нет
 No filter	Не фильтровать
+No frame	Без рамки
 No free to play	Без бесплатных
 No friend plays on a server visible to Steam right now.	Сейчас никто из друзей не играет на сервере, который виден Steam.
 No friends yet	Друзей пока нет
@@ -1482,6 +1582,7 @@ No groups	Групп нет
 No guides found	Руководств не найдено
 No installed games found	Установленных игр не найдено
 No internet connection	Нет подключения к интернету
+No items match your search.	Ничего не найдено.
 No longer available	Сейчас не продается
 No messages in this channel yet. Write first.	В этом канале пока нет сообщений. Напишите первым.
 No messages yet. Write first.	Переписки пока нет. Напишите первым.
@@ -1493,18 +1594,19 @@ No news.	Новостей нет.
 No notifications	Уведомлений нет
 No open buy orders.	Нет открытых заявок.
 No password	Без пароля
+No past offers.	История пуста.
 No plugins. Press "Add the examples" or put a plugin folder into the plugins folder.	Плагинов нет. Нажмите «Добавить примеры» или положите папку плагина в папку плагинов.
 No posts	Сообщений нет
 No protection found: the game should run without Steam.	Защиты не найдено: игра должна запускаться без Steam.
 No recorded activity	Не запускались
-No requests.	Обращений нет.
+No requests	Обращений нет
 No reviews with these conditions.	Отзывов с такими условиями нет.
 No sales in this period.	За это время продаж не было.
 No saved points	Нет сохраненных точек
-No screenshots	Скриншотов нет
-No screenshots on this PC	На этом ПК скриншотов нет
+No screenshots yet	Скриншотов пока нет
 No sent requests	Отправленных заявок нет
 No servers	Серверов нет
+No showcases yet	Витрин пока нет
 No soundtracks yet	Саундтреков пока нет
 No special filter	Без особого отбора
 No subscribed mods.	Подписанных модов нет.
@@ -1513,30 +1615,32 @@ No topics	Тем нет
 No tradable items.	Нет предметов, которыми можно обменяться.
 No version of language depot {d} on branch {branch}	Нет версии языкового хранилища {d} на ветке {branch}
 No {} next to vaporust.exe.	Нет файла {} рядом с vaporust.exe.
-Nobody	Никто
 Nobody except you sees that you have this game, that you play it and for how long. Steam itself keeps it.	Никто, кроме вас, не увидит, что у вас есть эта игра, что вы в нее играете и сколько. Хранит сам Steam.
 Nobody found	Никого не найдено
 Nobody is selling this item right now.	Сейчас этот предмет никто не продает.
+Nobody played	Никто не играл
 Nobody yet: Steam has not recorded who you played with.	Пока никого: Steam не запомнил, с кем вы играли.
 Non-Steam game	Сторонняя игра
 Non-Steam games	Сторонние игры
 Non-Steam games added from Steam: {added}.	Из Steam добавлено сторонних игр: {added}.
-None	Нет
-None of your friends played in the last two weeks (or they hide their game details).	Никто из друзей не играл последние две недели (или скрыл данные об играх).
+None	Никого
+None of your own yet.	Своих пока нет.
+None selected	Не выбрано
 None yet.	Пока ни одной.
 Normal	Обычные
 Normal Windows	Обычная Windows
 North Macedonia	Северная Македония
 Norway	Норвегия
 Norwegian	Норвежский
+Not Marketable	Нельзя продать
 Not Recommended	Не рекомендую
+Not Tradable	Нельзя обменять
 Not all subscriptions were changed: {failed} of {total} failed. {last}	Подписки изменены не все: не вышло {failed} из {total}. {last}
 Not bought: {e}	Не куплено: {e}
 Not cancelled: {e}	Не отменена: {e}
 Not changed: launch options, game language and beta, collections, non-Steam games in Steam. Steam must be closed.	Не меняются: параметры запуска, язык и бета игр, коллекции, сторонние игры в Steam. Steam должен быть закрыт.
 Not enough disk space: {} needed, {} free.	Не хватает места на диске: нужно {}, свободно {}.
 Not enough money in the wallet.	В кошельке не хватает денег.
-Not enough ratings	Оценок пока мало
 Not enough space: {} needed, {} free.	Не хватает места: нужно {}, свободно {}.
 Not finished	Не докачаны
 Not full	Есть места
@@ -1546,7 +1650,6 @@ Not logged in to Steam.	Нет входа в Steam.
 Not logged in to the Steam website: {e}	Нет входа на сайт Steam: {e}
 Not many reviews yet.	Обзоров пока мало.
 Not marked: {e}	Не отмечены: {e}
-Not marketable	Нельзя продать на площадке
 Not moved: several games share its folder.	Не перенесена: папку делят несколько игр.
 Not moved: {e}	Не перенесено: {e}
 Not owned	Не куплено
@@ -1559,13 +1662,12 @@ Not restored: could not save a backup of the current saves first ({e}). The game
 Not sent: {e:#}	Не отправлено: {e:#}
 Not shown in the store and not used for recommendations.	Не показывать в магазине и не учитывать в рекомендациях.
 Not shown, but used for recommendations.	Не показывать, но учитывать в рекомендациях.
+Not signed in	Без входа
 Not started	Не начато
-Not tradable	Нельзя обменять
 Note...	Заметка...
 Note: one or more of the items below have changed in price since you added them to your cart.	Цена одного или нескольких товаров изменилась с того времени, как вы положили их в корзину.
 Note: {name}	Заметка: {name}
-Notes	Заметка
-Nothing	Без него
+Notes	Заметки
 Nothing found	Ничего не найдено
 Nothing found.	Ничего не найдено.
 Nothing has been discussed here yet.	В этом разделе пока ничего не обсуждали.
@@ -1598,8 +1700,9 @@ Off	Выключено
 Offer made: confirm it in the Steam Mobile app.	Предложение создано: подтвердите его в мобильном приложении Steam.
 Offline	не в сети
 Offline mode	Автономный режим
-Offline mode: games from the saved list, launched through Steam without network.\n{}	Автономный режим: игры из сохраненного списка, запуск через Steam без сети.\n{}
 Older news	Более старая новость
+Oldest	сначала старые
+Oldest first	Сначала старые
 Oman	Оман
 On Steam since	В Steam с
 On Steam since {}	В Steam с {}
@@ -1607,7 +1710,8 @@ On Wishlist	В списке желаемого
 On disk	На диске
 On the Steam website	На сайте Steam
 On the website	На сайте
-On this PC ({})	На этом ПК ({})
+On this PC	На этом ПК
+On this PC only	Только на этом ПК
 Once steamwebhelper is frozen (about 40 s after the game starts), Vaporust closes itself and takes no memory. But after the game nobody unfreezes Steam or closes it: Steam stays open with a frozen interface. Its window, overlay and tray icon may not respond. To put everything back, start Vaporust again: it unfreezes Steam, then "Vaporust" -> "Close Steam". Playtime, achievements and cloud saves are handled by steam.exe itself, but after the game check that the saves reached the cloud. Only the "Fully" mode; Vaporust does not close during a download. Friends, chat and notifications do not work until the next start.	Когда steamwebhelper заморожен (примерно через 40 с после старта игры), Vaporust закрывается сам и не занимает память. Но после игры никто не разморозит Steam и не закроет его: Steam останется открытым с замороженным интерфейсом. Его окно, оверлей и значок в трее могут не отвечать. Чтобы вернуть все как было, снова запустите Vaporust: он разморозит Steam, затем «Vaporust» -> «Закрыть Steam». Время в игре, достижения и облачные сохранения считает сам steam.exe, но после игры проверьте, что сохранения ушли в облако. Только режим «Полностью»; во время загрузки Vaporust не закрывается. Друзья, чат и уведомления до следующего запуска не работают.
 One line per friend: the name with the game or status beside it. Twice as many friends fit.	Одна строка на друга: имя и рядом игра или статус. Помещается вдвое больше друзей.
 One week	За неделю
@@ -1617,6 +1721,9 @@ Online Co-op	Кооператив по сети
 Online Friends	Друзья в сети
 Online co-op	Кооператив по сети
 Online competitive	Игрок против игрока
+Only I can leave comments	Только я
+Only friends can leave comments	Только друзья
+Only those who own the game can write in this chat.	Писать в чат могут те, у кого есть эта игра.
 Only update when I launch it	Обновлять только при запуске
 Only what someone is selling right now is here. Very expensive items (above the market limit, about $2000) are not listed.	Здесь есть только то, что сейчас кто-то продает. Очень дорогие предметы (дороже предела площадки, около 2000 $) на ней не выставляют.
 Only you see it: for example the friend's real name or how you met.	Видна только вам: например, как друга зовут на самом деле или откуда вы знакомы.
@@ -1626,15 +1733,14 @@ Open Vaporust	Открыть Vaporust
 Open a game in the store and press "Add to your wishlist": you will be notified about discounts.	Откройте игру в магазине и нажмите «В список желаемого»: о скидке придет уведомление.
 Open at startup	При запуске открывать
 Open folder	Открыть папку
-Open full size	Открыть в полном размере
 Open full size in the browser	Открыть в браузере в полном размере
 Open game folder	Открыть папку игры
 Open in Steam	Открыть в Steam
-Open in the Windows viewer	Открыть в просмотрщике Windows
 Open in the browser	Открыть в браузере
 Open link	Открыть ссылку
 Open on the Steam website	Открыть на сайте Steam
 Open on the site	Открыть на сайте
+Open on the website	Открыть на сайте
 Open the Steam mobile app and scan the code.	Откройте мобильное приложение Steam и отсканируйте код.
 Open the backups folder	Открыть папку копий
 Open the booster pack	Открыть набор карточек
@@ -1645,8 +1751,12 @@ Open the page of an item and press "Add to watchlist": it will be here and on th
 Open the plugins folder	Открыть папку плагинов
 Open the website	Открыть сайт
 Opening the guide...	Открываю руководство...
+Opening the link makes the person your friend right away. It works once, for 30 days.	Открыв ссылку, человек сразу станет вашим другом. Она работает один раз и 30 дней.
 Opening the topic...	Открываю тему...
 Operating system	Система
+Or send a Quick Invite	Или отправьте ссылку-приглашение
+Or try searching for your friend	Или найдите человека по имени
+Original Size	Исходный размер
 Other	Другое
 Other games have files in this folder too, so it cannot be moved alone: the other games would stop working.	В этой папке лежат файлы и других игр, поэтому отдельно ее не перенести: другие игры перестали бы запускаться.
 Overview	Обзор
@@ -1660,6 +1770,8 @@ Owned games with 0 minutes played	Купленные игры, в которых
 Owner	Чья игра
 PASSWORD	ПАРОЛЬ
 PEAK	ПИК
+PINNED:	ЗАКРЕПЛЕНО:
+PLAY	ИГРАТЬ
 PLAYED	В ИГРЕ
 PNG, JPG or WEBP files from your computer. Pictures set in Steam itself are picked up too.	Файлы PNG, JPG или WEBP с вашего компьютера. Картинки, заданные в самом Steam, тоже подхватываются.
 PRODUCT KEY	КЛЮЧ ПРОДУКТА
@@ -1686,10 +1798,10 @@ Pause: what was downloaded is kept	Поставить на паузу: скач�
 Paused	На паузе
 Payment is on the Steam website, it opens in the browser: Vaporust never enters payment details	Оплата - на сайте Steam, он откроется в браузере: Vaporust не вводит платежные данные
 Payment methods, email and phone	Способы оплаты, почта и телефон
-Pending gifts	Подарки в ожидании
-Pending invites	Заявки в друзья
+Pending Invites	Заявки в друзья
 People find you by it in "Add a friend"	По нему вас найдут в «Добавить друга»
 People you recently played online games with (not all games report this to Steam).	Люди, с которыми вы недавно играли в сетевых играх (не все игры сообщают об этом Steam).
+Per-item	у каждого свое
 Perfect games	Пройдено на 100%
 Performance	Производительность
 Permissions (given when turned on):	Разрешения (даются при включении):
@@ -1701,7 +1813,6 @@ Picked for you	Подобрано для вас
 Pictures	Картинки
 Pin the current version	Закрепить текущую версию
 Ping	Пинг
-Pinned	Закреплено
 Pinning keeps Steam from updating the game - for example so that mods or saves do not break after an update.	Закрепление не дает Steam обновлять игру - например, чтобы после обновления не сломались моды или сохранения.
 Place an order for {}	Создать заявку на {}
 Place in the list: {}	Место в списке: {}
@@ -1714,6 +1825,7 @@ Play Now	Играть
 Play in Vaporust	Играть в Vaporust
 Play state	Состояние
 Play time	Время в игре
+Play without waiting for the update	Играть, не дожидаясь обновления
 Play {name}	Играть в {name}
 Playable	Играбельно
 Played	Запускались
@@ -1721,6 +1833,7 @@ Played on another platform	Играл на другой платформе
 Played previously: {}	Играли раньше: {}
 Played recently: {}	Играли недавно: {}
 Players	Игроки
+Playing	В игре
 Playing now	Сейчас играют
 Playing now:	Сейчас играют:
 Playing now: {who}. Press Play again to try anyway.	Сейчас играет: {who}. Нажмите «Играть» еще раз, чтобы все равно попробовать.
@@ -1741,6 +1854,8 @@ Poland (zł)	Польша (zł)
 Polish	Польский
 Pop-up notifications	Всплывающие уведомления
 Popular	Популярные
+Popular Categories ({})	Популярные категории ({})
+Popular Steam Guides	Популярные руководства
 Popular Upcoming	Скоро выйдут
 Popular discounted	Популярное со скидкой
 Popular new releases	Популярные новинки
@@ -1757,11 +1872,13 @@ Positive	Положительные
 Post	Отправить
 Post Comment	Отправить комментарий
 Post History	Сообщения на форумах
-Post a status to your friends	Напишите статус для друзей
+Post a status	Опубликовать статус
+Post a status to your friends...	Напишите статус для друзей...
 Post status	Опубликовать
 Posted	Опубликован
 Posted.	Опубликовано.
 Posted: {}	Опубликован: {}
+Posts	Сообщений
 Pre-launch command: {e}	Команда перед запуском: {e}
 Preferences	Предпочтения
 Preload available	Доступна предзагрузка
@@ -1769,7 +1886,7 @@ Preparing the download...	Подготовка загрузки...
 Preparing to launch without Steam...	Готовлю запуск без Steam...
 Preparing...	Подготовка...
 Prepurchase	Предзаказы
-Press F12 in a game launched through Steam: the picture appears here. Ones uploaded before are on the "In the Steam cloud" tab.	Нажмите F12 в игре, запущенной через Steam: снимок появится здесь. Загруженные раньше - на вкладке «В облаке Steam».
+Press F12 in a game launched through Steam: the picture appears here.	Нажмите F12 в игре, запущенной через Steam: снимок появится здесь.
 Pressing "List" sends the listing to Steam. If Steam asks for confirmation, confirm the sale in the mobile app; otherwise the listing appears right away. The money goes to the Steam wallet.	Нажатие «Выставить» отправляет лот в Steam. Если Steam попросит подтверждение, подтвердите продажу в мобильном приложении; иначе лот появится сразу. Деньги придут в кошелек Steam.
 Previous version	Прошлая версия
 Price	Цена
@@ -1783,15 +1900,15 @@ Privacy Policy	Политика конфиденциальности
 Privacy Settings	Приватность
 Privacy settings saved.	Настройки приватности сохранены.
 Private (only me)	Скрыто (только я)
-Private betas with a password can only be turned on in Steam itself for now (game Properties -> Betas).	Закрытые беты с паролем пока включаются только в самом Steam (Свойства игры -> Бета-версии).
+Private betas	Закрытая бета
 Processor	Процессор
 Profanity and slurs	Ругань и оскорбления
 Profile	Профиль
 Profile "{name}" not found.	Профиль «{name}» не найден.
-Profile background	Фон профиля
+Profile Background	Фон профиля
 Profile backgrounds	Фоны профиля
-Profile comments	Комментарии в профиле
 Profile name	Имя профиля
+Profile preferences	Настройки профиля
 Profile saved.	Профиль сохранен.
 Profiles and emoticons	Для профиля: фоны и смайлики
 Profiles found: {total}	Найдено профилей: {total}
@@ -1802,14 +1919,15 @@ Properties...	Свойства...
 Properties: launch options, language, betas, files, DLC, cloud	Свойства: параметры запуска, язык, беты, файлы, DLC, облако
 Protected files: {}	Защищенные файлы: {}
 Proxy	Прокси
+Public	Открытый
 Publish	Опубликовать
+Published recently	Опубликованы недавно
 Publisher	Издатель
 Publisher:	Издатель:
 Purchase History	История покупок
 Purchase request	Просьба купить игру
 Purchased: {}.	Куплено: {}.
 Purchases	Покупки
-Purchases and refunds	Покупки и возвраты
 Put Steam back as it was	Вернуть Steam как было
 Put the saves from this PC into a zip archive ({})	Сложить сохранения с этого ПК в zip-архив ({})
 PvP	Против игроков
@@ -1825,8 +1943,10 @@ Quick sale for {}	Быстрая продажа за {}
 Quick sale: cheaper than the cheapest listing by	Быстрая продажа: дешевле самого дешевого лота на
 Quit	Выйти
 Quote	Цитировать
-REQUIRED ITEMS	НУЖНЫ ДЛЯ РАБОТЫ
+READ MORE	ЧИТАТЬ ДАЛЬШЕ
 Rarest first	Сначала редкие
+Rarity	По опыту
+Rate an event	Оценить событие
 Rate down	Не нравится
 Rate it, like the "thumbs up" button in Steam	Поставить оценку, как кнопка «палец вверх» в Steam
 Rate the mod (the author sees it)	Оценить мод (видно автору)
@@ -1850,18 +1970,22 @@ Recent events & announcements	Недавние события и объявле�
 Recent first	Сначала недавние
 Recent players	Недавние игроки
 Recent reviews in all languages:	Недавние на всех языках:
-Recently played	Недавно запущенные
-Recently played with	Недавние игроки
+Recently Played	Недавно запущенные
+Recently Played With	Недавние игроки
+Recently Visited	Недавно просмотренные
 Recently posted	Недавно опубликованные
 Recently sold	Недавно продано
 Recently unlocked	Недавно полученные
-Recently visited	Недавно просмотренные
+Recently updated by their creators	Авторы обновили их недавно
 Recommendations	Рекомендации
 Recommendations for you	Рекомендуем вам
 Recommended	Рекомендую
 Recommended by curators you follow:	Рекомендуют кураторы, на которых вы подписаны:
-Reconnect	Переподключиться
+Reconnect	Подключиться снова
+Recordings & Screenshots	Записи и скриншоты
+Recordings and Screenshots	Записи и скриншоты
 Recount	Пересчитать
+Recycling Community Items gives you Gems that can be used to make new booster packs: one per game, per day.	Самоцветы получаются из ненужных предметов сообщества. За них Steam делает наборы карточек: один в сутки для каждой игры.
 Redeem	Активировать
 Redeem a Steam Wallet Code	Активировать код кошелька Steam
 Redeem a Steam Wallet Code...	Активировать код кошелька...
@@ -1886,12 +2010,14 @@ Remove	Убрать
 Remove "{name}" from the friend list?	Удалить «{name}» из списка друзей?
 Remove "{name}" from the library?	Убрать «{name}» из библиотеки?
 Remove "{}" from the disk? The game folder ({}) will be deleted. The game stays on the account, saves in the Steam cloud are not affected.	Удалить «{}» с диска? Будет удалена папка игры ({}). Игра останется на аккаунте, сохранения в облаке Steam не пострадают.
+Remove Friend ({n})	Удалить из друзей ({n})
 Remove Vaporust changes in Steam...	Убрать изменения Vaporust в Steam...
 Remove all Vaporust changes in Steam files (for example before deleting Vaporust)	Убрать все изменения Vaporust в файлах Steam (например, перед удалением Vaporust)
 Remove all Vaporust changes in Steam files (for example before uninstalling Vaporust)	Убрать все изменения Vaporust в файлах Steam (например, перед удалением Vaporust)
 Remove all items	Убрать все
 Remove as Friend...	Удалить из друзей...
 Remove friend?	Удалить из друзей?
+Remove friends?	Удалить из друзей?
 Remove from Favorites	Убрать из избранного
 Remove from favorites	Убрать из избранного
 Remove from hidden	Больше не скрывать
@@ -1922,8 +2048,8 @@ Reply not sent: {why}	Ответ не отправлен: {why}
 Reply on the Steam website	Ответить на сайте Steam
 Reply to {who}:	Ответ {who}:
 Report (on the website)	Пожаловаться (на сайте)
+Report a Problem...	Сообщить об ошибке...
 Report a bug	Сообщить об ошибке
-Report a problem...	Сообщить об ошибке...
 Request a refund	Оформить возврат
 Request not sent: {}	Заявка не отправлена: {}
 Request sent. If the group is private, wait for approval.	Запрос отправлен. Если группа закрытая, нужно дождаться одобрения.
@@ -1931,7 +2057,7 @@ Request sent{}.	Заявка отправлена{}.
 Requested game was added	Просимая игра добавлена
 Requests to buy at {v} or more: {}	Хотят купить по {v} и дороже: {}
 Required by other items	Нужны другим модам
-Reread the screenshot folder	Перечитать папку скриншотов
+Required items	Нужны для работы
 Rescan	Пересканировать
 Reset	Сбросить
 Reset filters	Сбросить фильтры
@@ -1947,6 +2073,7 @@ Resume	Продолжить
 Resume download	Продолжить загрузку
 Resume interrupted downloads	Продолжать прерванные загрузки
 Resume queue	Продолжить очередь
+Retry	Повторить
 Revert	Вернуть как было
 Review	Обзор
 Review Type	Тип обзора
@@ -1968,7 +2095,6 @@ Russia	Россия
 Russia (₽)	Россия (₽)
 Russian	Русский
 Rust and libraries	Rust и библиотеки
-SETTINGS	НАСТРОЙКИ
 SHOW	ПОКАЗАТЬ
 SMART COLLECTION	УМНАЯ КОЛЛЕКЦИЯ
 SOUND	ЗВУК
@@ -1986,6 +2112,7 @@ Save backups	Копии сохранений
 Save its own settings	Сохранять свои настройки
 Save memory on images	Экономия памяти на картинках
 Save the game list	Сохранить список игр
+Save the profile	Сохранить профиль
 Save to a table (CSV)	Сохранить в таблицу (CSV)
 Save...	Сохранить...
 Saved login	Сохраненный вход
@@ -1995,29 +2122,37 @@ Saves on this PC:	Сохранения на этом ПК:
 Say something about this game to your friends	Расскажите друзьям об этой игре
 Screen	Экран
 Screen (px)	Экран (пикс.)
+Screenshot	Скриншот
 Screenshot - Vaporust	Скриншот - Vaporust
 Screenshot caption	Подпись скриншота
 Screenshots	Скриншоты
-Screenshots: {name}	Скриншоты: {name}
+Screenshots & workshop items:	Скриншоты и предметы Мастерской:
+Screenshots folder	Папка скриншотов
 Scroll to top	Наверх
 Search	Поиск
 Search again	Найти заново
 Search all discussions	Поиск по всем форумам
 Search and tags	Поиск и метки
+Search by game name	Поиск игры
 Search by name	Поиск по названию
 Search by name or game	Поиск по имени или игре
 Search discussions	Поиск по обсуждениям
+Search for friends	Поиск друзей
 Search for items	Поиск предметов
 Search friends	Поиск друзей
+Search friends by name or game	Поиск друзей по имени или игре
 Search guides	Поиск руководств
 Search is not available right now	Поиск сейчас недоступен
-Search items	Поиск по предметам
+Search issues, features, and games	Поиск по темам, возможностям и играм
+Search items	Поиск предметов
 Search purchases	Поиск по покупкам
 Search settings	Поиск настройки
+Search the Market	Найти на площадке
 Search the Workshop	Поиск в Мастерской
 Search the conversation	Поиск в переписке
 Search the conversation (Ctrl+F)	Поиск в переписке (Ctrl+F)
 Search the list	Поиск в списке
+Search within listings	Поиск по предметам
 Search: {q}	Поиск: {q}
 Search: {}	Поиск: {}
 Searching is key! Before you post a question, check whether your topic has already been covered.	Прежде чем задать вопрос, поищите: возможно, на него уже ответили.
@@ -2026,6 +2161,7 @@ See All	Показать все
 See all	Показать все
 See all ({})	Показать все ({})
 See all {} supported languages	Все поддерживаемые языки ({})
+See all, from games too	Показать все, и из игр тоже
 See language breakdown	Обзоры по языкам
 See more	Показать больше
 See your achievements	Видеть ваши достижения
@@ -2035,10 +2171,13 @@ See your games and playtime	Видеть ваши игры и время в ни
 See your inventory and item prices	Видеть ваш инвентарь и цены предметов
 See your profile name and SteamID	Видеть имя профиля и SteamID
 See your wishlist, store pages and prices	Видеть список желаемого, страницы и цены магазина
+Select All	Выбрать все
 Select all	Выделить все
+Select...	Выбрать...
 Selected: {}, {}	Выбрано: {}, {}
 Selected: {}. Waits for a download through Steam.	Выбрана: {}. Ждет загрузки через Steam.
 Sell (you have {mine})	Продать (у вас {mine})
+Sell an item	Продать предмет
 Sell at your own price...	Продать по своей цене...
 Sell items from your inventory, buy with wallet funds. Steam takes a fee from every sale.	Продать можно предметы из инвентаря, купить - за деньги кошелька. С каждой сделки Steam берет комиссию.
 Selling and trades, version pinning and rollback, comments, ratings, awards, groups, blocking, profile editing. Little tested, many are visible to other people.	Продажа и обмены, закрепление и откат версии, комментарии, оценки, награды, группы, блокировка, правка профиля. Проверены мало, многие видны другим людям.
@@ -2050,16 +2189,16 @@ Send Message	Отправить сообщение
 Send a Trade Offer...	Предложить обмен...
 Send an image (or drag a file into the window, or Ctrl+V; right click - the latest screenshot)	Отправить картинку (или перетащите файл в окно, или Ctrl+V; правый щелчок - последний скриншот)
 Send chat messages as you	Отправлять сообщения от вашего имени
-Send request	Отправить заявку
 Send the latest screenshot	Отправить последний скриншот
-Send the link to someone: opening it makes them your friend right away. Works once, for 30 days.	Отправьте ссылку человеку: открыв ее, он сразу станет вашим другом. Работает один раз и 30 дней.
 Send...	Отправить...
 Send: you give {}, you get {}?	Отправить: отдаете {}, получаете {}?
 Sending the image...	Отправляю картинку...
 Sending...	Отправляю...
 Senegal	Сенегал
+Sent Invites	Отправленные
+Sent Offer History	История отправленных
+Sent Offers	Отправленные
 Sent invitations	Отправленные приглашения
-Sent invites	Отправленные
 Sent requests ({})	Отправленные заявки ({})
 Sent, refreshing...	Отправлено, обновляю...
 Sep	сен
@@ -2070,6 +2209,8 @@ Server name	Название сервера
 Servers	Серверы
 Servers you join from Vaporust appear here.	Здесь появятся серверы, на которые вы заходили из Vaporust.
 Set custom artwork...	Свои картинки...
+Set your profile name and details. Providing additional information like your real name can help friends find you on the Steam Community. Your name and avatar are seen by everyone.	Имя и сведения профиля. Настоящее имя помогает друзьям найти вас в сообществе Steam. Имя и аватар видят все.
+Sets of items put together by players	Подборки модов, собранные игроками
 Settings	Настройки
 Shader cache of a removed game	Кэш шейдеров удаленной игры
 Share	Поделиться
@@ -2081,34 +2222,46 @@ Show	Показать
 Show "What's new" (news of your games) on the home page	Показывать «Что нового» (новости своих игр) на главной
 Show QR code	Показать QR-код
 Show a test notification	Показать пробное уведомление
+Show advanced filters...	Показать фильтры...
 Show all	Показывать все
 Show all ({})	Показать все ({})
 Show broadcasts	Показывать трансляции
+Show chat	Показать чат
 Show earlier	Показать раньше
 Show earlier messages	Показать более ранние сообщения
 Show family games in "All games"	Показывать игры семьи в «Все игры»
 Show here	Показать здесь
 Show in all languages	Показать на всех языках
-Show in folder	Показать в папке
 Show in the store	Показывать в магазине
 Show in the store and in the community	Показывать в магазине и в сообществе
 Show less	Свернуть
 Show more	Показать еще
 Show notifications	Показывать уведомления
+Show on disk	Показать в папке
 Show other games	Показать другие игры
 Show pictures in the chat	Показывать картинки в чате
 Show the ones I ignored	Показать скрытые мной
+Show:	Показать:
 Showcase	Витрина
+Showcase Manager	Витрины
+Showcase style:	Вид витрины:
+Showcases open at Steam level 10.	Витрины появляются с 10 уровня Steam.
+Showcases saved.	Витрины сохранены.
 Showing {}-{} of {}	Показаны {}-{} из {}
 Shown by the Steam Overlay	Показывает оверлей Steam
 Shown: {} of {}	Показано: {} из {}
+Sign Out of Account...	Выйти из аккаунта...
+Sign Out...	Выйти из аккаунта...
 Sign in	Войти
-Sign in again	Войти заново
+Sign in first	Нужен вход в аккаунт
 Sign in to Steam	Вход в Steam
-Sign in to see your requests.	Войдите в аккаунт, чтобы увидеть обращения.
+Sign in to another account...	Войти в другой аккаунт...
+Sign in with a password or a QR code...	Войти с паролем или QR-кодом...
 Sign in with the Steam mobile app, no password.	Вход через мобильное приложение Steam, без пароля.
 Sign in without a password: with the Steam mobile app	Войти без пароля: через мобильное приложение Steam
+Sign in: {title}	Войти: {title}
 Sign out	Выйти из аккаунта
+Signed in now	Сейчас в сети с этого аккаунта
 Signing in...	Вхожу...
 Singapore	Сингапур
 Single FPS value	Только кадры
@@ -2130,13 +2283,14 @@ Smart collection: games are picked by rules	Умная коллекция: иг�
 Softly	Мягко
 Software	Программы
 Sold	Продано
-Sold in 24 hours	Продано за сутки
+Some detailed information on {} is unavailable because it is a non-Steam game or mod. Vaporust still launches it and counts the time.	Подробных сведений об игре «{}» нет: это сторонняя игра или мод. Vaporust запускает ее и считает время.
 Some files stayed in place (used by another program?).	Часть файлов осталась на месте (заняты другой программой?).
 Some games have no Workshop at all.	У некоторых игр Мастерской нет вовсе.
 Some items did not load: {e}	Часть предметов не загрузилась: {e}
 Some nudity or sexual content	Нагота или сексуальный контент
 Sort and filters	Сортировка и фильтры
-Sort by	Сортировка
+Sort by	Порядок:
+Sort workshops	Порядок
 Sort: {}	Сортировка: {}
 Sound set	Набор звуков
 Soundtracks	Саундтреки
@@ -2155,12 +2309,13 @@ Speed	Частота
 Spoiler	Спойлер
 Square with steam	Квадрат с паром
 Sri Lanka	Шри-Ланка
+Start a New Discussion	Начать обсуждение
 Start a group chat with this friend	Создать групповой чат с этим другом
-Start a new discussion...	Новая тема...
-Start the game through Steam and join where the friend is	Запустить игру через Steam и войти туда же, где друг
+Start browsing below to find player-created content for your games.	Моды, карты и предметы, сделанные игроками.
 Start with Windows (straight to the tray)	Запускать вместе с Windows (сразу в трей)
 Start your installed games	Запускать установленные игры
 Starting Steam in reduced mode...	Запускаю Steam в урезанном режиме...
+Starting at	Цена от
 Starting the game...	Запускаю игру...
 Starting...	Запуск...
 Startup and window	Запуск и окно
@@ -2183,10 +2338,11 @@ Steam Hardware	Устройства Steam
 Steam Labs	Лаборатория Steam
 Steam Level	Уровень Steam
 Steam Overlay while in-game	Оверлей Steam в играх
-Steam Replay	Итоги года
+Steam Points Shop	Магазин очков Steam
 Steam Store - Vaporust	Магазин Steam - Vaporust
 Steam Subscriber Agreement	Соглашение подписчика Steam
 Steam Support	Поддержка Steam
+Steam Support answers only the owner of an account.	Поддержка Steam отвечает только владельцу аккаунта.
 Steam Support did not accept the Vaporust sign-in.	Поддержка Steam не приняла вход Vaporust.
 Steam Support did not accept the Vaporust sign-in. Open the requests in the browser.	Поддержка Steam не приняла вход Vaporust. Откройте обращения в браузере.
 Steam Support page for this game	Страница поддержки Steam для этой игры
@@ -2247,6 +2403,7 @@ Steam did not send the filters	Steam не прислал фильтры
 Steam did not send the list	Steam не прислал список
 Steam did not send the offer.	Steam не отправил предложение.
 Steam did not share your wallet details. Try again, or buy on the Steam website.	Steam не прислал данные кошелька. Повторите позже или купите на сайте Steam.
+Steam did not show the history.	Steam не показал историю.
 Steam did not show the store preferences	Steam не показал настройки магазина
 Steam did not start the update itself - starting a file verification...	Steam не начал обновление сам - запускаю проверку файлов игры...
 Steam did not take the answer. The gift may already be answered.	Steam не принял ответ на подарок. Возможно, он уже получен.
@@ -2258,6 +2415,7 @@ Steam does not remember a login for this account. Sign into it in Steam once you
 Steam does not report the language list of this game.	Steam не сообщает список языков этой игры.
 Steam download cache	Кэш загрузок Steam
 Steam download cache cleared, {} freed.	Кэш загрузок Steam очищен, освобождено {}.
+Steam downloads and updates it	Мод скачает и обновит Steam
 Steam downloads and updates the enabled mods the next time the game starts. Find new ones on the game page in the library.	Включенные моды Steam скачает и обновит при следующем запуске игры. Найти новые - на странице игры в библиотеке.
 Steam downloads the mod the next time the game starts.	Steam скачает мод при следующем запуске игры.
 Steam events	Акции Steam
@@ -2265,9 +2423,9 @@ Steam feature discussions	Обсуждения возможностей Steam
 Steam forum	Форум Steam
 Steam gave an unclear answer (session expired? log in again).	Steam ответил непонятно (сессия устарела? войдите заново).
 Steam gave an unclear answer.	Steam ответил непонятно.
+Steam gave no address of the broadcast.	Steam не дал адрес трансляции.
 Steam groups	Группы Steam
 Steam has a single library folder. Add another one in "Settings -> Library".	У Steam одна папка библиотеки. Добавить другую можно в «Настройки -> Библиотека».
-Steam hold	удержание Steam
 Steam is not running. Vaporust: {:.0} MB.	Steam не запущен. Vaporust: {:.0} МБ.
 Steam is open	Steam открыт
 Steam is open. Close it and try again.	Steam открыт. Закройте его и попробуйте снова.
@@ -2339,17 +2497,17 @@ Stop following the game	Перестать следить за игрой
 Storage	Хранилище
 Store	Магазин
 Store Page	Страница в магазине
+Store Preferences	Предпочтения магазина
 Store home	Главная магазина
 Store news	Новости магазина
 Store page	Страница в магазине
-Store preferences	Предпочтения магазина
 Store prices are shown for this region. By default - the region of your Steam wallet. The choice is remembered for each account separately.	Цены в магазине показываются для этого региона. По умолчанию - регион вашего кошелька Steam. Выбор запоминается отдельно для каждого аккаунта.
 Strikethrough	Зачеркнутый
 Sub forums	Разделы
-Subscribe	Подписаться
 Subscribe (Steam downloads the mod when the game starts)	Подписаться (Steam скачает мод при запуске игры)
 Subscribe to all ({})	Подписаться на все ({})
-Subscribe to the topic	Следить за темой
+Subscribe to discussion	Следить за темой
+Subscribe to download	Подпишитесь, чтобы скачать
 Subscribe to {} mods? Steam downloads them when the game starts.	Подписаться на {} модов? Steam скачает их при запуске игры.
 Subscribed	Вы подписаны
 Subscribed items	Подписки
@@ -2357,7 +2515,7 @@ Subscription not changed: {}	Подписка не изменена: {}
 Subscriptions	Подписки
 Subtitles	Субтитры
 Such actions are little tested, and many are visible to other people or spend money and items: selling and trades, comments, ratings, awards, profile editing.	Такие действия мало проверены, а многие видны другим людям или тратят деньги и предметы: продажа и обмены, комментарии, оценки, награды, правка профиля.
-Summary	О себе
+Summary	Описание
 Summer	Лето
 Support	Поддержка
 Sweden	Швеция
@@ -2368,19 +2526,24 @@ Sync	Синхронизировать
 Syria	Сирия
 System Information	Сведения о системе
 System requirements	Системные требования
-TAGS	МЕТКИ
 TODAY {time}	СЕГОДНЯ {time}
 TOTAL	СУММА
 TYPE	ТИП
 Table	Таблица
 Tag name	Название метки
+Tag with game	Об игре...
+Tags	Метки
 Tags to exclude	Скрытые метки
 Tags: {tags}	Метки: {tags}
+Tags: {}	Метки: {}
 Taiwan	Тайвань
 Tajikistan	Таджикистан
 Take from cloud	Взять из облака
 Take it now and it stays yours.	Заберите сейчас, и игра останется у вас.
+Taken: {day}	Снято: {day}
+Taken: {day}  ·  {size}	Снято: {day}  ·  {size}
 Tanzania	Танзания
+Tell it to a friend: the code finds you right away.	Скажите его другу: по коду вас легко найти.
 Test	Проверка
 Test notification {}	Пробное уведомление {}
 Text	Текст
@@ -2388,8 +2551,8 @@ Text filter	Фильтр текста
 Thai	Тайский
 Thailand	Таиланд
 The Points Shop	Магазин очков
+The Steam cloud did not answer: {e}	Облако Steam не ответило: {e}
 The Steam cloud has no saves of this game.	В облаке Steam нет сохранений этой игры.
-The Steam cloud has no uploaded screenshots. You can upload them in Steam itself (the screenshot manager).	В облаке Steam нет загруженных скриншотов. Загрузить можно в самом Steam (менеджер скриншотов).
 The Steam window over the game on Shift+Tab	Окно Steam поверх игры по Shift+Tab
 The Steam window over the game on Shift+Tab. It can be turned off for one game in its properties.	Окно Steam поверх игры по Shift+Tab. Выключить для одной игры можно в ее свойствах.
 The Windows key storage is unavailable, and without it the login cannot be encrypted. You will have to log in again at the next start.	Хранилище ключей Windows недоступно, а без него вход не зашифровать. При следующем запуске войти придется заново.
@@ -2402,14 +2565,18 @@ The approval in the Steam Mobile app was declined or ran out of time.	Подтв
 The apps section was not found in Steam settings. Start Steam once the usual way.	В настройках Steam не найден раздел apps. Запустите Steam один раз обычным способом.
 The archive has no file list - this is not a Vaporust backup.	В архиве нет списка файлов - это не копия Vaporust.
 The author wrote nothing about this update.	Автор ничего не написал об этом обновлении.
-The background of the card friends see when they point at your name.	Фон карточки, которую друзья видят при наведении на ваше имя.
 The backup has no files.	В копии нет файлов.
 The backup is damaged, nothing restored: the archive has no {name} ({e}).	Копия повреждена, ничего не восстановлено: в архиве нет {name} ({e}).
 The backup is damaged, nothing restored: {e}.	Копия повреждена, ничего не восстановлено: {e}.
-The badge beside the level in the profile.	Значок рядом с уровнем в профиле.
 The base game is needed first: this is its DLC.	Сначала нужна основная игра: это дополнение к ней.
 The best sellers right now in your region (by revenue, as on the Steam page).	Самые продаваемые сейчас в вашем регионе (по выручке, как на странице Steam).
 The best-selling games in your region that are on sale now.	Самые продаваемые игры в вашем регионе, на которые сейчас есть скидка.
+The broadcast did not open.	Трансляция не открылась.
+The broadcast has ended.	Трансляция закончилась.
+The broadcast has stopped.	Трансляция остановилась.
+The broadcast is about to start...	Трансляция скоро начнется...
+The broadcast is not available.	Трансляция недоступна.
+The broadcast lost its connection, waiting...	Связь с трансляцией потеряна, ждем...
 The button finds a person by a link, friend code or name.	Кнопка «Добавить друга» находит человека по ссылке, коду друга или имени.
 The buyer pays:	Покупатель заплатит:
 The caption is shown on your profile and in the Steam cloud.	Подпись видна в вашем профиле и в облаке Steam.
@@ -2419,9 +2586,12 @@ The cheapest listing is already at the minimum price (or level with the best buy
 The chosen drive has not enough space or is not connected. Choose another one.	На выбранном диске не хватает места или он не подключен. Выберите другой.
 The close button hides to the tray	Крестик сворачивает в трей
 The code has only Latin letters, digits and dashes.	В коде только латинские буквы, цифры и дефисы.
+The code is right. Unlocked: {names}. Press "Switch".	Код принят. Открыта бета: {names}. Нажмите «Переключить».
 The code is scanned. Confirm the login in the Steam app.	Код отсканирован. Подтвердите вход в приложении Steam.
+The code opens no beta of this game.	Код не подходит ни к одной бете этой игры.
+The code was not checked: {e}	Код не проверен: {e}
 The color of selected items, links and progress bars	Цвет выбранных пунктов, ссылок и полос загрузки
-The colors of your profile page: everyone who opens it sees them.	Цвета вашей страницы профиля: их видят все, кто ее открывает.
+The computer of the broadcaster does not support broadcasting.	Компьютер ведущего не поддерживает трансляции.
 The copy cannot be put into the game's own folder.	Копию нельзя положить в папку самой игры.
 The copy is in use: {who} is playing	Копия занята: играет {who}
 The curator page did not open	Страница куратора не открылась
@@ -2442,9 +2612,6 @@ The files of an installed game are copied to a folder or another drive, so it ne
 The files of these games will be deleted from the disk. The games stay on the account.	С диска будут удалены файлы этих игр. Сами игры останутся на аккаунте.
 The first launch without Steam needs an account login (to find out which file to run).	Для первого запуска без Steam нужен вход в аккаунт (узнать, какой файл запускать).
 The follow was not changed: {e}	Подписка не изменена: {e}
-The frame around the avatar - seen in the profile, chat and friend lists.	Рамка вокруг аватара - видна в профиле, чате и списках друзей.
-The friend code is in Steam: Friends, then "Add a Friend".	Код друга есть в Steam: Друзья, затем «Добавить друга».
-The friend has no screenshots shown to you.	У друга нет скриншотов, которые он показывает вам.
 The friend has no unlocked achievements (did not play or hides game details).	У друга нет полученных достижений (не играл или скрыл данные об играх).
 The friend has {got} of {}	У друга {got} из {}
 The friends list is empty or hidden	Список друзей пуст или скрыт
@@ -2483,6 +2650,8 @@ The group did not load	Группа не загрузилась
 The group has announced nothing.	Группа ничего не объявляла.
 The group shows its members only to its own people.	Группа показывает участников только своим.
 The guide did not open	Руководство не открылось
+The guide editor is only on the Steam website	Редактор руководств есть только на сайте Steam
+The help search did not answer.	Поиск по справке не ответил.
 The history starts recording after you log in.	История начнет записываться после входа в аккаунт.
 The history was moved, but the old file could not be removed ({e}). The hours will not be added twice.	История перенесена, но старый файл убрать не удалось ({e}). Повторно часы не сложатся.
 The inventory is empty	Инвентарь пуст
@@ -2490,6 +2659,7 @@ The inventory is empty or hidden by privacy settings.	Инвентарь пус�
 The item is gone for good, it cannot be undone.	Предмет исчезнет навсегда, вернуть его нельзя.
 The items did not load	Предметы не загрузились
 The items move when the other person accepts and you both confirm it in the Steam Mobile app.	Предметы перейдут, когда второй человек примет обмен и вы оба подтвердите его в мобильном приложении Steam.
+The items of this showcase stay as you chose them in Steam.	Предметы этой витрины остаются такими, какими вы выбрали их в Steam.
 The key adds a game or DLC to your Steam library. A key from a box, a store or a bundle works.	Ключ добавит игру или дополнение в вашу библиотеку Steam. Подойдет ключ с коробки, из магазина или бандла.
 The key cannot be activated in your region.	Ключ нельзя активировать в вашем регионе.
 The key is already activated on another account.	Ключ уже активирован на другом аккаунте.
@@ -2501,11 +2671,12 @@ The launcher no longer follows the update. Steam stays open and finishes the gam
 The library, store, friends and chat without the heavy Steam interface. Games are launched through the real Steam: it starts unnoticed and closes together with the game.	Библиотека, магазин, друзья и чат без тяжелого интерфейса Steam. Игры запускаются через настоящий Steam: он поднимается незаметно и закрывается вместе с игрой.
 The link did not work: {e}	Ссылка не сработала: {e}
 The link does not lead to a Steam site. Do not enter your Steam login and password there.	Ссылка ведет не на сайт Steam. Не вводите на нем логин и пароль Steam.
+The link is copied.	Ссылка скопирована.
 The list is hidden	Список закрыт
 The list of owned games loads when the connection is back. Installed games are visible without it.	Список купленных игр загрузится, когда связь вернется. Установленные игры видны и без связи.
-The login is saved, no password needed	Вход сохранен, пароль не нужен
 The look of the profile is changed.	Оформление профиля изменено.
 The market is busy. Try again in a minute.	Площадка занята, попробуйте через минуту.
+The message was not sent (Steam's answer: {n}).	Сообщение не отправлено (ответ Steam: {n}).
 The money is taken from the Steam wallet at once. Market purchases cannot be refunded.	Деньги спишутся с кошелька Steam сразу. Вернуть покупку на площадке нельзя.
 The moving background of a profile and of the mini profile over a friend. Off when animations are off	Живой фон профиля и мини-профиля при наведении на друга. Без анимаций выключено
 The new version is installed	Новая версия установлена
@@ -2520,7 +2691,6 @@ The pack was not opened: {e}	Набор не открыт: {e}
 The page did not load	Страница не загрузилась
 The page for "{name}" may contain content that is not appropriate for all ages or for viewing at work.	Страница «{name}» может содержать материалы, не подходящие для всех возрастов или для просмотра на работе.
 The password goes only to Steam servers. Vaporust does not keep it: only a login key encrypted with a Windows key stays on disk.	Пароль уходит только на серверы Steam. Vaporust его не хранит: на диске остается только ключ входа, зашифрованный ключом Windows.
-The picture behind your profile page.	Картинка за вашей страницей профиля.
 The plugin is not found.	Плагин не найден.
 The plugin is off.	Плагин выключен.
 The plugin wants more than you allowed when turning it on. Check the list below, then turn the plugin off and on again.	Плагину нужно больше, чем вы разрешили при включении. Проверьте список ниже, затем выключите плагин и включите снова.
@@ -2536,7 +2706,6 @@ The requested game was added	Запрошенная игра добавлена
 The review appears on the game's store page and in your profile.	Обзор появится на странице игры в магазине и в вашем профиле.
 The review was removed or is hidden.	Обзор удален или скрыт.
 The same as in Steam. Vaporust does not update games in the background itself: the "Update" button appears when an update is available.	Так же, как в Steam. Vaporust сам игры в фоне не обновляет: кнопка «Обновить» появляется, когда обновление есть.
-The screenshot disappears from the Steam cloud and your profile with its votes and comments. This cannot be undone. The file on this PC (if any) stays.	Скриншот пропадет из облака Steam и из вашего профиля вместе с оценками и комментариями. Отменить это нельзя. Файл на этом ПК (если есть) останется.
 The screenshot was deleted from Steam.	Скриншот удален из Steam.
 The screenshot was not deleted: {e}	Скриншот не удален: {e}
 The search, collection, genre or "Installed only" hide all games.	Поиск, коллекция, жанр или «Только установленные» скрывают все игры.
@@ -2548,7 +2717,7 @@ The sticker was not sent: your Steam account does not have it.	Стикер не
 The store does not suggest games with these tags (up to ten)	Игры с этими метками магазин не предлагает (до десяти)
 The subscription was not changed: {e}	Подписка не изменена: {e}
 The text, the rating and who sees the review	Текст, оценка и видимость обзора
-The topic did not load: {e}	Тема не загрузилась: {e}
+The topic did not load	Тема не загрузилась
 The trailer plays right on the game page, Windows itself decodes the video. Turned off, it opens in the browser.	Трейлер играет прямо на странице игры, видео декодирует сама Windows. Если выключить - откроется в браузере.
 The trailer starts by itself when a game page opens. In the light mode - only on a click.	Трейлер начинается сам, когда открывается страница игры. В легком режиме - только по щелчку.
 The update has not moved for 10 minutes. Steam is left open.	Обновление не двигается 10 минут. Steam оставлен открытым.
@@ -2569,16 +2738,21 @@ These pages open in the browser: money, email and password are changed only ther
 They appear here when you play games with achievements.	Они появятся здесь, когда вы поиграете в игры с достижениями.
 They are changed only on the Steam website: never type your password for that into other programs.	Их меняют только на сайте Steam: пароль нельзя вводить в сторонних программах.
 They can be turned off in "Settings -> Experimental".	Выключить их можно в «Настройки -> Эксперименты».
+They come with special editions of games and from sales.	Их дают в особых изданиях игр и на распродажах.
 They will not be able to message you, invite you or comment on your profile. If they are a friend, they are removed from friends.	Он не сможет писать вам, приглашать и комментировать ваш профиль. Если это друг, он будет удален из друзей.
 Third-party protection: it checks the purchase through Steam, the game will not start without Steam.	Сторонняя защита: она проверяет покупку через Steam, без Steam игра не запустится.
 Thirty days	За 30 дней
+This account cannot watch this broadcast.	Аккаунту нельзя смотреть эту трансляцию.
+This category includes the list of all games on your Steam account, games you've wishlisted, your achievements and your playtime. This setting also controls whether you're seen as "in-game" and the title of the game you are playing.	Список игр, список желаемого, достижения и часы. Здесь же решается, видно ли, что вы в игре и в какой.
 This code has already been used.	Этот код уже использован.
+This controls who can see your list of friends on your Steam Community profile.	Кто видит список друзей в вашем профиле.
 This does not look like a SteamID, a link or a friend code.	Это не похоже на SteamID, ссылку или код друга.
 This does not look like a trade URL or a SteamID.	Не похоже на ссылку на обмен или SteamID.
 This format is played by Windows Media Player	Этот формат играет проигрыватель Windows
 This game has no DLC.	У этой игры нет DLC.
 This game has no Workshop.	У этой игры нет Мастерской.
 This game has no achievements.	У этой игры нет достижений.
+This game has no cards, or the page is hidden.	У этой игры нет карточек, или страница скрыта.
 This game has no categories.	У этой игры нет категорий.
 This game has no purchase options for the cart.	У этой игры нет вариантов покупки для корзины.
 This game is already in Steam.	Эта игра уже есть в Steam.
@@ -2598,6 +2772,7 @@ This language is installed with another game (appid {owner}) that is not in this
 This library already has a folder or a record of this game.	В этой библиотеке уже есть папка или запись этой игры.
 This listing's price is not in your wallet currency. Open it again to get a fresh price.	Цена лота не в валюте кошелька. Откройте предмет еще раз, чтобы получить свежую цену.
 This looks like another account's history: its games or times do not match this account.	Похоже, это история другого аккаунта: игры или время в ней не совпадают с этим аккаунтом.
+This page exists only on Steam's site.	Эта страница есть только на сайте Steam.
 This page is hidden by privacy settings.	Эта страница скрыта настройками приватности.
 This product is already on your account.	Этот продукт уже есть на вашем аккаунте.
 This profile is private	Профиль скрыт
@@ -2619,6 +2794,7 @@ Together with Steam	Вместе со Steam
 Too low: at least {} per item.	Слишком мало: не меньше {} за штуку.
 Too low: in your currency the buyer price is at least {}.	Слишком мало: в вашей валюте цена для покупателя не меньше {}.
 Too many attempts. Wait an hour and try again.	Слишком много попыток. Подождите час и попробуйте снова.
+Too often: wait {} s.	Слишком часто: подождите {} с.
 Tools	Инструменты
 Tools & Servers	Инструменты и серверы
 Toothed circle	Круг с зубцами
@@ -2630,13 +2806,21 @@ Top sellers	Лидеры продаж
 Top sellers released in the last 3 months.	Лидеры продаж, вышедшие за последние 3 месяца.
 Top-left	Слева вверху
 Top-right	Справа вверху
+Topic Details	Тема
 Topic created: {url}	Тема создана: {url}
 Topics: {}	Тем: {}
 Total	Всего
 Total reviews in all languages:	Всего на всех языках:
-Total: {total}	Всего: {total}
 Total: {}	Всего в игре: {}
 Tradable	Можно обменять
+Trade Accepted	Принято
+Trade Declined	Отклонено
+Trade History	История обменов
+Trade Offer Canceled	Отменено
+Trade Offer Expired	Истекло
+Trade Offers	Обмены
+Trade Offers ({waiting})	Предложения обмена ({waiting})
+Trade On Hold	Удерживается Steam
 Trade URL (Steam -> Inventory -> Trade offers -> Who can send me trade offers) or a friend's SteamID:	Ссылка на обмен (Steam -> Инвентарь -> Предложения обмена -> Кто может отправлять мне предложения) или SteamID друга:
 Trade accepted.	Обмен принят.
 Trade accepted: confirm it in the Steam mobile app.	Обмен принят: подтвердите его в мобильном приложении Steam.
@@ -2645,13 +2829,13 @@ Trade offer	Предложение обмена
 Trade offer cancelled.	Предложение обмена отменено.
 Trade offer sent.	Предложение обмена отправлено.
 Trade offers	Предложения обмена
-Trades	Обмены
+Trading	Обмен
 Trading Cards	Карточки
+Trading FAQ	Вопросы и ответы об обмене
 Trading cards and booster packs	Коллекционные карточки и наборы
-Trading, gifts, market	Торговля, подарки, площадка
 Trailer	Трейлер
 Translations folder	Папка переводов
-Try again	Повторить
+Try again	Еще раз
 Try another game or remove the filter.	Попробуйте другую игру или снимите фильтр.
 Try another name.	Попробуйте другое название.
 Try another order.	Попробуйте другой порядок.
@@ -2670,7 +2854,6 @@ Turn into gems...	Превратить в самоцветы...
 Turn into {n} gems	Превратить в {n} самоцветов
 Turn on	Включить
 Turn on...	Включить...
-Turns on the store, friends and chat, game downloads and updates without Steam	Включит магазин, друзей и чат, загрузку и обновление игр без Steam
 Type	Тип
 Type a name and press Enter.	Введите название и нажмите Enter.
 Türkiye	Турция
@@ -2697,7 +2880,7 @@ Uninstall...	Удалить...
 Uninstalling "{name}"...	Удаляю «{name}»...
 Uninstalling: {name}	Удаление: {name}
 Uninstalling: {}	Удаление: {}
-Unique visitors	Уникальных посетителей
+Unique Visitors	Уникальных посетителей
 United Arab Emirates	ОАЭ
 United Kingdom	Великобритания
 United Kingdom (£)	Великобритания (£)
@@ -2708,9 +2891,8 @@ Unlocked {}	Получено {}
 Unmute	Включить звук
 Unpin	Открепить
 Unplayed	Ни разу
-Unsubscribe	Отписаться
+Unsubscribe	Не следить за темой
 Unsubscribe from all ({})	Отписаться от всех ({})
-Unsubscribe from the topic	Не следить за темой
 Unsubscribe from {} mods? Steam deletes their files.	Отписаться от {} модов? Steam удалит их файлы.
 Unsupported	Не поддерживается
 Untitled	Без названия
@@ -2718,6 +2900,7 @@ Up	Выше
 Up Next	Далее
 Update	Обновить
 Update Available	Есть обновление
+Update News	Новости обновлений
 Update available	Есть обновление
 Update cancelled.	Обновление отменено.
 Update failed: {e}	Обновление не удалось: {e}
@@ -2731,7 +2914,10 @@ Update: {}	Обновление: {}
 Updated	Обновлен
 Updated: {}	Обновлен: {}
 Updates	Обновления
+Upload a file from your device. Image should be square, at least 184px x 184px, up to 1 MB.	Картинка с компьютера: квадратная, не меньше 184 x 184, до 1 МБ.
 Upload to cloud	Отправить в облако
+Upload your avatar...	Загрузить свой аватар...
+Uploaded before	Загружен раньше
 Uploading the avatar...	Загружаю аватар...
 Uruguay	Уругвай
 User blocked.	Пользователь заблокирован.
@@ -2740,7 +2926,10 @@ User reviews: 	Обзоры пользователей:
 User unblocked.	Пользователь разблокирован.
 Using {:.0} MB (as in Task Manager), images {:.0} MB of it	Занято {:.0} МБ (как в Диспетчере задач), из них картинки {:.0} МБ
 Uzbekistan	Узбекистан
+VIEWING	ВИД
 VR Supported	Поддержка VR
+VR required	Нужен шлем VR
+VR supported	Поддерживает VR
 VR titles	Для VR
 Valve	Клапан
 Vaporust - my games.csv	Vaporust - мои игры.csv
@@ -2789,37 +2978,61 @@ Videos in profiles	Видео в профилях
 Vietnam	Вьетнам
 Vietnamese	Вьетнамский
 View	Вид
+View All	Показать все
 View All Recently Played	Все недавно запущенные
 View Community Hub	Открыть центр сообщества
+View Friends List	Список друзей
+View Friends List ({online} Online)	Открыть список друзей ({online} в сети)
+View Game Info	Страница игры
+View Games Library	Открыть библиотеку игр
+View Inventory History	История инвентаря
+View Market History	История площадки
+View My Inventory	Мой инвентарь
+View My Market History	История площадки
+View My Profile	Открыть профиль
+View My Wallet	Мой кошелек
+View My Wallet: {w}	Мой кошелек: {w}
 View Posts	Сообщения на форумах
 View Profile	Профиль
+View Server Info	Сведения о сервере
+View Their Inventory	Инвентарь друга
+View Trade History	История обменов
 View Your Queue	Список рекомендаций
 View all	Все обсуждения
 View all games...	Все игры...
-View games library	Библиотека игр
+View all guides	Показать все руководства
+View in Community Market	Посмотреть на торговой площадке
 View less	Свернуть
 View more info	Подробнее
 View my achievements	Все достижения
 View my cart ({})	Открыть корзину ({})
-View my profile	Открыть профиль
+View only "{title}"	Показать только «{title}»
 View page	Открыть страницу
 View profile	Посмотреть профиль
-View server info	Сведения о сервере
 View your review	Просмотреть обзор
 View your stats	Ваша статистика и достижения
 Virtual reality	Виртуальная реальность
+Visibility: Friends-only	Видят друзья
+Visibility: Private	Вижу только я
+Visibility: Public	Видят все
+Visibility: Unlisted	По ссылке
 Visible to everyone (otherwise only to friends)	Виден всем (иначе - только друзьям)
+Visit Trade Forum	Форум обменов
 Visit the Workshop	Мастерская
 Visit the website ({})	Посетить сайт ({})
 Volume	Громкость
+Volume in the last 24 hours	Продано за последние сутки
 Vote not sent (code {status}).	Оценка не поставлена (код {status}).
+Vote not sent: {e}	Оценка не отправлена: {e}
 Vote sent.	Оценка поставлена.
 WALLET	КОШЕЛЕК
+WORKSHOP	МАСТЕРСКАЯ
 Wait until the game closes first.	Сначала дождитесь закрытия игры.
 Wait until the running game closes first.	Сначала дождитесь закрытия запущенной игры.
 Waiting for Steam to close	Ждет закрытия Steam
 Waiting for Steam to start the update...	Жду, пока Steam начнет обновление...
 Waiting for confirmation in the Steam mobile app: {}	Ждут подтверждения в мобильном приложении Steam: {}
+Waiting for permission to watch...	Ждем разрешения на просмотр...
 Waiting for the schedule	Ждет расписания
 Waiting for your approval	Ждем подтверждения
 Wallet: no data	Кошелек: нет данных
@@ -2827,14 +3040,15 @@ Wallet: {}	Кошелек: {}
 Want this game: {}	Хотят купить: {}
 Wanted version	Нужная версия
 Was this review helpful?	Был ли обзор полезен?
+Watch Game	Смотреть игру
 Watch trailers in Vaporust	Смотреть трейлеры в Vaporust
 Ways to Play	Способы игры
 Websites: {}	Сайты: {}
 Week	Неделя
 Welcome to Vaporust	Добро пожаловать в Vaporust
+Welcome to the chat of the broadcast!	Добро пожаловать в чат трансляции!
 What Steam covers with asterisks in chats and games. Kept in the account	Что Steam закрывает звездочками в чатах и играх. Хранится в аккаунте
 What curators say	Что говорят кураторы
-What friends played in the last two weeks (those whose game details are visible to you).	Во что друзья играли за последние две недели (у кого данные об играх открыты вам).
 What the family played	Во что играли в семье
 What they played	Во что играли
 What to add to the cart:	Что положить в корзину:
@@ -2849,6 +3063,7 @@ When the game starts, Steam may replace the files with the cloud version itself.
 Where to save the copy of the game	Куда сохранить копию игры
 Where you are logged in	Где выполнен вход
 Which Steam servers to download games from. "As in Steam" - the region chosen in Steam settings. If downloads are slow, choose the nearest city.	С каких серверов Steam скачивать игры. «Как в Steam» - регион, выбранный в настройках Steam. Если загрузка медленная, выберите ближайший город.
+Who can send me Trade Offers?	Кто может предлагать мне обмен?
 Who you recently played online games with	С кем вы недавно играли в сетевых играх
 Will be held: {}	Будет зарезервировано: {}
 Window (px)	Окно (пикс.)
@@ -2878,7 +3093,6 @@ Without signing in, only games installed in Steam folders are visible. Sign in t
 Wood	Дерево
 Workshop	Мастерская
 Workshop mods of a removed game	Моды Мастерской удаленной игры
-Workshop: {name}	Мастерская: {name}
 Workshop: {name} - Vaporust	Мастерская: {name} - Vaporust
 Would you recommend this game to other players?	Порекомендуете эту игру другим?
 Write a review	Написать обзор
@@ -2888,6 +3102,7 @@ Wrong number.	Неверный номер.
 Wrong price: digits only and up to two decimals, for example 12.50.	Неверная цена: только цифры и до двух знаков после запятой, например 12,50.
 Wrong price: for example 12.50.	Неверная цена: например 12,50.
 X / P - plugins	X / P - плагины
+XP {}	Опыт {}
 YOUR BALANCE	ВАШ БАЛАНС
 Year	Год
 Yemen	Йемен
@@ -2905,10 +3120,12 @@ You already own everything in this bundle.	У вас уже есть все из
 You already own this.	Это у вас уже есть.
 You already own {have}: the Steam cart charges only for the missing items ("Complete your collection").	У вас уже есть {have}: Steam посчитает в корзине цену только за недостающее («Дополните коллекцию»).
 You already own {have}; this bundle is only sold as a whole.	У вас уже есть {have}; этот набор продается только целиком.
+You are muted in this chat.	Вам запретили писать в этом чате.
 You are not in a Steam Family	Вы не состоите в семье Steam
 You are not signed in to Steam	Вы не вошли в Steam
-You are offered a trade	Вам предлагают обмен
+You are offline	Вы не в сети
 You are subscribed to {} of {}.	Вы подписаны на {} из {}.
+You are watching too many broadcasts already.	Вы уже смотрите слишком много трансляций.
 You become friends right away	Вы сразу станете друзьями
 You can turn the question back on in Settings -> Store	Вернуть вопрос можно в «Настройки -> Магазин»
 You cannot write here: the topic is locked or the account lacks permission.	Писать здесь нельзя: тема закрыта или у аккаунта нет прав.
@@ -2920,36 +3137,56 @@ You give	Вы отдаете
 You have blocked this user	Вы заблокировали этого человека
 You have no Steam emoticons	Нет своих смайликов Steam
 You have no Steam emoticons.	У вас нет смайликов Steam.
+You have no active listings	У вас нет лотов
+You have no incoming trade offers at this time.	Сейчас входящих предложений нет.
 You have no room effects. They are bought for points in the Steam Points Shop.	У вас нет эффектов комнаты. Их получают за очки в магазине очков Steam.
 You have no stickers (or the Steam inventory is unavailable).	У вас нет стикеров (или инвентарь Steam недоступен).
 You have not blocked anyone	Вы никого не блокировали
+You have not sent any active trade offers.	Вы ничего не предлагаете.
+You have not taken any screenshots yet.	Скриншотов этой игры на компьютере нет.
 You have the latest Vaporust version ({CURRENT})	У вас последняя версия Vaporust ({CURRENT})
+You have: {} active sell listings for {}	Ваших лотов: {} на {}
+You invited your friend to play {name}	Вы приглашаете в игру «{name}»
 You left the group.	Вы вышли из группы.
 You logged out.	Вы вышли из аккаунта.
 You might like	Возможно, вам понравится
 You need {} in the wallet.	Нужно {} в кошельке.
+You offer:	Вы отдаете:
+You offered {name} a trade:	Вы предложили обмен: {name}
 You rated the mod: dislike.	Вы оценили мод: не нравится.
 You rated the mod: like.	Вы оценили мод: нравится.
 You receive: {} (Steam and game fees: {})	Вы получите: {} (комиссия Steam и игры: {})
 You received a gift	Вам прислали подарок
 You will be notified when it is on sale	Придет уведомление, когда будет скидка
 You will leave the group chat "{name}". You can come back only by a new invite.	Вы выйдете из группового чата «{name}». Вернуться можно только по новому приглашению.
+You will receive:	Вы получите:
+You've earned a slot for a showcase on your profile. Select one from the list.	Место свободно: выберите витрину из списка.
 You've unlocked {done} of {} ({:.0}%)	Получено {done} из {} ({:.0}%)
 You've unlocked {}/{} ({:.0}%)	Получено {}/{} ({:.0}%)
-Your Quick Invite link	Ваша ссылка-приглашение
+Your Avatar Frames	Рамки аватара
+Your Avatars	Ваши аватары
+Your Friend Code	Ваш код друга
+Your Friends	Мои друзья
+Your Games	Ваши игры
+Your Groups	Мои группы
 Your cart is empty	Ваша корзина пуста
 Your collections	Ваши коллекции
+Your community profile includes your profile summary, friends list, badges, Steam Level, showcases, comments, and group membership. It also includes the following elements you can control individually:	Описание, список друзей, значки, уровень Steam, витрины, комментарии и группы. Отдельно настраивается следующее:
 Your favorites	Избранное
-Your friends	Мои друзья
-Your games	Ваши игры
-Your groups	Мои группы
+Your friend's profile name	Имя в профиле
+Your guides	Ваши руководства
+Your inventory includes items you've received in games that use Steam Trading. It also includes any Steam Trading Cards you've collected and extra copies or Steam Gifts.	Предметы игр с обменом Steam, карточки, лишние копии игр и подарки.
+Your inventory is empty	Инвентарь пуст
 Your items	Ваши предметы
+Your letters to Steam Support and the answers appear here.	Письма в поддержку Steam и ответы на них появятся здесь.
 Your nickname for the friend: only you see it (in Steam and in Vaporust). Empty - remove.	Ваш ник для друга: виден только вам (в Steam и в Vaporust). Пусто - убрать.
-Your offer	Ваше предложение
 Your own free IsThereAnyDeal key: game pages then show the Steam price history. The key stays on this PC and is sent only to isthereanydeal.com.	Свой бесплатный ключ IsThereAnyDeal: на странице игры появится история цен в Steam. Ключ хранится только на этом ПК и уходит только на isthereanydeal.com.
 Your own translation: a <code>.tsv file in this folder (sample: lang/template.tsv on GitHub). It shows in the list after a restart.	Свой перевод: файл <код>.tsv в этой папке (образец - lang/template.tsv на GitHub). Появится в списке после перезапуска.
 Your points: {}	У вас очков: {}
+Your profile name and avatar are visible to anyone who visits your profile and are used to represent you in multiplayer games. The profile background image and miniprofile elements you choose may also be visible, even if your profile is private.	Имя и аватар видят все, кто открывает ваш профиль: по ним вас узнают в сетевых играх. Фон и мини-профиль тоже могут быть видны, даже если профиль скрыт.
+Your profile will be available at: {}	Профиль будет доступен по адресу: {}
 Your review	Ваш обзор
+Your screenshots and Workshop items have privacy settings per item. Visit an item's page to change its privacy settings.	Доступ к ним настраивается на странице каждого предмета.
 Your shopping cart (items: {n})	Ваша корзина (товаров: {n})
 Your turn in a game	Ваш ход в игре
 Your turn in an asynchronous game	Ваш ход в пошаговой игре
@@ -2984,7 +3221,7 @@ and {left} more: start typing a name	и еще {left}: начните вводи
 and {more} more	и еще {more}
 and {} more on sale	и еще {} со скидкой
 answer {status}	ответ {status}
-any	любая
+any	любой
 appid;Name;Installed;Size, GB;Hours played;Family library;Collections	appid;Название;Установлена;Размер, ГБ;Часов в игре;Семейная библиотека;Коллекции
 as Steam picks	как решит Steam
 as in Steam	как в Steam
@@ -3010,7 +3247,6 @@ by relevance	по совпадению
 by reviews	по отзывам
 by rules	по правилам
 by size on disk	по размеру на диске
-by {by}	от {by}
 by {}	от {}
 card drops remaining: {}	выпадет карточек: {}
 cheapest first	сначала дешевые
@@ -3036,14 +3272,12 @@ could not write libraryfolder.vdf: {e}	не удалось записать libr
 could not write libraryfolders.vdf: {e}	не удалось записать libraryfolders.vdf: {e}
 could not write the new version: {e}	не удалось записать новую версию: {e}
 crash	сбой
-current	сейчас
 daily deal	скидка дня
 do not disturb	не беспокоить
 does not recommend	не рекомендует
 download	загрузка
 downloading	загружается
 drive not connected	диск не подключен
-earned: {earned}	получено: {earned}
 emilk: the interface library	emilk: библиотека интерфейса
 emoticon	смайлик
 empty game list	пустой список игр
@@ -3058,6 +3292,7 @@ file is missing	файла нет
 file list of depot {depot}: {e:#}	список файлов хранилища {depot}: {e:#}
 file {} is already in the library	файл {} уже есть в библиотеке
 fireworks	фейерверк
+foil	металлическая
 folder {} is already in the library	папка {} уже есть в библиотеке
 following a creator	подписка на автора
 for example: -novid -high -w 1280 -h 720	например: -novid -high -w 1280 -h 720
@@ -3074,6 +3309,7 @@ from {price}	от {price}
 from {}	можно с {}
 full support	полная поддержка
 fully	полностью
+game {app}	игра {app}
 game {a}	игра {a}
 games available: {n}	доступно игр: {n}
 games on the account	игр на аккаунте
@@ -3094,6 +3330,7 @@ informational review	информационный обзор
 installed	установлена
 installed, update available	установлена, есть обновление
 installed.	установлена.
+invites you to a game	приглашает вас в игру
 is playing {t}	играет в {t}
 item	предмет
 key	ключ
@@ -3129,13 +3366,13 @@ nesting too deep	слишком глубокая вложенность
 network	сеть
 never	ни разу
 never launched	ни разу не запускали
-new	новая
 new DLC	новое дополнение
 newest first	сначала новые
 no	нет
 no Vaporust data folder	нет папки данных Vaporust
 no access to the registry: {e}	нет доступа к реестру: {e}
 no answer	нет ответа
+no card drops remaining	карточки больше не выпадут
 no connection to GitHub: {e}	нет связи с GitHub: {e}
 no connection to Steam: {e:#}	нет связи со Steam: {e:#}
 no connection to Steam: {why}	нет связи со Steam: {why}
@@ -3146,22 +3383,24 @@ no installdir	нет installdir
 no limit now	сейчас без ограничения
 no list	нет списка
 no listings	нет лотов
-no login	без входа
 no name	без названия
 no orders	нет заявок
 no price history	истории цены нет
 no price in one of the regions	нет цены в одном из регионов
-none	без игры
+none	нет
 not added	не привязан
 not enough gems	мало самоцветов
+not enough ratings	оценок пока мало
 not enough space: {}	мало места: {}
 not finished	недокачана
 not installed	не установлена
 not logged in	нет входа
 not logged in to Steam	нет входа в Steam
+not logged in yet	вход еще не выполнен
 not on disk	нет на диске
 not owned	не куплено
 not saved	не сохранен
+not signed in	нет входа
 not tradable	не для обмена
 not written: {e}	не записана: {e}
 not: {}	кроме: {}
@@ -3171,6 +3410,7 @@ number cut off	обрыв числа
 off	выключен
 offline	не в сети
 on	включен
+on Steam's site	на сайте Steam
 on disk	есть на диске
 on the Steam website	на сайте Steam
 online	в сети
@@ -3184,7 +3424,6 @@ owned	куплено
 owns the game	есть в библиотеке
 page {}	страница {}
 partial support	частичная поддержка
-partner's profile	профиль участника
 pattern {n}	узор {n}
 perfect games	игр пройдено на 100%
 play	играть
@@ -3203,7 +3442,6 @@ release some sky lanterns!	запускаете небесные фонарик�
 released {}	вышла {}
 releases some balloons!	запускает воздушные шарики!
 releases some sky lanterns!	запускает небесные фонарики!
-request already sent	заявка уже отправлена
 request sent	заявка отправлена
 required	нужен
 restore Steam	вернуть Steam
@@ -3238,7 +3476,6 @@ sticker	стикер
 store	магазин
 strange game folder name	странное имя папки игры
 string cut off	обрыв строки
-subscribed	вы подписаны
 tails	решка
 that is you	это вы
 the Steam browser took {:.0} MB, frozen - {:.0} MB ({}, processes: {})	браузер Steam занимал {:.0} МБ, замороженный - {:.0} МБ ({}, процессов: {})
@@ -3267,7 +3504,6 @@ the item is not sold on the market	предмет не продается на �
 the library is not in libraryfolders.vdf	библиотеки нет в libraryfolders.vdf
 the list is closed by privacy settings or unavailable ({})	список закрыт настройками приватности или недоступен ({})
 the old history is gone	старой истории больше нет
-the profile or screenshots are hidden by privacy settings	профиль или скриншоты скрыты настройками приватности
 the program in the archive is not Vaporust, the update was not installed	программа в архиве - не Vaporust, обновление не установлено
 the real Steam is open	открыт настоящий Steam
 the release has no archive checksum (.sha256) - download the new version from the release page manually	в релизе нет контрольной суммы архива (.sha256) - скачайте новую версию со страницы релиза вручную
@@ -3309,8 +3545,8 @@ update	обновление
 update available	есть обновление
 updated {}	обновлен {}
 updated.	обновлена.
-waiting for confirmation in the mobile app	ждет подтверждения в мобильном приложении
-waits for your answer (requests are in the friends panel)	ждет вашего ответа (заявки - в панели друзей)
+waits for your answer	ждет вашего ответа
+watching	смотрят
 wear {}	износ {}
 weekend deal	скидка на выходные
 weter11: the project Aurelia grew from	weter11: проект, из которого выросла Aurelia
@@ -3344,16 +3580,18 @@ yours	ваш лот
 {e} Launch cancelled so that Steam does not update the pinned game.	{e} Запуск отменен, чтобы Steam не обновил закрепленную игру.
 {e}. Could not put back: {} - take them from the safety backup.	{e}. Не удалось вернуть: {} - возьмите их из страховочной копии.
 {e}. The saves were put back as they were.	{e}. Сохранения возвращены как были.
+{have} of {} cards collected	Собрано карточек: {have} из {}
 {h} at review time	{h} на момент отзыва
 {method}: code {status}	{method}: код {status}
 {method}: login not accepted ({status})	{method}: вход не принят ({status})
 {min} min	{min} мин
 {name}  (password)	{name}  (с паролем)
 {name} - Properties	{name} - Свойства
+{name} offered you a trade:	{name} предлагает вам обмен:
 {name}: click to add the same	{name}: щелчок - поставить такую же
 {name}: your reaction, click to remove	{name}: ваша реакция, щелчок - убрать
 {name}: yours {}, cloud {}	{name}: у вас {}, в облаке {}
-{on} of {} online	{on} из {} в сети
+{online} of {all} online	{online} из {all} в сети
 {owned} of {} owned	куплено {owned} из {}
 {own} on the account	{own} на аккаунте
 {p} or less	{p} и дешевле
@@ -3361,28 +3599,35 @@ yours	ваш лот
 {secs} s	{secs} с
 {sender}: room effect "{name}"	{sender}: эффект комнаты «{name}»
 {shown} - send	{shown} - отправить
+{t} ({count})	{t} ({count})
 {verdict} ({p}% positive, {n} reviews)	{verdict} ({p}% положительных, {n} отзывов)
 {what} is an experimental feature and is turned off now.	{what} - экспериментальная функция, сейчас выключена.
 {what} is open in a separate window.	{what} открыт в отдельном окне.
 {who} changed the chat's avatar	{who} меняет значок чата
 {who} changed the chat's tagline	{who} меняет описание чата
 {who} dismissed the invite to {whom}	{who} отменяет приглашение для {whom}
+{who} invited you to play {name}	{who}: приглашение в игру «{name}»
 {who} invited {whom} to the chat	{who} приглашает в чат {whom}
 {who} joined the chat	{who} вступает в чат
 {who} kicked {whom} from the chat	{who} исключает из чата {whom}
 {who} left the chat	{who} выходит из чата
 {who} renamed the chat to {text}	{who}: новое название чата - {text}
 {xp} XP	{xp} ед. опыта
+{}\n{} in 2 weeks, total {}	{}\n{} за 2 недели, всего {}
 {}  ({} free)	{}  (свободно {})
 {} (foil)	{} (металлическая)
 {} ({} listings)	{} ({} лотов)
 {} ({} orders)	{} ({} заявок)
 {} - ready to play.	{} - можно играть.
 {} - send	{} - отправить
-{} XP to reach level {}	{} ед. опыта до уровня {}
-{} XP, badges: {}	{} ед. опыта, значков: {}
+{} Change Notes (view)	Изменений: {} (показать)
+{} In-Game	В игре: {}
+{} XP to reach Level {}	{} ед. опыта до уровня {}
 {} available	Доступно {}
+{} badges available	доступно значков: {}
+{} cards left to collect	Осталось собрать: {}
 {} comments	Комментариев: {}
+{} entries matching filters	Найдено: {}
 {} followers	{} подписчиков
 {} followers · reviews: {}	{} подписчиков · обзоров: {}
 {} for sale	{} шт.
@@ -3393,8 +3638,7 @@ yours	ваш лот
 {} h ago	{} ч. назад
 {} h {} min	{} ч {} мин
 {} has no game folder.	В {} нет папки игры.
-{} in 2 weeks, total {}	{} за 2 недели, всего {}
-{} in game	Сейчас играют: {}
+{} in 2 weeks	{} за 2 недели
 {} in total, {owned} owned	Всего {}, куплено {owned}
 {} is already in your Steam library	{} уже есть в вашей библиотеке Steam
 {} is typing...	{} печатает...
@@ -3409,9 +3653,10 @@ yours	ваш лот
 {} pcs.	{} шт.
 {} playing now	сейчас играют {}
 {} ratings	оценок: {}
-{} replies	ответов: {}
+{} selected	выбрано: {}
 {} selected. Press "Update now" (or Steam downloads it at the next "Play").	Выбрана {}. Нажмите «Обновить сейчас» (или Steam скачает ее при следующем «Играть»).
 {} stored	{} сохранено
+{} votes, {} comments	оценок {}, комментариев {}
 {} {month} at {}	{} {month} в {}
 {} {month} {} at {}	{} {month} {} в {}
 {} {}, build {}	{} {}, сборка {}

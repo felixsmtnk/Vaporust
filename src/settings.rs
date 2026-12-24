@@ -49,11 +49,12 @@ pub enum View {
 /// Friends status (Steam EPersonaState).
 #[allow(non_snake_case)]
 pub fn PERSONAS() -> [(u32, &'static str); 4] {
-    [(1, tr!("В сети", "Online")), (3, tr!("Отошел", "Away")), (2, tr!("Не беспокоить", "Do not disturb")), (7, tr!("Невидимка", "Invisible"))]
+    [(1, tr!("В сети", "Online")), (3, tr!("Отошел", "Away")), (7, tr!("Невидимка", "Invisible")), (0, tr!("Не в сети", "Offline"))]
 }
 
 pub fn persona_label(state: u32) -> &'static str {
-    PERSONAS().iter().find(|(s, _)| *s == state).map_or(tr!("Невидимка", "Invisible"), |(_, l)| l)
+    // "Busy" is no longer in the list of Steam, only a plugin can set it.
+    PERSONAS().iter().find(|(s, _)| *s == state).map_or(if state == 2 { tr!("Занят", "Busy") } else { tr!("Невидимка", "Invisible") }, |(_, l)| l)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -84,6 +85,8 @@ pub struct Settings {
     /// Notifications: the general checkbox and individual kinds.
     pub notify_on: bool,
     pub notify_msg: bool,
+    /// "Do Not Disturb" of the friends list: no notifications of the chat.
+    pub dnd: bool,
     pub notify_friend_game: bool,
     pub notify_friend_online: bool,
     pub notify_wishlist: bool,
@@ -262,6 +265,8 @@ pub struct Settings {
     /// Agreements accepted here and not yet written into Steam's settings: the account, the game, the id
     /// and the version of the agreement.
     pub eulas_accepted: Vec<(u64, u32, String, u64)>,
+    /// Closed betas opened with a code: the account, the game, the branch and its key.
+    pub opened_betas: Vec<(u64, u32, steam::steam_client::OpenedBeta)>,
     /// "Game Servers": favorites and the servers joined last.
     pub fav_servers: Vec<crate::servers::Server>,
     pub server_history: Vec<crate::servers::Server>,
@@ -293,6 +298,10 @@ impl QueueItem {
 impl Settings {
     /// Migrate the old-format queue.
     pub fn migrate(&mut self) {
+        // "Do not disturb" was one of the statuses, now it is a switch of its own, as in Steam.
+        if self.persona == 2 {
+            (self.persona, self.dnd) = (1, true);
+        }
         // The previous run closed mid-download - resume it first.
         if let Some(mut c) = self.current_download.take() {
             if !self.downloads.iter().any(|q| q.appid == c.appid) {
@@ -328,6 +337,7 @@ impl Default for Settings {
             notify_mute: 0,
             notify_on: true,
             notify_msg: true,
+            dnd: false,
             notify_friend_game: true,
             notify_friend_online: false,
             notify_wishlist: true,
@@ -420,6 +430,7 @@ impl Default for Settings {
             install_links: Default::default(),
             pending_libraries: Vec::new(),
             eulas_accepted: Vec::new(),
+            opened_betas: Vec::new(),
             custom_games: Vec::new(),
         }
     }
