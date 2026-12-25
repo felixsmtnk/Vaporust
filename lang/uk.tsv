@@ -723,7 +723,6 @@ Failed: {e}	Не вийшло: {e}
 Failed: {}	Не вийшло: {}
 Family Library	Сімейна бібліотека
 Family Sharing	Сімейний доступ
-Family invitation sent (Steam asks to confirm by email).	Запрошення до сім'ї надіслано (Steam попросить підтвердити поштою).
 Family library	Сімейна бібліотека
 Family library (owner: {n})	Сімейна бібліотека (власник: {n})
 Family library ({family_n})	Сімейна бібліотека ({family_n})
@@ -789,7 +788,6 @@ Franchise:	Серія:
 Free	Вільно
 Free on the disk: {}	Вільно на диску: {}
 Free only	Лише безкоштовні
-Free slots: {}	Вільних місць: {}
 Free to Play	Безкоштовно
 Free to keep now	Роздають безкоштовно
 Free to play	Безкоштовні
@@ -1042,8 +1040,6 @@ Invisible	Невидимка
 Invitation cancelled.	Запрошення скасовано.
 Invitation to a family	Запрошення в сім'ю
 Invite link	Посилання-запрошення
-Invite...	Запросити...
-Invite:	Запросити:
 Iran	Іран
 Iraq	Ірак
 Ireland	Ірландія
@@ -1199,7 +1195,6 @@ Manage Gifts and Guest Passes...	Подарунки та гостьові пер
 Manage downloads: pause, reorder, cancel	Керувати завантаженнями: пауза, порядок, скасування
 Manage on the website	Керування на сайті
 Manage plugins...	Керування плагінами...
-Manage the family on the website	Керування сім'єю на сайті
 Manual sync	Синхронізація вручну
 Map	Мапа
 Mar	берез
@@ -1679,7 +1674,6 @@ Quit	Вийти
 Quote	Цитувати
 Rarest first	Спочатку рідкісні
 Rate down	Не подобається
-Rate it, like the "thumbs up" button in Steam	Поставити оцінку, як кнопка «палець угору» в Steam
 Rate the mod (the author sees it)	Оцінити мод (видно автору)
 Rate up	Подобається
 Reaction	Реакція
@@ -1838,7 +1832,6 @@ Saves on this PC:	Збереження на цьому ПК:
 Say something about this game to your friends	Розкажіть друзям про цю гру
 Screen	Екран
 Screen (px)	Екран (пікс.)
-Screenshot - Vaporust	Скриншот - Vaporust
 Screenshot caption	Підпис скриншота
 Screenshots	Скриншоти
 Scroll to top	Нагору
@@ -2032,7 +2025,6 @@ Steam answered {st}	Steam відповів {st}
 Steam answered {}	Steam відповів {}
 Steam asks for a billing address: make the first purchase on the Steam website.	Steam просить указати платіжну адресу: зробіть першу покупку на сайті Steam.
 Steam asks for a confirmation code. Enter the code from the email or the app and press "Log in" again (the password has to be entered again too).	Steam просить код підтвердження. Введіть код із листа або застосунку і знову натисніть «Увійти» (пароль теж потрібно ввести знову).
-Steam asks to confirm the invitation by email. The new member gets access to the shared library.	Steam попросить підтвердити запрошення листом на пошту. Той, хто вступив, отримає доступ до спільної бібліотеки.
 Steam asks to wait (too many requests)	Steam просить зачекати (часті запити)
 Steam asks who the gift is for at checkout	Кому подарувати, Steam запитає під час оплати
 Steam buys the item by itself when someone lists it at this price or cheaper. The order can be cancelled on the "My listings" tab.	Steam купить предмет сам, коли хтось виставить його за цією ціною або дешевше. Заявку можна скасувати на вкладці «Мої лоти».
@@ -2252,7 +2244,6 @@ The download waits for Steam to close	Завантаження чекає зак
 The effect was not sent: your Steam account does not have it (your friend may see an empty message).	Ефект не надіслано: його немає у вашому акаунті Steam (у друга могло з'явитися порожнє повідомлення).
 The encryption key is kept in the Windows Credential Manager and is available only to your Windows user.	Ключ шифрування зберігається в диспетчері облікових даних Windows і доступний лише вашому користувачеві Windows.
 The family copy is in use	Сімейна копія зайнята
-The family was not created: {e}	Родину не створено: {e}
 The file is over 1 MB: Steam does not accept such an avatar.	Файл більший за 1 МБ: Steam такий аватар не прийме.
 The file is over 20 MB - Steam does not accept it.	Файл більший за 20 МБ - Steam такий не прийме.
 The files are current, but this game has settings only Steam understands. Update it through Steam.	Файли нові, але в цієї гри є налаштування, які розуміє лише Steam. Оновіть її через Steam.
@@ -2437,7 +2428,6 @@ Top curators	Популярні куратори
 Top rated	Найкращі за оцінками
 Top rated all time	Найкращі за весь час
 Top sellers	Лідери продажів
-Top sellers released in the last 3 months.	Лідери продажів, що вийшли за останні 3 місяці.
 Top-left	Ліворуч угорі
 Top-right	Праворуч угорі
 Topic created: {url}	Тему створено: {url}
@@ -2631,7 +2621,6 @@ Week	Тиждень
 Welcome to Vaporust	Ласкаво просимо до Vaporust
 What Steam covers with asterisks in chats and games. Kept in the account	Що Steam закриває зірочками в чатах та іграх. Зберігається в акаунті
 What curators say	Що кажуть куратори
-What the family played	У що грали в сім'ї
 What they played	У що грали
 What to add to the cart:	Що покласти в кошик:
 What to start	Що запускати
@@ -2691,7 +2680,6 @@ Yes, award	Так, нагородити
 Yes, block	Так, заблокувати
 Yes, cancel	Так, скасувати
 Yes, remove	Так, видалити
-Yes, send the invitation	Так, надіслати запрошення
 Yes, unblock	Так, розблокувати
 Yes, uninstall	Так, видалити
 You	Ви
@@ -2760,7 +2748,6 @@ accounts	акаунти
 achievements unlocked	досягнень отримано
 added and verified	додано й перевірено
 added and verified.	додано і перевірено.
-adult	дорослий
 already a friend	уже в друзях
 already made today	уже створено сьогодні
 already released	уже вийшла
@@ -2799,8 +2786,6 @@ by size on disk	за розміром на диску
 by {}	від {}
 card drops remaining: {}	випаде карток: {}
 cheapest first	спочатку дешеві
-child	дитина
-choose a friend	оберіть друга
 code {status}	код {status}
 comments are closed	коментарі закрито
 community	спільнота
@@ -2966,7 +2951,6 @@ queued	у черзі
 rare	рідкісне
 recently played	нещодавно запущені
 recommends	рекомендує
-released {}	вийшла {}
 request sent	запит надіслано
 required	потрібен
 restore Steam	повернути Steam
@@ -2980,7 +2964,6 @@ saved search	збережений пошук
 search	пошук
 search the store	пошук у магазині
 secured	увімкнено
-shared games: {}	ігор у бібліотеці: {}
 shortcut	ярлик
 sign in first	потрібен вхід в акаунт
 signed in	вхід активний
@@ -3147,7 +3130,6 @@ yours	ваш лот
 {} of {} (bots: {})	{} з {} (ботів: {})
 {} of {} cards collected	Зібрано карток: {} з {}
 {} pcs.	{} шт.
-{} playing now	зараз грають {}
 {} ratings	оцінок: {}
 {} selected. Press "Update now" (or Steam downloads it at the next "Play").	Обрано {}. Натисніть «Оновити зараз» (або Steam завантажить її під час наступного «Грати»).
 {} stored	зберігається: {}
@@ -3665,3 +3647,277 @@ watching	дивляться
 {} in 2 weeks	{} за 2 тижні
 {} selected	вибрано: {}
 {} votes, {} comments	оцінок {}, коментарів {}
+  ·  upcoming	  ·  ще попереду
+ h	 год
+A child's request for a purchase, for more time to play or for a part of Steam appears here.	Тут з'являться прохання дитини: купити щось, пограти довше або відкрити частину Steam.
+A member's name	Ім'я учасника
+A new tag	Нова мітка
+A personalized list of {} games that have released recently or are coming soon.	Особистий список: ігор, що вийшли нещодавно або скоро вийдуть, - {}.
+A promotion makes a member an officer or a moderator, the next click takes it back.	Підвищення робить учасника офіцером або модератором, наступне натискання скасовує це.
+A week earlier	Тижнем раніше
+A week later	Тижнем пізніше
+A-Z	А-Я
+Abbreviation	Скорочення
+Accept curator offers	Приймати пропозиції куратору
+Accept new members	Приймати нових учасників
+Access to the shared games ends at once. For a year one cannot join another family, and the freed spot stays closed for a year.	Доступ до спільних ігор закінчиться відразу. Рік не можна вступити до іншої сім'ї, і звільнене місце теж рік залишиться закритим.
+Admin tools	Керування
+All members of the group will see it. Steam's codes work: [b], [h1], [url=...], [img].	Його побачать усі учасники групи. Працюють коди Steam: [b], [h1], [url=...], [img].
+All offers	Усі пропозиції
+Anybody	Будь-хто
+Approve	Схвалити
+Approve all...	Схвалити всіх...
+Approve everybody ({})?	Схвалити всіх ({})?
+Asks for: {what}	Просить: {what}
+Asks to buy, items: {}	Просить купити, товарів: {}
+Author	Автор
+Blue cells are when playing is allowed, a cell is half an hour. Click or drag. On the right - how many hours a day.	Сині клітинки - коли можна грати, клітинка - пів години. Натискайте або ведіть мишею. Праворуч - скільки годин на день.
+Broadcast	Трансляція
+Bronze	Бронза
+By invitation	За запрошенням
+Change	Змінити
+Change the name...	Змінити назву...
+Changed.	Змінено.
+Choose another tag or remove the filters.	Виберіть іншу мітку або приберіть фільтри.
+Choose the player of the week	Обирати гравця тижня
+Compact	Стисло
+Confirm	Підтвердити
+Create the event "{}" in {}: {} {}?	Створити подію "{}" у {}: {} {}?
+Create the event...	Створити подію...
+Current players	Зараз грають
+Date	Дата
+Date acquired	Дата отримання
+Date: 25.12.2026, time: 18:30	Дата: 25.12.2026, час: 18:30
+Delete comments	Видаляти коментарі
+Delete the topic with all replies?	Видалити тему з усіма відповідями?
+Delete topic...	Видалити тему...
+Demote	Понизити
+Deny	Відхилити
+Deny all the requests ({})?	Відхилити всі запити ({})?
+Deny all...	Відхилити всі...
+Discount	Знижка
+Edit the description and the avatar	Змінювати опис і аватар
+Ends in {}	Закінчиться через {}
+Event	Подія
+Events	Події
+Everybody	Усі
+Exclude	Виключити
+Excluded ({hidden})	Виключено ({hidden})
+Expanded	Докладно
+Family friendly	Для всієї родини
+Featured deals	Головні знижки
+Festival	Фестиваль
+For 3 hours	На 3 години
+For a day	На день
+For an hour	На годину
+Free demos	Безплатні демоверсії
+Fri	Пт
+Friends, chat and groups	Друзі, чат і групи
+Global	Увесь світ
+Gold	Золото
+Group history	Історія групи
+Group profile	Профіль групи
+Headline	Заголовок
+Hide Early Access	Без раннього доступу
+Included ({})	Вибрано ({})
+Invite ({})	Запросити ({})
+Invite friends...	Запросити друзів...
+Invite to the family	Запросити до сім'ї
+Invite to {}	Запросити в {}
+Join requests	Запити на вступ
+Just announced	Щойно оголошені
+Kick	Виключити
+Kick members	Виключати учасників
+Kick {} from {}?	Виключити {} із {}?
+LIVE NOW	ЗАРАЗ В ЕФІРІ
+Leave the family...	Вийти із сім'ї...
+Leave the family?	Вийти із сім'ї?
+Limit the time	Обмежити час
+Live	В ефірі
+Live broadcast	Пряма трансляція
+Make members officers	Призначати офіцерів
+Make {} an ordinary member?	Зробити {} звичайним учасником?
+Manage members	Керування учасниками
+Meeting	Зустріч
+Member	Учасник
+Members see it in the calendar of the group and get a reminder.	Учасники бачать її в календарі групи й отримують нагадування.
+Moderator	Модератор
+Moderators	Модератори
+Mon	Пн
+Monthly top releases	Найкращі новинки місяця
+More hits	Більше хітів
+Music or art	Музика або мистецтво
+My tags...	Мої мітки...
+New releases	Новинки
+Next month	Наступний місяць
+No events this month	Цього місяця подій немає
+No games	Ігор немає
+No join requests	Запитів на вступ немає
+No more records.	Більше записів немає.
+No sales now	Зараз розпродажів немає
+Nobody has played the shared games yet	У спільні ігри ще ніхто не грав
+Nobody was found.	Нікого не знайдено.
+None of the picked games comes out soon.	Із вибраних ігор найближчим часом нічого не виходить.
+Nothing fits	Нічого не підходить
+Officer	Офіцер
+Officers	Офіцери
+On request	За запитом
+On sale	Зі знижкою
+Only	Лише
+Only chosen ones	Лише вибрані
+Open it on Steam's site.	Відкрийте її на сайті Steam.
+Options	Параметри
+Options ({n})	Параметри ({n})
+Other charts	Інші чарти
+Over	Закінчилася
+Own game tags	Свої мітки ігор
+Owned by: {}	Є в: {}
+Parts of Steam	Розділи Steam
+Party	Вечірка
+Party-based RPGs	Рольові ігри із загоном
+Past day	За день
+Past month	За місяць
+Past week	За тиждень
+Peak today	Найбільше за сьогодні
+Permissions	Права
+Personal calendar	Особистий календар
+Places 1-12	Місця 1-12
+Places 13-24	Місця 13-24
+Places 25-50	Місця 25-50
+Platform	Платформа
+Play a game	Зіграти в гру
+Play for free	Грати безплатно
+Post an announcement	Опублікувати оголошення
+Post announcements	Публікувати оголошення
+Post comments	Писати коментарі
+Pre-release	До виходу
+Previous month	Попередній місяць
+Profile, screenshots and achievements	Профіль, скриншоти й досягнення
+Promote	Підвищити
+Promote {} in {}?	Підвищити {} у {}?
+Publish the announcement "{}" in {}?	Опублікувати оголошення "{}" у {}?
+Publish...	Опублікувати...
+Publisher sales	Розпродажі видавців
+Put it from you too	Поставити і від себе
+Racing	Гонки
+Rank	Місце
+Recently updated	Нещодавно оновлені
+Recommended for you	Рекомендовані вам
+Released in the last 7 days	Вийшли за останні 7 днів
+Released in the last month	Вийшли за останній місяць
+Remove from the family?	Видалити із сім'ї?
+Remove...	Видалити...
+Reply not changed: {why}	Відповідь не змінено: {why}
+Requests	Запити
+Requests ({waiting})	Запити ({waiting})
+Reset options	Скинути параметри
+Restrict this account	Обмежити цей акаунт
+Restrictions...	Обмеження...
+Restrictions: {name}	Обмеження: {name}
+Sales and festivals going on in the store right now.	Розпродажі та фестивалі, що зараз ідуть у магазині.
+Sat	Сб
+Save the changes of {}?	Зберегти зміни {}?
+Schedule an event	Запланувати подію
+Schedule events	Планувати події
+Send the invitation	Надіслати запрошення
+Server address (if any)	Адреса сервера (якщо є)
+Server password (members will see it)	Пароль сервера (його побачать учасники)
+Shared games: {games} · in the family since {}	Спільних ігор: {games} · у сім'ї з {}
+Silver	Срібло
+Something else	Щось інше
+Special cause	Особливий привід
+Sport	Спорт
+Starts in {}	Почнеться через {}
+Steam changed this page	Steam змінив цю сторінку
+Steam did not accept the tag	Steam не прийняв мітку
+Steam did not send the calendar	Steam не надіслав календар
+Steam did not send the list of sales	Steam не надіслав список розпродажів
+Steam does not show this page: it needs rights in the group.	Steam не показує цю сторінку: потрібні права в групі.
+Steam has not made this chart for the chosen country and time yet.	Steam ще не склав цей чарт для вибраної країни й часу.
+Story rich	Глибокий сюжет
+Sun	Нд
+Tag	Мітка
+Tags by players help others find the game. The plus beside a tag puts it from you too.	Мітки гравців допомагають іншим знайти гру. Плюс поруч із міткою ставить її і від вас.
+Take your tag off	Прибрати свою мітку
+The 100 games played the most on Steam Deck.	100 ігор, у які найбільше грають на Steam Deck.
+The 50 products released this month with the highest revenue. The order inside a group is random.	50 продуктів, що вийшли цього місяця, з найбільшим виторгом. Порядок усередині групи випадковий.
+The answer is sent.	Відповідь надіслано.
+The date or the time is wrong	Дата або час указані неправильно
+The event on Steam's site	Подія на сайті Steam
+The family did not load	Сім'я не завантажилася
+The family is created.	Сім'ю створено.
+The game's Steam number	Номер гри в Steam
+The game's page	Сторінка гри
+The history is empty	Історія порожня
+The invitation by {who} was blocked: the family is full	Запрошення від {who} не спрацювало: у сім'ї немає місць
+The invitation is sent: Steam asks to confirm it by email or in the app.	Запрошення надіслано: Steam просить підтвердити його листом або в застосунку.
+The invitations are sent.	Запрошення надіслано.
+The name is changed.	Назву змінено.
+The publisher's page	Сторінка видавця
+The purchase request is declined.	Прохання про покупку відхилено.
+The restrictions are saved.	Обмеження збережено.
+The sale is over or its page is closed	Розпродаж закінчився або його сторінку закрито
+The tag was not changed: {e}	Мітку не змінено: {e}
+The top 100 products of the week by revenue.	100 продуктів тижня з найбільшим виторгом.
+This month	Цього місяця
+Thu	Чт
+Time	Час
+Top played on Steam Deck	Найпопулярніше на Steam Deck
+Top releases: {}	Найкращі новинки: {}
+Topic not changed: {why}	Тему не змінено: {why}
+Topic not deleted: {why}	Тему не видалено: {why}
+Trip	Поїздка
+Tue	Вт
+Upcoming	Скоро
+VR only	Лише для VR
+View and pay on the website	Подивитися й оплатити на сайті
+Wed	Ср
+Weekly top sellers	Лідери продажів тижня
+Weeks	Тижнів
+Who can	Хто може
+Who can join	Хто може вступити
+Whoever joins gets the shared library, and their games become available to the others. For children adults can limit games, the store and the time.	Хто вступить, отримає спільну бібліотеку, а його ігри стануть доступні іншим. Дітям дорослі можуть обмежити ігри, магазин і час.
+Wishlisted	У бажаному
+Write curator reviews	Писати огляди куратора
+You have not tagged this game yet.	Ви ще не ставили міток цій грі.
+Your tags	Ваші мітки
+a part of Steam	розділ Steam
+already in it	вже в ній
+by Metacritic score	за оцінкою Metacritic
+by achievements	за досягненнями
+by date added	за датою додавання
+chosen: {}	вибрано: {}
+closed	закрито
+friends and chat	друзі й чат
+friends playing	грають друзі
+more time to play	більше часу на гру
+no restrictions	без обмежень
+restricted	з обмеженнями
+sent {} of {}. {}	надіслано {} із {}. {}
+the community	спільнота
+the profile	профіль
+the store	магазин
+the topic page has changed	сторінка теми змінилася
+up to {}	до {}
+you	ви
+{who} approved a purchase request of {whom}	{who}: схвалено прохання про покупку, просить {whom}
+{who} cancelled a purchase request	{who}: прохання про покупку скасовано
+{who} cancelled the invitation of {whom}	{who}: запрошення для {whom} скасовано
+{who} changed the restrictions of {whom}	{who}: змінено обмеження {whom}
+{who} could not join the family (a limit of Steam)	{who}: не вдалося вступити до сім'ї (обмеження Steam)
+{who} created the family "{name}"	{who}: створено сім'ю "{name}"
+{who} declined a purchase request of {whom}	{who}: відхилено прохання про покупку, просить {whom}
+{who} deleted the family	{who}: сім'ю видалено
+{who} invited {whom}	{who}: запрошено {whom}
+{who} joined the family	{who} тепер у сім'ї
+{who} left the family	{who}: вихід із сім'ї
+{who} removed {whom} from the family	{who}: {whom} видалено із сім'ї
+{who} renamed the family to "{name}"	{who}: сім'ю перейменовано на "{name}"
+{who} requested a purchase	{who} просить купити гру
+{who} restored the family	{who}: сім'ю відновлено
+{who} turned off the restrictions of {whom}	{who}: обмеження {whom} вимкнено
+{who} turned on the restrictions of {whom}	{who}: обмеження {whom} увімкнено
+{who}: another change	{who}: інша зміна
+{} days	{} дн.
+{} h	{} год
+{} of {all} spots taken	{} із {all} місць зайнято

@@ -26,10 +26,6 @@ impl AppManifest {
         self.state_flags.is_some_and(|flags| flags & bits != 0)
     }
 
-    pub fn fully_installed(&self) -> bool {
-        self.has(4)
-    }
-
     pub fn update_pending(&self) -> bool {
         self.has(2)
     }
@@ -171,7 +167,7 @@ mod tests {
         assert_eq!(m.install_dir.as_deref(), Some("Half-Life"));
         assert_eq!((m.last_owner, m.build_id, m.size_on_disk), (None, 15, 600));
         assert_eq!((m.active_branch.as_str(), m.language.as_deref()), ("steam_legacy", Some("russian")));
-        assert!(m.fully_installed() && m.update_pending() && m.steam_downloading());
+        assert!(m.has(4) && m.update_pending() && m.steam_downloading());
         assert_eq!(installed_depots(RAW), HashMap::from([(1, 111), (3, 333)]));
     }
 

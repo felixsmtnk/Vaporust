@@ -1,6 +1,7 @@
 //! More ways to add a friend, as Steam's "Add a friend" page: Quick Invite links (`s.team/p/...`,
 //! work once, last 30 days) and searching profiles by name. After SteamInRust (MIT).
 
+use crate::util::attr;
 use steam::steam_client::SteamClient;
 
 const STEAMID_BASE: u64 = 76561197960265728;
@@ -40,7 +41,7 @@ pub fn parse_invite_link(text: &str) -> Option<(u64, String)> {
 /// Your Quick Invite link: the newest one still usable, or a new one (also when `new` asks).
 /// Returns (link, expires unix time).
 pub async fn invite_link(c: &SteamClient, me: u64, new: bool) -> Result<(String, u64), String> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now = crate::util::unix_now();
     let link = |token: &str| format!("https://s.team/p/{}/{}", short_code((me & 0xFFFF_FFFF) as u32), token.to_lowercase());
     let num = |v: &serde_json::Value| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
     if !new {
@@ -123,13 +124,6 @@ pub fn parse_search(html: &str) -> Vec<FoundUser> {
             Some(FoundUser { steamid: STEAMID_BASE + account, name: crate::util::html_unescape(name.trim()), avatar, details })
         })
         .collect()
-}
-
-fn attr(s: &str, name: &str) -> Option<String> {
-    let key = format!("{name}=\"");
-    let i = s.find(&key)? + key.len();
-    let j = s[i..].find('"')? + i;
-    Some(crate::util::html_unescape(&s[i..j]))
 }
 
 /// Visible text of an HTML fragment, one line per block.

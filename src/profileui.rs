@@ -699,7 +699,7 @@ fn right_column(ui: &mut egui::Ui, p: &steam::steam_client::UserProfile, x: Opti
     let (status, color, game) = status_of(p);
     let r = ui.label(egui::RichText::new(status).font(theme::light(20.0)).color(color));
     if let Some(c) = p.created {
-        r.on_hover_text(trf!("В Steam с {}", "On Steam since {}", crate::socialwin::fmt_date(c)));
+        r.on_hover_text(trf!("В Steam с {}", "On Steam since {}", crate::util::fmt_date(c)));
     }
     if !game.is_empty() {
         ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &game)).size(15.0).color(color)).wrap());

@@ -144,6 +144,10 @@ pub enum Cmd {
     ThreadDelete { key: crate::comments::Key, gid: String },
     /// A page of a group: topics (false) or members (true), from 1.
     GroupList { url: String, page: u32, members: bool },
+    /// Events of a group or a page of its tools (`clan` - its short number).
+    GroupData { url: String, clan: u32, what: crate::groupadmin::What },
+    /// An action in a group: an announcement, an event, members, invitations.
+    GroupDo { url: String, id64: u64, act: Box<crate::groupadmin::Do> },
     ShotVote { id: u64, up: bool },
     /// Game community: discussion topics (page), topic, reply, guides.
     /// A page of a forum or of a search in it.
@@ -152,7 +156,7 @@ pub enum Cmd {
     Forums,
     CommTopic { url: String, page: u32 },
     /// `delete`: `text` is the number of the own reply to delete. `news`: the comments of a news item.
-    CommReply { topic: Box<crate::community::TopicView>, text: String, delete: bool, news: bool },
+    CommReply { topic: Box<crate::community::TopicView>, post: crate::community::Post, news: bool },
     /// Follow the replies of a topic, or stop.
     CommSubscribe(Box<crate::community::TopicView>, bool),
     /// The comments of a news item, a page of them.
@@ -227,10 +231,8 @@ pub enum Cmd {
     AppPackages(u32),
     /// Curators who reviewed the game.
     Curators(u32),
-    /// Steam Family: invite, cancel an invite.
-    FamilyInvite { family: String, steamid: u64, role: u32 },
-    FamilyCancel { family: String, steamid: u64 },
-    FamilyCreate(String),
+    /// Steam Family: members, restrictions of children, answers to requests.
+    FamilyDo(crate::family::Do),
     /// Add a free game to the account: (game, name, install it right away).
     AddFree(u32, String, bool),
     /// The look of the own profile: what is owned and worn; a change.
@@ -312,6 +314,8 @@ pub enum Cmd {
     DirectSpec(u32),
     /// How many achievements of these games are unlocked (statistics, plugins).
     AchProgress(Vec<u32>),
+    LibraryDates,
+    Metacritic(Vec<u32>),
     /// The same table only for the choice in "Properties".
     LaunchChoices(u32),
     /// Settings of the Steam library: download speed limit (kbit/s, 0 - none) and proxy.
@@ -510,19 +514,27 @@ pub struct NetState {
     pub points_owned: Option<crate::points::Owned>,
     /// Chat effects bought in this session (the Steam inventory returns them with a delay).
     pub bought_effects: Vec<String>,
-    pub family_group: Option<Result<crate::family::Family, String>>,
+    pub family_group: Option<Result<Arc<crate::family::Family>, String>>,
+    /// Family restrictions are on for this account: games go only through Steam, which counts the time.
+    pub restricted: bool,
     pub activity: Option<Result<Vec<crate::activity::FriendRecent>, String>>,
     pub activity_busy: bool,
     pub my_recent: Option<Result<Vec<crate::activity::Recent>, String>>,
     pub profile_extra: HashMap<u64, Result<crate::profile_extra::ProfileExtra, String>>,
     pub groups_info: HashMap<String, Result<crate::grouppage::GroupInfo, String>>,
     pub group_msg: Option<String>,
+    /// An announcement or an event Steam did not take: the group, the text.
+    pub group_unsent: Option<(String, crate::groupadmin::Do)>,
+    pub group_data: HashMap<(String, crate::groupadmin::What), Result<Arc<crate::groupadmin::Data>, String>>,
+    /// Grows with every finished action in a group: its pages are read again.
+    pub group_acts: u32,
     pub group_topics: Option<(String, u32, Result<Vec<crate::community::Topic>, String>)>,
     pub group_members: Option<(String, u32, Result<Vec<crate::grouppage::Member>, String>)>,
     pub threads: crate::comments::Threads,
     /// The result of the last action in a comment thread.
     pub thread_msg: Option<(crate::comments::Key, Result<String, String>)>,
-    pub shot_msg: Option<String>,
+    /// What became of the vote for a file.
+    pub shot_msg: Option<(u64, String)>,
     pub forum: Option<(crate::forum::Key, Result<Arc<crate::forum::Forum>, String>)>,
     pub forum_asked: Option<crate::forum::Key>,
     pub forums: Option<Result<Arc<crate::forum::Home>, String>>,
@@ -537,6 +549,8 @@ pub struct NetState {
     /// Found hubs and the text they were searched by.
     pub hub_found: Option<(String, Vec<crate::hub::Shortcut>)>,
     pub comm_msg: Option<String>,
+    /// A post of a topic Steam did not take: the topic, the post with its text.
+    pub comm_unsent: Option<(String, crate::community::Post)>,
     pub comm_guide: Option<Result<Arc<crate::guides::GuideView>, String>>,
     pub chat_groups: Option<Result<Vec<steam::steam_client::ChatGroup>, String>>,
     /// The last invite link made: (group, link).
@@ -595,6 +609,9 @@ pub struct NetState {
     pub direct_spec: Option<(u32, Result<Vec<crate::direct::Choice>, String>)>,
     /// Achievements by game for plugins: (unlocked, total).
     pub ach_progress: HashMap<u32, (u32, u32)>,
+    /// When the own games came to the account; their Metacritic scores. Asked when the library is sorted by them.
+    pub added: Arc<HashMap<u32, u32>>,
+    pub metacritic: Arc<HashMap<u32, u8>>,
     /// Launch options of games for the choice in "Properties".
     pub launch_choices: HashMap<u32, Result<Vec<crate::direct::Choice>, String>>,
     /// Games that need an update (None - not checked yet).
@@ -637,8 +654,15 @@ impl NetState {
     pub fn friend_game_name(&self, f: &steam::steam_client::Friend) -> Option<String> {
         f.game_name.clone().filter(|g| !g.is_empty()).or_else(|| {
             let app = f.game_app_id.filter(|a| *a != 0)?;
-            self.app_names.get(&app).cloned().or_else(|| self.owned.iter().find(|g| g.app_id == app).map(|g| g.name.clone()))
+            self.app_name(app)
         })
+    }
+
+    /// The name of a game, if it was already met: own games, those of the family, resolved ones.
+    pub fn app_name(&self, app: u32) -> Option<String> {
+        let mine = || self.owned.iter().find(|g| g.app_id == app).map(|g| g.name.clone());
+        let family = || self.family.iter().find(|g| g.app_id == app).map(|g| g.name.clone());
+        self.app_names.get(&app).cloned().or_else(mine).or_else(family)
     }
 
     /// The same with the number instead of an unknown name; None - not in a game. Every place that shows a friend asks here.
@@ -1047,7 +1071,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                         let time = if sent.server_timestamp > 0 {
                             sent.server_timestamp
                         } else {
-                            now_unix()
+                            crate::util::unix_now()
                         };
                         // The server rewrites commands (/sticker) and emoticons; show them right away,
                         // the exact look comes from the history below.
@@ -1267,6 +1291,26 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 let found: Vec<(u32, (u32, u32))> =
                     v["achievement_progress"].as_array().into_iter().flatten().map(|p| (num(&p["appid"]), (num(&p["unlocked"]), num(&p["total"])))).collect();
                 upd(&st, &ctx, |s| s.ach_progress.extend(found));
+            });
+        }
+        Cmd::LibraryDates => {
+            let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                match c.owned_since().await {
+                    Ok(v) => upd(&st, &ctx, |s| s.added = Arc::new(v)),
+                    Err(e) => crate::errlog::write("library", &es(e)),
+                }
+            });
+        }
+        Cmd::Metacritic(ids) => {
+            let (c, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                // In parts: the list is sorted again as the answers come.
+                for part in ids.chunks(50) {
+                    let Ok(infos) = c.app_infos(part).await else { return };
+                    let found: Vec<(u32, u8)> = infos.iter().filter_map(|(id, i)| Some((*id, i.metacritic()?))).collect();
+                    upd(&st, &ctx, |s| Arc::make_mut(&mut s.metacritic).extend(found));
+                }
             });
         }
         Cmd::LaunchChoices(appid) => {
@@ -1633,7 +1677,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
             spawn_session(async move {
                 let Some(me) = client.steam_id() else { return };
                 let r = crate::family::load(&client, me).await;
-                upd(&st, &ctx, |s| s.family_group = Some(r));
+                upd(&st, &ctx, |s| s.family_group = Some(r.map(Arc::new)));
             });
         }
         Cmd::Activity(friends) => {
@@ -1739,6 +1783,32 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 }
             });
         }
+        Cmd::GroupData { url, clan, what } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            spawn_session(async move {
+                let r = crate::groupadmin::load(&client, &url, clan, &what).await.map(Arc::new);
+                upd(&st, &ctx, |s| {
+                    s.group_data.insert((url, what), r);
+                });
+            });
+        }
+        Cmd::GroupDo { url, id64, act } => {
+            let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
+            upd(&st, &ctx, |s| s.group_msg = Some(tr!("Отправляю...", "Sending...").into()));
+            spawn_session(async move {
+                let r = crate::groupadmin::act(&client, &url, id64, (*act).clone()).await;
+                let fresh = crate::grouppage::load(&client, &url).await;
+                upd(&st, &ctx, |s| {
+                    s.group_unsent = r.is_err().then(|| (url.clone(), *act));
+                    s.group_msg = Some(r.unwrap_or_else(|e| trf!("Не удалось: {e}", "Failed: {e}")));
+                    s.group_data.clear();
+                    s.group_acts += 1;
+                    if fresh.is_ok() {
+                        s.groups_info.insert(url, fresh);
+                    }
+                });
+            });
+        }
         Cmd::Thread { key, start } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
@@ -1768,12 +1838,13 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         Cmd::ShotVote { id, up } => {
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             spawn_session(async move {
-                let r = crate::shotcomments::vote(&client, id, up).await;
+                let r = crate::comments::vote_file(&client, id, up).await;
                 upd(&st, &ctx, |s| {
-                    s.shot_msg = Some(match r {
+                    let text = match r {
                         Ok(()) => tr!("Оценка поставлена.", "Vote sent.").into(),
                         Err(e) => e,
-                    });
+                    };
+                    s.shot_msg = Some((id, text));
                 });
             });
         }
@@ -1814,18 +1885,34 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
                 });
             });
         }
-        Cmd::CommReply { topic, text, delete, news } => {
+        Cmd::CommReply { topic, post, news } => {
+            use crate::community::Post;
             let (client, st, ctx) = (client.clone(), st.clone(), ctx.clone());
             let say = move |s: &mut NetState, m: String| *(if news { &mut s.news_msg } else { &mut s.comm_msg }) = Some(m);
-            upd(&st, &ctx, |s| say(s, if delete { tr!("Удаляю...", "Deleting...") } else { tr!("Отправляю...", "Sending...") }.into()));
+            upd(&st, &ctx, |s| say(s, if matches!(post, Post::Delete(_) | Post::DropTopic) { tr!("Удаляю...", "Deleting...") } else { tr!("Отправляю...", "Sending...") }.into()));
             spawn_session(async move {
-                let r = if delete { crate::community::delete_reply(&client, &topic, &text).await } else { crate::community::reply(&client, &topic, &text).await };
+                let r = crate::community::change(&client, &topic, &post).await;
+                if matches!(post, Post::DropTopic) && r.is_ok() {
+                    // There is nothing to show any more: back to the list, read again.
+                    upd(&st, &ctx, |s| {
+                        say(s, tr!("Удалено.", "Deleted.").into());
+                        s.comm_topic = None;
+                        s.forum = None;
+                        s.forum_asked = None;
+                        s.group_topics = None;
+                    });
+                    return;
+                }
                 // The new reply is the last one: show the page it is on.
-                let last = if delete { topic.page } else { (topic.total + r.is_ok() as u32).div_ceil(crate::community::REPLIES).max(1) - 1 };
+                let last = if !matches!(post, Post::New(_)) { topic.page } else { (topic.total + r.is_ok() as u32).div_ceil(crate::community::REPLIES).max(1) - 1 };
                 let fresh = crate::community::load_topic(&client, &topic.url, last).await;
                 upd(&st, &ctx, |s| {
+                    if r.is_err() {
+                        s.comm_unsent = Some((topic.topic.clone(), post.clone()));
+                    }
                     say(s, match r {
-                        Ok(()) if delete => tr!("Удалено.", "Deleted.").into(),
+                        Ok(()) if matches!(post, Post::Delete(_)) => tr!("Удалено.", "Deleted.").into(),
+                        Ok(()) if !matches!(post, Post::New(_)) => tr!("Изменено.", "Changed.").into(),
                         Ok(()) => tr!("Опубликовано.", "Posted.").into(),
                         Err(e) => e,
                     });
@@ -2137,9 +2224,7 @@ async fn handle(client: &mut SteamClient, cmd: Cmd, st: &Shared, ctx: &egui::Con
         | Cmd::CartFor { .. }
         | Cmd::AppPackages(_)
         | Cmd::Curators(_)
-        | Cmd::FamilyInvite { .. }
-        | Cmd::FamilyCancel { .. }
-        | Cmd::FamilyCreate(_)
+        | Cmd::FamilyDo(_)
         | Cmd::AddFree(..)
         | Cmd::LookLoad
         | Cmd::LookSet(_)
@@ -2601,13 +2686,6 @@ pub(crate) fn lock_current(st: &Shared) -> Option<NetGuard<'_>> {
 /// Whether the code runs in a previous-login task.
 pub(crate) fn stale_task() -> bool {
     TASK_SESSION.try_with(|g| *g != SESSION_GEN.load(Ordering::Relaxed)).unwrap_or(false)
-}
-
-pub fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn set_install(st: &Shared, ctx: &egui::Context, f: impl FnOnce(&mut Install)) {

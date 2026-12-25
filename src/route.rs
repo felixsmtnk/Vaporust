@@ -4,7 +4,7 @@
 use crate::util::Shared as _;
 use crate::net::Cmd;
 use crate::person::Tab;
-use crate::storewin::UiReq;
+use crate::storewin::{Page, UiReq};
 use crate::util::between;
 use crate::LauncherApp;
 use eframe::egui;
@@ -15,6 +15,9 @@ pub enum Goto {
     Store(u32),
     /// A bundle (true) or a package.
     Offer(bool, u32),
+    /// Another page of the store.
+    StorePage(crate::storewin::Page),
+    StoreTab(crate::storewin::Tab),
     Curator(u64),
     Hub(u32),
     /// A forum or a topic: its address, the game when it is a game's forum, is it a topic.
@@ -48,6 +51,13 @@ pub fn goto(url: &str) -> Option<Goto> {
         ("store.steampowered.com", "app") => Some(Goto::Store(app(1)?)),
         ("store.steampowered.com", "bundle") => Some(Goto::Offer(true, app(1)?)),
         ("store.steampowered.com", "sub") => Some(Goto::Offer(false, app(1)?)),
+        // "/curator/123-Name/sale/<name>", the same of a developer, a publisher, a franchise.
+        ("store.steampowered.com", "curator" | "developer" | "publisher" | "franchise") if parts.get(2) == Some(&"sale") && parts.len() > 3 => {
+            Some(Goto::StorePage(Page::Sale(u[..url::Position::AfterPath].replacen("http://", "https://", 1))))
+        }
+        ("store.steampowered.com", "charts") => Some(Goto::StoreTab(crate::storewin::Tab::Charts)),
+        ("store.steampowered.com", "news") if parts.get(1..3) == Some(&["collection", "sales"]) => Some(Goto::StorePage(Page::Sales)),
+        ("store.steampowered.com", "personalcalendar") => Some(Goto::StorePage(Page::Calendar)),
         // "/curator/123-Name/"
         ("store.steampowered.com", "curator") => parts.get(1)?.split('-').next()?.parse().ok().map(Goto::Curator),
         ("store.steampowered.com", "points") => Some(Goto::Points),
@@ -95,8 +105,8 @@ fn person_tab(u: &url::Url, parts: &[&str]) -> Option<Option<Tab>> {
 pub enum Shared {
     Guide(u32, String),
     Mod(u32, String),
-    /// Picture address, title.
-    Picture(String, String),
+    /// Picture address, title, SteamID64 of the author.
+    Picture(String, String, u64),
 }
 
 pub fn parse_shared(html: &str) -> Option<Shared> {
@@ -115,7 +125,8 @@ pub fn parse_shared(html: &str) -> Option<Shared> {
         let link = html[..at].rfind("<a ").map(|i| &html[i..at]).and_then(|t| between(t, "href=\"", "\"")).filter(|h| h.contains("steamusercontent"));
         let src = link.or_else(|| between(tag, "src=\"", "\""))?;
         let title = between(html, "screenshotDescription\">", "<").or_else(|| between(html, "workshopItemTitle\">", "<")).map(crate::util::html_unescape).unwrap_or_default();
-        return Some(Shared::Picture(src.split('?').next().unwrap_or(src).replace("&amp;", "&"), title.trim().trim_matches('"').to_string()));
+        let owner = between(html, "commentthread_PublishedFile_Public_", "_").and_then(|o| o.parse().ok()).unwrap_or(0);
+        return Some(Shared::Picture(src.split('?').next().unwrap_or(src).replace("&amp;", "&"), title.trim().trim_matches('"').to_string(), owner));
     }
     html.contains("workshopItemTitle").then(app).flatten().map(|a| Shared::Mod(a.0, a.1))
 }
@@ -127,17 +138,19 @@ impl LauncherApp {
             Some(Goto::Store(id)) => self.open_store(Some(id), false),
             Some(Goto::Offer(bundle, id)) => self.open_store_offer(bundle, id),
             Some(Goto::Curator(id)) => self.open_curator(id),
+            Some(Goto::StorePage(p)) => self.open_store_page(p),
+            Some(Goto::StoreTab(t)) => {
+                self.open_store(None, false);
+                self.store_win.get_or_insert_with(crate::storewin::StoreWin::new).set_tab(t);
+            }
             Some(Goto::Hub(id)) => {
-                let net = self.net.locked().clone();
-                let name = self.game_name(id as u64, &net);
-                self.open_community(id, name);
+                // The page finds out the name itself.
+                self.open_community(id, String::new());
             }
             Some(Goto::Forum(url, app, topic)) => {
                 match app {
                     Some(id) => {
-                        let net = self.net.locked().clone();
-                        let name = self.game_name(id as u64, &net);
-                        self.open_community(id, name);
+                        self.open_community(id, String::new());
                         self.community_ui.tab = 0;
                     }
                     // A topic of a mod: the forum behind it is the list of that mod.
@@ -202,7 +215,10 @@ impl LauncherApp {
                 cmds.into_iter().for_each(|c| drop(self.tx.send(c)));
                 self.ws_ui.open(id);
             }
-            Some(Shared::Picture(url, title)) => crate::viewer::open_one(ctx, url, title),
+            Some(Shared::Picture(url, caption, owner)) => {
+                let file = Some((owner, id)).filter(|f| f.0 != 0);
+                crate::viewer::open_pics(ctx, vec![crate::viewer::Pic { url, caption, file, ..Default::default() }], 0);
+            }
             None => crate::util::open_url(ctx, format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}")),
         }
     }

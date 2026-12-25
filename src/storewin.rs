@@ -2,10 +2,12 @@
 //! and the game page (price, description, screenshots, news, reviews, similar games).
 //! Purchase happens on the Steam page in a browser: the launcher does not process payments.
 
+use crate::util::fmt_date;
 use crate::util::{Locked as _, Shared as _};
 use crate::net::{Cmd, NetState};
 use crate::theme::QuietImage;
 use crate::store::{self, StoreCmd};
+use crate::storecharts::Kind as Chart;
 use crate::{theme, LauncherApp};
 use steam::steam_client::StoreAppInfo;
 use eframe::egui;
@@ -15,7 +17,7 @@ use std::collections::HashSet;
 pub(crate) mod look;
 pub(crate) use look::page_bg;
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Tab {
     /// Home: shelves of discounts, top sellers, new releases and recommendations.
     Home,
@@ -42,10 +44,12 @@ enum Sort {
     Discount,
     Reviews,
     Newest,
+    /// The order they were added to the wishlist.
+    Added,
 }
 
 impl Sort {
-    const ALL: [Sort; 7] = [Sort::Default, Sort::Name, Sort::PriceAsc, Sort::PriceDesc, Sort::Discount, Sort::Reviews, Sort::Newest];
+    const ALL: [Sort; 8] = [Sort::Default, Sort::Name, Sort::PriceAsc, Sort::PriceDesc, Sort::Discount, Sort::Reviews, Sort::Newest, Sort::Added];
     fn label(self) -> &'static str {
         match self {
             Sort::Default => tr!("как в Steam", "as in Steam"),
@@ -55,6 +59,7 @@ impl Sort {
             Sort::Discount => tr!("по размеру скидки", "by discount"),
             Sort::Reviews => tr!("по отзывам", "by reviews"),
             Sort::Newest => tr!("сначала новые", "newest first"),
+            Sort::Added => tr!("по дате добавления", "by date added"),
         }
     }
 }
@@ -79,8 +84,8 @@ fn price_key(a: &StoreAppInfo) -> i64 {
 }
 
 /// A page opened over the lists; "< Back" returns to the one below.
-#[derive(Clone, PartialEq)]
-pub(crate) enum Page {
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
     Game(u32),
     /// A bundle (true) or a package.
     Offer(bool, u32),
@@ -90,13 +95,18 @@ pub(crate) enum Page {
     List(String, String),
     /// All tags.
     Tags,
+    /// The personal calendar of releases.
+    Calendar,
+    /// Sales of publishers; one of them ("<group>/<event>" or its address).
+    Sales,
+    Sale(String),
 }
 
 /// Where the store is open, for the back / forward history of the program.
 #[derive(Clone, PartialEq)]
 pub struct StorePlace {
     tab: Tab,
-    chart: u8,
+    chart: Chart,
     page: Option<Page>,
 }
 
@@ -115,9 +125,11 @@ pub struct StoreWin {
     asked: HashSet<u32>,
     deals_asked: bool,
     events_asked: bool,
-    /// Which chart is open (index in store::CHARTS()) and which were already requested.
-    chart: u8,
-    charts_asked: HashSet<u8>,
+    pub(crate) chart: Chart,
+    pub(crate) calendar: crate::storecal::Opts,
+    /// The open tab of a sale page.
+    sale_tab: u64,
+    pub(crate) wish_opts: crate::storewish::Opts,
     discovery_asked: bool,
     /// Search within the wishlist.
     wish_query: String,
@@ -167,15 +179,6 @@ fn review_text(s: &str) -> String {
     }
 }
 
-fn fmt_date(unix: u64) -> String {
-    use chrono::{Local, TimeZone};
-    Local
-        .timestamp_opt(unix as i64, 0)
-        .single()
-        .map(|t| t.format("%d.%m.%Y").to_string())
-        .unwrap_or_default()
-}
-
 impl StoreWin {
     pub fn new() -> Self {
         Self {
@@ -190,8 +193,10 @@ impl StoreWin {
             asked: HashSet::new(),
             deals_asked: false,
             events_asked: false,
-            chart: 0,
-            charts_asked: HashSet::new(),
+            chart: Chart::Top,
+            calendar: Default::default(),
+            sale_tab: 0,
+            wish_opts: Default::default(),
             discovery_asked: false,
             wish_query: String::new(),
             sug_typed: String::new(),
@@ -209,7 +214,6 @@ impl StoreWin {
         self.asked.clear();
         self.deals_asked = false;
         self.events_asked = false;
-        self.charts_asked.clear();
         self.discovery_asked = false;
     }
 }
@@ -254,13 +258,16 @@ impl LauncherApp {
     }
 
     pub(crate) fn open_store_offer(&mut self, bundle: bool, id: u32) {
+        self.open_store_page(Page::Offer(bundle, id));
+    }
+
+    pub(crate) fn open_store_page(&mut self, page: Page) {
         self.open_store(None, false);
-        self.store_win.get_or_insert_with(StoreWin::new).pages.push(Page::Offer(bundle, id));
+        self.store_win.get_or_insert_with(StoreWin::new).pages.push(page);
     }
 
     pub(crate) fn open_curator(&mut self, id: u64) {
-        self.open_store(None, false);
-        self.store_win.get_or_insert_with(StoreWin::new).pages.push(Page::Curator(id));
+        self.open_store_page(Page::Curator(id));
     }
 
     /// The store in a separate window (opened with Ctrl).
@@ -308,7 +315,7 @@ impl LauncherApp {
         // Friends (people only): names and faces.
         let mut friends: Vec<(u64, String)> = Vec::new();
         let mut people = std::collections::HashMap::new();
-        for f in net.roster.reading().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1) {
+        for f in net.roster.reading().values().filter(|f| f.is_friend()) {
             let name = f.nickname.clone().or_else(|| f.persona_name.clone()).unwrap_or_else(crate::social::unknown_name);
             let face = f.avatar_hash.as_ref().map(|h| format!("https://avatars.fastly.steamstatic.com/{h}.jpg")).unwrap_or_default();
             friends.push((f.steam_id, name.clone()));
@@ -339,6 +346,9 @@ impl LauncherApp {
                 }
                 Some(Page::List(title, query)) => crate::storesearch::page(ui, &title, &query, w, &st, &mine, &mut acts),
                 Some(Page::Tags) => look::tags_page(ui, w, &st, &mut acts),
+                Some(Page::Calendar) => crate::storecal::page(ui, &mut w.calendar, &st, &mine, &mut acts),
+                Some(Page::Sales) => crate::storesales::list_page(ui, &st, &mut acts),
+                Some(Page::Sale(key)) => crate::storesales::sale_page(ui, &key, &mut w.sale_tab, &st, &mine, &mut acts),
                 Some(Page::Game(appid)) => {
                     if !st.extras.contains_key(&appid) && st.first_ask(format!("page {appid}")) {
                         acts.cmds.push(Cmd::Store(StoreCmd::Page(appid)));
@@ -368,6 +378,7 @@ impl LauncherApp {
                     }
                     acts.page = curators_view(ui, &st).map(Page::Curator);
                 }
+                None if w.tab == Tab::Charts => crate::storecharts::page(ui, w, &st, &mine, &mut acts),
                 None if w.tab == Tab::Home => look::home(ui, w, &st, &mine, &because, &mut acts),
                 None => list_tab(ui, w, &mut st, &mine, &mut acts),
             }
@@ -375,6 +386,9 @@ impl LauncherApp {
                 acts.page = Some(Page::Game(id));
             }
         });
+        if let Some((id, name)) = crate::storetags::window(ui.ctx(), &st, &mut acts.cmds) {
+            acts.page = Some(Page::List(name, format!("tags={id}")));
+        }
         // Details of the games on the screen, once each.
         let missing: Vec<u32> = acts.missing.iter().copied().filter(|id| w.asked.insert(*id)).collect();
         if !missing.is_empty() {
@@ -432,34 +446,43 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
     let friend = st.friend_wishlist.as_ref().map(|f| (f.0, f.1.clone()));
     let title = match w.tab {
         Tab::Deals | Tab::Events => tr!("Скидки и акции", "Specials").to_string(),
-        Tab::Charts => tr!("Чарты", "Charts").to_string(),
         Tab::Discovery => tr!("Подобрано для вас", "Picked for you").to_string(),
         Tab::FriendWishlist => trf!("Желаемое: {}", "{}'s wishlist", friend.as_ref().map(|f| f.1.as_str()).unwrap_or("")),
         _ => tr!("Список желаемого", "Your wishlist").to_string(),
     };
     let hint = match w.tab {
         Tab::Deals => Some(tr!("Самые продаваемые игры в вашем регионе, на которые сейчас есть скидка.", "The best-selling games in your region that are on sale now.")),
-        Tab::Charts => Some(store::CHARTS()[w.chart as usize].1),
         Tab::Discovery => Some(tr!("Игры, которые Steam подобрал по вашим играм и списку желаемого.", "Games Steam picked by your games and wishlist.")),
         Tab::Events => Some(tr!("Скидка дня, скидки недели и выходных, бесплатные выходные, новинки и обновления.", "Daily, midweek and weekend deals, free weekends, new releases and updates.")),
         _ => None,
     };
     wide(ui, &mut |ui| {
         theme::page_head(ui, None, &title, |ui| {
+            let wish = matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist);
+            if wish {
+                let n = w.wish_opts.count();
+                let label = if n > 0 { trf!("Параметры ({n})", "Options ({n})") } else { tr!("Параметры", "Options").to_string() };
+                if theme::tab(ui, w.wish_opts.open, label).clicked() {
+                    w.wish_opts.open = !w.wish_opts.open;
+                }
+            }
             let active = [w.only_discount, w.only_free, w.hide_owned].iter().filter(|b| **b).count();
             let label = if active > 0 { trf!("Фильтры ({active})", "Filters ({active})") } else { tr!("Фильтры", "Filters").to_string() };
+            // A wishlist has its own panel instead.
+            if !wish {
             ui.menu_button(label, |ui| {
                 theme::menu_style(ui);
                 theme::switch(ui, true, &mut w.only_discount, tr!("Только со скидкой", "Discounted only"));
                 theme::switch(ui, true, &mut w.only_free, tr!("Только бесплатные", "Free only"));
                 theme::switch(ui, true, &mut w.hide_owned, tr!("Скрыть купленные", "Hide owned"));
             });
+            }
             egui::ComboBox::from_id_salt("store_sort").selected_text(w.sort.label()).width(150.0).show_ui(ui, |ui| {
-                for s in Sort::ALL {
+                for s in Sort::ALL.into_iter().filter(|s| *s != Sort::Added || w.tab == Tab::Wishlist) {
                     ui.selectable_value(&mut w.sort, s, s.label());
                 }
             });
-            if matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist) {
+            if wish {
                 let room = (ui.available_width() - 310.0).clamp(90.0, 200.0);
                 theme::search_field(ui, &mut w.wish_query, tr!("Поиск в списке", "Search the list"), room);
             }
@@ -469,11 +492,6 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
             ui.horizontal_wrapped(|ui| match w.tab {
             Tab::Deals | Tab::Events => {
                 theme::segment(ui, &mut w.tab, &[(Tab::Deals, tr!("Популярное со скидкой", "Popular discounted")), (Tab::Events, tr!("Акции Steam", "Steam events"))]);
-            }
-            Tab::Charts => {
-                let names = store::CHARTS();
-                let list: Vec<(u8, &str)> = names.iter().enumerate().map(|(i, n)| (i as u8, n.0)).collect();
-                theme::segment(ui, &mut w.chart, &list);
             }
             Tab::Discovery => {
                 let current: Vec<u32> = st.discovery.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default();
@@ -503,7 +521,6 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
     ui.add_space(6.0);
     // Labels: the place in a chart, what event and until what date.
     let badges: std::collections::HashMap<u32, String> = match (&w.tab, &st.events) {
-        (Tab::Charts, _) => st.charts.get(&w.chart).and_then(|r| r.as_ref().ok()).map(|v| v.iter().filter(|e| !e.1.starts_with('№')).cloned().collect()).unwrap_or_default(),
         (Tab::Events, Some(Ok(v))) => v
             .iter()
             .map(|(id, kind, end)| {
@@ -515,7 +532,7 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
         _ => Default::default(),
     };
     let ids: Option<Result<Vec<u32>, String>> = match w.tab {
-        Tab::Home | Tab::Curators => None,
+        Tab::Home | Tab::Curators | Tab::Charts => None,
         Tab::Deals => {
             if !w.deals_asked && st.deals.is_none() {
                 w.deals_asked = true;
@@ -532,12 +549,6 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
         }
         Tab::Wishlist => st.wishlist.clone(),
         Tab::FriendWishlist => st.friend_wishlist.as_ref().and_then(|f| f.2.clone()),
-        Tab::Charts => {
-            if w.charts_asked.insert(w.chart) && !st.charts.contains_key(&w.chart) {
-                acts.cmds.push(Cmd::Store(StoreCmd::Charts(w.chart)));
-            }
-            st.charts.get(&w.chart).map(|r| r.clone().map(|v| v.iter().map(|e| e.0).collect()))
-        }
         Tab::Discovery => {
             if !w.discovery_asked && st.discovery.is_none() {
                 w.discovery_asked = true;
@@ -568,16 +579,33 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
     // Filters and sorting need details of all games in the list: missing ones are loaded, and
     // until they arrive the games are not shown.
     let q = w.wish_query.trim().to_lowercase();
-    let wish_filter = matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist) && !q.is_empty();
-    let filtering = w.sort != Sort::Default || w.only_discount || w.only_free || w.hide_owned || wish_filter;
+    let is_wish = matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist);
+    if w.sort == Sort::Added && w.tab != Tab::Wishlist {
+        w.sort = Sort::Default;
+    }
+    if is_wish && w.wish_opts.open {
+        // The steps of the price need all the games.
+        acts.missing.extend(all.iter().copied().filter(|id| !st.apps.contains_key(id)));
+        let known: Vec<&StoreAppInfo> = all.iter().filter_map(|id| st.apps.get(id)).collect();
+        wide(ui, &mut |ui| w.wish_opts.panel(ui, &known));
+        ui.add_space(6.0);
+    }
+    if is_wish && w.wish_opts.needs_facts() {
+        let ids: Vec<u32> = all.iter().copied().filter(|id| !st.facts.contains_key(id) && st.first_ask(format!("facts {id}"))).collect();
+        if !ids.is_empty() {
+            acts.cmds.push(Cmd::Store(StoreCmd::Facts(ids)));
+        }
+    }
+    let wish_filter = is_wish && !q.is_empty();
+    let narrowed = if is_wish { w.wish_opts.count() > 0 } else { w.only_discount || w.only_free || w.hide_owned };
+    let filtering = w.sort != Sort::Default || narrowed || wish_filter;
     let ids: Vec<u32> = if filtering {
         acts.missing.extend(all.iter().copied().filter(|id| !st.apps.contains_key(id)));
         let mut v: Vec<&StoreAppInfo> = all
             .iter()
             .filter_map(|id| st.apps.get(id))
-            .filter(|a| !w.only_discount || a.discount_pct > 0)
-            .filter(|a| !w.only_free || a.is_free)
-            .filter(|a| !w.hide_owned || !m.owned.contains(&a.app_id))
+            .filter(|a| is_wish || (!w.only_discount || a.discount_pct > 0) && (!w.only_free || a.is_free) && (!w.hide_owned || !m.owned.contains(&a.app_id)))
+            .filter(|a| !is_wish || w.wish_opts.fits(a, st.facts.get(&a.app_id)))
             .filter(|a| !wish_filter || a.name.to_lowercase().contains(&q))
             .collect();
         match w.sort {
@@ -588,13 +616,17 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
             Sort::Discount => v.sort_by_key(|a| std::cmp::Reverse(a.discount_pct)),
             Sort::Reviews => v.sort_by_key(|a| std::cmp::Reverse(review_pct(a))),
             Sort::Newest => v.sort_by(|a, b| b.release_date.cmp(&a.release_date)),
+            Sort::Added => {
+                let added = store::WISH_ADDED.locked();
+                v.sort_by_key(|a| std::cmp::Reverse(added.get(&a.app_id).copied().unwrap_or(0)));
+            }
         }
         v.into_iter().map(|a| a.app_id).collect()
     } else {
         all.clone()
     };
     let loaded = all.iter().filter(|id| st.apps.contains_key(id)).count();
-    if filtering || matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist) {
+    if filtering || is_wish {
         wide(ui, &mut |ui| {
             ui.horizontal(|ui| {
                 let text = if filtering { trf!("Показано: {} из {}", "Shown: {} of {}", ids.len(), all.len()) } else { trf!("Игр в списке: {}", "Games in the list: {}", all.len()) };
@@ -606,12 +638,13 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
         });
     }
     // Own wishlist without filters: the order changes by right click (like dragging in Steam).
-    let ranked = matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist | Tab::Charts) && w.sort == Sort::Default;
+    let ranked = is_wish && w.sort == Sort::Default;
     let reorder = w.tab == Tab::Wishlist && !filtering && crate::exp::on();
     let mut moved: Option<(usize, usize)> = None;
     let own_list = w.tab == Tab::Wishlist;
     let place: std::collections::HashMap<u32, usize> = if ranked { all.iter().enumerate().map(|(i, id)| (*id, i)).collect() } else { Default::default() };
-    egui::ScrollArea::vertical().id_salt(("store_list", w.tab as u8, w.chart)).auto_shrink([false, false]).show_rows(ui, ROW_H - ui.spacing().item_spacing.y, ids.len(), |ui, range| {
+    let row_h = if is_wish && w.wish_opts.compact { 60.0 } else { ROW_H };
+    egui::ScrollArea::vertical().id_salt(("store_list", w.tab as u8)).auto_shrink([false, false]).show_rows(ui, row_h - ui.spacing().item_spacing.y, ids.len(), |ui, range| {
         theme::centered(ui, LIST_W, |ui| {
             for id in &ids[range] {
                 let id = *id;
@@ -619,7 +652,7 @@ fn list_tab(ui: &mut egui::Ui, w: &mut StoreWin, st: &mut store::StoreState, m: 
                 if a.is_none() {
                     acts.missing.push(id);
                 }
-                let row = look::big_row(ui, ROW_H - ui.spacing().item_spacing.y, id, a, place.get(&id).map(|p| p + 1), badges.get(&id).map(String::as_str), own_list, m, acts);
+                let row = look::big_row(ui, row_h - ui.spacing().item_spacing.y, id, a, place.get(&id).map(|p| p + 1), badges.get(&id).map(String::as_str), own_list, m, acts);
                 if row.clicked() {
                     acts.page = Some(Page::Game(id));
                 }
@@ -834,6 +867,13 @@ impl StoreWin {
             Some(Page::Curator(id)) => format!("{STORE}/curator/{id}/"),
             Some(Page::List(_, filter)) => format!("{STORE}/search/?{filter}"),
             Some(Page::Tags) => format!("{STORE}/tag/browse/"),
+            Some(Page::Calendar) => format!("{STORE}/personalcalendar/"),
+            Some(Page::Sales) => format!("{STORE}/news/collection/sales/"),
+            Some(Page::Sale(k)) if k.starts_with(STORE) => k.clone(),
+            Some(Page::Sale(k)) => match k.split_once('/') {
+                Some((clan, gid)) => format!("{STORE}/news/group/{clan}/view/{gid}"),
+                None => format!("{STORE}/"),
+            },
             None => match self.tab {
                 Tab::Deals | Tab::Events => format!("{STORE}/specials/"),
                 Tab::Charts => format!("{STORE}/charts/"),
@@ -859,7 +899,6 @@ impl StoreWin {
         self.tab
     }
 
-
     pub(crate) fn set_tab(&mut self, tab: Tab) {
         // The text of the last search does not stay in the field on another page.
         self.query.clear();
@@ -882,7 +921,6 @@ pub(crate) fn ru_date(d: &str) -> String {
         d.to_string()
     }
 }
-
 
 impl LauncherApp {
     /// The cart count on the band: the cart is loaded once when the store opens (not only on the
@@ -942,7 +980,7 @@ fn search_hint(ui: &egui::Ui) -> &'static str {
 }
 
 /// A Steam store tag: light blue text on a dim blue plate, lighter on hover.
-fn tag_chip(ui: &mut egui::Ui, text: &str) -> egui::Response {
+pub(crate) fn tag_chip(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(11.5), egui::Color32::WHITE);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(14.0, 6.0), egui::Sense::click());
     let (bg, fg) = if resp.hovered() {
@@ -1104,7 +1142,7 @@ fn price_chart(ui: &mut egui::Ui, h: &crate::storeextra::PriceHistory) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(700.0), 140.0), egui::Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 2.0, egui::Color32::from_black_alpha(60));
-    let now = chrono::Utc::now().timestamp().max(0) as u64;
+    let now = crate::util::unix_now();
     let t0 = h.points.first().map_or(0, |x| x.time);
     let t1 = now.max(h.points.last().map_or(0, |x| x.time) + 1);
     let max = h.points.iter().map(|x| x.regular.max(x.price)).fold(0.0_f64, f64::max).max(0.01);

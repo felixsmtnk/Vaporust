@@ -66,6 +66,8 @@ pub struct StorePage {
     pub recent: Count,
     /// Reviews by language: (Steam code, count), the most first.
     pub by_language: Vec<(String, Count)>,
+    /// The own tags of this account on the game.
+    pub my_tags: Vec<String>,
     /// All reviews, also those of copies not bought on Steam: positive, negative.
     pub kinds: (u64, u64),
 }
@@ -144,6 +146,7 @@ pub fn parse(html: &str) -> StorePage {
             None => p.points_total = digits(&inner(a)),
         }
     }
+    p.my_tags = my_tags(html);
     let table = between(html, "class=\"game_language_options\"", "</table>").unwrap_or("");
     for tr in table.split("<tr").skip(1) {
         let cells: Vec<&str> = tr.split("<td").skip(1).collect();
@@ -175,6 +178,37 @@ pub fn parse(html: &str) -> StorePage {
         p.by_language.sort_by_key(|l| std::cmp::Reverse(l.1.all));
     }
     p
+}
+
+/// `InitAppTagModal( <appid>, [popular tags], [own tags], ...`
+fn my_tags(html: &str) -> Vec<String> {
+    let Some(rest) = html.split("InitAppTagModal(").nth(1).and_then(|t| t.find('[').map(|i| &t[i..])) else { return Vec::new() };
+    // Two lists one after another: the reader stops at the end of each.
+    let mut lists = serde_json::Deserializer::from_str(rest).into_iter::<serde_json::Value>();
+    let _ = lists.next();
+    let rest = rest[lists.byte_offset()..].trim_start_matches([',', ' ', '\t', '\r', '\n']);
+    let own = serde_json::Deserializer::from_str(rest).into_iter::<serde_json::Value>().next().and_then(Result::ok).unwrap_or_default();
+    own.as_array().into_iter().flatten().filter_map(|t| t["name"].as_str().or(t.as_str())).map(str::to_string).collect()
+}
+
+/// Put an own tag on the game or take it off; the name as Steam wrote it down.
+pub async fn tag(c: &SteamClient, appid: u32, name: &str, id: Option<u32>, on: bool) -> Result<String, String> {
+    let web = crate::webapi::web_session(c).await?;
+    let mut fields = vec![("appid", appid.to_string()), ("sessionid", web.sessionid().to_string()), ("tag", name.to_string())];
+    if let Some(id) = id {
+        fields.push(("tagid", id.to_string()));
+    }
+    if !on {
+        fields.push(("withdraw", "1".to_string()));
+    }
+    match web.post_form_text("https://store.steampowered.com/tagdata/tagapp", &fields, &format!("https://store.steampowered.com/app/{appid}/")).await {
+        Ok((200, body)) => {
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            v["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).ok_or_else(|| tr!("Steam не принял метку", "Steam did not accept the tag").to_string())
+        }
+        Ok((status, _)) => Err(trf!("Steam ответил кодом {status}", "Steam answered with code {status}")),
+        Err(e) => Err(trf!("нет связи со Steam: {e:#}", "no connection to Steam: {e:#}")),
+    }
 }
 
 pub async fn load(c: &SteamClient, appid: u32) -> Result<StorePage, String> {

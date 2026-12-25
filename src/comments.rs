@@ -25,6 +25,9 @@ pub struct Comment {
     /// Comment id (for deletion) and whether it can be deleted (own page or own comment).
     pub id: String,
     pub can_delete: bool,
+    pub can_edit: bool,
+    /// The text with the codes of Steam (only on the pages of forums), for editing.
+    pub raw: String,
     /// By a blocked person: the page shows it only after a click.
     pub hidden: bool,
 }
@@ -198,8 +201,9 @@ pub fn parse_comments(html: &str) -> Vec<Comment> {
                 .unwrap_or_default();
             let id = between(c, "id=\"comment_", "\"").unwrap_or("").to_string();
             let can_delete = c.contains("DeleteComment");
+            let can_edit = c.contains("CCommentThread.EditComment");
             let hidden = c.split('"').next().is_some_and(|k| k.contains("commentthread_deleted_expanded"));
-            Comment { author, author_url, author_id, avatar, frame, time, text: text.trim().to_string(), id, can_delete, hidden }
+            Comment { author, author_url, author_id, avatar, frame, time, text: text.trim().to_string(), id, can_delete, can_edit, raw: String::new(), hidden }
         })
         .collect()
 }
@@ -242,6 +246,23 @@ async fn send(client: &SteamClient, key: Key, action: &str, field: (&'static str
 /// "Rate up" for an event of the feed.
 pub async fn vote_up(client: &SteamClient, key: Key) -> Result<(), String> {
     send(client, key, "voteup", ("vote", "1".to_string())).await
+}
+
+/// "Like" of a screenshot or artwork (`up` - false: the vote against).
+pub async fn vote_file(client: &SteamClient, id: u64, up: bool) -> Result<(), String> {
+    let web = webapi::web_session(client).await?;
+    let url = if up { "https://steamcommunity.com/sharedfiles/voteup" } else { "https://steamcommunity.com/sharedfiles/votedown" };
+    let fields = [("id", id.to_string()), ("sessionid", web.sessionid().to_string())];
+    let (status, body) = web
+        .post_form_text(url, &fields, &format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"))
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    if status == 200 && v.get("success").and_then(|s| s.as_i64()) == Some(1) {
+        Ok(())
+    } else {
+        Err(trf!("Оценка не поставлена (код {status}).", "Vote not sent (code {status})."))
+    }
 }
 
 pub async fn post(client: &SteamClient, key: Key, text: &str) -> Result<(), String> {

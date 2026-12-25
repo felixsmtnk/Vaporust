@@ -2,8 +2,9 @@
 //! in each slot, their order and what can be set here (the text box, the favourite game, the style).
 //! The page keeps its settings in one form; it is sent back whole, with only our changes in it.
 
+use crate::util::attr;
 use crate::profile_extra::strip_tags;
-use crate::util::{between, html_unescape};
+use crate::util::html_unescape;
 use steam::steam_client::SteamClient;
 
 /// One showcase to choose.
@@ -42,11 +43,6 @@ impl Form {
     pub fn kind(&self, slot: &(u32, String)) -> Option<&Kind> {
         self.kinds.iter().find(|k| k.id == slot.0 && k.purchase == slot.1)
     }
-}
-
-/// Value of an attribute inside a tag.
-fn attr(tag: &str, name: &str) -> Option<String> {
-    between(tag, &format!(" {name}=\""), "\"").map(html_unescape)
 }
 
 fn options(select: &str) -> Vec<(String, String, bool, bool, String)> {

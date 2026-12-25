@@ -36,6 +36,7 @@ mod job;
 mod licence_list;
 mod manage;
 mod owned;
+mod parental;
 mod private_beta;
 mod profile;
 mod rpc;
@@ -57,6 +58,7 @@ pub use cloud_paths::{CloudRules, SavePaths};
 pub use collections::{Collection, CollectionChange};
 pub use friends::{Friend, JoinInfo, Roster};
 pub use groups::{ChatChannel, ChatGroup, GroupEvent, GroupMessage};
+pub use parental::{ParentalAsk, ParentalRules, PlayDay};
 pub use install::InstallOptions;
 pub use inventory::{
     InventoryItem, MarketFeeRules, MarketPrice, WalletBalance, currency_code, format_currency, inventory_of, inventory_via_lang,

@@ -45,17 +45,13 @@ Every page, menu and small window has been rebuilt after the Steam client (see t
 **Library and games**
 - Steam Cloud on/off per game: where Steam keeps this switch is not known yet.
 - The full list of download regions, as in Steam (Steam keeps it only inside its client).
-- Grouping the list, sorting by Metacritic and by friends playing.
 
 **Store and market**
-- Your own game tags.
-- The personal calendar of releases, weekly and monthly charts, sale pages with their storefronts.
-- The wishlist: filters by kind and platform, the public link.
+- The wishlist: the public link.
 
 **Profile and community**
-- Groups: events, inviting friends, the tools of administrators.
-- Forums: editing your own posts, "mark as answer".
-- Steam Family: restrictions and the children's PIN.
+- Forums: "mark as answer".
+- Own PIN of Family View: Steam emails a code for it, so for now it is set up on the site.
 
 **Program**
 - A light theme.

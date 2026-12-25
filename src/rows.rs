@@ -116,6 +116,17 @@ impl LauncherApp {
         if self.facts_used() {
             net.store.locked().facts.len().hash(&mut h);
         }
+        match self.settings.sort {
+            settings::Sort::Metacritic => net.metacritic.len().hash(&mut h),
+            settings::Sort::Added => net.added.len().hash(&mut h),
+            settings::Sort::Achievements => net.ach_progress.len().hash(&mut h),
+            settings::Sort::Friends => {
+                let mut n: Vec<_> = friends_in(net).into_iter().collect();
+                n.sort_unstable();
+                n.hash(&mut h);
+            }
+            _ => {}
+        }
         net.collections.as_ref().map(|c| c.iter().map(|x| (x.id.clone(), x.apps.len())).collect::<Vec<_>>()).hash(&mut h);
         net.updates.as_ref().map(|u| u.len()).hash(&mut h);
         // Smart collections: their rules are part of the key; with a genre the loaded store tags too.
@@ -244,9 +255,21 @@ impl LauncherApp {
                 rows.sort_by(|a, b| v(b).cmp(&v(a)).then(by_name(a, b)));
             }
             settings::Sort::Size => rows.sort_by(|a, b| b.size.cmp(&a.size).then(by_name(a, b))),
+            settings::Sort::Metacritic => by_value(&mut rows, |r| net.metacritic.get(&r.appid).copied(), by_name),
+            settings::Sort::Added => by_value(&mut rows, |r| net.added.get(&r.appid).copied(), by_name),
+            settings::Sort::Achievements => by_value(&mut rows, |r| net.ach_progress.get(&r.appid).filter(|p| p.1 > 0).map(|p| (p.0 * 1000 / p.1, p.0)), by_name),
+            settings::Sort::Friends => {
+                let n = friends_in(net);
+                by_value(&mut rows, |r| n.get(&r.appid).copied(), by_name)
+            }
         }
         rows
     }
+}
+
+/// The largest value first, the games without one at the end.
+fn by_value<V: Ord>(rows: &mut [Row], value: impl Fn(&Row) -> Option<V>, by_name: impl Fn(&Row, &Row) -> std::cmp::Ordering) {
+    rows.sort_by(|a, b| value(b).cmp(&value(a)).then_with(|| by_name(a, b)));
 }
 
 impl LauncherApp {
@@ -351,7 +374,7 @@ impl LauncherApp {
 /// How many friends are in each game now and how many played it in the last two weeks.
 pub(crate) fn friends_in(net: &NetState) -> HashMap<u32, (u32, u32)> {
     let mut n: HashMap<u32, (u32, u32)> = HashMap::new();
-    for f in net.roster.reading().values().filter(|f| f.relationship == 3 && Some(f.steam_id) != net.my_id) {
+    for f in net.roster.reading().values().filter(|f| f.is_friend() && Some(f.steam_id) != net.my_id) {
         if let Some(app) = f.game_app_id.filter(|a| *a != 0) {
             n.entry(app).or_default().0 += 1;
         }

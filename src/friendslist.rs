@@ -12,7 +12,7 @@ impl LauncherApp {
             roster
                 .values()
                 // 3 = friend (EFriendRelationship); Steam groups (account type 7) are in the same list - we hide them.
-                .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
+                .filter(|f| f.is_friend())
                 .map(|f| {
                     // Game name: from Steam, from our library, from already resolved ones, otherwise the id.
                     let game = net.friend_game(f);

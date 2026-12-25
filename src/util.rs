@@ -183,6 +183,14 @@ pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     Some(&s[i..j])
 }
 
+/// The value of an attribute of an HTML tag, with its codes read: `attr("<a href=\"x\"", "href")`.
+pub fn attr(tag: &str, name: &str) -> Option<String> {
+    let key = format!("{name}=\"");
+    // The name must begin a word: "src" is also the end of "data-src".
+    let i = tag.match_indices(&key).map(|m| m.0).find(|i| *i == 0 || tag[..*i].ends_with(|c: char| c.is_whitespace()))? + key.len();
+    Some(html_unescape(&tag[i..i + tag[i..].find('"')?]))
+}
+
 /// A number from JSON: Steam gives numbers both as numbers and as strings.
 pub fn num(v: &serde_json::Value) -> u64 {
     v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(0)
@@ -222,6 +230,17 @@ pub fn safe_filename(name: &str) -> String {
 }
 
 /// URL-encode a value (everything but letters, digits and -_.~).
+/// "25.12.2026" by the clock of the computer.
+pub fn fmt_date(unix: u64) -> String {
+    use chrono::{Local, TimeZone};
+    Local.timestamp_opt(unix as i64, 0).single().map(|t| t.format("%d.%m.%Y").to_string()).unwrap_or_default()
+}
+
+/// Seconds since 1970.
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 pub fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {

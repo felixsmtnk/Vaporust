@@ -57,6 +57,7 @@ mod fixtures;
 mod coplay;
 mod shelllink;
 mod shortcuts;
+mod groupadmin;
 mod grouppage;
 mod wizard;
 mod probe;
@@ -112,7 +113,6 @@ mod settingsui;
 mod comments;
 mod guides;
 mod modpage;
-mod shotcomments;
 mod shots;
 mod plugindata;
 mod pluginhost;
@@ -130,7 +130,12 @@ mod support;
 mod store;
 mod storeextra;
 mod storepage;
+mod storecal;
+mod storecharts;
+mod storesales;
 mod storesearch;
+mod storetags;
+mod storewish;
 mod spin;
 mod storewin;
 mod tour;
@@ -480,7 +485,6 @@ struct LauncherApp {
     /// "Statistics" tab and recording of playtime history.
     stats_ui: stats_ui::StatsUi,
     /// Screenshot comments window.
-    shot_comments: Option<shotcomments::ShotComments>,
     /// Game "Community" tab.
     community_ui: community::CommunityUi,
     forums_ui: forum::ForumsUi,
@@ -774,7 +778,6 @@ impl LauncherApp {
             award_pick: None,
             activity_ui: Default::default(),
             stats_ui: Default::default(),
-            shot_comments: None,
             community_ui: Default::default(),
             forums_ui: Default::default(),
             friends_shelf_asked: false,
@@ -1445,7 +1448,9 @@ impl eframe::App for LauncherApp {
             Some(_) => {}
             r => *r = Some(self.settings.chat_recent.clone()),
         }
-        viewer::tick(ctx);
+        for c in viewer::tick(ctx, &net) {
+            let _ = self.tx.send(c);
+        }
         if crate::exp::ask_window(ctx) {
             self.settings.experimental = true;
         }
@@ -2000,6 +2005,7 @@ impl eframe::App for LauncherApp {
         if self.facts_used() {
             self.ask_facts(&net);
         }
+        self.ask_order(&net);
         if self.smart_edit.open {
             let genres = self.known_genres(&net);
             self.smart_dialog(ctx, &genres);
@@ -2009,7 +2015,6 @@ impl eframe::App for LauncherApp {
         self.key_window(ctx, &net);
         self.wallet_window(ctx, &net);
         self.backup_window(ctx, &net);
-        self.shot_comments_window(ctx, &net);
         self.workshop_window(ctx, &net);
         // In the "Friends & Chat" window the chat is drawn beside the friends list (friends_window).
         let docked = self.friends_window_shown(&net) && (self.settings.chat_docked || overlay::open());
@@ -2166,9 +2171,6 @@ impl LauncherApp {
         }
         if keep != View::Points {
             self.points_ui.open = false;
-        }
-        if keep != View::Family {
-            self.family_ui.open = false;
         }
         if keep != View::Activity {
             self.activity_ui.open = false;

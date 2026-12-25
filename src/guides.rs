@@ -1,6 +1,7 @@
 //! Guides of a game: the list with search, order and categories, and a guide in full - header,
 //! contents, sections, author, numbers, comments. Both are read from the community pages.
 
+use crate::store::one_line as text;
 use crate::comments::{CommentsUi, Key};
 use crate::net::{Cmd, NetState};
 use crate::richtext::Item;
@@ -54,10 +55,6 @@ pub struct Cat {
     /// "2633 Guides".
     pub count: String,
     pub icon: String,
-}
-
-fn text(s: &str) -> String {
-    crate::store::plain_text(s).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// ".../4-star.png", ".../4-star_large.png" -> 4.

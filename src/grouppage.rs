@@ -2,9 +2,11 @@
 //! announcements, discussions, members, comments. "Join" and "Leave group" ask first.
 //! Numbers and the description come from /memberslistxml/, the rest from the group's pages.
 
+use crate::store::one_line as plain;
 use crate::comments::{CommentsUi, Key};
 use crate::community::Topic;
 use crate::net::{Cmd, NetState};
+use crate::groupadmin::{self, AdminUi};
 use crate::newsfeed::FeedItem;
 use crate::theme::{self, QuietImage};
 use crate::util::between;
@@ -28,6 +30,8 @@ pub struct GroupInfo {
     /// The short name in the header ("Steam U"), the founding date - from the group's page.
     pub tag: String,
     pub founded: String,
+    /// Pages of its tools this account may open ("eventEdit"); empty - an ordinary member.
+    pub tools: Vec<String>,
     /// Newest topics and announcements (the overview shows the first few).
     pub topics: Vec<Topic>,
     pub news: Vec<FeedItem>,
@@ -52,7 +56,9 @@ pub enum Tab {
     News,
     Topics,
     Members,
+    Events,
     Comments,
+    Manage,
 }
 
 #[derive(Default)]
@@ -67,6 +73,9 @@ pub struct GroupUi {
     asked: Option<(bool, u32)>,
     draft: String,
     comments: CommentsUi,
+    pub admin: AdminUi,
+    /// How many actions were finished when the pages were read.
+    acts: u32,
 }
 
 /// Topics on a page of the discussions, members on a page of the list.
@@ -75,10 +84,6 @@ const MEMBERS: u32 = 51;
 
 fn cdata(s: &str) -> String {
     s.trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().to_string()
-}
-
-fn plain(s: &str) -> String {
-    crate::store::plain_text(s).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn parse(xml: &str) -> Option<GroupInfo> {
@@ -107,6 +112,15 @@ fn parse_page(html: &str) -> (String, String) {
     (tag, founded)
 }
 
+/// The tools of the group its page links to.
+fn parse_tools(html: &str, url: &str) -> Vec<String> {
+    let start = format!("href=\"{}/", base(url));
+    let mut l: Vec<String> = html.match_indices(&start).filter_map(|(i, _)| html[i + start.len()..].split('"').next()).filter(|p| matches!(*p, "announcements/create" | "eventEdit" | "edit" | "permissionsEdit" | "membersManage" | "joinRequestsManage" | "history")).map(str::to_string).collect();
+    l.sort();
+    l.dedup();
+    l
+}
+
 pub fn parse_members(html: &str) -> Vec<Member> {
     html.split("class=\"member_block ")
         .skip(1)
@@ -124,7 +138,8 @@ pub fn parse_members(html: &str) -> Vec<Member> {
         .collect()
 }
 
-fn base(url: &str) -> &str {
+/// The address of a page without its query and the last "/".
+pub(crate) fn base(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or(url).trim_end_matches('/')
 }
 
@@ -137,6 +152,7 @@ pub async fn load(client: &SteamClient, url: &str) -> Result<GroupInfo, String> 
     let mut g = parse(&xml).ok_or_else(|| tr!("Группа не найдена.", "Group not found.").to_string())?;
     if let Ok(page) = page {
         (g.tag, g.founded) = parse_page(&page);
+        g.tools = parse_tools(&page, url);
     }
     let (topics, news) = tokio::join!(load_topics(client, url, 1), crate::newsfeed::clan_events(g.id64, &g.name, 20));
     g.topics = topics.unwrap_or_default();
@@ -278,6 +294,7 @@ impl LauncherApp {
         s.comm_msg = None;
         s.group_topics = None;
         s.group_members = None;
+        s.group_data.clear();
         let (me, chats) = (s.my_id, s.chat_groups.is_some());
         drop(s);
         let _ = self.tx.send(Cmd::GroupInfo(url));
@@ -304,6 +321,14 @@ impl LauncherApp {
         };
         let mut act = None;
         let mut cmds = Vec::new();
+        if self.group_ui.acts != net.group_acts {
+            self.group_ui.acts = net.group_acts;
+            self.group_ui.admin.forget();
+            if let Some((_, act)) = self.net.locked().group_unsent.take().filter(|u| u.0 == url) {
+                self.group_ui.admin.give_back(act);
+            }
+        }
+        let me = groupadmin::Group { url: &url, id64: g.id64, name: &g.name };
         egui::ScrollArea::vertical().id_salt(("group", &url, self.group_ui.tab as u8)).auto_shrink([false, false]).show(ui, |ui| {
             theme::centered(ui, 1040.0, |ui| {
                 self.group_head(ui, net, &g, &url, &mut act);
@@ -314,7 +339,11 @@ impl LauncherApp {
                     theme::tab_value(ui, t, Tab::News, tr!("Объявления", "Announcements"));
                     theme::tab_value(ui, t, Tab::Topics, tr!("Обсуждения", "Discussions"));
                     theme::tab_value(ui, t, Tab::Members, tr!("Участники", "Members"));
+                    theme::tab_value(ui, t, Tab::Events, tr!("События", "Events"));
                     theme::tab_value(ui, t, Tab::Comments, tr!("Комментарии", "Comments"));
+                    if !g.tools.is_empty() {
+                        theme::tab_value(ui, t, Tab::Manage, tr!("Управление", "Manage"));
+                    }
                 });
                 if before != self.group_ui.tab && net.comm_topic.is_some() {
                     self.net.locked().comm_topic = None;
@@ -356,11 +385,19 @@ impl LauncherApp {
                     }
                     Tab::Topics => self.group_topics(ui, net, &url, &mut act),
                     Tab::Members => self.group_members(ui, net, &g, &url),
+                    Tab::Events => groupadmin::events_page(ui, &mut self.group_ui.admin, net, &me, &mut cmds),
+                    Tab::Manage => groupadmin::manage_page(ui, &mut self.group_ui.admin, net, &me, &g.tools, &mut cmds),
                     Tab::Comments => crate::comments::show(ui, key, true, &mut self.group_ui.comments, net, &mut cmds),
                 }
                 ui.add_space(20.0);
             });
         });
+        // People on the loaded page of members are already in it.
+        let inside = match &net.group_members {
+            Some((u, _, Ok(l))) if *u == url => l.iter().map(|m| m.id).collect(),
+            _ => Default::default(),
+        };
+        groupadmin::windows(ui.ctx(), &mut self.group_ui.admin, net, &me, &inside, &mut cmds);
         for c in cmds {
             let _ = self.tx.send(c);
         }
@@ -432,9 +469,14 @@ impl LauncherApp {
                     }
                     (None, Some(is)) => {
                         let t = if is { tr!("Выйти из группы", "Leave Group") } else { tr!("Вступить в группу", "Join Group") };
-                        if crate::exp::button(ui, t).clicked() {
-                            self.group_ui.confirm = Some(!is);
-                        }
+                        ui.horizontal(|ui| {
+                            if is && ui.button(tr!("Пригласить друзей...", "Invite friends...")).clicked() {
+                                self.group_ui.admin.invite = Some(Default::default());
+                            }
+                            if crate::exp::button(ui, t).clicked() {
+                                self.group_ui.confirm = Some(!is);
+                            }
+                        });
                     }
                     _ => {}
                 }

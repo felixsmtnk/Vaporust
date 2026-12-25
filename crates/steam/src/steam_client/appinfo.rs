@@ -103,6 +103,11 @@ impl AppInfo {
         Some(text_at(self.root(), &["common", "name"])).filter(|n| !n.is_empty())
     }
 
+    /// The Metacritic score, from 1 to 100.
+    pub fn metacritic(&self) -> Option<u8> {
+        text_at(self.root(), &["common", "metacritic_score"]).parse().ok().filter(|n| (1..=100).contains(n))
+    }
+
     /// The folder in `steamapps\common`.
     pub(super) fn install_dir(&self) -> Option<String> {
         [["config", "installdir"], ["common", "installdir"]]

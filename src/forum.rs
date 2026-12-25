@@ -2,6 +2,7 @@
 //! its sub forums, search and pages. The topic itself is in community.rs. Sources - the pages of the
 //! Steam community as a browser sees them.
 
+use crate::store::one_line as text;
 use crate::community::{parse_topics, topics_list, Topic};
 use crate::net::{Cmd, NetState};
 use crate::util::between;
@@ -55,10 +56,6 @@ pub struct Forum {
 pub struct Home {
     pub steam: (Vec<Sub>, Vec<Sub>),
     pub tools: (Vec<Sub>, Vec<Sub>),
-}
-
-fn text(s: &str) -> String {
-    crate::store::plain_text(s).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// "199,321 discussion threads" -> 199321.

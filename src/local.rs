@@ -2808,7 +2808,7 @@ pub fn to_staging(library: &Path, appid: u32) -> Result<(), String> {
             }
             let old = staging_dir(library).join("old");
             fs::create_dir_all(&old).map_err(|e| e.to_string())?;
-            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let stamp = crate::util::unix_now();
             fs::rename(&to, old.join(format!("{installdir}-{stamp}")))
                 .map_err(|e| trf!("старый остаток во временной папке: {e}", "an old piece in the temporary folder: {e}"))?;
         }

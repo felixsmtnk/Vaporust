@@ -190,13 +190,21 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
             store.locked().curators.insert(appid, r);
             ctx.request_repaint();
         }
-        Cmd::FamilyInvite { family, steamid, role } => {
-            let r = a::family_invite(client, &family, steamid, role).await;
-            let me = client.steam_id().unwrap_or(0);
-            let fresh = crate::family::load(client, me).await;
+        Cmd::FamilyDo(what) => {
+            let family = match &st.locked().family_group {
+                Some(Ok(f)) => f.id.clone(),
+                _ => String::new(),
+            };
+            let r = crate::family::act(client, &family, &what).await;
+            let fresh = match (&r, client.steam_id()) {
+                (Ok(_), Some(me)) => crate::family::load(client, me).await.ok(),
+                _ => None,
+            };
             upd(st, ctx, |s| {
-                s.action_msg = Some(msg(r, tr!("Приглашение в семью отправлено (Steam попросит подтвердить по почте).", "Family invitation sent (Steam asks to confirm by email).")));
-                s.family_group = Some(fresh);
+                s.action_msg = Some(r.unwrap_or_else(|e| trf!("Не получилось: {e}", "It did not work: {e}")));
+                if let Some(f) = fresh {
+                    s.family_group = Some(Ok(std::sync::Arc::new(f)));
+                }
             });
         }
         Cmd::AddFree(id, name, install) => {
@@ -258,31 +266,6 @@ pub(crate) async fn second_plan(client: &SteamClient, cmd: Cmd, st: &Shared, ctx
                     }
                 });
             }
-        }
-        Cmd::FamilyCreate(name) => {
-            let r = match client.steam_id() {
-                Some(me) => a::family_create(client, &name, me).await,
-                None => Err(tr!("нет входа", "not logged in").into()),
-            };
-            let fam = match (&r, client.steam_id()) {
-                (Ok(()), Some(me)) => Some(crate::family::load(client, me).await),
-                _ => None,
-            };
-            upd(st, ctx, |s| {
-                s.action_msg = r.err().map(|e| trf!("Семья не создана: {e}", "The family was not created: {e}"));
-                if let Some(f) = fam {
-                    s.family_group = Some(f);
-                }
-            });
-        }
-        Cmd::FamilyCancel { family, steamid } => {
-            let r = a::family_cancel(client, &family, steamid).await;
-            let me = client.steam_id().unwrap_or(0);
-            let fresh = crate::family::load(client, me).await;
-            upd(st, ctx, |s| {
-                s.action_msg = Some(msg(r, tr!("Приглашение отменено.", "Invitation cancelled.")));
-                s.family_group = Some(fresh);
-            });
         }
         Cmd::WsVote { id, up } => {
             let r = a::ws_vote(client, id, up).await;

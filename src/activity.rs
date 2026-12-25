@@ -129,7 +129,7 @@ impl LauncherApp {
             .roster
             .reading()
             .values()
-            .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
+            .filter(|f| f.is_friend())
             .map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_else(crate::social::unknown_name)))
             .collect();
         let _ = self.tx.send(Cmd::Activity(friends));
@@ -379,7 +379,7 @@ impl LauncherApp {
     fn activity_side(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let mut playing: Vec<(u64, String, String, String)> = Vec::new();
         let (mut all, mut online) = (0, 0);
-        for f in net.roster.reading().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1) {
+        for f in net.roster.reading().values().filter(|f| f.is_friend()) {
             all += 1;
             online += usize::from(f.persona_state.unwrap_or(0) != 0);
             if let Some(g) = net.friend_game(f) {

@@ -162,15 +162,6 @@ pub fn friend_menu(resp: &egui::Response, id: u64, name: &str, fav: bool, net: &
     });
 }
 
-pub(crate) fn fmt_date(unix: u64) -> String {
-    use chrono::{Local, TimeZone};
-    Local
-        .timestamp_opt(unix as i64, 0)
-        .single()
-        .map(|t| t.format("%d.%m.%Y").to_string())
-        .unwrap_or_default()
-}
-
 impl LauncherApp {
     pub(crate) fn open_profile(&mut self, id: u64, net: &NetState) {
         self.close_extras(crate::View::Profile);
@@ -647,7 +638,6 @@ pub(crate) fn viewport(title: &str, size: [f32; 2], min: [f32; 2]) -> egui::View
         .with_icon(crate::icons::icon(crate::icons::Kind::Launcher))
         .with_decorations(crate::winframe::system())
 }
-
 
 impl LauncherApp {
 }

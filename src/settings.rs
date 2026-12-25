@@ -19,10 +19,18 @@ pub enum Sort {
     Release,
     /// Best reviews first.
     Score,
+    Metacritic,
+    /// Most of the achievements unlocked first.
+    Achievements,
+    /// Friends in the game now, then those who played it lately.
+    Friends,
+    /// The latest purchase first.
+    Added,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 6] = [Sort::Name, Sort::LastPlayed, Sort::Playtime, Sort::Size, Sort::Release, Sort::Score];
+    pub const ALL: [Sort; 10] =
+        [Sort::Name, Sort::LastPlayed, Sort::Playtime, Sort::Friends, Sort::Achievements, Sort::Added, Sort::Release, Sort::Size, Sort::Score, Sort::Metacritic];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -32,6 +40,10 @@ impl Sort {
             Sort::Size => tr!("по размеру на диске", "by size on disk"),
             Sort::Release => tr!("по дате выхода", "by release date"),
             Sort::Score => tr!("по обзорам Steam", "by Steam review score"),
+            Sort::Metacritic => tr!("по оценке Metacritic", "by Metacritic score"),
+            Sort::Achievements => tr!("по достижениям", "by achievements"),
+            Sort::Friends => tr!("играют друзья", "friends playing"),
+            Sort::Added => tr!("по дате добавления", "by date added"),
         }
     }
 }

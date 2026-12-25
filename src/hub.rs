@@ -363,7 +363,8 @@ pub fn icon_thumb(p: &egui::Painter, r: egui::Rect, c: Color32, up: bool) {
 }
 
 /// One card; returns true when its main part was clicked.
-fn card(ui: &mut egui::Ui, c: &Card, home: bool) -> bool {
+/// `even` - all cards of the page are of one height: one shape of pictures and always a line for the name.
+fn card(ui: &mut egui::Ui, c: &Card, home: bool, even: bool) -> bool {
     let w = ui.available_width();
     let mut clicked = false;
     let back = ui.painter().add(egui::Shape::Noop);
@@ -379,7 +380,7 @@ fn card(ui: &mut egui::Ui, c: &Card, home: bool) -> bool {
     match c.kind {
         Kind::Picture | Kind::Video | Kind::Workshop | Kind::Broadcast => {
             // Very tall artwork is cut: the viewer shows it whole.
-            let h = w * c.ratio.clamp(0.3, 1.5);
+            let h = w * if even { 0.5625 } else { c.ratio.clamp(0.3, 1.5) };
             let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
             if ui.is_rect_visible(r) {
                 ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(90));
@@ -402,11 +403,14 @@ fn card(ui: &mut egui::Ui, c: &Card, home: bool) -> bool {
             }
             clicked |= resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
             ui.add_space(7.0);
+            let name_line = ui.fonts(|f| f.row_height(&egui::FontId::proportional(13.0)));
             if !c.title.is_empty() {
                 padded(ui, &mut |ui| {
                     ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &c.title)).size(13.0).color(Color32::WHITE)).truncate());
                 });
                 ui.add_space(4.0);
+            } else if even {
+                ui.add_space(name_line + 4.0);
             }
         }
         Kind::Guide | Kind::Topic | Kind::News => {
@@ -504,6 +508,8 @@ fn card(ui: &mut egui::Ui, c: &Card, home: bool) -> bool {
 /// (the end of the feed is near).
 pub fn mosaic(ui: &mut egui::Ui, feed: &Feed) -> bool {
     let home = feed.key.app == 0;
+    // Screenshots, videos and broadcasts are of one shape; artwork keeps its own.
+    let even = matches!(feed.key.sub, 2 | 3 | LIVE);
     let gap = 12.0;
     let w = ui.available_width();
     let cols = ((w + gap) / (250.0 + gap)).floor().clamp(1.0, 6.0) as usize;
@@ -515,8 +521,8 @@ pub fn mosaic(ui: &mut egui::Ui, feed: &Feed) -> bool {
         let rect = egui::Rect::from_min_size(origin + egui::vec2(col as f32 * (cw + gap), y[col]), egui::vec2(cw, 10.0));
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("hub_card", i)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_width(cw);
-        if card(&mut child, c, home) {
-            open_card(ui, feed, c);
+        if card(&mut child, c, home, even) {
+            open_card(ui.ctx(), feed, c);
         }
         y[col] = child.min_rect().bottom() - origin.y + gap;
     }
@@ -525,18 +531,27 @@ pub fn mosaic(ui: &mut egui::Ui, feed: &Feed) -> bool {
     !feed.next.is_empty() && !feed.busy && feed.error.is_none() && ui.clip_rect().bottom() + 700.0 > origin.y + h
 }
 
-fn open_card(ui: &egui::Ui, feed: &Feed, c: &Card) {
+pub fn open_card(ctx: &egui::Context, feed: &Feed, c: &Card) {
     match c.kind {
         Kind::Review => crate::reviewpage::open(&c.url),
         Kind::Picture => {
             let pics: Vec<&Card> = feed.cards.iter().filter(|c| c.kind == Kind::Picture).collect();
             let at = pics.iter().position(|p| p.id == c.id).unwrap_or(0);
-            crate::viewer::open(ui.ctx(), pics.iter().map(|p| (p.image.split('?').next().unwrap_or("").to_string(), p.title.clone())).collect(), at);
+            let pic = |c: &&Card| crate::viewer::Pic {
+                url: c.image.split('?').next().unwrap_or("").to_string(),
+                caption: c.title.clone(),
+                file: Some((c.author_id, c.id)).filter(|f| f.0 != 0 && f.1 != 0),
+                author: c.author.clone(),
+                avatar: c.avatar.clone(),
+                likes: c.likes,
+                ..Default::default()
+            };
+            crate::viewer::open_pics(ctx, pics.iter().map(pic).collect(), at);
         }
         Kind::Video => {
             // The videos are on YouTube.
             if let Some(v) = between(&c.image, "/vi/", "/") {
-                crate::util::open_url(ui.ctx(), format!("https://www.youtube.com/watch?v={}", crate::util::urlencode(v)));
+                crate::util::open_url(ctx, format!("https://www.youtube.com/watch?v={}", crate::util::urlencode(v)));
             }
         }
         _ => ask(UiReq::Link(c.url.clone())),
@@ -579,7 +594,7 @@ pub fn tiles(ui: &mut egui::Ui, feed: &Feed) {
                 }
                 let tip = if c.author.is_empty() { c.label.clone() } else { format!("{} · {}", c.label, c.author) };
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
-                    open_card(ui, feed, c);
+                    open_card(ui.ctx(), feed, c);
                 }
             }
         });

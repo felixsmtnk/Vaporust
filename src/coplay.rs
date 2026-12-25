@@ -30,12 +30,7 @@ pub async fn load(client: &SteamClient, me: u64) -> Result<Vec<CoplayGame>, Stri
     Ok(parse(&t))
 }
 
-use crate::util::between;
-
-fn attr(s: &str, name: &str) -> Option<String> {
-    let key = format!("{name}=\"");
-    between(s, &key, "\"").map(|v| v.to_string())
-}
+use crate::util::{attr, between};
 
 fn strip(s: &str) -> String {
     let mut out = String::new();
@@ -48,7 +43,7 @@ fn strip(s: &str) -> String {
             _ => {}
         }
     }
-    crate::store::plain_text(&out).split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::store::one_line(&out)
 }
 
 /// Page parsing: `coplayGroup` blocks (game + a list of `friend_block_v2`).
@@ -123,7 +118,7 @@ impl crate::LauncherApp {
             return;
         }
         let friends: std::collections::HashSet<u64> =
-            net.roster.reading().values().filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1).map(|f| f.steam_id).collect();
+            net.roster.reading().values().filter(|f| f.is_friend()).map(|f| f.steam_id).collect();
         let mut profile = None;
         let mut add = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {

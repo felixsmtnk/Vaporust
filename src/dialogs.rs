@@ -154,7 +154,7 @@ impl LauncherApp {
                 .roster
                 .reading()
                 .values()
-                .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
+                .filter(|f| f.is_friend())
                 .map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_else(crate::social::unknown_name)))
                 .collect();
             friends.sort_by_key(|a| a.1.to_lowercase());

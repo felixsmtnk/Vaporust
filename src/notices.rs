@@ -156,10 +156,7 @@ impl LauncherApp {
                 popup::push(Kind::Sale(*appid), trf!("Вышла игра: {name}", "Released: {name}"), tr!("Из вашего списка желаемого.", "From your wishlist."));
             }
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = crate::util::unix_now();
         // Forget ended discounts so the next discount on the same game is reported again.
         let current: std::collections::HashSet<u32> = st.sales.iter().map(|s| s.appid).collect();
         self.settings

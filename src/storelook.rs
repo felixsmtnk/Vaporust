@@ -16,7 +16,7 @@ pub(crate) use game::feature_icon;
 pub(crate) struct Acts {
     pub cmds: Vec<Cmd>,
     pub page: Option<Page>,
-    pub tab: Option<(Tab, Option<u8>)>,
+    pub tab: Option<(Tab, Option<Chart>)>,
     pub play: Option<u32>,
     pub install: Option<(u32, String)>,
     /// "Back" on the page (a separate window has no arrows of its own).
@@ -351,7 +351,7 @@ pub(crate) fn search_page(q: &str) -> Page {
 
 enum Pick {
     Page(Page),
-    Tab(Tab, Option<u8>),
+    Tab(Tab, Option<Chart>),
     Go(Go),
     Search(String),
 }
@@ -379,7 +379,7 @@ impl LauncherApp {
         let on_list = matches!(&page, Some(Page::List(_, q)) if q.starts_with("tags=")) || matches!(page, Some(Page::Tags));
         let among = |v: &[(&str, &str)]| matches!(&page, Some(Page::List(_, q)) if v.iter().any(|x| x.1 == q));
         let (on_ways, on_special) = (among(&ways()), among(&special()));
-        let on_rec = in_store && page.is_none() && matches!(w.tab, Tab::Discovery | Tab::Curators) || matches!(page, Some(Page::Curator(_)));
+        let on_rec = in_store && page.is_none() && matches!(w.tab, Tab::Discovery | Tab::Curators) || matches!(page, Some(Page::Curator(_) | Page::Calendar));
         let on_browse = in_store && !on_list && !on_rec && page.is_none() && !matches!(w.tab, Tab::Wishlist | Tab::FriendWishlist);
 
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
@@ -396,7 +396,6 @@ impl LauncherApp {
         hover_panel(ui, egui::Id::new("store_browse"), &it, true, |ui| {
             let tab = w.tab;
             let home = on_browse && tab == Tab::Home;
-            let chart = |n: u8| on_browse && tab == Tab::Charts && w.chart == n;
             // (text, open now, what it opens); the empty lines are separators.
             let rows = [
                 Some((tr!("Главная магазина", "Store home"), home, Pick::Tab(Tab::Home, None))),
@@ -404,8 +403,8 @@ impl LauncherApp {
                 Some((tr!("Популярные новинки", "Popular new releases"), page == Some(new_releases()), Pick::Page(new_releases()))),
                 Some((tr!("Скоро выйдут", "Popular upcoming"), page == Some(upcoming()), Pick::Page(upcoming()))),
                 None,
-                Some((tr!("Лидеры продаж", "Top sellers"), chart(0), Pick::Tab(Tab::Charts, Some(0)))),
-                Some((tr!("Больше всего игроков", "Most played"), chart(1), Pick::Tab(Tab::Charts, Some(1)))),
+                Some((tr!("Чарты", "Charts"), on_browse && tab == Tab::Charts, Pick::Tab(Tab::Charts, None))),
+                Some((tr!("Распродажи издателей", "Publisher sales"), matches!(page, Some(Page::Sales | Page::Sale(_))), Pick::Page(Page::Sales))),
                 None,
                 Some((tr!("Магазин очков", "Points Shop"), view == crate::View::Points, Pick::Go(Go::Points))),
                 Some((tr!("Новости", "News"), view == crate::View::News, Pick::Go(Go::News))),
@@ -434,6 +433,9 @@ impl LauncherApp {
             }
             if drop_item(ui, tr!("Подобрано для вас", "Picked for you"), false).clicked() {
                 pick = Some(Pick::Tab(Tab::Discovery, None));
+            }
+            if drop_item(ui, tr!("Ваш календарь", "Personal calendar"), page == Some(Page::Calendar)).clicked() {
+                pick = Some(Pick::Page(Page::Calendar));
             }
             if drop_item(ui, tr!("Кураторы Steam", "Steam Curators"), false).clicked() {
                 pick = Some(Pick::Tab(Tab::Curators, None));
@@ -632,8 +634,8 @@ pub(crate) fn home(ui: &mut egui::Ui, w: &mut StoreWin, st: &store::StoreState, 
         w.deals_asked = true;
         acts.cmds.push(Cmd::Store(StoreCmd::Deals));
     }
-    if w.charts_asked.insert(0) && !st.charts.contains_key(&0) {
-        acts.cmds.push(Cmd::Store(StoreCmd::Charts(0)));
+    if !st.charts.contains_key(&Chart::Top) && st.first_ask(format!("chart {:?}", Chart::Top)) {
+        acts.cmds.push(Cmd::Store(StoreCmd::Charts(Chart::Top)));
     }
     if !w.discovery_asked && st.discovery.is_none() {
         w.discovery_asked = true;
@@ -647,7 +649,7 @@ pub(crate) fn home(ui: &mut egui::Ui, w: &mut StoreWin, st: &store::StoreState, 
             acts.cmds.push(Cmd::Store(StoreCmd::Similar(*id)));
         }
     }
-    let top: Ids = st.charts.get(&0).map(|r| r.clone().map(|v| v.iter().map(|e| e.0).collect()));
+    let top: Ids = st.charts.get(&Chart::Top).map(|r| r.clone().map(|v| v.iter().map(|e| e.appid).collect()));
     let wish_sales: Vec<u32> = match &st.wishlist {
         Some(Ok(v)) => v.iter().copied().filter(|id| st.apps.get(id).is_some_and(|a| a.discount_pct > 0)).collect(),
         _ => Vec::new(),
@@ -722,7 +724,6 @@ pub(crate) fn shelf(ui: &mut egui::Ui, title: &str, ids: &Ids, rows: usize, see_
     let all = shelf_head(ui, title, see_all);
     let width = ui.available_width();
     let n = (((width + GAP) / (214.0 + GAP)).floor() as usize).max(2);
-    let cw = (width + GAP) / n as f32 - GAP;
     match ids {
         None => {
             crate::spin::spinner(ui);
@@ -731,23 +732,45 @@ pub(crate) fn shelf(ui: &mut egui::Ui, title: &str, ids: &Ids, rows: usize, see_
             ui.label(egui::RichText::new(trf!("Не удалось загрузить: {e}", "Could not load: {e}")).color(theme::WEAK));
         }
         Some(Ok(v)) => {
-            for line in v[..v.len().min(n * rows)].chunks(n) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    for id in line {
-                        if !st.apps.contains_key(id) {
-                            acts.missing.push(*id);
-                        }
-                        if card(ui, *id, st.apps.get(id), cw, m).clicked() {
-                            acts.page = Some(Page::Game(*id));
-                        }
-                    }
-                });
-                ui.add_space(GAP - ui.spacing().item_spacing.y);
-            }
+            cards(ui, &v[..v.len().min(n * rows)], 214.0, st, m, acts);
         }
     }
     all
+}
+
+/// Capsules of these games in rows, as many in a row as fit.
+pub(crate) fn cards(ui: &mut egui::Ui, ids: &[u32], width: f32, st: &store::StoreState, m: &Mine, acts: &mut Acts) {
+    const GAP: f32 = 10.0;
+    let w = ui.available_width();
+    let n = (((w + GAP) / (width + GAP)).floor() as usize).max(2);
+    let cw = (w + GAP) / n as f32 - GAP;
+    for line in ids.chunks(n) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for id in line {
+                if !st.apps.contains_key(id) {
+                    acts.missing.push(*id);
+                }
+                if card(ui, *id, st.apps.get(id), cw, m).clicked() {
+                    acts.page = Some(Page::Game(*id));
+                }
+            }
+        });
+        ui.add_space(GAP - ui.spacing().item_spacing.y);
+    }
+}
+
+/// The header picture of a game.
+pub(crate) fn picture(ui: &egui::Ui, r: egui::Rect, id: u32, a: Option<&StoreAppInfo>) {
+    theme::game_pic(ui, r, &capsule(ui, id, a), a.map_or("", |a| a.name.as_str()));
+}
+
+/// The price plate of a game; `at` - the middle of its right edge.
+pub(crate) fn price_at(ui: &egui::Ui, at: egui::Pos2, a: &StoreAppInfo) {
+    let (off, old, now) = price_texts(a);
+    if !now.is_empty() {
+        theme::price_plate(ui.painter(), at + egui::vec2(0.0, if off > 0 { 15.0 } else { 12.0 }), off, &old, &now);
+    }
 }
 
 /// The large rotating capsule with four screenshots on the right, arrows at the sides, dots below.
@@ -1044,7 +1067,7 @@ fn tab_list(ui: &mut egui::Ui, top: &Ids, st: &store::StoreState, m: &Mine, acts
         if ui.button(tr!("Показать больше", "See more")).clicked() {
             match page {
                 Some(p) => acts.page = Some(p),
-                None if tab == 1 => acts.tab = Some((Tab::Charts, Some(0))),
+                None if tab == 1 => acts.tab = Some((Tab::Charts, Some(Chart::Top))),
                 None => acts.tab = Some((Tab::Deals, None)),
             }
         }
@@ -1152,7 +1175,7 @@ pub(crate) fn big_row(ui: &mut egui::Ui, h: f32, id: u32, a: Option<&StoreAppInf
     } else {
         ""
     };
-    let right = r.right() - 10.0;
+    let mut right = r.right() - 10.0;
     let (mut left_of_right, mut button_left) = (right, right);
     let mut price_y = r.center().y + 13.0;
     if !label.is_empty() && r.width() > 420.0 {
@@ -1174,6 +1197,11 @@ pub(crate) fn big_row(ui: &mut egui::Ui, h: f32, id: u32, a: Option<&StoreAppInf
         button_left = b.left();
         left_of_right = b.left() - if own_list { 60.0 } else { 0.0 };
         price_y = b.top() - 6.0;
+        if h < 70.0 {
+            // A low row: the price stands beside the button, not over it.
+            right = left_of_right - 10.0;
+            price_y = r.center().y + 13.0;
+        }
     }
     if !now.is_empty() && !owned {
         let p = theme::price_plate(ui.painter(), egui::pos2(right, price_y), off, &old, &now);
@@ -1181,7 +1209,7 @@ pub(crate) fn big_row(ui: &mut egui::Ui, h: f32, id: u32, a: Option<&StoreAppInf
     }
     // The text in the middle.
     let tx = img.right() + 14.0;
-    let area = egui::Rect::from_min_max(egui::pos2(tx, r.top() + 9.0), egui::pos2((left_of_right - 12.0).max(tx + 30.0), r.bottom() - 6.0));
+    let area = egui::Rect::from_min_max(egui::pos2(tx, r.top() + if h < 70.0 { 6.0 } else { 9.0 }), egui::pos2((left_of_right - 12.0).max(tx + 30.0), r.bottom() - 6.0));
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
     c.set_clip_rect(area.intersect(ui.clip_rect()));
     c.spacing_mut().item_spacing.y = 3.0;
@@ -1202,9 +1230,11 @@ pub(crate) fn big_row(ui: &mut egui::Ui, h: f32, id: u32, a: Option<&StoreAppInf
     if !job.is_empty() {
         c.add(egui::Label::new(job).truncate().selectable(false));
     }
+    // A low row has no place for them.
+    let tags = if h < 70.0 { 0 } else { 5 };
     c.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
-        for t in a.tags.iter().filter(|t| t.name.is_some()).take(5) {
+        for t in a.tags.iter().filter(|t| t.name.is_some()).take(tags) {
             let name = t.name.as_deref().unwrap_or("");
             // A tag that does not fit is not drawn half.
             let need = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::proportional(11.5), theme::TEXT2).size().x + 14.0;
@@ -1219,7 +1249,7 @@ pub(crate) fn big_row(ui: &mut egui::Ui, h: f32, id: u32, a: Option<&StoreAppInf
     if own_list {
         // Left of the green button, under the price.
         let w = ui.painter().layout_no_wrap(tr!("Убрать", "Remove").to_string(), egui::FontId::proportional(12.5), theme::WEAK).size().x;
-        let x = if label.is_empty() { right } else { button_left - 12.0 };
+        let x = if label.is_empty() { r.right() - 10.0 } else { button_left - 12.0 };
         let q = egui::Rect::from_min_size(egui::pos2(x - w, r.bottom() - 30.0), egui::vec2(w + 2.0, 16.0));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(q));
         if theme::text_link(&mut c, tr!("Убрать", "Remove")).clicked() {

@@ -3,6 +3,7 @@
 //! each game's total time with the previous one and attributes the difference to today.
 //! File: <Vaporust data folder>\playtime_<SteamID>.json - each account has its own history.
 
+use crate::fmt_hours as hours;
 use crate::util::Locked as _;
 use crate::net::{Cmd, NetState};
 use crate::LauncherApp;
@@ -91,7 +92,6 @@ pub fn take_legacy(owner: u64, current: &History) -> Result<(History, Option<Str
     Ok((h, warn))
 }
 
-
 /// Whether the old shared file looks like the history of an account with these games: at least 80% of the file's games
 /// are owned, and none has more time in the file than now (playtime does not decrease).
 pub fn adopt_legacy(h: &History, totals: &[(u32, u32)]) -> bool {
@@ -170,14 +170,6 @@ pub struct StatsUi {
     /// For which account the old shared history was already checked and whether it exists.
     pub legacy_checked: Option<u64>,
     pub legacy_present: bool,
-}
-
-fn hours(min: u32) -> String {
-    if min < 60 {
-        trf!("{min} мин", "{min} min")
-    } else {
-        trf!("{:.1} ч", "{:.1} h", min as f32 / 60.0)
-    }
 }
 
 impl LauncherApp {
@@ -278,11 +270,7 @@ impl LauncherApp {
     fn stats_achievements(&mut self, ui: &mut egui::Ui, net: &NetState) {
         if !self.stats_ui.ach_asked && !net.owned.is_empty() {
             self.stats_ui.ach_asked = true;
-            // Only games that were started can have something unlocked.
-            let ids: Vec<u32> = net.owned.iter().filter(|g| g.playtime_forever_minutes > 0 && !net.ach_progress.contains_key(&g.app_id)).map(|g| g.app_id).collect();
-            for part in ids.chunks(100) {
-                let _ = self.tx.send(Cmd::AchProgress(part.to_vec()));
-            }
+            self.ask_progress(net);
         }
         let mut list: Vec<(u32, &str, u32, u32, u32)> = net
             .owned

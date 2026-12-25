@@ -501,7 +501,7 @@ impl LauncherApp {
         copy_row(ui, tr!("Код друга", "Friend code"), tr!("По нему вас найдут в «Добавить друга»", "People find you by it in \"Add a friend\""), shown.saturating_sub(crate::social::STEAMID64_BASE).to_string());
         copy_row(ui, "SteamID", "", shown.to_string());
         if let Some(c) = profile.and_then(|p| p.created) {
-            info(ui, tr!("В Steam с", "On Steam since"), &crate::socialwin::fmt_date(c));
+            info(ui, tr!("В Steam с", "On Steam since"), &crate::util::fmt_date(c));
         }
         if let Some(country) = &net.ip_country {
             info(ui, tr!("Страна по подключению", "Country by connection"), country);
@@ -618,7 +618,7 @@ impl LauncherApp {
             let _ = self.tx.send(Cmd::Security);
             let _ = self.tx.send(Cmd::Sessions);
         }
-        let since = |t: u64| if t > 0 { trf!("с {}", "since {}", crate::socialwin::fmt_date(t)) } else { String::new() };
+        let since = |t: u64| if t > 0 { trf!("с {}", "since {}", crate::util::fmt_date(t)) } else { String::new() };
         let state = |ui: &mut egui::Ui, on: bool| {
             ui.colored_label(if on { theme::GOOD } else { theme::WARN }, if on { tr!("включен", "on") } else { tr!("выключен", "off") });
         };
@@ -636,10 +636,10 @@ impl LauncherApp {
                 item(ui, tr!("Мобильный аутентификатор", "Mobile authenticator"), &since(s.authenticator_since), |ui| state(ui, s.authenticator));
                 info(ui, tr!("Телефон", "Phone"), if s.phone { tr!("привязан и подтвержден", "added and verified") } else { tr!("не привязан", "not added") });
                 if s.password_changed > 0 {
-                    info(ui, tr!("Пароль менялся", "Password changed"), &crate::socialwin::fmt_date(s.password_changed));
+                    info(ui, tr!("Пароль менялся", "Password changed"), &crate::util::fmt_date(s.password_changed));
                 }
                 if s.email_changed > 0 {
-                    info(ui, tr!("Почта менялась", "Email changed"), &crate::socialwin::fmt_date(s.email_changed));
+                    info(ui, tr!("Почта менялась", "Email changed"), &crate::util::fmt_date(s.email_changed));
                 }
             }
         }
@@ -670,11 +670,11 @@ impl LauncherApp {
                         let g = p.layout_job(job);
                         p.galley(r.left_top() + egui::vec2(0.0, 2.0), g, theme::TEXT);
                         p.text(r.left_bottom() - egui::vec2(0.0, 1.0), egui::Align2::LEFT_BOTTOM, &s.kind, small.clone(), theme::WEAK);
-                        let last = if s.last_time > 0 { crate::socialwin::fmt_date(s.last_time) } else { String::new() };
+                        let last = if s.last_time > 0 { crate::util::fmt_date(s.last_time) } else { String::new() };
                         p.text(r.right_top() + egui::vec2(0.0, 2.0), egui::Align2::RIGHT_TOP, if s.logged_in { tr!("вход активен", "signed in") } else { &last }, egui::FontId::proportional(12.0), if s.logged_in { theme::GOOD } else { theme::TEXT2 });
                         p.text(r.right_bottom() - egui::vec2(0.0, 1.0), egui::Align2::RIGHT_BOTTOM, &s.last_place, small, theme::WEAK);
                         if s.first_time > 0 {
-                            resp.on_hover_text(trf!("Впервые: {}", "First seen: {}", crate::socialwin::fmt_date(s.first_time)));
+                            resp.on_hover_text(trf!("Впервые: {}", "First seen: {}", crate::util::fmt_date(s.first_time)));
                         }
                     }
                 }

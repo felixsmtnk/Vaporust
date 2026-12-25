@@ -274,7 +274,7 @@ impl LauncherApp {
             }
             host.running_game = running;
         }
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let now = crate::util::unix_now();
         let mut answers = Vec::new();
         if let Some(rx) = &host.http_rx {
             while let Ok(a) = rx.try_recv() {

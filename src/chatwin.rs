@@ -784,7 +784,7 @@ impl ChatWin {
             send_image = Some(path);
         }
         // Room effect: a fresh one (no older than 20 s) from the conversation or "show again".
-        let now = crate::net::now_unix();
+        let now = crate::util::unix_now();
         if let Some(l) = conv.lines.iter().rev().take(5).find(|l| l.text.contains("[roomeffect")) {
             if l.time > self.effect_seen && now.saturating_sub(l.time) <= 20 {
                 self.effect_seen = l.time;

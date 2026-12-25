@@ -2,6 +2,7 @@
 //! Discussions - Steam community pages (as a browser sees them), replies - via the same
 //! comment mechanism as on the site. Guides are in guides.rs.
 
+use crate::store::one_line as text;
 use crate::util::{Locked as _, Shared as _};
 use crate::net::{Cmd, NetState};
 use crate::comments::{parse_comments, Comment};
@@ -43,6 +44,12 @@ pub struct TopicView {
     pub avatar: String,
     /// SteamID64 of the author (0 - not in the markup).
     pub author_id: u64,
+    /// The text of the first post with the codes of Steam, if this account may change or delete the topic.
+    pub raw: String,
+    pub can_edit: bool,
+    pub can_delete: bool,
+    /// Where the topic is changed: "https://steamcommunity.com/forum/<owner>/General/", the number of the forum.
+    pub forum_at: (String, String),
     pub total: u32,
     /// Page of the replies, from 0, and how many are on a page.
     pub page: u32,
@@ -50,10 +57,6 @@ pub struct TopicView {
 }
 
 use crate::util::between;
-
-fn text(s: &str) -> String {
-    crate::store::plain_text(s).split_whitespace().collect::<Vec<_>>().join(" ")
-}
 
 /// Topic list from the discussions page (l=english).
 pub fn parse_topics(html: &str) -> Vec<Topic> {
@@ -102,6 +105,8 @@ pub fn parse_topic(html: &str, url: &str) -> TopicView {
     let items = crate::richtext::parse(body);
     // InitializeCommentThread( "ForumTopic", "ForumTopic_<owner>_<forum>_<topic>", {...})
     let mut v = TopicView { url: url.to_string(), title, author, time, items, ..Default::default() };
+    let mut raws = serde_json::Value::Null;
+    parse_rights(html, &mut v);
     if let Some(args) = between(html, "InitializeCommentThread( \"ForumTopic\", \"", "\n") {
         if let Some(json) = args.split_once(", {").map(|x| format!("{{{}", x.1)) {
             // The object ends before the second argument: "}, 'https://steamcommunity.com/comment/...', 40 );".
@@ -113,6 +118,7 @@ pub fn parse_topic(html: &str, url: &str) -> TopicView {
                 v.topic = s("feature2");
                 v.extended = s("extended_data");
                 v.subscribed = j["subscribed"] == true;
+                raws = j["comments_raw"].clone();
                 v.total = j.get("total_count").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
             }
         }
@@ -123,8 +129,36 @@ pub fn parse_topic(html: &str, url: &str) -> TopicView {
     // The first page of replies is already on the topic page.
     if let Some(area) = html.split("commentthread_area").nth(1) {
         v.replies = parse_comments(area);
+        put_raw(&mut v.replies, &raws);
     }
     v
+}
+
+/// The texts with the codes of Steam, for editing: `{"<number>": {"text": ..}}`.
+fn put_raw(l: &mut [Comment], raws: &serde_json::Value) {
+    for c in l {
+        c.raw = raws[c.id.as_str()]["text"].as_str().unwrap_or("").to_string();
+    }
+}
+
+/// `InitializeForumTopic( {forum}, "<address>", "<topic>", {text of the topic} )`.
+fn parse_rights(html: &str, v: &mut TopicView) {
+    let Some(args) = html.split_once("InitializeForumTopic(").map(|x| x.1.trim_start()) else { return };
+    let mut parts = Vec::new();
+    let mut rest = args;
+    while parts.len() < 4 {
+        let mut one = serde_json::Deserializer::from_str(rest).into_iter::<serde_json::Value>();
+        let Some(Ok(x)) = one.next() else { break };
+        parts.push(x);
+        rest = rest[one.byte_offset()..].trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+    }
+    let Some(forum) = parts.first() else { return };
+    let may = |k: &str| crate::util::num(&forum["permissions"][k]) == 1 || forum["permissions"][k] == true;
+    v.can_edit = may("can_edit");
+    v.can_delete = may("can_delete");
+    let at = parts.get(1).and_then(|x| x.as_str()).filter(|u| u.starts_with("https://steamcommunity.com/forum/")).unwrap_or("");
+    v.forum_at = (at.to_string(), forum["feature"].as_str().unwrap_or("").to_string());
+    v.raw = parts.get(3).and_then(|x| x["text"].as_str()).unwrap_or("").to_string();
 }
 
 /// Replies on a page of a topic, as on the site.
@@ -152,30 +186,76 @@ pub async fn load_topic(client: &SteamClient, url: &str, page: u32) -> Result<To
         if let Ok((200, t)) = r {
             if let Ok(j) = serde_json::from_str::<serde_json::Value>(&t) {
                 v.replies = parse_comments(j["comments_html"].as_str().unwrap_or(""));
+                put_raw(&mut v.replies, &j["comments_raw"]);
             }
         }
     }
     Ok(v)
 }
 
-/// Delete an own reply.
-pub async fn delete_reply(client: &SteamClient, t: &TopicView, gid: &str) -> Result<(), String> {
-    write(client, t, "delete", ("gidcomment", gid.to_string())).await.map_err(|why| trf!("Ответ не удален: {why}", "Reply not deleted: {why}"))
+/// What is done with a post of a topic.
+#[derive(Clone, Debug)]
+pub enum Post {
+    New(String),
+    /// The number of an own reply, its new text.
+    Edit(String, String),
+    Delete(String),
+    /// The first post: the title, the text.
+    Topic(String, String),
+    /// The whole topic with its replies.
+    DropTopic,
 }
 
-pub async fn reply(client: &SteamClient, t: &TopicView, msg: &str) -> Result<(), String> {
-    write(client, t, "post", ("comment", msg.to_string())).await.map_err(|why| trf!("Ответ не отправлен: {why}", "Reply not sent: {why}"))
+pub async fn change(client: &SteamClient, t: &TopicView, p: &Post) -> Result<(), String> {
+    match p {
+        Post::New(text) => reply(client, t, text).await,
+        Post::Delete(gid) => delete_reply(client, t, gid).await,
+        Post::Edit(gid, text) => {
+            let f = [("gidcomment", gid.clone()), ("comment", text.clone()), ("start", (t.page * REPLIES).to_string())];
+            write(client, t, "edit", &f).await.map_err(|why| trf!("Ответ не изменен: {why}", "Reply not changed: {why}"))
+        }
+        Post::Topic(title, text) => topic_do(client, t, "edittopic", &[("title", title.clone()), ("text", text.clone())]).await.map_err(|why| trf!("Тема не изменена: {why}", "Topic not changed: {why}")),
+        Post::DropTopic => topic_do(client, t, "deletetopic", &[]).await.map_err(|why| trf!("Тема не удалена: {why}", "Topic not deleted: {why}")),
+    }
+}
+
+async fn topic_do(client: &SteamClient, t: &TopicView, action: &str, more: &[(&'static str, String)]) -> Result<(), String> {
+    if t.forum_at.0.is_empty() {
+        return Err(tr!("страница темы изменилась", "the topic page has changed").into());
+    }
+    let web = webapi::web_session(client).await?;
+    let mut fields = more.to_vec();
+    fields.push(("gidforumtopic", t.topic.clone()));
+    fields.push(("sessionid", web.sessionid().to_string()));
+    let mut to = format!("{}{action}/", t.forum_at.0);
+    if !t.forum_at.1.is_empty() {
+        to.push_str(&format!("{}/", t.forum_at.1));
+    }
+    let (status, body) = web.post_form_text(&to, &fields, &t.url).await.map_err(|e| format!("{e:#}"))?;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    // Eresult 1 or a plain "success": true, by the page.
+    if status == 200 && (v["success"] == true || crate::util::num(&v["success"]) == 1) {
+        return Ok(());
+    }
+    Err(v["error"].as_str().or(v["errmsg"].as_str()).map(text).filter(|e| !e.is_empty()).unwrap_or_else(|| trf!("код {status}", "code {status}")))
+}
+
+async fn delete_reply(client: &SteamClient, t: &TopicView, gid: &str) -> Result<(), String> {
+    write(client, t, "delete", &[("gidcomment", gid.to_string())]).await.map_err(|why| trf!("Ответ не удален: {why}", "Reply not deleted: {why}"))
+}
+
+async fn reply(client: &SteamClient, t: &TopicView, msg: &str) -> Result<(), String> {
+    write(client, t, "post", &[("comment", msg.to_string())]).await.map_err(|why| trf!("Ответ не отправлен: {why}", "Reply not sent: {why}"))
 }
 
 /// Get Steam notifications about new replies, or stop them.
 pub async fn subscribe(client: &SteamClient, t: &TopicView, on: bool) -> Result<(), String> {
-    write(client, t, if on { "subscribe" } else { "unsubscribe" }, ("start", "0".into())).await.map_err(|e| trf!("Подписка не изменена: {e}", "The subscription was not changed: {e}"))
+    write(client, t, if on { "subscribe" } else { "unsubscribe" }, &[("start", "0".into())]).await.map_err(|e| trf!("Подписка не изменена: {e}", "The subscription was not changed: {e}"))
 }
 
-async fn write(client: &SteamClient, t: &TopicView, action: &str, field: (&'static str, String)) -> Result<(), String> {
+async fn write(client: &SteamClient, t: &TopicView, action: &str, own: &[(&'static str, String)]) -> Result<(), String> {
     let web = webapi::web_session(client).await?;
-    let fields = [
-        field,
+    let mut fields = vec![
         ("count", "15".to_string()),
         ("sessionid", web.sessionid().to_string()),
         ("extended_data", t.extended.clone()),
@@ -183,6 +263,7 @@ async fn write(client: &SteamClient, t: &TopicView, action: &str, field: (&'stat
         ("oldestfirst", "true".to_string()),
         ("include_raw", "true".to_string()),
     ];
+    fields.extend(own.iter().cloned());
     let (status, body) = web
         .post_form_text(&format!("https://steamcommunity.com/comment/ForumTopic/{action}/{}/{}/", t.owner, t.forum), &fields, &t.url)
         .await
@@ -198,8 +279,54 @@ async fn write(client: &SteamClient, t: &TopicView, action: &str, field: (&'stat
 /// What was done with the replies of a topic.
 pub enum TalkAct {
     Page(u32),
-    Reply(String),
-    Delete(String),
+    Do(Post),
+}
+
+/// The markup of the site: puts the tags at the end of the text.
+fn markup(ui: &mut egui::Ui, text: &mut String) {
+    for (name, tag, tip) in [("B", "b", tr!("Жирный", "Bold")), ("I", "i", tr!("Курсив", "Italic")), ("S", "strike", tr!("Зачеркнутый", "Strikethrough")), ("[ ]", "spoiler", tr!("Спойлер", "Spoiler")), ("\"", "quote", tr!("Цитата", "Quote")), ("<>", "code", tr!("Код", "Code"))] {
+        if ui.small_button(name).on_hover_text(tip).clicked() {
+            text.push_str(&format!("[{tag}][/{tag}]"));
+        }
+    }
+}
+
+/// The field with the text being changed, "Save" and "Cancel": Some(true) - save it.
+fn editor(ui: &mut egui::Ui, text: &mut String, rows: usize) -> Option<bool> {
+    let mut out = None;
+    ui.add_space(6.0);
+    ui.add(egui::TextEdit::multiline(text).margin(egui::Margin::symmetric(8.0, 8.0)).desired_rows(rows).desired_width(f32::INFINITY));
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(!text.trim().is_empty(), |ui| {
+            if crate::exp::button(ui, tr!("Сохранить", "Save")).clicked() {
+                out = Some(true);
+            }
+        });
+        if ui.button(tr!("Отмена", "Cancel")).clicked() {
+            out = Some(false);
+        }
+        markup(ui, text);
+    });
+    out
+}
+
+/// Where the post being changed is kept: "" - the first one, "reply" - one of the replies.
+pub(crate) fn edit_key(topic: &str, what: &str) -> egui::Id {
+    egui::Id::new(("topic_edit", topic, what))
+}
+
+/// The text Steam did not take comes back to where it was written.
+pub fn give_back(shared: &crate::net::SharedNet, net: &NetState, ctx: &egui::Context, topic: &str, draft: &mut String) {
+    if net.comm_unsent.as_ref().is_none_or(|u| u.0 != topic) {
+        return;
+    }
+    let Some((_, post)) = shared.locked().comm_unsent.take() else { return };
+    match post {
+        Post::New(text) if draft.is_empty() => *draft = text,
+        Post::Edit(id, text) => ctx.data_mut(|d| d.insert_temp(edit_key(topic, "reply"), (id, text))),
+        Post::Topic(title, text) => ctx.data_mut(|d| d.insert_temp(edit_key(topic, ""), (title, text))),
+        _ => {}
+    }
 }
 
 /// The replies of a topic (or the comments of a news item): page numbers, the posts with their
@@ -220,6 +347,9 @@ pub fn talk(ui: &mut egui::Ui, t: &TopicView, title: &str, msg: Option<&str>, dr
     ui.add_space(4.0);
     let confirm_id = ui.id().with("talk_delete");
     let mut confirm: Option<String> = ui.data(|d| d.get_temp(confirm_id));
+    // The reply being changed: its number, the text.
+    let edit_id = edit_key(&t.topic, "reply");
+    let mut edit: Option<(String, String)> = ui.data(|d| d.get_temp(edit_id));
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         for (i, c) in t.replies.iter().enumerate() {
@@ -235,7 +365,7 @@ pub fn talk(ui: &mut egui::Ui, t: &TopicView, title: &str, msg: Option<&str>, dr
                                 confirm = None;
                             }
                             if ui.small_button(egui::RichText::new(tr!("Удалить навсегда", "Delete forever")).color(theme::ERROR)).clicked() {
-                                act = Some(TalkAct::Delete(c.id.clone()));
+                                act = Some(TalkAct::Do(Post::Delete(c.id.clone())));
                                 confirm = None;
                             }
                         } else if hovered {
@@ -247,15 +377,29 @@ pub fn talk(ui: &mut egui::Ui, t: &TopicView, title: &str, msg: Option<&str>, dr
                             if c.can_delete && !c.id.is_empty() && crate::exp::on() && theme::text_link(ui, tr!("Удалить", "Delete")).clicked() {
                                 confirm = Some(c.id.clone());
                             }
+                            if c.can_edit && !c.raw.is_empty() && crate::exp::on() && theme::text_link(ui, tr!("Изменить", "Edit")).clicked() {
+                                edit = Some((c.id.clone(), c.raw.clone()));
+                            }
                         }
                     });
                 });
+                if let Some((_, text)) = edit.as_mut().filter(|e| e.0 == c.id) {
+                    if let Some(save) = editor(ui, text, 5) {
+                        if let Some((id, text)) = edit.take().filter(|_| save) {
+                            act = Some(TalkAct::Do(Post::Edit(id, text.trim().to_string())));
+                        }
+                    }
+                }
             });
         }
     });
     ui.data_mut(|d| match confirm {
         Some(c) => d.insert_temp(confirm_id, c),
         None => d.remove::<String>(confirm_id),
+    });
+    ui.data_mut(|d| match edit {
+        Some(e) => d.insert_temp(edit_id, e),
+        None => d.remove::<(String, String)>(edit_id),
     });
     if t.total == 0 {
         ui.label(egui::RichText::new(tr!("Комментариев пока нет.", "No comments yet.")).size(12.5).color(theme::WEAK));
@@ -273,14 +417,9 @@ pub fn talk(ui: &mut egui::Ui, t: &TopicView, title: &str, msg: Option<&str>, dr
         ui.add(egui::TextEdit::multiline(draft).hint_text(tr!("Написать комментарий", "Add a comment")).margin(egui::Margin::symmetric(8.0, 8.0)).desired_rows(rows).desired_width(f32::INFINITY));
         ui.horizontal(|ui| {
             if !draft.trim().is_empty() && crate::exp::button(ui, tr!("Отправить", "Post")).clicked() {
-                act = Some(TalkAct::Reply(std::mem::take(draft).trim().to_string()));
+                act = Some(TalkAct::Do(Post::New(std::mem::take(draft).trim().to_string())));
             }
-            // The markup of the site: wraps nothing, puts the tags at the end of the text.
-            for (name, tag, tip) in [("B", "b", tr!("Жирный", "Bold")), ("I", "i", tr!("Курсив", "Italic")), ("S", "strike", tr!("Зачеркнутый", "Strikethrough")), ("[ ]", "spoiler", tr!("Спойлер", "Spoiler")), ("\"", "quote", tr!("Цитата", "Quote")), ("<>", "code", tr!("Код", "Code"))] {
-                if ui.small_button(name).on_hover_text(tip).clicked() {
-                    draft.push_str(&format!("[{tag}][/{tag}]"));
-                }
-            }
+            markup(ui, draft);
         });
     } else {
         ui.label(egui::RichText::new(tr!("Писать здесь нельзя: тема закрыта или у аккаунта нет прав.", "You cannot write here: the topic is locked or the account lacks permission.")).size(12.0).color(theme::DIM));
@@ -370,8 +509,30 @@ impl LauncherApp {
         self.view = crate::View::Community;
     }
 
+    /// Pages opened by a link know only the number of their game: its name is asked for once and
+    /// remembered by the page (and by the history, or the page would count as another one).
+    pub(crate) fn name_when_known(&mut self, appid: u32, name: String, net: &NetState) -> String {
+        if !name.is_empty() {
+            return name;
+        }
+        let local = self.games.iter().find(|g| g.appid == appid).map(|g| g.name.clone());
+        let Some(found) = local.or_else(|| net.app_name(appid)) else {
+            if net.account.is_some() && net.store.locked().first_ask(format!("name {appid}")) {
+                let _ = self.tx.send(Cmd::ResolveApps(vec![appid]));
+            }
+            return name;
+        };
+        for page in [&mut self.community_ui.appid, &mut self.ws_open, self.nav_last.hub_mut()].into_iter().flatten() {
+            if page.0 == appid && page.1.is_empty() {
+                page.1.clone_from(&found);
+            }
+        }
+        found
+    }
+
     pub(crate) fn community_contents(&mut self, ui: &mut egui::Ui, net: &NetState) {
         let Some((appid, name)) = self.community_ui.appid.clone() else { return };
+        let name = self.name_when_known(appid, name, net);
         // Asked for by the strip over the feed.
         let (mut follow, mut go) = (None, None);
         let (players, following) = {
@@ -596,15 +757,54 @@ impl LauncherApp {
                     });
                 });
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &t.title)).font(theme::semibold(21.0)).color(egui::Color32::WHITE)).wrap());
-                ui.add_space(8.0);
-                crate::richtext::show(ui, &t.items);
+                let key = edit_key(&t.topic, "");
+                let mut edit: Option<(String, String)> = ui.data(|d| d.get_temp(key));
+                if let Some((title, text)) = &mut edit {
+                    crate::pagekit::field(ui, title, tr!("Название темы", "Title"));
+                    if let Some(save) = editor(ui, text, 10) {
+                        if let Some((title, text)) = edit.take().filter(|e| save && !e.0.trim().is_empty()) {
+                            drop(this.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), post: Post::Topic(title.trim().into(), text.trim().into()), news: false }));
+                        }
+                    }
+                } else {
+                    ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &t.title)).font(theme::semibold(21.0)).color(egui::Color32::WHITE)).wrap());
+                    ui.add_space(8.0);
+                    crate::richtext::show(ui, &t.items);
+                    if (t.can_edit && !t.raw.is_empty()) || t.can_delete {
+                        ui.add_space(6.0);
+                        let sure = key.with("delete");
+                        ui.horizontal(|ui| {
+                            if t.can_edit && !t.raw.is_empty() && crate::exp::small_button(ui, tr!("Изменить", "Edit")).clicked() {
+                                edit = Some((t.title.clone(), t.raw.clone()));
+                            }
+                            if !t.can_delete {
+                                return;
+                            }
+                            if ui.data(|d| d.get_temp(sure)).unwrap_or(false) {
+                                ui.label(tr!("Удалить тему со всеми ответами?", "Delete the topic with all replies?"));
+                                if ui.small_button(egui::RichText::new(tr!("Удалить навсегда", "Delete forever")).color(theme::ERROR)).clicked() {
+                                    ui.data_mut(|d| d.remove::<bool>(sure));
+                                    drop(this.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), post: Post::DropTopic, news: false }));
+                                }
+                                if ui.small_button(tr!("Нет", "No")).clicked() {
+                                    ui.data_mut(|d| d.remove::<bool>(sure));
+                                }
+                            } else if crate::exp::small_button(ui, tr!("Удалить тему...", "Delete topic...")).clicked() {
+                                ui.data_mut(|d| d.insert_temp(sure, true));
+                            }
+                        });
+                    }
+                }
+                ui.data_mut(|d| match edit {
+                    Some(e) => d.insert_temp(key, e),
+                    None => d.remove::<(String, String)>(key),
+                });
             });
             ui.add_space(10.0);
+            give_back(&this.net, net, ui.ctx(), &t.topic, draft);
             match talk(ui, t, tr!("Ответы", "Replies"), net.comm_msg.as_deref(), draft) {
                 Some(TalkAct::Page(page)) => drop(this.tx.send(Cmd::CommTopic { url: t.url.clone(), page })),
-                Some(TalkAct::Reply(text)) => drop(this.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), text, delete: false, news: false })),
-                Some(TalkAct::Delete(gid)) => drop(this.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), text: gid, delete: true, news: false })),
+                Some(TalkAct::Do(post)) => drop(this.tx.send(Cmd::CommReply { topic: Box::new(t.clone()), post, news: false })),
                 None => {}
             }
         };
@@ -639,6 +839,22 @@ impl LauncherApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rights_of_a_topic() {
+        let html = r#"<script>InitializeForumTopic( {"feature":"0","permissions":{"can_edit":1,"can_delete":0}}, "https:\/\/steamcommunity.com\/forum\/1\/General\/", "77", {"text":"a [b]b[\/b]\nc"} );</script>"#;
+        let mut v = TopicView::default();
+        parse_rights(html, &mut v);
+        assert!(v.can_edit && !v.can_delete);
+        assert_eq!(v.forum_at, ("https://steamcommunity.com/forum/1/General/".to_string(), "0".to_string()));
+        assert_eq!(v.raw, "a [b]b[/b]\nc");
+        // Requests of an edit go only to the forums of Steam.
+        parse_rights(&html.replace("steamcommunity.com", "example.com"), &mut v);
+        assert_eq!(v.forum_at.0, "");
+        let mut l = [Comment { id: "5".into(), ..Default::default() }, Comment { id: "6".into(), ..Default::default() }];
+        put_raw(&mut l, &serde_json::json!({"5": {"text": "x"}, "6": 3}));
+        assert_eq!((l[0].raw.as_str(), l[1].raw.as_str()), ("x", ""));
+    }
 
     #[test]
     #[ignore]

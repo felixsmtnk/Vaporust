@@ -50,6 +50,12 @@ pub struct ShotsWin {
 }
 
 impl ShotsWin {
+    /// For the tour: the list with a few chosen ones.
+    pub fn tour_list(&mut self, chosen: impl Iterator<Item = String>) {
+        (self.rows, self.picking) = (true, true);
+        self.picked = chosen.collect();
+    }
+
     pub fn new(filter: Option<u32>) -> Self {
         Self {
             filter,
@@ -197,14 +203,8 @@ impl LauncherApp {
             if let Some(g) = self.games.iter().find(|g| g.appid == id) {
                 return g.name.clone();
             }
-            if let Some(g) = net.owned.iter().find(|g| g.app_id == id) {
-                return g.name.clone();
-            }
-            if let Some(n) = net.app_names.get(&id) {
-                return n.clone();
-            }
-            if let Some(f) = net.family.iter().find(|f| f.app_id == id) {
-                return f.name.clone();
+            if let Some(n) = net.app_name(id) {
+                return n;
             }
         }
         trf!("Игра {appid}", "Game {appid}")
@@ -276,6 +276,8 @@ fn pic(i: &Item, me: u64) -> crate::viewer::Pic {
         From::Cloud(s) => Pic {
             url: i.full.clone(),
             caption: s.caption.clone(),
+            file: Some((me, s.id)),
+            likes: s.votes_up,
             game: i.name.clone(),
             line: trf!("Снято: {day}", "Taken: {day}"),
             side: who_sees(s.visibility).into(),
@@ -283,9 +285,9 @@ fn pic(i: &Item, me: u64) -> crate::viewer::Pic {
                 del,
                 one(theme::icon_note, tr!("Подпись", "Caption"), Act::Caption(s.id, s.appid, s.caption.clone())),
                 one(theme::icon_download, tr!("Скачать", "Download"), Act::Download(Box::new(s.clone()))),
-                one(theme::icon_chat, tr!("Комментарии", "Comments"), Act::Comments(me, s.id, s.caption.clone(), s.preview_url.clone())),
                 one(theme::icon_share, tr!("Скопировать ссылку", "Copy link"), Act::Copy(link(s.id))),
             ],
+            ..Default::default()
         },
     }
 }
@@ -510,7 +512,6 @@ impl LauncherApp {
     pub(crate) fn viewer_acts(&mut self, ctx: &egui::Context) {
         for a in crate::viewer::take_acts() {
             match a {
-                Act::Comments(owner, id, title, preview) => self.open_shot_comments(owner, id, title, preview),
                 Act::Copy(t) => {
                     ctx.copy_text(t);
                     crate::popup::push(crate::popup::Kind::Info, tr!("Скриншоты", "Screenshots"), tr!("Ссылка скопирована.", "The link is copied."));

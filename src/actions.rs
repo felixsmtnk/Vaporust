@@ -406,34 +406,6 @@ pub fn parse_curators(html: &str, appid: u32) -> Vec<Curator> {
     out
 }
 
-// ---------- Steam Family ----------
-
-/// Invite to the family (role 1 - adult, 2 - child). Steam sends a confirmation email.
-pub async fn family_invite(c: &SteamClient, family: &str, steamid: u64, role: u32) -> Result<(), String> {
-    webapi::post(
-        c,
-        "IFamilyGroupsService/InviteToFamilyGroup/v1",
-        &[("family_groupid", family.to_string()), ("receiver_steamid", steamid.to_string()), ("receiver_role", role.to_string())],
-    )
-    .await
-    .map(|_| ())
-}
-
-/// A new family with this account as its first member.
-pub async fn family_create(c: &SteamClient, name: &str, me: u64) -> Result<(), String> {
-    webapi::post(c, "IFamilyGroupsService/CreateFamilyGroup/v1", &[("name", name.to_string()), ("steamid", me.to_string())]).await.map(|_| ())
-}
-
-pub async fn family_cancel(c: &SteamClient, family: &str, steamid: u64) -> Result<(), String> {
-    webapi::post(
-        c,
-        "IFamilyGroupsService/CancelFamilyGroupInvite/v1",
-        &[("family_groupid", family.to_string()), ("steamid_to_cancel", steamid.to_string())],
-    )
-    .await
-    .map(|_| ())
-}
-
 // ---------- Chat: reactions, group chats ----------
 
 pub async fn chat_reaction(c: &SteamClient, friend: u64, time: u32, ordinal: u32, kind: i32, name: &str, add: bool) -> Result<(), String> {

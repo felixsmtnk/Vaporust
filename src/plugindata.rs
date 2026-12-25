@@ -184,7 +184,7 @@ pub fn collect(app: &mut LauncherApp, ctx: &eframe::egui::Context, net: &NetStat
         if let Ok(roster) = net.roster.read() {
             friends = roster
                 .values()
-                .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
+                .filter(|f| f.is_friend())
                 .map(|f| {
                     let game = net.friend_game(f);
                     (f.steam_id, f.persona_name.clone().unwrap_or_default(), status_name(f.persona_state).to_string(), game)

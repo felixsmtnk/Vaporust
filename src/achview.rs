@@ -73,7 +73,7 @@ impl LauncherApp {
                         let roster = net.roster.reading();
                         let mut friends: Vec<(u64, String)> = roster
                             .values()
-                            .filter(|f| f.relationship == 3 && (f.steam_id >> 52) & 0xF == 1)
+                            .filter(|f| f.is_friend())
                             .map(|f| (f.steam_id, f.persona_name.clone().unwrap_or_else(crate::social::unknown_name)))
                             .collect();
                         drop(roster);
@@ -188,7 +188,7 @@ impl LauncherApp {
                                     ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                                         ui.spacing_mut().item_spacing.y = 3.0;
                                         if let Some(t) = a.unlock_time.filter(|_| a.unlocked) {
-                                            ui.label(egui::RichText::new(trf!("Получено {}", "Unlocked {}", crate::socialwin::fmt_date(t as u64))).size(11.5).color(theme::TEXT2));
+                                            ui.label(egui::RichText::new(trf!("Получено {}", "Unlocked {}", crate::util::fmt_date(t as u64))).size(11.5).color(theme::TEXT2));
                                         }
                                         ui.label(egui::RichText::new(trf!("{:.1}% игроков", "{:.1}% of players", a.global_percent)).size(11.5).color(theme::DIM));
                                         let (bar, _) = ui.allocate_exact_size(egui::vec2(right_w - 20.0, 4.0), egui::Sense::hover());

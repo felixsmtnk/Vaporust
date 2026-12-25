@@ -374,15 +374,7 @@ impl LauncherApp {
             return out;
         }
         // The group headers, as in Steam: "- ALL GAMES (n)", by date - "RECENT", months, years.
-        let title = match self.collection.as_deref() {
-            None => tr!("Все игры", "All games").to_string(),
-            Some(FAMILY) => tr!("Семейная библиотека", "Family library").to_string(),
-            Some(UNPLAYED) => tr!("Ни разу не запускались", "Never launched").to_string(),
-            Some(READY) => tr!("Готово к игре", "Ready to play").to_string(),
-            Some(UPDATES) => tr!("Есть обновление", "Update available").to_string(),
-            Some(id) if id.starts_with(smartcoll::PREFIX) => id.strip_prefix(smartcoll::PREFIX).and_then(|i| i.parse::<usize>().ok()).and_then(|i| self.settings.smart.get(i)).map(|s| s.name.clone()).unwrap_or_default(),
-            Some(id) => net.collections.as_ref().and_then(|c| c.iter().find(|c| c.id == id)).map(|c| c.name.clone()).unwrap_or_default(),
-        };
+        let title = self.list_title(net);
         let mut grouped = None;
         let groups = if self.settings.sort == settings::Sort::LastPlayed {
             date_groups(rows)

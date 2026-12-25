@@ -785,12 +785,21 @@ pub fn plate(ui: &mut egui::Ui, text: &str) {
 /// here the backing simply stays.
 pub trait QuietImage {
     fn paint_quiet(&self, ui: &egui::Ui, rect: egui::Rect);
+    /// The whole picture in its own proportions, in the middle of the place.
+    fn paint_whole(&self, ui: &egui::Ui, rect: egui::Rect);
 }
 
 impl QuietImage for egui::Image<'_> {
     fn paint_quiet(&self, ui: &egui::Ui, rect: egui::Rect) {
         if self.load_for_size(ui.ctx(), rect.size()).is_ok() {
             self.paint_at(ui, rect);
+        }
+    }
+
+    fn paint_whole(&self, ui: &egui::Ui, rect: egui::Rect) {
+        let img = self.clone().max_size(rect.size()).maintain_aspect_ratio(true);
+        if let Some(size) = img.load_and_calc_size(ui, rect.size()) {
+            img.paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
         }
     }
 }
@@ -1066,6 +1075,12 @@ pub fn empty(ui: &mut egui::Ui, icon: Icon, title: &str, text: &str) {
         }
         ui.add_space(8.0);
     });
+}
+
+/// Something did not load: why, and "Try again" (true - pressed).
+pub fn failed(ui: &mut egui::Ui, why: &str) -> bool {
+    empty(ui, icon_info, tr!("Не удалось загрузить", "Could not load"), why);
+    ui.vertical_centered(|ui| text_link(ui, tr!("Повторить", "Try again")).clicked()).inner
 }
 
 /// The dark navy of the store and community pages (Steam #1b2838) and its lighter top.

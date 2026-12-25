@@ -171,6 +171,36 @@ impl LauncherApp {
         }
     }
 
+    /// Asks for what the chosen order of the library goes by, once.
+    pub(crate) fn ask_order(&mut self, net: &NetState) {
+        use crate::{net::Cmd, settings::Sort};
+        let key = match self.settings.sort {
+            Sort::Metacritic => "order metacritic",
+            Sort::Added => "order added",
+            Sort::Achievements => "order achievements",
+            Sort::Friends if net.activity.is_none() && !net.activity_busy => "order friends",
+            _ => return,
+        };
+        if net.account.is_none() || net.owned.is_empty() || !net.store.locked().first_ask(key) {
+            return;
+        }
+        match self.settings.sort {
+            Sort::Metacritic => drop(self.tx.send(Cmd::Metacritic(self.row_map(net).keys().copied().filter(|id| *id < crate::custom::BASE).collect()))),
+            Sort::Added => drop(self.tx.send(Cmd::LibraryDates)),
+            Sort::Achievements => self.ask_progress(net),
+            _ => self.ask_activity(net),
+        }
+    }
+
+    /// How far the achievements of the started games are.
+    pub(crate) fn ask_progress(&self, net: &NetState) {
+        // Only games that were started can have something unlocked.
+        let ids: Vec<u32> = net.owned.iter().filter(|g| g.playtime_forever_minutes > 0 && !net.ach_progress.contains_key(&g.app_id)).map(|g| g.app_id).collect();
+        for part in ids.chunks(100) {
+            let _ = self.tx.send(crate::net::Cmd::AchProgress(part.to_vec()));
+        }
+    }
+
     /// Asks the store about all games of the library, once.
     pub(crate) fn ask_facts(&mut self, net: &NetState) {
         if net.account.is_none() || net.owned.is_empty() || !net.store.locked().first_ask("library facts") {

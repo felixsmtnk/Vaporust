@@ -211,14 +211,17 @@ impl LauncherApp {
         }
         self.steam_closed_tick(true);
         // A game without Steam protection - launch directly (checkbox in "Properties").
-        let family = is_family_only(&self.net.locked(), appid);
+        let (family, restricted) = {
+            let net = self.net.locked();
+            (is_family_only(&net, appid), net.restricted)
+        };
         // Joining a friend goes through Steam even for such a game: only Steam passes the lobby on. A
         // request that did not lead to a launch is forgotten, so the next game is not sent there.
         let join = self.join_url.as_ref().is_some_and(|(a, _, at)| *a == appid && at.elapsed().as_secs() < 90);
         if !join {
             self.join_url = None;
         }
-        if !update && !join && self.settings.no_steam.contains(&appid) && !family {
+        if !update && !join && self.settings.no_steam.contains(&appid) && !family && !restricted {
             let net = self.net.locked().clone();
             self.direct_launch(appid, &net);
             return;

@@ -723,7 +723,6 @@ Failed: {e}	Falló: {e}
 Failed: {}	Falló: {}
 Family Library	Biblioteca familiar
 Family Sharing	Préstamo familiar
-Family invitation sent (Steam asks to confirm by email).	Invitación familiar enviada (Steam pide confirmarla por correo).
 Family library	Biblioteca familiar
 Family library (owner: {n})	Biblioteca familiar (propietario: {n})
 Family library ({family_n})	Biblioteca familiar ({family_n})
@@ -789,7 +788,6 @@ Franchise:	Franquicia:
 Free	Gratis
 Free on the disk: {}	Libre en el disco: {}
 Free only	Solo gratis
-Free slots: {}	Huecos libres: {}
 Free to Play	Gratis
 Free to keep now	Gratis para siempre ahora
 Free to play	Gratuitos
@@ -1042,8 +1040,6 @@ Invisible	Invisible
 Invitation cancelled.	Invitación cancelada.
 Invitation to a family	Invitación a una familia
 Invite link	Enlace de invitación
-Invite...	Invitar...
-Invite:	Invitar:
 Iran	Irán
 Iraq	Irak
 Ireland	Irlanda
@@ -1199,7 +1195,6 @@ Manage Gifts and Guest Passes...	Regalos y pases de invitado...
 Manage downloads: pause, reorder, cancel	Gestionar descargas: pausar, reordenar, cancelar
 Manage on the website	Administrar en el sitio web
 Manage plugins...	Administrar complementos...
-Manage the family on the website	Administrar la familia en el sitio web
 Manual sync	Sincronización manual
 Map	Mapa
 Mar	mar
@@ -1679,7 +1674,6 @@ Quit	Salir
 Quote	Citar
 Rarest first	Los más raros primero
 Rate down	No me gusta
-Rate it, like the "thumbs up" button in Steam	Valóralo, como el botón "pulgar arriba" de Steam
 Rate the mod (the author sees it)	Valorar el mod (el autor lo ve)
 Rate up	Me gusta
 Reaction	Reacción
@@ -1838,7 +1832,6 @@ Saves on this PC:	Partidas guardadas en este PC:
 Say something about this game to your friends	Cuéntales algo de este juego a tus amigos
 Screen	Pantalla
 Screen (px)	Pantalla (px)
-Screenshot - Vaporust	Captura - Vaporust
 Screenshot caption	Pie de foto de la captura
 Screenshots	Capturas
 Scroll to top	Ir arriba
@@ -2032,7 +2025,6 @@ Steam answered {st}	Steam respondió {st}
 Steam answered {}	Steam respondió {}
 Steam asks for a billing address: make the first purchase on the Steam website.	Steam pide una dirección de facturación: haz la primera compra en el sitio web de Steam.
 Steam asks for a confirmation code. Enter the code from the email or the app and press "Log in" again (the password has to be entered again too).	Steam pide un código de confirmación. Escribe el código del correo o de la app y vuelve a pulsar "Iniciar sesión" (también hay que volver a escribir la contraseña).
-Steam asks to confirm the invitation by email. The new member gets access to the shared library.	Steam pide confirmar la invitación por correo. El nuevo miembro obtiene acceso a la biblioteca compartida.
 Steam asks to wait (too many requests)	Steam pide esperar (demasiadas solicitudes)
 Steam asks who the gift is for at checkout	Steam pregunta para quién es el regalo al pagar
 Steam buys the item by itself when someone lists it at this price or cheaper. The order can be cancelled on the "My listings" tab.	Steam compra el objeto por sí solo cuando alguien lo pone a la venta a este precio o más barato. La orden se puede cancelar en la pestaña "Mis anuncios".
@@ -2252,7 +2244,6 @@ The download waits for Steam to close	La descarga espera a que Steam se cierre
 The effect was not sent: your Steam account does not have it (your friend may see an empty message).	El efecto no se envió: tu cuenta de Steam no lo tiene (puede que tu amigo vea un mensaje vacío).
 The encryption key is kept in the Windows Credential Manager and is available only to your Windows user.	La clave de cifrado se guarda en el Administrador de credenciales de Windows y solo está disponible para tu usuario de Windows.
 The family copy is in use	La copia familiar está en uso
-The family was not created: {e}	No se creó la familia: {e}
 The file is over 1 MB: Steam does not accept such an avatar.	El archivo pesa más de 1 MB: Steam no acepta un avatar así.
 The file is over 20 MB - Steam does not accept it.	El archivo pesa más de 20 MB: Steam no lo acepta.
 The files are current, but this game has settings only Steam understands. Update it through Steam.	Los archivos están al día, pero este juego tiene ajustes que solo entiende Steam. Actualízalo con Steam.
@@ -2437,7 +2428,6 @@ Top curators	Mentores destacados
 Top rated	Mejor valorados
 Top rated all time	Mejor valorados de siempre
 Top sellers	Más vendidos
-Top sellers released in the last 3 months.	Los más vendidos lanzados en los últimos 3 meses.
 Top-left	Arriba a la izquierda
 Top-right	Arriba a la derecha
 Topic created: {url}	Tema creado: {url}
@@ -2631,7 +2621,6 @@ Week	Semana
 Welcome to Vaporust	Bienvenido a Vaporust
 What Steam covers with asterisks in chats and games. Kept in the account	Lo que Steam cubre con asteriscos en chats y juegos. Se guarda en la cuenta
 What curators say	Qué dicen los mentores
-What the family played	A qué jugó la familia
 What they played	A qué jugaron
 What to add to the cart:	Qué añadir al carro:
 What to start	Qué iniciar
@@ -2691,7 +2680,6 @@ Yes, award	Sí, premiar
 Yes, block	Sí, bloquear
 Yes, cancel	Sí, cancelar
 Yes, remove	Sí, quitar
-Yes, send the invitation	Sí, enviar la invitación
 Yes, unblock	Sí, desbloquear
 Yes, uninstall	Sí, desinstalar
 You	Tú
@@ -2760,7 +2748,6 @@ accounts	cuentas
 achievements unlocked	logros desbloqueados
 added and verified	añadido y verificado
 added and verified.	añadido y verificado.
-adult	adultos
 already a friend	ya es amigo
 already made today	ya creado hoy
 already released	ya lanzado
@@ -2799,8 +2786,6 @@ by size on disk	por tamaño en disco
 by {}	de {}
 card drops remaining: {}	cromos por obtener: {}
 cheapest first	los más baratos primero
-child	niños
-choose a friend	elige un amigo
 code {status}	código {status}
 comments are closed	los comentarios están cerrados
 community	comunidad
@@ -2966,7 +2951,6 @@ queued	en cola
 rare	raro
 recently played	jugado recientemente
 recommends	recomienda
-released {}	lanzado {}
 request sent	solicitud enviada
 required	obligatorio
 restore Steam	restaurar Steam
@@ -2980,7 +2964,6 @@ saved search	búsqueda guardada
 search	buscar
 search the store	buscar en la tienda
 secured	protegido
-shared games: {}	juegos compartidos: {}
 shortcut	acceso directo
 sign in first	inicia sesión primero
 signed in	sesión iniciada
@@ -3147,7 +3130,6 @@ yours	tuyo
 {} of {} (bots: {})	{} de {} (bots: {})
 {} of {} cards collected	{} de {} cromos reunidos
 {} pcs.	{} uds.
-{} playing now	{} jugando ahora
 {} ratings	{} valoraciones
 {} selected. Press "Update now" (or Steam downloads it at the next "Play").	{} elegido. Pulsa "Actualizar ahora" (o Steam lo descargará en el siguiente "Jugar").
 {} stored	{} almacenado
@@ -3665,3 +3647,277 @@ watching	viendo
 {} in 2 weeks	{} en 2 semanas
 {} selected	{} seleccionados
 {} votes, {} comments	{} votos, {} comentarios
+  ·  upcoming	  ·  próximo
+ h	 h
+A child's request for a purchase, for more time to play or for a part of Steam appears here.	Aquí aparecen las peticiones de un menor: una compra, más tiempo de juego o acceso a una parte de Steam.
+A member's name	Nombre de un miembro
+A new tag	Una etiqueta nueva
+A personalized list of {} games that have released recently or are coming soon.	Una lista personalizada de {} juegos que han salido hace poco o saldrán pronto.
+A promotion makes a member an officer or a moderator, the next click takes it back.	Un ascenso convierte al miembro en oficial o moderador; el siguiente clic lo retira.
+A week earlier	Una semana antes
+A week later	Una semana después
+A-Z	A-Z
+Abbreviation	Abreviatura
+Accept curator offers	Aceptar ofertas para el curador
+Accept new members	Aceptar miembros nuevos
+Access to the shared games ends at once. For a year one cannot join another family, and the freed spot stays closed for a year.	El acceso a los juegos compartidos termina enseguida. Durante un año no se puede entrar en otra familia, y la plaza liberada también queda cerrada un año.
+Admin tools	Administración
+All members of the group will see it. Steam's codes work: [b], [h1], [url=...], [img].	Lo verán todos los miembros del grupo. Funcionan los códigos de Steam: [b], [h1], [url=...], [img].
+All offers	Todas las ofertas
+Anybody	Cualquiera
+Approve	Aprobar
+Approve all...	Aprobar a todos...
+Approve everybody ({})?	¿Aprobar a todos ({})?
+Asks for: {what}	Pide: {what}
+Asks to buy, items: {}	Pide comprar, artículos: {}
+Author	Autor
+Blue cells are when playing is allowed, a cell is half an hour. Click or drag. On the right - how many hours a day.	Las celdas azules son las horas en que se puede jugar; cada una es media hora. Haz clic o arrastra. A la derecha, cuántas horas al día.
+Broadcast	Transmisión
+Bronze	Bronce
+By invitation	Por invitación
+Change	Cambiar
+Change the name...	Cambiar el nombre...
+Changed.	Cambiado.
+Choose another tag or remove the filters.	Elige otra etiqueta o quita los filtros.
+Choose the player of the week	Elegir al jugador de la semana
+Compact	Compacto
+Confirm	Confirmar
+Create the event "{}" in {}: {} {}?	¿Crear el evento "{}" en {}: {} {}?
+Create the event...	Crear el evento...
+Current players	Jugadores ahora
+Date	Fecha
+Date acquired	Fecha de adquisición
+Date: 25.12.2026, time: 18:30	Fecha: 25.12.2026, hora: 18:30
+Delete comments	Borrar comentarios
+Delete the topic with all replies?	¿Borrar el tema con todas las respuestas?
+Delete topic...	Borrar el tema...
+Demote	Degradar
+Deny	Rechazar
+Deny all the requests ({})?	¿Rechazar todas las solicitudes ({})?
+Deny all...	Rechazar todas...
+Discount	Descuento
+Edit the description and the avatar	Editar la descripción y el avatar
+Ends in {}	Termina en {}
+Event	Evento
+Events	Eventos
+Everybody	Todos
+Exclude	Excluir
+Excluded ({hidden})	Excluidos ({hidden})
+Expanded	Ampliado
+Family friendly	Para toda la familia
+Featured deals	Ofertas destacadas
+Festival	Festival
+For 3 hours	Durante 3 horas
+For a day	Durante un día
+For an hour	Durante una hora
+Free demos	Demos gratuitas
+Fri	Vie
+Friends, chat and groups	Amigos, chat y grupos
+Global	Mundial
+Gold	Oro
+Group history	Historial del grupo
+Group profile	Perfil del grupo
+Headline	Titular
+Hide Early Access	Ocultar acceso anticipado
+Included ({})	Incluidos ({})
+Invite ({})	Invitar ({})
+Invite friends...	Invitar amigos...
+Invite to the family	Invitar a la familia
+Invite to {}	Invitar a {}
+Join requests	Solicitudes de ingreso
+Just announced	Recién anunciados
+Kick	Expulsar
+Kick members	Expulsar miembros
+Kick {} from {}?	¿Expulsar a {} de {}?
+LIVE NOW	EN DIRECTO
+Leave the family...	Salir de la familia...
+Leave the family?	¿Salir de la familia?
+Limit the time	Limitar el tiempo
+Live	En directo
+Live broadcast	Transmisión en directo
+Make members officers	Nombrar oficiales
+Make {} an ordinary member?	¿Convertir a {} en miembro normal?
+Manage members	Gestionar miembros
+Meeting	Reunión
+Member	Miembro
+Members see it in the calendar of the group and get a reminder.	Los miembros lo ven en el calendario del grupo y reciben un aviso.
+Moderator	Moderador
+Moderators	Moderadores
+Mon	Lun
+Monthly top releases	Mejores lanzamientos del mes
+More hits	Más éxitos
+Music or art	Música o arte
+My tags...	Mis etiquetas...
+New releases	Novedades
+Next month	Mes siguiente
+No events this month	No hay eventos este mes
+No games	No hay juegos
+No join requests	No hay solicitudes de ingreso
+No more records.	No hay más registros.
+No sales now	Ahora no hay ofertas
+Nobody has played the shared games yet	Nadie ha jugado todavía a los juegos compartidos
+Nobody was found.	No se encontró a nadie.
+None of the picked games comes out soon.	Ninguno de los juegos elegidos sale pronto.
+Nothing fits	Nada coincide
+Officer	Oficial
+Officers	Oficiales
+On request	Con solicitud
+On sale	En oferta
+Only	Solo
+Only chosen ones	Solo los elegidos
+Open it on Steam's site.	Ábrela en el sitio de Steam.
+Options	Opciones
+Options ({n})	Opciones ({n})
+Other charts	Otras listas
+Over	Terminado
+Own game tags	Etiquetas propias de juegos
+Owned by: {}	Lo tiene: {}
+Parts of Steam	Partes de Steam
+Party	Fiesta
+Party-based RPGs	RPG de grupo
+Past day	Último día
+Past month	Último mes
+Past week	Última semana
+Peak today	Máximo de hoy
+Permissions	Permisos
+Personal calendar	Calendario personal
+Places 1-12	Puestos 1-12
+Places 13-24	Puestos 13-24
+Places 25-50	Puestos 25-50
+Platform	Plataforma
+Play a game	Jugar a un juego
+Play for free	Jugar gratis
+Post an announcement	Publicar un anuncio
+Post announcements	Publicar anuncios
+Post comments	Publicar comentarios
+Pre-release	Antes del lanzamiento
+Previous month	Mes anterior
+Profile, screenshots and achievements	Perfil, capturas y logros
+Promote	Ascender
+Promote {} in {}?	¿Ascender a {} en {}?
+Publish the announcement "{}" in {}?	¿Publicar el anuncio "{}" en {}?
+Publish...	Publicar...
+Publisher sales	Ofertas de editores
+Put it from you too	Ponerla también de tu parte
+Racing	Carreras
+Rank	Puesto
+Recently updated	Actualizados hace poco
+Recommended for you	Recomendados para ti
+Released in the last 7 days	Lanzados en los últimos 7 días
+Released in the last month	Lanzados en el último mes
+Remove from the family?	¿Quitar de la familia?
+Remove...	Quitar...
+Reply not changed: {why}	La respuesta no se cambió: {why}
+Requests	Solicitudes
+Requests ({waiting})	Solicitudes ({waiting})
+Reset options	Restablecer opciones
+Restrict this account	Restringir esta cuenta
+Restrictions...	Restricciones...
+Restrictions: {name}	Restricciones: {name}
+Sales and festivals going on in the store right now.	Ofertas y festivales que hay ahora mismo en la tienda.
+Sat	Sáb
+Save the changes of {}?	¿Guardar los cambios de {}?
+Schedule an event	Programar un evento
+Schedule events	Programar eventos
+Send the invitation	Enviar la invitación
+Server address (if any)	Dirección del servidor (si la hay)
+Server password (members will see it)	Contraseña del servidor (la verán los miembros)
+Shared games: {games} · in the family since {}	Juegos compartidos: {games} · en la familia desde {}
+Silver	Plata
+Something else	Otra cosa
+Special cause	Ocasión especial
+Sport	Deporte
+Starts in {}	Empieza en {}
+Steam changed this page	Steam cambió esta página
+Steam did not accept the tag	Steam no aceptó la etiqueta
+Steam did not send the calendar	Steam no envió el calendario
+Steam did not send the list of sales	Steam no envió la lista de ofertas
+Steam does not show this page: it needs rights in the group.	Steam no muestra esta página: hacen falta permisos en el grupo.
+Steam has not made this chart for the chosen country and time yet.	Steam aún no ha hecho esta lista para el país y la fecha elegidos.
+Story rich	Buena historia
+Sun	Dom
+Tag	Etiqueta
+Tags by players help others find the game. The plus beside a tag puts it from you too.	Las etiquetas de los jugadores ayudan a otros a encontrar el juego. El signo más junto a una etiqueta la pone también de tu parte.
+Take your tag off	Quitar tu etiqueta
+The 100 games played the most on Steam Deck.	Los 100 juegos más jugados en Steam Deck.
+The 50 products released this month with the highest revenue. The order inside a group is random.	Los 50 productos lanzados este mes con mayores ingresos. El orden dentro de cada grupo es aleatorio.
+The answer is sent.	La respuesta se ha enviado.
+The date or the time is wrong	La fecha o la hora no es correcta
+The event on Steam's site	El evento en el sitio de Steam
+The family did not load	La familia no se cargó
+The family is created.	La familia se ha creado.
+The game's Steam number	Número del juego en Steam
+The game's page	Página del juego
+The history is empty	El historial está vacío
+The invitation by {who} was blocked: the family is full	La invitación de {who} se bloqueó: la familia está completa
+The invitation is sent: Steam asks to confirm it by email or in the app.	Invitación enviada: Steam pide confirmarla por correo o en la aplicación.
+The invitations are sent.	Las invitaciones se han enviado.
+The name is changed.	El nombre se ha cambiado.
+The publisher's page	Página del editor
+The purchase request is declined.	La petición de compra se ha rechazado.
+The restrictions are saved.	Las restricciones se han guardado.
+The sale is over or its page is closed	La oferta ha terminado o su página está cerrada
+The tag was not changed: {e}	La etiqueta no se cambió: {e}
+The top 100 products of the week by revenue.	Los 100 productos de la semana con mayores ingresos.
+This month	Este mes
+Thu	Jue
+Time	Hora
+Top played on Steam Deck	Lo más jugado en Steam Deck
+Top releases: {}	Mejores lanzamientos: {}
+Topic not changed: {why}	El tema no se cambió: {why}
+Topic not deleted: {why}	El tema no se borró: {why}
+Trip	Viaje
+Tue	Mar
+Upcoming	Próximos
+VR only	Solo RV
+View and pay on the website	Ver y pagar en el sitio web
+Wed	Mié
+Weekly top sellers	Más vendidos de la semana
+Weeks	Semanas
+Who can	Quién puede
+Who can join	Quién puede entrar
+Whoever joins gets the shared library, and their games become available to the others. For children adults can limit games, the store and the time.	Quien entra recibe la biblioteca compartida, y sus juegos quedan disponibles para los demás. A los menores los adultos pueden limitarles los juegos, la tienda y el tiempo.
+Wishlisted	En la lista de deseados
+Write curator reviews	Escribir reseñas del curador
+You have not tagged this game yet.	Aún no has etiquetado este juego.
+Your tags	Tus etiquetas
+a part of Steam	una parte de Steam
+already in it	ya está dentro
+by Metacritic score	por nota de Metacritic
+by achievements	por logros
+by date added	por fecha de adición
+chosen: {}	elegidos: {}
+closed	cerrado
+friends and chat	amigos y chat
+friends playing	amigos jugando
+more time to play	más tiempo de juego
+no restrictions	sin restricciones
+restricted	restringido
+sent {} of {}. {}	enviadas {} de {}. {}
+the community	la comunidad
+the profile	el perfil
+the store	la tienda
+the topic page has changed	la página del tema ha cambiado
+up to {}	hasta {}
+you	tú
+{who} approved a purchase request of {whom}	{who} aprobó una petición de compra de {whom}
+{who} cancelled a purchase request	{who} canceló una petición de compra
+{who} cancelled the invitation of {whom}	{who} canceló la invitación de {whom}
+{who} changed the restrictions of {whom}	{who} cambió las restricciones de {whom}
+{who} could not join the family (a limit of Steam)	{who} no pudo entrar en la familia (límite de Steam)
+{who} created the family "{name}"	{who} creó la familia "{name}"
+{who} declined a purchase request of {whom}	{who} rechazó una petición de compra de {whom}
+{who} deleted the family	{who} eliminó la familia
+{who} invited {whom}	{who} invitó a {whom}
+{who} joined the family	{who} entró en la familia
+{who} left the family	{who} salió de la familia
+{who} removed {whom} from the family	{who} quitó a {whom} de la familia
+{who} renamed the family to "{name}"	{who} cambió el nombre de la familia a "{name}"
+{who} requested a purchase	{who} pidió una compra
+{who} restored the family	{who} restauró la familia
+{who} turned off the restrictions of {whom}	{who} desactivó las restricciones de {whom}
+{who} turned on the restrictions of {whom}	{who} activó las restricciones de {whom}
+{who}: another change	{who}: otro cambio
+{} days	{} días
+{} h	{} h
+{} of {all} spots taken	{} de {all} plazas ocupadas

@@ -96,7 +96,7 @@ pub fn page(ui: &mut egui::Ui, id: u64, w: &mut WsUi, ws: &WorkshopState, groups
                 pagekit::slate(ui, |ui| {
                     ui.label(egui::RichText::new(trf!("Обновление: {}", "Update: {}", crate::comments::date(c.timestamp.max(0) as u64))).font(theme::semibold(14.0)).color(theme::LIGHT_BLUE));
                     let text = if c.description.trim().is_empty() { tr!("Автор ничего не написал об этом обновлении.", "The author wrote nothing about this update.") } else { c.description.as_str() };
-                    crate::richtext::show_blocks(ui, &crate::store::description_blocks(text));
+                    crate::richtext::show_blocks(ui, &crate::store::written_blocks(text));
                 });
                 ui.add_space(8.0);
             }
@@ -168,9 +168,7 @@ fn facts(ui: &mut egui::Ui, d: &WorkshopItemPage, w: &mut WsUi, groups: Option<&
     if !it.preview_url.is_empty() {
         let (r, _) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::hover());
         ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(90));
-        let img = egui::Image::new(crate::richtext::ugc_small(&it.preview_url, 320)).max_size(r.size()).maintain_aspect_ratio(true);
-        let size = img.load_and_calc_size(ui, r.size()).unwrap_or(r.size());
-        img.paint_quiet(ui, egui::Rect::from_center_size(r.center(), size));
+        egui::Image::new(crate::richtext::ugc_small(&it.preview_url, 320)).paint_whole(ui, r);
         ui.add_space(6.0);
     }
     ui.spacing_mut().item_spacing.y = 3.0;
@@ -326,7 +324,7 @@ fn main_column(ui: &mut egui::Ui, d: &WorkshopItemPage, w: &mut WsUi, ws: &Works
     }
     if !d.description.trim().is_empty() {
         head(ui, tr!("Описание", "Description"));
-        crate::richtext::show_blocks(ui, &crate::store::description_blocks(&d.description));
+        crate::richtext::show_blocks(ui, &crate::store::written_blocks(&d.description));
     }
 }
 

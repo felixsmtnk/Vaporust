@@ -74,6 +74,11 @@ pub fn tour_ask(name: Option<String>) {
 }
 
 /// The question after a click on an experimental action. True - turn the features on.
+/// The question is on the screen.
+pub fn asking() -> bool {
+    ASK.locked().is_some()
+}
+
 pub fn ask_window(ctx: &egui::Context) -> bool {
     let Some(name) = ASK.locked().clone() else { return false };
     let mut yes = false;
@@ -120,6 +125,7 @@ pub fn guarded(cmd: &Cmd) -> bool {
     matches!(
         cmd,
         Cmd::GroupMembership { .. }
+            | Cmd::GroupDo { .. }
             | Cmd::ThreadPost { .. }
             | Cmd::PostStatus(..)
             | Cmd::EventVote(..)
@@ -132,9 +138,7 @@ pub fn guarded(cmd: &Cmd) -> bool {
             | Cmd::Award { .. }
             | Cmd::ReviewSave { .. }
             | Cmd::WishlistReorder(_)
-            | Cmd::FamilyInvite { .. }
-            | Cmd::FamilyCancel { .. }
-            | Cmd::FamilyCreate(_)
+            | Cmd::FamilyDo(_)
             | Cmd::LookSet(_)
             | Cmd::ShowcasesSave(_)
             | Cmd::WsVote { .. }
@@ -150,6 +154,7 @@ pub fn guarded(cmd: &Cmd) -> bool {
             | Cmd::Social(SocialCmd::Block(..))
             | Cmd::Store(StoreCmd::ReviewVote { .. })
             | Cmd::Store(StoreCmd::FollowCurator(..))
+            | Cmd::Store(StoreCmd::Tag { .. })
             | Cmd::Market(
                 MarketCmd::Sell { .. } | MarketCmd::RemoveListing { .. } | MarketCmd::CancelOrder { .. } | MarketCmd::Offer { .. }
             )

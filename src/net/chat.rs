@@ -233,7 +233,7 @@ pub(crate) fn start_social(client: &SteamClient, roster: Arc<RwLock<Roster>>, st
             let line = ChatLine {
                 from_self,
                 text,
-                time: if m.timestamp > 0 { m.timestamp } else { now_unix() },
+                time: if m.timestamp > 0 { m.timestamp } else { crate::util::unix_now() },
                 ordinal: m.ordinal,
                 exact: m.timestamp > 0,
                 ..Default::default()

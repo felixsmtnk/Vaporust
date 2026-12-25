@@ -610,7 +610,7 @@ impl LauncherApp {
                 if list.is_empty() {
                     nothing(ui, theme::icon_picture);
                 }
-                works(ui, list, tab, st.grid);
+                works(ui, list, tab, st.grid, id);
             }
             Data::Inventory(apps) => self.person_inventory(ui, net, id, apps),
         }
@@ -894,9 +894,12 @@ fn wall(ui: &mut egui::Ui, list: &[Work], open: &dyn Fn(&egui::Ui, usize, &Work)
 }
 
 /// Artwork, videos and mods as a grid, guides as a list.
-fn works(ui: &mut egui::Ui, list: &[Work], tab: Tab, grid: bool) {
+fn works(ui: &mut egui::Ui, list: &[Work], tab: Tab, grid: bool, owner: u64) {
     let open = |ui: &egui::Ui, n: usize, w: &Work| match tab {
-        Tab::Screenshots | Tab::Artwork => crate::viewer::open(ui.ctx(), list.iter().map(|w| (w.image.split('?').next().unwrap_or("").to_string(), w.title.clone())).collect(), n),
+        Tab::Screenshots | Tab::Artwork => {
+            let pic = |w: &Work| crate::viewer::Pic { url: w.image.split('?').next().unwrap_or("").to_string(), caption: w.title.clone(), file: Some((owner, w.id)), ..Default::default() };
+            crate::viewer::open_pics(ui.ctx(), list.iter().map(pic).collect(), n);
+        }
         Tab::Videos => {
             if let Some(v) = between(&w.image, "/vi/", "/") {
                 crate::util::open_url(ui.ctx(), format!("https://www.youtube.com/watch?v={}", crate::util::urlencode(v)));

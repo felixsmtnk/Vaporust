@@ -143,6 +143,10 @@ pub struct Place {
 }
 
 impl Place {
+    pub fn hub_mut(&mut self) -> &mut Option<(u32, String)> {
+        &mut self.hub
+    }
+
     pub fn library() -> Self {
         Place { view: View::Library, game: None, collections: false, store: None, person: None, section: None, hub: None, news: None }
     }
@@ -287,7 +291,7 @@ impl LauncherApp {
         if let Some((id, name, tab)) = to.section {
             self.open_person(id, name, tab);
         }
-        if let Some((app, name)) = to.hub.filter(|h| self.community_ui.appid.as_ref() != Some(h)) {
+        if let Some((app, name)) = to.hub.filter(|h| self.community_ui.appid.as_ref().is_none_or(|a| a.0 != h.0)) {
             self.open_community(app, name);
         }
         // A page whose own state was already closed is opened again, or (when it cannot be:
@@ -654,10 +658,10 @@ impl LauncherApp {
                     (tr!("Торговая площадка", "Market").to_string(), Go::Market, v == View::Inventory && self.inv_on_market()),
                     (tr!("Трансляции", "Broadcasts").to_string(), Go::Broadcasts, v == View::Broadcast || v == View::Hub && self.hub_ui.sub == crate::hub::LIVE),
                 ];
-                if let Some((_, name)) = &self.community_ui.appid {
+                if let Some((_, name)) = self.community_ui.appid.as_ref().filter(|a| !a.1.is_empty()) {
                     l.push((format!("{}: {name}", tr!("Сообщество", "Community")), Go::Discussions, v == View::Community));
                 }
-                if let Some((_, name)) = self.ws_open.as_ref().filter(|_| !self.ws_detached) {
+                if let Some((_, name)) = self.ws_open.as_ref().filter(|w| !self.ws_detached && !w.1.is_empty()) {
                     l.push((format!("{}: {name}", tr!("Мастерская", "Workshop")), Go::Workshop, v == View::Workshop));
                 }
                 l

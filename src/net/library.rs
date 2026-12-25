@@ -51,6 +51,11 @@ pub(crate) async fn load_owned(client: &mut SteamClient, st: &Shared, ctx: &egui
     if let Ok(family) = client.fetch_family_shared_apps().await {
         upd(st, ctx, |s| s.family = Arc::new(family));
     }
+    if let Some(me) = client.steam_id() {
+        if let Ok(r) = client.parental_rules(me).await {
+            upd(st, ctx, |s| s.restricted = r.enabled);
+        }
+    }
 }
 
 /// Every 20 s check whether Steam is reachable (a connection to steamcommunity.com:443). Two

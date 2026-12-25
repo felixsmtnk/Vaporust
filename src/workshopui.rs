@@ -3,6 +3,7 @@
 //! disabling subscribed mods (in the "Workshop" tab of game properties).
 //! Steam itself downloads and updates the mods when the game launches.
 
+use crate::util::fmt_date;
 use crate::util::Locked as _;
 use crate::net::{self, Cmd};
 use crate::social::{SocialCmd, WorkshopState};
@@ -90,15 +91,6 @@ impl WsUi {
         self.item = None;
         self.back.clear();
     }
-}
-
-fn fmt_date(unix: u64) -> String {
-    use chrono::{Local, TimeZone};
-    Local
-        .timestamp_opt(unix as i64, 0)
-        .single()
-        .map(|t| t.format("%d.%m.%Y").to_string())
-        .unwrap_or_default()
 }
 
 fn item_info(ui: &mut egui::Ui, it: &WorkshopItem) {
@@ -676,10 +668,7 @@ fn sub_button(ui: &mut egui::Ui, b: egui::Rect, id: u64, subscribed: bool) -> bo
 fn picture(ui: &mut egui::Ui, r: egui::Rect, it: &WorkshopItem, px: u32) {
     ui.painter().rect_filled(r, 2.0, egui::Color32::from_rgb(16, 20, 26));
     if !it.preview_url.is_empty() {
-        let img = egui::Image::new(crate::richtext::ugc_small(&it.preview_url, px)).max_size(r.size()).maintain_aspect_ratio(true);
-        // Drawn without moving the cursor: the rows stand side by side.
-        let size = img.load_and_calc_size(ui, r.size()).unwrap_or(r.size());
-        theme::QuietImage::paint_quiet(&img, ui, egui::Rect::from_center_size(r.center(), size));
+        theme::QuietImage::paint_whole(&egui::Image::new(crate::richtext::ugc_small(&it.preview_url, px)), ui, r);
     }
 }
 
@@ -906,6 +895,7 @@ impl crate::LauncherApp {
             self.workshops_contents(ui, net);
             return;
         };
+        let name = self.name_when_known(appid, name, net);
         let mut cmds = Vec::new();
         self.ws_ui.ensure(appid, &mut cmds);
         let mut go = None;

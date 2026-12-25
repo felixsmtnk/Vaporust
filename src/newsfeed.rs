@@ -316,7 +316,7 @@ impl LauncherApp {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 let mut day = String::new();
                 for n in shown {
-                    let d = crate::socialwin::fmt_date(n.date);
+                    let d = crate::util::fmt_date(n.date);
                     if d != day {
                         ui.add_space(4.0);
                         theme::caps_title(ui, &d, None);
@@ -403,7 +403,7 @@ impl LauncherApp {
                     egui::Frame::none().inner_margin(egui::Margin::same(18.0)).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(n.kind_name().to_uppercase()).size(11.5).color(theme::LIGHT_BLUE));
-                            ui.label(egui::RichText::new(crate::socialwin::fmt_date(n.date)).size(12.0).color(theme::WEAK));
+                            ui.label(egui::RichText::new(crate::util::fmt_date(n.date)).size(12.0).color(theme::WEAK));
                         });
                         ui.add_space(2.0);
                         let title = crate::richtext::fix(ui, &n.title);
@@ -412,7 +412,7 @@ impl LauncherApp {
                             ui.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &n.subtitle)).size(14.0).color(theme::TEXT2)).wrap());
                         }
                         ui.add_space(10.0);
-                        crate::richtext::show_blocks(ui, &crate::store::description_blocks(&n.body));
+                        crate::richtext::show_blocks(ui, &crate::store::written_blocks(&n.body));
                     });
                     self.news_bar(ui, net, n);
                 });
@@ -519,11 +519,10 @@ impl LauncherApp {
             }
             Some(Ok(t)) => {
                 use crate::community::TalkAct;
-                let send = |text: String, delete: bool| Cmd::CommReply { topic: Box::new((**t).clone()), text, delete, news: true };
+                crate::community::give_back(&self.net, net, ui.ctx(), &t.topic, &mut self.news_ui.draft);
                 let cmd = match crate::community::talk(ui, t, title, net.news_msg.as_deref(), &mut self.news_ui.draft) {
                     Some(TalkAct::Page(page)) => Cmd::NewsTalk { url: url.to_string(), page },
-                    Some(TalkAct::Reply(text)) => send(text, false),
-                    Some(TalkAct::Delete(gid)) => send(gid, true),
+                    Some(TalkAct::Do(post)) => Cmd::CommReply { topic: Box::new((**t).clone()), post, news: true },
                     None => return,
                 };
                 let _ = self.tx.send(cmd);
@@ -696,7 +695,7 @@ pub fn news_card(ui: &mut egui::Ui, n: &FeedItem, with_game: bool, with_date: bo
             }
         });
     }
-    let kind = if !with_date { n.kind_name().to_uppercase() } else { format!("{}   {}", n.kind_name().to_uppercase(), crate::socialwin::fmt_date(n.date)) };
+    let kind = if !with_date { n.kind_name().to_uppercase() } else { format!("{}   {}", n.kind_name().to_uppercase(), crate::util::fmt_date(n.date)) };
     ui.label(egui::RichText::new(kind).size(11.0).color(theme::LIGHT_BLUE));
     let title = crate::richtext::fix(ui, &n.title);
     ui.add(egui::Label::new(egui::RichText::new(title).font(theme::semibold(16.0)).color(egui::Color32::WHITE)).truncate());
@@ -824,7 +823,7 @@ pub fn whats_new(ui: &mut egui::Ui, items: &[FeedItem], width: f32) -> Option<Wh
             c.spacing_mut().item_spacing.y = 2.0;
             c.add(egui::Label::new(egui::RichText::new(it.kind_name().to_uppercase()).size(10.0).color(theme::LIGHT_BLUE)).truncate());
             c.add(egui::Label::new(egui::RichText::new(crate::richtext::fix(ui, &it.title)).font(theme::semibold(12.5)).color(egui::Color32::WHITE)).truncate());
-            c.add(egui::Label::new(egui::RichText::new(format!("{} · {}", crate::richtext::fix(ui, &it.game), crate::socialwin::fmt_date(it.date))).size(11.0).color(theme::WEAK)).truncate());
+            c.add(egui::Label::new(egui::RichText::new(format!("{} · {}", crate::richtext::fix(ui, &it.game), crate::util::fmt_date(it.date))).size(11.0).color(theme::WEAK)).truncate());
             resp.context_menu(|ui| {
                 theme::menu_style(ui);
                 if theme::menu_item(ui, tr!("Не показывать новости этой игры", "Do not show news of this game")) {

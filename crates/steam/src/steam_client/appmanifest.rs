@@ -357,7 +357,7 @@ mod tests {
             assert_eq!(m.display_name().as_deref(), Some(r.name));
             assert_eq!((m.app_id, m.install_dir.as_deref(), m.language.as_deref()), (Some(1), Some("Folder"), Some("german")));
             assert_eq!((m.last_owner, m.build_id, m.size_on_disk), (r.owner, 9, 11));
-            assert!(m.fully_installed() && !m.update_pending() && m.last_updated > 0);
+            assert!(m.state_flags == Some(4) && !m.update_pending() && m.last_updated > 0);
             assert_eq!(installed_depots(&raw), HashMap::from([(2, 3), (5, 6)]));
             assert_eq!(dlc_depots(&raw), HashMap::from([(5, 50)]));
             assert!(steam_vdf_parser::parse_text(&raw).is_ok());

@@ -1,6 +1,17 @@
 //! Pages of Steam and its files spoiled at random: whatever comes, a parser answers something and never
 //! brings the program down or hangs. The same start gives the same spoiling, so a failure repeats.
 
+/// Parsers of answers that are already JSON: the fields may be of any kind.
+fn answers(t: &str) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(t) else { return };
+    let _ = crate::storecal::parse(&v);
+    let _ = crate::storecharts::parse(&v, crate::storecharts::Kind::Top);
+    let _ = crate::storesales::parse_cards(&v);
+    let _ = crate::storesales::parse_sale(&v);
+    let _ = (crate::family::parse_group(&v), crate::family::parse_games(&v), crate::family::parse_plays(&v));
+    let _ = (crate::family::parse_history(&v), crate::family::parse_purchases(&v));
+}
+
 /// Every parser that reads text from outside, by name.
 type Parser = (&'static str, fn(&str));
 
@@ -29,6 +40,10 @@ const PARSERS: &[Parser] = parsers! {
     crate::forum::parse_forum;
     crate::friendinvite::parse_invite_link;
     crate::friendinvite::parse_search;
+    crate::groupadmin::parse_form, "edit";
+    crate::groupadmin::parse_people;
+    crate::groupadmin::parse_history;
+    crate::groupadmin::parse_feed;
     crate::grouppage::parse;
     crate::grouppage::parse_members;
     crate::guides::parse_list;
@@ -71,7 +86,9 @@ const PARSERS: &[Parser] = parsers! {
     crate::storeextra::parse_curator, 1;
     crate::storeextra::parse_picks;
     crate::storepage::parse;
+    crate::storesales::parse_list;
     crate::storesearch::parse_filters;
+    answers;
     crate::support::parse_tickets;
     crate::support::parse_messages;
     crate::support::parse_page;

@@ -5,6 +5,33 @@
 What went into each released version, newest first. Plans for the future are in
 [ROADMAP.md](ROADMAP.md), archives and full release notes are on the [Releases](../../releases) page.
 
+## ✅ 0.14.1-alpha: store calendar and charts, group events, Steam Family, comments on screenshots
+
+**Store**
+- A personal calendar: what has come out and what is coming that may interest you, filtered by tags.
+- Sales and festivals going on now, and their pages with shelves.
+- Charts: top sellers of a week, top releases of a month, the most played on Steam Deck.
+- Own tags for games. The wishlist: filters by type, price, discount, platform and Steam Deck.
+
+**Library**
+- New sorting: by Metacritic score, by achievements, by date added, "friends playing".
+
+**Community**
+- Groups: a calendar of events and inviting friends. For administrators - announcements, events, members, requests,
+  permissions, history and the profile of the group.
+- Discussions: editing and deleting own topics and replies.
+- Screenshots and artwork open together with their author, vote and comments, as in Steam. The grid of screenshots is
+  even now.
+- Steam Family: members, shared games, requests, playtime and history. For children the games, the parts of Steam and
+  the time can be limited.
+- Little tested so far: managing groups and a family, editing topics, own tags (all of these are "Experimental").
+
+**Fixed**
+- The community hub of a game you do not own showed its number instead of its name.
+- Line breaks were lost in the descriptions of Workshop items, news and events.
+- A reply, an announcement or an event Steam did not take is no longer lost: the text returns to its field.
+- "Try again" after an error in the calendar, charts, sales and group management.
+
 ## ✅ 0.14.0-alpha: every page as in Steam, broadcasts, invites, private betas
 
 **Every page as in Steam**

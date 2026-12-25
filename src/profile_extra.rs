@@ -44,7 +44,7 @@ fn item_url(v: &serde_json::Value, key: &str) -> Option<String> {
     Some(if p.starts_with("http") { p.to_string() } else { format!("{ITEMS_CDN}{p}") })
 }
 
-use crate::util::between;
+use crate::util::{attr, between};
 
 /// Numbers of the groups from the XML profile.
 pub fn parse_group_ids(xml: &str) -> Vec<u64> {
@@ -200,11 +200,6 @@ fn asked_size(url: &str) -> Option<[f32; 2]> {
     let q = url.split_once('?')?.1;
     let side = |k: &str| q.split('&').find_map(|p| p.strip_prefix(k)).and_then(|v| v.parse::<f32>().ok()).filter(|v| (1.0..=4096.0).contains(v));
     Some([side("imw=")?, side("imh=")?])
-}
-
-fn attr(tag: &str, name: &str) -> Option<String> {
-    let v = between(tag, &format!("{name}=\""), "\"")?;
-    Some(v.replace("&amp;", "&"))
 }
 
 /// Showcases from the profile page (profile_customization blocks).

@@ -192,7 +192,7 @@ impl LauncherApp {
         let args: Vec<String> = crate::direct::split_args(&g.args);
         match crate::http::command(&exe).args(&args).current_dir(&dir).spawn() {
             Ok(mut child) => {
-                g.last_played = chrono::Utc::now().timestamp() as u64;
+                g.last_played = crate::util::unix_now();
                 let name = g.name.clone();
                 *self.launch_status.locked() = trf!("Запущена «{name}».", "\"{name}\" started.");
                 let (status, launching) = (self.launch_status.clone(), self.launching.clone());

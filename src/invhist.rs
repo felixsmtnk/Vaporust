@@ -1,6 +1,7 @@
 //! "Trade History" and "Inventory History" of the inventory, as the pages of the site: the day, what
 //! happened, the items that came and went.
 
+use crate::store::one_line as clean;
 use crate::theme::{self, QuietImage};
 use crate::util::between;
 use crate::webapi;
@@ -30,10 +31,6 @@ pub struct Page {
     pub rows: Vec<Row>,
     /// The end of the address of the next (older) page.
     pub next: Option<String>,
-}
-
-fn clean(s: &str) -> String {
-    crate::store::plain_text(s).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn parse(html: &str) -> Vec<Row> {

@@ -884,7 +884,7 @@ impl InvWin {
         self.tab = [Tab::Items, Tab::Offers, Tab::Extras, Tab::Past, Tab::Past][n.min(4) as usize];
         self.advanced = n == 0;
         self.past = n == 4;
-        self.mk.offers_page = u8::from(n == 1);
+        self.mk.offers_page = 0;
         self.app = Some(730);
     }
 

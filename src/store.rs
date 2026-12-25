@@ -150,6 +150,10 @@ impl StoreState {
         self.requested.clear();
         self.extras.clear();
         self.charts.clear();
+        self.chart_countries.clear();
+        self.calendar.clear();
+        self.sale_list = None;
+        self.sale_pages.clear();
         self.curators.clear();
         self.review_full.clear();
         self.price_hist.clear();
@@ -203,8 +207,14 @@ pub struct StoreState {
     /// Own review votes in this session: URL -> 0 helpful, 1 not helpful, 2 funny.
     pub review_mine: HashMap<String, u8>,
     pub review_vote: HashMap<String, String>,
-    /// Charts: number -> (appid, label).
-    pub charts: HashMap<u8, Result<Vec<(u32, String)>, String>>,
+    pub charts: HashMap<crate::storecharts::Kind, Result<Arc<Vec<crate::storecharts::Row>>, String>>,
+    /// Countries with a weekly chart: (code, name).
+    pub chart_countries: Vec<(String, String)>,
+    /// The personal calendar by tag (0 - all games).
+    pub calendar: HashMap<u32, Result<Arc<Vec<crate::storecal::Item>>, String>>,
+    /// Sales of publishers and their pages by the key of Page::Sale.
+    pub sale_list: Option<Result<Arc<Vec<crate::storesales::Card>>, String>>,
+    pub sale_pages: HashMap<String, Result<Arc<crate::storesales::Sale>, String>>,
     /// Games hidden from recommendations ("Not interested"); None - the list is not loaded yet.
     pub ignored: Option<HashSet<u32>>,
     pub filters: Option<Result<crate::storesearch::Filters, String>>,
@@ -281,8 +291,15 @@ pub enum StoreCmd {
     WishlistSet(u32, bool),
     /// Change the price region (resets details).
     Country(String),
-    /// A Steam chart (index in CHARTS()).
-    Charts(u8),
+    /// A Steam chart.
+    Charts(crate::storecharts::Kind),
+    ChartCountries,
+    /// The personal calendar with this tag (0 - any).
+    Calendar(u32),
+    SaleList,
+    SalePage(String),
+    /// Put the own tag on a game (true) or take it off: its name, its number if it is known.
+    Tag { appid: u32, name: String, id: Option<u32>, on: bool },
     /// Discovery queue: mark `skip` as viewed, `rebuild` - build a new one.
     Discovery { rebuild: bool, skip: Vec<u32> },
     /// "Ignore": hide a game from store recommendations (true) or bring it back; `elsewhere` - because
@@ -422,12 +439,55 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             StoreCmd::Charts(kind) => {
                 let cc = country(&c, &st).await;
                 let g = gen();
-                let res = fetch_chart(kind, &cc).await;
-                if let Ok(v) = &res {
-                    load_details(&c, v.iter().take(20).map(|e| e.0).collect(), &st, &ctx).await;
-                }
+                let res = crate::storecharts::load(kind, &cc).await.map(Arc::new);
                 if gen() == g {
                     st.locked().charts.insert(kind, res);
+                }
+            }
+            StoreCmd::ChartCountries => {
+                let g = gen();
+                let l = crate::storecharts::countries().await;
+                if gen() == g {
+                    st.locked().chart_countries = l;
+                }
+            }
+            StoreCmd::Calendar(tag) => {
+                let g = gen();
+                let res = crate::storecal::load(&c, tag).await.map(Arc::new);
+                if gen() == g {
+                    st.locked().calendar.insert(tag, res);
+                }
+            }
+            StoreCmd::SaleList => {
+                let g = gen();
+                let res = crate::storesales::load_list().await.map(Arc::new);
+                if gen() == g {
+                    st.locked().sale_list = Some(res);
+                }
+            }
+            StoreCmd::SalePage(key) => {
+                let g = gen();
+                let cc = country(&c, &st).await;
+                let res = crate::storesales::load(&key, &cc).await.map(Arc::new);
+                if gen() == g {
+                    st.locked().sale_pages.insert(key, res);
+                }
+            }
+            StoreCmd::Tag { appid, name, id, on } => {
+                let res = crate::storepage::tag(&c, appid, &name, id, on).await;
+                let mut s = st.locked();
+                match res {
+                    Ok(name) => {
+                        s.error = None;
+                        if let Some(p) = s.extras.get_mut(&appid).and_then(|e| e.page.as_mut()) {
+                            let mine = &mut Arc::make_mut(p).my_tags;
+                            mine.retain(|t| t.to_lowercase() != name.to_lowercase());
+                            if on {
+                                mine.push(name);
+                            }
+                        }
+                    }
+                    Err(e) => s.error = Some(trf!("Метка не изменена: {e}", "The tag was not changed: {e}")),
                 }
             }
             StoreCmd::Discovery { rebuild, skip } => {
@@ -827,7 +887,7 @@ pub fn handle(client: &SteamClient, cmd: StoreCmd, st: &SharedStore, ctx: &egui:
             StoreCmd::Facts(ids) => {
                 let cc = country(&c, &st).await;
                 match crate::libfacts::load(&c, &ids, &cc).await {
-                    Ok(f) => st.locked().facts = f,
+                    Ok(f) => st.locked().facts.extend(f),
                     Err(e) => crate::errlog::write("store", &e),
                 }
             }
@@ -1005,7 +1065,6 @@ fn decode_entities(s: &str) -> String {
     crate::util::html_unescape(s).replace('\u{a0}', " ")
 }
 
-/// A description or a news item on one line (for short previews).
 /// `plain_text` that keeps the line breaks of the page (`<br>`).
 pub fn plain_lines(html: &str) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -1017,6 +1076,17 @@ pub fn plain_lines(html: &str) -> String {
     out.join("\n").trim().to_string()
 }
 
+/// The same for texts people write with Steam's codes: there a new line is a new line.
+pub fn written_blocks(src: &str) -> Vec<Block> {
+    description_blocks(&src.replace('\n', "<br>"))
+}
+
+/// A piece of a page as one line of text.
+pub fn one_line(html: &str) -> String {
+    plain_text(html).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A description or a news item without its markup (for short previews).
 pub fn plain_text(src: &str) -> String {
     description_blocks(src)
         .into_iter()
@@ -1565,65 +1635,20 @@ mod reviews_live {
     }
 }
 
-/// Steam charts: (name, explanation).
-#[allow(non_snake_case)]
-pub fn CHARTS() -> [(&'static str, &'static str); 3] {
-    [
-    (tr!("Лидеры продаж", "Top sellers"), tr!("Самые продаваемые сейчас в вашем регионе (по выручке, как на странице Steam).", "The best sellers right now in your region (by revenue, as on the Steam page).")),
-    (tr!("Больше всего игроков", "Most played"), tr!("Игры, в которые прямо сейчас играет больше всего людей.", "Games that the most people are playing right now.")),
-    (tr!("Популярные новинки", "Popular new releases"), tr!("Лидеры продаж, вышедшие за последние 3 месяца.", "Top sellers released in the last 3 months.")),
-]
-}
-
 /// appid from a store image URL (.../steam/apps/<appid>/...); None for bundles and packages.
 fn appid_from_logo(url: &str) -> Option<u32> {
     let rest = url.split("/apps/").nth(1)?;
     rest.split('/').next()?.parse().ok()
 }
 
-/// Chart list: (appid, label). Public Steam store requests, no login.
-pub async fn fetch_chart(kind: u8, cc: &str) -> Result<Vec<(u32, String)>, String> {
+/// The best sellers of a region, the first 100. Public request, no login.
+pub async fn fetch_top(cc: &str) -> Result<Vec<u32>, String> {
     let http = steam::core::net::steam_web_client().map_err(err)?;
-    if kind == 1 {
-        let url = "https://api.steampowered.com/ISteamChartsService/GetGamesByConcurrentPlayers/v1/";
-        let v: serde_json::Value = http.get(url).send().await.map_err(err)?.json().await.map_err(err)?;
-        let ranks = v.pointer("/response/ranks").and_then(|r| r.as_array()).ok_or(tr!("Steam не прислал чарт", "Steam did not send the chart"))?;
-        return Ok(ranks
-            .iter()
-            .filter_map(|r| {
-                let id = r.get("appid")?.as_u64()? as u32;
-                let now = r.get("concurrent_in_game").and_then(|x| x.as_u64()).unwrap_or(0);
-                Some((id, trf!("сейчас играют {}", "{} playing now", group_digits(now))))
-            })
-            .collect());
-    }
-    if kind == 2 {
-        // Steam search does not apply the "new releases" filter - take top sellers released within 3 months.
-        let since = chrono::Utc::now().timestamp() - 92 * 86_400;
-        let mut out = Vec::new();
-        for start in [0, 100, 200] {
-            for (id, date) in topsellers_with_dates(cc, start).await? {
-                if let Some(date) = date.filter(|d| *d >= since && !out.iter().any(|(a, _)| *a == id)) {
-                    use chrono::TimeZone;
-                    let when = chrono::Utc.timestamp_opt(date, 0).single().map(|t| t.format("%d.%m.%Y").to_string());
-                    out.push((id, trf!("вышла {}", "released {}", when.unwrap_or_default())));
-                }
-            }
-        }
-        return Ok(out);
-    }
-    let filter = "topsellers";
-    let url = format!("https://store.steampowered.com/search/results/?filter={filter}&json=1&cc={cc}&l={}&count=100", crate::lang::steam());
+    let url = format!("https://store.steampowered.com/search/results/?filter=topsellers&json=1&cc={cc}&l={}&count=100", crate::lang::steam());
     let v: serde_json::Value = http.get(url).send().await.map_err(err)?.json().await.map_err(err)?;
     let items = v.get("items").and_then(|i| i.as_array()).ok_or(tr!("Steam не прислал чарт", "Steam did not send the chart"))?;
     let mut seen = HashSet::new();
-    Ok(items
-        .iter()
-        .filter_map(|i| appid_from_logo(i.get("logo")?.as_str()?))
-        .filter(|id| seen.insert(*id))
-        .enumerate()
-        .map(|(n, id)| (id, format!("№ {}", n + 1)))
-        .collect())
+    Ok(items.iter().filter_map(|i| appid_from_logo(i.get("logo")?.as_str()?)).filter(|id| seen.insert(*id)).collect())
 }
 
 /// "12 Nov, 2026" -> unix time (midnight UTC); None if the date is not exact ("Coming soon", "Q1 2027").
@@ -1641,29 +1666,6 @@ pub(crate) fn parse_en_date(s: &str) -> Option<i64> {
     Some(d.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
 }
 
-/// Top sellers with release dates (store search HTML results): (appid, release date).
-async fn topsellers_with_dates(cc: &str, start: u32) -> Result<Vec<(u32, Option<i64>)>, String> {
-    let http = steam::core::net::steam_web_client().map_err(err)?;
-    let url = format!(
-        "https://store.steampowered.com/search/results/?filter=topsellers&infinite=1&cc={cc}&l=english&count=100&start={start}"
-    );
-    let v: serde_json::Value = http.get(url).send().await.map_err(err)?.json().await.map_err(err)?;
-    let html = v.get("results_html").and_then(|h| h.as_str()).ok_or(tr!("Steam не прислал список", "Steam did not send the list"))?;
-    Ok(html
-        .split("data-ds-appid=\"")
-        .skip(1)
-        .filter_map(|chunk| {
-            let id: u32 = chunk.split('"').next()?.parse().ok()?; // bundles have a comma-separated list here
-            let date = chunk
-                .split("search_released")
-                .nth(1)
-                .and_then(|r| r.split('>').nth(1))
-                .and_then(|r| r.split('<').next())
-                .and_then(|d| parse_en_date(d.trim()));
-            Some((id, date))
-        })
-        .collect())
-}
 
 /// 1234567 -> «1 234 567».
 pub fn group_digits(n: u64) -> String {
@@ -1695,11 +1697,7 @@ mod chart_tests {
     fn charts_live() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            for k in 0..3u8 {
-                let v = fetch_chart(k, "GE").await.unwrap();
-                println!("{} : {} games, first {:?}", CHARTS()[k as usize].0, v.len(), v.first());
-                assert!(v.len() >= 5, "{}", v.len());
-            }
+            assert!(fetch_top("GE").await.unwrap().len() >= 5);
             let mut c = steam::steam_client::SteamClient::new();
             c.restore_session().await.unwrap();
             let q = c.discovery_queue("GE", false).await.unwrap();

@@ -22,12 +22,15 @@ struct Licence {
     package: u32,
     token: u64,
     lender: Option<u32>,
+    /// When the account got it.
+    since: u32,
 }
 
 /// The apps the account has, its own and borrowed ones.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct OwnedApps {
     own: HashSet<u32>,
+    since: HashMap<u32, u32>,
     borrowed: HashMap<u32, HashSet<u32>>,
 }
 
@@ -37,7 +40,13 @@ impl OwnedApps {
         for licence in licences {
             let apps = packages.get(&licence.package).into_iter().flatten();
             match licence.lender {
-                None => all.own.extend(apps),
+                None => {
+                    for &app in apps {
+                        all.own.insert(app);
+                        let first = all.since.entry(app).or_insert(licence.since);
+                        *first = licence.since.min(*first);
+                    }
+                }
                 Some(lender) => all.borrowed.entry(lender).or_default().extend(apps),
             }
         }
@@ -69,7 +78,7 @@ fn known() -> std::sync::MutexGuard<'static, HashMap<u64, Known>> {
 fn active(list: &CMsgClientLicenseList) -> Vec<Licence> {
     let licences = list.licenses.iter().filter(|l| l.flags() & INACTIVE == 0);
     licences
-        .map(|l| Licence { package: l.package_id(), token: l.access_token(), lender: (l.flags() & BORROWED != 0).then(|| l.owner_id()) })
+        .map(|l| Licence { package: l.package_id(), token: l.access_token(), lender: (l.flags() & BORROWED != 0).then(|| l.owner_id()), since: l.time_created() })
         .collect()
 }
 
@@ -128,6 +137,14 @@ pub(super) async fn owned_apps(connection: &Connection) -> Result<Option<Arc<Own
     Ok(Some(apps))
 }
 
+impl SteamClient {
+    /// When each own app came to the account (the first of its packages).
+    pub async fn owned_since(&self) -> Result<HashMap<u32, u32>> {
+        let apps = owned_apps(self.require_connection()?).await?.context("Steam sent no list of licences")?;
+        Ok(apps.since.clone())
+    }
+}
+
 /// The apps a package gives.
 fn apps_in(package: &[u8]) -> Vec<u32> {
     // Four bytes with the number of the package stand before the binary form.
@@ -164,12 +181,14 @@ mod tests {
 
     #[test]
     fn a_borrowed_dlc_needs_the_game_of_its_lender() {
-        let l = |package, lender| Licence { package, token: 0, lender };
+        let l = |package, lender| Licence { package, token: 0, lender, since: package };
         let packages = HashMap::from([(1, vec![10]), (2, vec![10, 11]), (3, vec![11]), (4, vec![10])]);
         let has = |licences: &[Licence]| OwnedApps::new(licences, &packages).owns_dlc(10, 11);
         assert!(has(&[l(1, None), l(3, None)]) && has(&[l(3, None)]));
         assert!(!has(&[l(1, None), l(2, Some(7))]), "the own game does not take a lent DLC");
         assert!(has(&[l(2, Some(7))]));
+        let own = OwnedApps::new(&[l(4, None), l(1, None), l(2, Some(7))], &packages);
+        assert_eq!(own.since, HashMap::from([(10, 1)]), "the first own package");
         assert!(!has(&[l(4, Some(7)), l(3, Some(8))]));
     }
 

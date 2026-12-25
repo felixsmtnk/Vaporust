@@ -93,7 +93,7 @@ pub fn clean(s: &mut crate::net::NetState) {
         }
     }
     if let Some(Ok(f)) = s.family_group.as_mut() {
-        f.name = "Vaporust".into();
+        std::sync::Arc::make_mut(f).name = "Vaporust".into();
     }
     if let Some((_, _, Ok((v, _)))) = s.user_search.as_mut() {
         for u in v {

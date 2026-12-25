@@ -527,7 +527,10 @@ fn info(ui: &mut egui::Ui, w: f32, h: f32, a: &StoreAppInfo, page: &StorePage, a
                 acts.page = Some(Page::List(t.clone(), format!("tags={id}")));
             }
         }
-        if tags.len() > n && tag_chip(ui, if open { "-" } else { "+" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        if open && theme::text_link(ui, tr!("Мои метки...", "My tags...")).clicked() {
+            crate::storetags::open(a.app_id);
+        }
+        if tag_chip(ui, if open { "-" } else { "+" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             ui.data_mut(|d| d.insert_temp(key, !open));
         }
     });
